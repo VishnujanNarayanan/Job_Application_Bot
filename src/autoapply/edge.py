@@ -108,7 +108,10 @@ def ensure_edge(start_url: str = "https://www.linkedin.com/feed/", wait_s: float
     args = [f"--remote-debugging-port={int(cfg.cdp_port)}", f"--user-data-dir={cfg.edge_profile}",
             "--no-first-run", "--no-default-browser-check",
             # No "Restore pages" bubble after an unclean exit: the bot opens its own tabs.
-            "--hide-crash-restore-bubble", "--disable-session-crashed-bubble", start_url]
+            "--hide-crash-restore-bubble", "--disable-session-crashed-bubble",
+            # Minimised windows are throttled by default: keep them working at full speed.
+            "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+            "--disable-background-timer-throttling", start_url]
     if bool(cfg.get("start_minimized", True)):
         # Minimised, so a run never puts a window in front of the operator.
         quoted = ",".join("'" + a.replace("'", "''") + "'" for a in args)
@@ -131,6 +134,28 @@ def ensure_edge(start_url: str = "https://www.linkedin.com/feed/", wait_s: float
 HOME = "https://www.linkedin.com/feed/"
 
 
+def minimize(page) -> None:
+    """Minimise the Job Bot Edge window (it stays open; pages keep working, see the launch
+    flags), so a run never pops up in front of what the operator is doing."""
+    if not bool(_cfg().get("start_minimized", True)):
+        return
+    try:
+        cdp = page.context.new_cdp_session(page)
+        wid = cdp.send("Browser.getWindowForTarget")["windowId"]
+        if cdp.send("Browser.getWindowBounds", {"windowId": wid})["bounds"].get("windowState") != "minimized":
+            cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "minimized"}})
+        cdp.detach()
+    except Exception:  # noqa: BLE001 - a nicety; the run goes on either way
+        pass
+
+
+def new_tab(context):
+    """A new tab for the bot, with the window kept minimised."""
+    page = context.new_page()
+    minimize(page)
+    return page
+
+
 def rest() -> None:
     """Leave the Job Bot Edge between runs as a person would: one tab, on the LinkedIn home page."""
     if not is_running():
@@ -139,6 +164,7 @@ def rest() -> None:
         with attached() as context:
             pages = list(context.pages)
             keep = pages[0] if pages else context.new_page()
+            minimize(keep)
             for p in pages[1:]:
                 p.close()
             if not keep.url.startswith(HOME):
@@ -181,7 +207,7 @@ def restart() -> None:
 
 def healthy(context, timeout_ms: int = 20000) -> bool:
     """Can a new tab navigate at all?"""
-    page = context.new_page()
+    page = new_tab(context)
     try:
         page.goto("https://www.linkedin.com/robots.txt", wait_until="commit", timeout=timeout_ms)
         return True

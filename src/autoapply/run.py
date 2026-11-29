@@ -100,12 +100,13 @@ def find_jobs(context, mode: str = "fresh") -> Path | None:
     LinkedIn throttles the pipeline's plain-Python scrape (429) but not a real
     browser, so the bot finds its jobs here and hands them to the pipeline.
     """
+    from src.autoapply import edge
     from src.autoapply.discover import discover, write
 
     c = cfg()
     if mode == "backlog":
         return find_backlog(context)
-    page = context.new_page()
+    page = edge.new_tab(context)
     try:
         rows = discover(page, str(c.search_term), c.get("location"), int(c.get("posted_within_minutes", 60)) * 60,
                         max_jobs=int(c.get("max_found_per_run", 40)), log=log.info)
@@ -140,6 +141,7 @@ def find_backlog(context) -> Path:
     the pipeline already scored but the bot never tried (pending, seen in these lists) are
     kept too, without being scored again. Writes found.json and found_known.json.
     """
+    from src.autoapply import edge
     from src.autoapply.discover import discover_unseen, write
 
     c = cfg()
@@ -153,7 +155,7 @@ def find_backlog(context) -> Path:
     skip = seen | tried
     rows: list[dict] = []
     known: set[str] = set()
-    page = context.new_page()
+    page = edge.new_tab(context)
     try:
         first = int(bk.get("term", 0)) % len(terms)
         for k in range(len(terms)):
@@ -355,7 +357,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
         tried = {**state.get("tried", {}), **(state.get("dry_tried", {}) if dry else {})}
         done = []
         with edge.attached() as context:
-            page = context.new_page()
+            page = edge.new_tab(context)
             try:
                 # This run's scrape of the search term (last hour), matched and tailored by the
                 # pipeline: every one with an Easy Apply button is applied to, up to the daily cap.
