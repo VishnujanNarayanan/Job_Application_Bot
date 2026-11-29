@@ -1040,7 +1040,7 @@ autoapply:
   never_skip: true          # a required question with no answer gets a default (reported), not a skip
   max_per_day: 20
   every_minutes: 30
-  days: [mon, tue, wed, thu, fri]
+  days: [mon, tue, wed, thu, fri, sat, sun]   # every day the laptop is on (the operator's call)
   hours: [9, 18]            # from 09:00 to before 18:00
   timezone: Asia/Kolkata
   max_match_age_hours: 1    # with run --no-pipeline: matches built this recently

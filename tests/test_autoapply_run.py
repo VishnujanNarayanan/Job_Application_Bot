@@ -17,7 +17,8 @@ IST = ZoneInfo("Asia/Kolkata")
     (datetime(2026, 11, 30, 17, 59, tzinfo=IST), True),
     (datetime(2026, 11, 30, 18, 0, tzinfo=IST), False),   # 18:00 is outside
     (datetime(2026, 11, 30, 8, 59, tzinfo=IST), False),
-    (datetime(2026, 11, 28, 11, 0, tzinfo=IST), False),   # Saturday
+    (datetime(2026, 11, 28, 11, 0, tzinfo=IST), True),    # Saturday: every day, the operator's call
+    (datetime(2026, 11, 29, 20, 0, tzinfo=IST), False),   # Sunday evening: still 9-18 only
 ])
 def test_working_hours(when, expected) -> None:
     assert run.in_window(when) is expected
