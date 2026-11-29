@@ -427,7 +427,8 @@ def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcom
     _pause()
     _inject(page, job_id)
     filename = settings.resume_filename
-    for step in range(15):
+    retypes, retyped = 0, False
+    for step in range(25):
         modal = _modal(page)
         if modal is None:
             shot = record_failure(page, job_id, "closed", "the Easy Apply dialog closed unexpectedly", job_url=job_url)
@@ -441,6 +442,31 @@ def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcom
             _wait_filled(page, before if step else -1)  # moves on as soon as the step is filled; 8 s at most
         _pause(0.2, 0.5)
         problems = _problems(modal)
+        if problems and all(p.startswith("LinkedIn:") for p in problems):
+            if retyped:
+                # LinkedIn's old "Invalid input" stays until Next is pressed: press it again.
+                problems = []
+            elif retypes < 8 and page.evaluate("() => window.__jabNextForm ? window.__jabNextForm() : 0"):
+                # LinkedIn rejected an answer's form ("15 days" where it wants 15): the next
+                # equivalent form is typed in, and Next is pressed again.
+                retypes += 1
+                retyped = True
+                log.info("autoapply_retyped", job_id=job_id, step=step, problems=problems[:3])
+                time.sleep(0.6)
+                continue
+            else:
+                stuck = page.evaluate("() => window.__jabStuck ? window.__jabStuck() : []")
+                if stuck:
+                    # Every form we have was rejected: ask the operator (the job waits).
+                    shot = record_failure(page, job_id, "rejected", "LinkedIn rejected every form of an answer",
+                                          [f"{s['question']} (tried {', '.join(s['tried'])}; LinkedIn: {s['said']})"
+                                           for s in stuck], job_url)
+                    _discard(page)
+                    return Outcome("waiting", "LinkedIn rejected every form of an answer", shot,
+                                   [s["question"] for s in stuck], asks=[
+                                       {"question": s["question"], "answer": None, "type": "text", "options": [],
+                                        "note": f"LinkedIn said “{s['said']}” to: {', '.join(s['tried'])}"}
+                                       for s in stuck])
         if problems:
             return _fail(page, job_id, "unanswered", "skipped", "a question has no stored answer", problems, job_url)
         btn, label = _primary(modal)
@@ -480,6 +506,7 @@ def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcom
             return Outcome("error", "pressed Submit but saw no confirmation", shot)
         log.info("autoapply_step", job_id=job_id, step=step, button=label)
         seen = _signature(modal)
+        retyped = False
         btn.click()
         # On to the next step as soon as it shows (3 s at most), not after a fixed pause.
         deadline = time.monotonic() + 3.0
@@ -493,6 +520,9 @@ def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcom
         if step and _modal(page) is not None and _signature(_modal(page)) == seen:
             time.sleep(1.0)
             m = _modal(page)
+            if m is not None and _signature(m) == seen and _problems(m):
+                retyped = False
+                continue  # LinkedIn flagged an answer: the top of the loop retypes it or asks
             if m is not None and _signature(m) == seen:
                 return _fail(page, job_id, "next-refused", "error",
                              f"LinkedIn did not move past this step after {label}", _problems(m), job_url)

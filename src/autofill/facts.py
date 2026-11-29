@@ -232,7 +232,7 @@ def _entry(key: str | None, asks: list[str], raw: dict[str, Any], source: str) -
     return {"key": key, "asks": [a for a in asks if a], "answer": raw.get("answer"),
             "choose": list(raw.get("choose") or []), "only_if_required": bool(raw.get("only_if_required")),
             "options": list(raw.get("options") or []), "company": raw.get("company"),
-            "source": source, "trusted": True}
+            "source": source, "trusted": True, "asked": bool(raw.get("asked"))}
 
 
 def load_facts(profile_path: Path = PROFILE_JSON, answers_path: Path = ANSWERS_PATH,

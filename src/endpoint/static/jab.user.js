@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.8.4
+// @version      1.8.5
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -714,6 +714,56 @@
     const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
     setter.call(el, value);
   }
+
+  const FORMS = new WeakMap();
+  function formState(el, first, alts) {
+    let fs = FORMS.get(el);
+    if (!fs) {
+      const forms = [first].concat((alts || []).map(String));
+      const digits = (first.match(/^\s*(\d+(?:\.\d+)?)\b/) || [])[1];
+      if (digits) forms.push(digits);  // "15 days" -> "15": number-only boxes
+      fs = { forms: forms.filter((f, i) => f && forms.indexOf(f) === i), at: 0 };
+      FORMS.set(el, fs);
+    }
+    return fs;
+  }
+  // The site says this box's answer is wrong ("Invalid input", "Enter a whole number" ...).
+  function rejected(el) {
+    if (el.getAttribute('aria-invalid') === 'true') return true;
+    const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+    const said = ids.map((id) => { const e = document.getElementById(id); return e ? e.innerText || '' : ''; }).join(' ');
+    const box = el.closest('[componentkey], [data-test-form-element], fieldset') || el.parentElement;
+    const near = box ? box.innerText || '' : '';
+    return /invalid|enter a (valid|whole|number|decimal)|must be (a )?(number|numeric|whole|between)|only numbers|numeric value|whole number/i.test(said + ' ' + near);
+  }
+  // Boxes the site rejected in every form we have: what to ask the operator.
+  window.__jabStuck = () => {
+    const out = [];
+    for (const el of document.querySelectorAll('input, textarea')) {
+      const fs = FORMS.get(el);
+      if (!fs || !rejected(el)) continue;
+      const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+      const said = ids.map((id) => { const e = document.getElementById(id); return e ? (e.innerText || '').trim() : ''; })
+        .filter((t) => /invalid|enter|must|number|whole|decimal|between/i.test(t)).join(' ');
+      out.push({ question: clean(labelOf(el) || el.getAttribute('aria-label') || ''), tried: fs.forms.slice(0, fs.at + 1),
+                 said: said || 'Invalid input', type: 'text', options: [] });
+    }
+    return out;
+  };
+  // Retype every rejected box in its next equivalent form. Returns how many changed.
+  window.__jabNextForm = () => {
+    let changed = 0;
+    for (const el of document.querySelectorAll('input, textarea')) {
+      const fs = FORMS.get(el);
+      if (!fs || fs.at >= fs.forms.length - 1 || !rejected(el)) continue;
+      fs.at += 1;
+      const v = fs.forms[fs.at];
+      typeInto(el, v);
+      if (String(el.value) !== v) typeKeys(el, v);
+      changed++;
+    }
+    return changed;
+  };
 
   function typeInto(el, value) {
     el.focus();
@@ -1441,10 +1491,14 @@
       }
       ok = true;
     } else {
-      typeInto(el, String(v));
+      // The answer's equivalent forms ("15 days", "15"; "600000", "6", "6 LPA"): a site that
+      // rejects one gets the next (__jabNextForm). A form already switched to stays switched.
+      const fs = formState(el, String(v), decision.alts);
+      const form = fs.forms[fs.at];
+      typeInto(el, form);
       // Some fields drop a value set at once (masked phone boxes, custom inputs): type it.
-      if (!stuck(r, String(v))) typeKeys(el, String(v));
-      if (!stuck(r, String(v))) { totals.review++; return mark(decision.ref, 'jab-review', "typed " + v + " but the field didn't keep it"); }
+      if (!stuck(r, form)) typeKeys(el, form);
+      if (!stuck(r, form)) { totals.review++; return mark(decision.ref, 'jab-review', "typed " + form + " but the field didn't keep it"); }
       ok = true;
     }
     if (ok && r.kind === 'combobox' && !readValue(r)) {

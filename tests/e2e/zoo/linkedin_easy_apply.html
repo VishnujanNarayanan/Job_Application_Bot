@@ -28,6 +28,8 @@ const steps = [
    <div><label for="az">How many years of work experience do you have with Microsoft Azure?*</label><input id="az" required></div>
    <div><label for="py">How many years of work experience do you have with Python (Programming Language)?*</label><input id="py" value="5" required aria-describedby="error-message-py"><p id="error-message-py" class="ekferr"></p></div>
    <div><label for="wy">How many years of work experience do you have? (Only Whole Numbers Allowed)*</label><input id="wy" required></div>
+   <!-- Digits only, said only after Next: "15 days" gets "Invalid input"; the bot retypes 15. -->
+   <div componentkey="np"><label for="np">What is your Notice Period?*</label><input id="np" required aria-describedby="error-message-np"><p id="error-message-np" class="ekferr"></p></div>
    <fieldset><legend>Will you now or in the future require sponsorship to work in India?*</legend>
      <label><input type="radio" name="sp" value="Yes" required>Yes</label><label><input type="radio" name="sp" value="No">No</label></fieldset>
    <!-- 2026: each radio is labelled with the QUESTION; "Yes"/"No" sit in a block beside it; no value, no required. -->
@@ -94,11 +96,14 @@ dlg.querySelector('.primary').addEventListener('click', () => {
   if (at === 2) {
     const py = body.querySelector('#py');
     if (!/^\d+$/.test(py.value)) { body.querySelector('#error-message-py').textContent = 'Invalid input'; return; }
+    const np = body.querySelector('#np');
+    if (!/^\d+$/.test(np.value) || new URLSearchParams(location.search).get('reject') === '1') { body.querySelector('#error-message-np').textContent = 'Invalid input'; return; }
+    body.querySelector('#error-message-np').textContent = '';
     if (!body.querySelector('input[name=radio-group-auth]:checked')) { body.querySelector('#error-message-auth').textContent = 'This field is required'; return; }
   }
   if (at === 0) window.__phone = body.querySelector('#ph').value;
   if (at === 1) { const r = body.querySelector('input[name=doc]:checked'); window.__resume = r ? r.parentElement.innerText.trim() : ''; }
-  if (at === 2) { window.__azure = body.querySelector('#az').value; window.__python = body.querySelector('#py').value; window.__whole = body.querySelector('#wy').value;
+  if (at === 2) { window.__azure = body.querySelector('#az').value; window.__python = body.querySelector('#py').value; window.__whole = body.querySelector('#wy').value; window.__notice = body.querySelector('#np').value;
                   const st = body.querySelector('input[name=radio-group-start]:checked'); window.__start = st ? st.parentElement.parentElement.innerText.trim() : '';
                   const au = body.querySelector('input[name=radio-group-auth]:checked'); window.__auth = au ? au.parentElement.parentElement.innerText.trim() : '';
                   const s = body.querySelector('input[name=sp]:checked'); window.__sponsor = s ? s.value : ''; }
