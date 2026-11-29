@@ -1034,11 +1034,16 @@ autoapply:
   find_jobs_in: edge        # edge: search LinkedIn in the Job Bot Edge (no 429s); pipeline: JobSpy scrape
   max_found_per_run: 40     # job pages read per run at most
   ignore_applicants: true   # the bot's runs: applicant count neither skips nor marks down a job
+  schedule: [fresh, backlog] # in turn every every_minutes: fresh = posted in the last hour (so every hour),
+                            # backlog = any age, same search and filters, in the half-hours between
+  backlog_max_found: 60     # job pages a backlog run reads at most
+  close_edge_after_run: true  # no Edge window waiting between runs
+  start_minimized: true     # Edge opens minimised
   ask_unknown: true         # a question with no saved answer: job waits; asked on the questions bot (TELEGRAM_QUESTIONS_BOT_TOKEN)
   easy_apply_only: true     # the bot's scrape asks LinkedIn for Easy Apply postings only (normal runs don't)
   per_run: 0               # 0: every Easy Apply match of the run, up to max_per_day
   never_skip: true          # a required question with no answer gets a default (reported), not a skip
-  max_per_day: 20
+  max_per_day: 0             # 0: no cap (the operator's call: a real browser, a real pace)
   every_minutes: 30
   days: [mon, tue, wed, thu, fri, sat, sun]   # every day the laptop is on (the operator's call)
   hours: [9, 18]            # from 09:00 to before 18:00

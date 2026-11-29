@@ -116,3 +116,19 @@ def test_failed_jobs_are_retried_three_times_within_a_day() -> None:
     out = run.retry_failed(tried, now)
     assert [j["job_id"] for j in out] == ["linkedin-li-1111111111"]
     assert out[0]["url"] == "https://www.linkedin.com/jobs/view/1111111111/" and out[0]["company"] == "A"
+
+
+def test_fresh_and_backlog_runs_take_turns(monkeypatch) -> None:
+    """[fresh, backlog] every 30 min: the last-hour run every hour, the any-age run between."""
+    _cfg(monkeypatch, schedule=["fresh", "backlog"], every_minutes=30)
+    slot = 1800
+    assert [run.mode_now(k * slot + 5) for k in range(4)] == ["fresh", "backlog", "fresh", "backlog"]
+    _cfg(monkeypatch, schedule=["fresh"], every_minutes=30)
+    assert {run.mode_now(k * slot + 5) for k in range(4)} == {"fresh"}
+
+
+def test_the_backlog_search_has_no_time_limit() -> None:
+    from src.autoapply.discover import search_url
+
+    assert "f_TPR" not in search_url("data engineer", "India", None)
+    assert "f_TPR=r3600" in search_url("data engineer", "India", 3600) and "f_AL=true" in search_url("x", None, None)

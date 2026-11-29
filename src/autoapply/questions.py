@@ -16,9 +16,11 @@ endpoint, so nothing needs a public address.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import threading
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -40,6 +42,19 @@ def _token() -> str | None:
 
 def _chat() -> str | None:
     return os.environ.get("TELEGRAM_CHAT_ID")
+
+
+@contextmanager
+def _locked():
+    """One writer at a time across processes (the endpoint's poll, a run's asks): each reads,
+    changes and saves the file whole, so without this one overwrote the other's answer."""
+    STORE.parent.mkdir(parents=True, exist_ok=True)
+    with _LOCK, open(STORE.with_suffix(".lock"), "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 def load() -> dict[str, Any]:
@@ -100,7 +115,7 @@ def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any
 def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
     """Record a job's unanswerable questions and send the new ones. Returns their ids."""
     ids = []
-    with _LOCK:
+    with _locked():
         state = load()
         for a in asks:
             question = (a.get("question") or "").strip()
@@ -150,10 +165,12 @@ def poll() -> int:
     if not _token() or not chat:
         return 0
     saved = 0
-    with _LOCK:
+    with _locked():
         state = load()
         updates = _call("getUpdates", offset=int(state.get("offset") or 0), timeout=0,
                         allowed_updates=["callback_query", "message"]) or []
+        if not updates:
+            return 0  # nothing to write: the file stays as it is
         by_id = {q["id"]: q for q in state["questions"]}
         by_msg = {q.get("message_id"): q for q in state["questions"] if q.get("message_id")}
         for u in updates:
@@ -179,9 +196,17 @@ def poll() -> int:
                 continue
             reply = (msg.get("reply_to_message") or {}).get("message_id")
             q = by_msg.get(reply)
+            text = msg["text"].strip()
+            if q is None and text.startswith("/start"):
+                _call("sendMessage", chat_id=chat, text="Ready. I'll ask here when a form has a question I can't answer.")
+                continue
             if q is None:
-                if msg["text"].strip().startswith("/start"):
-                    _call("sendMessage", chat_id=chat, text="Ready. I'll ask here when a form has a question I can't answer.")
+                # Not a reply: never matched to a question by guessing (the operator's rule).
+                open_qs = [x for x in state["questions"] if x.get("answer") is None and x.get("message_id")]
+                _call("sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"],
+                      text=("Not saved: reply to the question this answers (swipe left on it, or "
+                            "long-press → Reply), so it goes to the right one.") if open_qs else
+                      "No question is waiting for an answer.")
                 continue
             _keep(q, msg["text"].strip())
             saved += 1

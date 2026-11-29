@@ -82,8 +82,20 @@ def notify(text: str) -> None:
     t.join(timeout=30)
 
 
-def find_jobs(context) -> Path | None:
-    """The search term's Easy Apply postings from the last hour, read in the Job Bot Edge.
+def mode_now(at: float | None = None) -> str:
+    """Which run this half-hour slot is: ``autoapply.schedule`` in turn ("fresh": posted in
+    the last hour; "backlog": any age, the same search and filters). [fresh, backlog] runs
+    fresh every hour and backlog in the half-hours between."""
+    import time as _time
+
+    order = [str(m) for m in (cfg().get("schedule") or ["fresh"])] or ["fresh"]
+    slot = int((at if at is not None else _time.time()) // (int(cfg().every_minutes) * 60))
+    return order[slot % len(order)]
+
+
+def find_jobs(context, mode: str = "fresh") -> Path | None:
+    """The search term's Easy Apply postings, read in the Job Bot Edge: the last hour for a
+    fresh run, any age for a backlog run.
 
     LinkedIn throttles the pipeline's plain-Python scrape (429) but not a real
     browser, so the bot finds its jobs here and hands them to the pipeline.
@@ -93,16 +105,18 @@ def find_jobs(context) -> Path | None:
     c = cfg()
     page = context.new_page()
     try:
+        backlog = mode == "backlog"
         rows = discover(page, str(c.search_term), c.get("location"),
-                        int(c.get("posted_within_minutes", 60)) * 60,
-                        max_jobs=int(c.get("max_found_per_run", 40)), log=log.info)
+                        None if backlog else int(c.get("posted_within_minutes", 60)) * 60,
+                        max_jobs=int(c.get("backlog_max_found", 60) if backlog else c.get("max_found_per_run", 40)),
+                        log=log.info)
     finally:
         page.close()
     log.info("autoapply_found", jobs=len(rows))
     return write(rows, ROOT / "data" / "autoapply" / "found.json")
 
 
-def run_pipeline(jobs_file: Path | None = None) -> None:
+def run_pipeline(jobs_file: Path | None = None, mode: str = "fresh") -> None:
     """Score and tailor this run's jobs, as a normal pipeline run would.
 
     With ``jobs_file`` (found in Edge) nothing is scraped; without it the pipeline
@@ -113,7 +127,7 @@ def run_pipeline(jobs_file: Path | None = None) -> None:
     with out.open("a") as fh:
         fh.write(f"\n===== {datetime.now():%Y-%m-%d %H:%M} =====\n")
         fh.flush()
-        hours = max(1, -(-int(cfg().get("posted_within_minutes", 60)) // 60))
+        hours = 24 * 30 if mode == "backlog" else max(1, -(-int(cfg().get("posted_within_minutes", 60)) // 60))
         args = [sys.executable, "-m", "src.main", "--term", str(cfg().search_term), "--hours-old", str(hours)]
         if bool(cfg().get("ignore_applicants", True)):
             args.append("--ignore-applicants")  # applying costs nothing: a crowded posting still counts
@@ -177,8 +191,9 @@ def prefetch_resumes(job_ids: list[str]) -> dict:
     return ready
 
 
-def candidates(tried: dict, since: datetime | None = None) -> list[dict]:
-    """LinkedIn matches built since ``since`` (this run's scrape of the search term),
+def candidates(tried: dict, since: datetime | None = None, ids: set[str] | None = None) -> list[dict]:
+    """LinkedIn matches built since ``since`` (this run's scrape of the search term), or --
+    a backlog run -- the matches among ``ids`` (what its search found) whenever built;
     not tried before, best first. Easy Apply is checked on each job's page."""
     from sqlalchemy import select
 
@@ -192,7 +207,8 @@ def candidates(tried: dict, since: datetime | None = None) -> list[dict]:
             select(Applied.job_id, Applied.final_score, Applied.built_at, AllJobs.role, AllJobs.company,
                    AllJobs.job_url, AllJobs.site)
             .join(AllJobs, AllJobs.job_id == Applied.job_id)
-            .where(AllJobs.site == "linkedin", Applied.user_status == "pending", Applied.built_at >= since)
+            .where(AllJobs.site == "linkedin", Applied.user_status == "pending",
+                   Applied.job_id.in_(sorted(ids)) if ids is not None else Applied.built_at >= since)
             .order_by(Applied.final_score.desc().nullslast(), Applied.built_at.desc())
         ).all()
     out = []
@@ -228,7 +244,8 @@ def mark_applied(job_id: str) -> None:
         set_job_status(s, job_id, "applied")
 
 
-def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool | None = None) -> dict:
+def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool | None = None,
+             mode: str | None = None) -> dict:
     """One run. ``force`` ignores the window and ``enabled`` (for a manual try)."""
     from src.autoapply import edge
     from src.autoapply.linkedin import easy_apply
@@ -242,114 +259,124 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
     if not force and not in_window(local):
         return {"ran": False, "why": "outside working hours"}
     state = load_state()
-    if not dry and applied_today(state, day) >= int(c.max_per_day):
+    cap = int(c.get("max_per_day") or 0)  # 0: no cap
+    if not dry and cap and applied_today(state, day) >= cap:
         return {"ran": False, "why": "daily cap reached"}
+    mode = mode or mode_now()
 
-    # A Job Bot Edge that stopped navigating (it happens after long sessions) is restarted first.
-    with edge.attached() as context:
-        stuck = not edge.healthy(context)
-    if stuck:
-        log.warning("autoapply_edge_restart", why="a new tab did not navigate")
-        edge.restart()
+    try:
+        # A Job Bot Edge that stopped navigating (it happens after long sessions) is restarted first.
+        with edge.attached() as context:
+            stuck = not edge.healthy(context)
+        if stuck:
+            log.warning("autoapply_edge_restart", why="a new tab did not navigate")
+            edge.restart()
 
-    since = None
-    if bool(c.run_pipeline_first) if pipeline is None else pipeline:
-        log.info("autoapply_pipeline_start", term=str(c.search_term))
-        since = datetime.now(timezone.utc) - timedelta(minutes=1)
-        found = None
-        if str(c.get("find_jobs_in", "edge")) == "edge":
-            with edge.attached() as context:
-                found = find_jobs(context)
-        run_pipeline(found)  # the search term, last hour only: its matches are this run's jobs
+        since, found = None, None
+        if bool(c.run_pipeline_first) if pipeline is None else pipeline:
+            log.info("autoapply_pipeline_start", term=str(c.search_term), mode=mode)
+            since = datetime.now(timezone.utc) - timedelta(minutes=1)
+            found = None
+            if str(c.get("find_jobs_in", "edge")) == "edge":
+                with edge.attached() as context:
+                    found = find_jobs(context, mode)
+            run_pipeline(found, mode)  # the search term, last hour only: its matches are this run's jobs
 
-    # Answers given on the questions bot since the last run (the endpoint polls too).
-    from src.autoapply import questions
+        # Answers given on the questions bot since the last run (the endpoint polls too).
+        from src.autoapply import questions
 
-    questions.poll()
-    # Dry runs keep their own list: each one moves to a new job, and none blocks a real apply later.
-    tried = {**state.get("tried", {}), **(state.get("dry_tried", {}) if dry else {})}
-    done = []
-    with edge.attached() as context:
-        page = context.new_page()
-        try:
-            # This run's scrape of the search term (last hour), matched and tailored by the
-            # pipeline: every one with an Easy Apply button is applied to, up to the daily cap.
-            jobs = candidates(tried, since=since)
-            # Jobs that waited for answers come first once every question of theirs is answered.
-            waiting = state.setdefault("waiting", {})
-            ready_again = [w["job"] for j, w in waiting.items()
-                           if not questions.unanswered(w["questions"]) and j not in tried]
-            # Jobs a bot failure stopped (since fixed, often) are tried again: 3 tries, within a day.
-            retry = [] if dry else retry_failed(state.get("tried", {}), local)
-            first = ready_again + retry
-            jobs = first + [j for j in jobs if j["job_id"] not in {r["job_id"] for r in first}
-                            and j["job_id"] not in waiting]
-            log.info("autoapply_candidates", matched=len(jobs), answered_waiting=len(ready_again),
-                     retrying=len(retry))
-            if not jobs:
-                return {"ran": True, "applied": 0, "why": "no LinkedIn match in this run's scrape"}
-            ready = prefetch_resumes([j["job_id"] for j in jobs])
-            for job in jobs:
-                # Its tailored PDF is rendered before LinkedIn is opened, never while the
-                # resume step waits (a render takes ~30 s); the next job's renders meanwhile.
-                ready[job["job_id"]].wait(timeout=180)
-                filled = len([d for d in done if d["status"] in ("applied", "dry_run")])
-                if int(c.per_run) and filled >= int(c.per_run):
-                    break
-                if not dry and applied_today(state, day) >= int(c.max_per_day):
-                    break
-                try:
-                    outcome = easy_apply(page, job["job_id"], job["url"], dry_run=dry, log=log)
-                except Exception as exc:  # noqa: BLE001 - one job must not stop the run
-                    from src.autoapply.linkedin import Outcome, submitted
-                    outcome = Outcome("error", str(exc)[:200])
-                    # An error after Submit (LinkedIn redrawing the page) is still a sent application.
-                    if not dry and submitted(page):
-                        outcome = Outcome("applied", "Easy Apply submitted (confirmed on the job page)")
-                    else:
-                        from src.autoapply.linkedin import record_failure
-                        try:
-                            outcome.screenshot = record_failure(page, job["job_id"], "exception", str(exc)[:500],
-                                                                job_url=job["url"])
-                        except Exception:  # noqa: BLE001
-                            pass
-                log.info("autoapply_outcome", job_id=job["job_id"], status=outcome.status, detail=outcome.detail)
-                if outcome.status == "waiting":
-                    # Unapplied until answered: not "tried", so a later run applies it.
-                    qids = questions.ask(outcome.asks, job)
-                    state.setdefault("waiting", {})[job["job_id"]] = {"job": job, "questions": qids,
-                                                                     "since": local.isoformat()}
-                    done.append({**job, "status": "waiting", "detail": outcome.detail})
+        questions.poll()
+        # Dry runs keep their own list: each one moves to a new job, and none blocks a real apply later.
+        tried = {**state.get("tried", {}), **(state.get("dry_tried", {}) if dry else {})}
+        done = []
+        with edge.attached() as context:
+            page = context.new_page()
+            try:
+                # This run's scrape of the search term (last hour), matched and tailored by the
+                # pipeline: every one with an Easy Apply button is applied to, up to the daily cap.
+                found_ids = None
+                if mode == "backlog" and found is not None:
+                    found_ids = {f"linkedin-{r['id']}" for r in json.loads(found.read_text())}
+                jobs = candidates(tried, since=since, ids=found_ids)
+                # Jobs that waited for answers come first once every question of theirs is answered.
+                waiting = state.setdefault("waiting", {})
+                ready_again = [w["job"] for j, w in waiting.items()
+                               if not questions.unanswered(w["questions"]) and j not in tried]
+                # Jobs a bot failure stopped (since fixed, often) are tried again: 3 tries, within a day.
+                retry = [] if dry else retry_failed(state.get("tried", {}), local)
+                first = ready_again + retry
+                jobs = first + [j for j in jobs if j["job_id"] not in {r["job_id"] for r in first}
+                                and j["job_id"] not in waiting]
+                log.info("autoapply_candidates", matched=len(jobs), answered_waiting=len(ready_again),
+                         retrying=len(retry))
+                if not jobs:
+                    return {"ran": True, "applied": 0, "why": "no LinkedIn match in this run's scrape"}
+                ready = prefetch_resumes([j["job_id"] for j in jobs])
+                for job in jobs:
+                    # Its tailored PDF is rendered before LinkedIn is opened, never while the
+                    # resume step waits (a render takes ~30 s); the next job's renders meanwhile.
+                    ready[job["job_id"]].wait(timeout=180)
+                    filled = len([d for d in done if d["status"] in ("applied", "dry_run")])
+                    if int(c.per_run) and filled >= int(c.per_run):
+                        break
+                    if not dry and cap and applied_today(state, day) >= cap:
+                        break
+                    try:
+                        outcome = easy_apply(page, job["job_id"], job["url"], dry_run=dry, log=log)
+                    except Exception as exc:  # noqa: BLE001 - one job must not stop the run
+                        from src.autoapply.linkedin import Outcome, submitted
+                        outcome = Outcome("error", str(exc)[:200])
+                        # An error after Submit (LinkedIn redrawing the page) is still a sent application.
+                        if not dry and submitted(page):
+                            outcome = Outcome("applied", "Easy Apply submitted (confirmed on the job page)")
+                        else:
+                            from src.autoapply.linkedin import record_failure
+                            try:
+                                outcome.screenshot = record_failure(page, job["job_id"], "exception", str(exc)[:500],
+                                                                    job_url=job["url"])
+                            except Exception:  # noqa: BLE001
+                                pass
+                    log.info("autoapply_outcome", job_id=job["job_id"], status=outcome.status, detail=outcome.detail)
+                    if outcome.status == "waiting":
+                        # Unapplied until answered: not "tried", so a later run applies it.
+                        qids = questions.ask(outcome.asks, job)
+                        state.setdefault("waiting", {})[job["job_id"]] = {"job": job, "questions": qids,
+                                                                         "since": local.isoformat()}
+                        done.append({**job, "status": "waiting", "detail": outcome.detail})
+                        save_state(state)
+                        continue
+                    state.get("waiting", {}).pop(job["job_id"], None)
+                    before = state.get("dry_tried" if dry else "tried", {}).get(job["job_id"], {})
+                    record = {"status": outcome.status, "detail": outcome.detail, "at": before.get("at") or local.isoformat(),
+                              "attempts": int(before.get("attempts") or 0) + 1, "last": local.isoformat(),
+                              "role": job["role"], "company": job["company"], "screenshot": outcome.screenshot,
+                              "questions": outcome.questions}
+                    state.setdefault("dry_tried" if dry else "tried", {})[job["job_id"]] = record
+                    done.append({**job, **record})
+                    title = f"{job['company']} — {job['role']}"
+                    if outcome.status == "applied":
+                        mark_applied(job["job_id"])
+                        today = state.setdefault("days", {}).setdefault(day, {"applied": 0})
+                        today["applied"] = int(today.get("applied", 0)) + 1
+                        notify(f"✅ Applied (Easy Apply): {title}\n{job['url']}\nApplied today: {today['applied']}"
+                               + (f"/{cap}" if cap else "")
+                               + _defaults_text(outcome.defaults))
+                    elif outcome.status == "dry_run":
+                        notify(f"🧪 Dry run, ready to submit: {title}\n{job['url']}\nScreenshot: {outcome.screenshot}"
+                               + _defaults_text(outcome.defaults))
+                    elif outcome.status == "skipped":
+                        qs = "\n".join("• " + q for q in outcome.questions[:6])
+                        notify(f"⏭ Skipped {title}: {outcome.detail}\n{qs}\n{job['url']}")
+                    elif outcome.status == "login":
+                        notify("🔒 LinkedIn wants you to log in again in the Job Bot Edge:\n"
+                               "python -m src.cli.autoapply login")
+                        break
+                    elif outcome.status == "error":
+                        notify(f"⚠ Easy Apply failed for {title}: {outcome.detail}\n{job['url']}")
                     save_state(state)
-                    continue
-                state.get("waiting", {}).pop(job["job_id"], None)
-                before = state.get("dry_tried" if dry else "tried", {}).get(job["job_id"], {})
-                record = {"status": outcome.status, "detail": outcome.detail, "at": before.get("at") or local.isoformat(),
-                          "attempts": int(before.get("attempts") or 0) + 1, "last": local.isoformat(),
-                          "role": job["role"], "company": job["company"], "screenshot": outcome.screenshot,
-                          "questions": outcome.questions}
-                state.setdefault("dry_tried" if dry else "tried", {})[job["job_id"]] = record
-                done.append({**job, **record})
-                title = f"{job['company']} — {job['role']}"
-                if outcome.status == "applied":
-                    mark_applied(job["job_id"])
-                    today = state.setdefault("days", {}).setdefault(day, {"applied": 0})
-                    today["applied"] = int(today.get("applied", 0)) + 1
-                    notify(f"✅ Applied (Easy Apply): {title}\n{job['url']}\nApplied today: {today['applied']}/{int(c.max_per_day)}"
-                           + _defaults_text(outcome.defaults))
-                elif outcome.status == "dry_run":
-                    notify(f"🧪 Dry run, ready to submit: {title}\n{job['url']}\nScreenshot: {outcome.screenshot}"
-                           + _defaults_text(outcome.defaults))
-                elif outcome.status == "skipped":
-                    qs = "\n".join("• " + q for q in outcome.questions[:6])
-                    notify(f"⏭ Skipped {title}: {outcome.detail}\n{qs}\n{job['url']}")
-                elif outcome.status == "login":
-                    notify("🔒 LinkedIn wants you to log in again in the Job Bot Edge:\n"
-                           "python -m src.cli.autoapply login")
-                    break
-                elif outcome.status == "error":
-                    notify(f"⚠ Easy Apply failed for {title}: {outcome.detail}\n{job['url']}")
-                save_state(state)
-        finally:
-            page.close()
-    return {"ran": True, "dry_run": dry, "results": [{k: d[k] for k in ("job_id", "status", "detail")} for d in done]}
+            finally:
+                page.close()
+        return {"ran": True, "dry_run": dry, "results": [{k: d[k] for k in ("job_id", "status", "detail")} for d in done]}
+    finally:
+        if bool(c.get("close_edge_after_run", True)):
+            edge.close()  # however the run ended: no Edge window waits for the next one
