@@ -61,3 +61,31 @@ def _isolated_status_queue(tmp_path, monkeypatch):
 
     monkeypatch.setattr(status_queue, "QUEUE_PATH", tmp_path / "status_queue.jsonl")
     monkeypatch.setattr(status_queue, "_FLUSH_LOCK_PATH", tmp_path / "status_queue.flush.lock")
+
+
+def pytest_collection_modifyitems(config, items) -> None:
+    """CI runs the suite in parallel parts: TEST_SHARD of TEST_SHARDS (1-based), each on its own
+    machine at once. A whole file stays in one part (its fixtures are shared); files go, biggest
+    first, to the part with the fewest tests so far, so the parts finish together. Every machine
+    collects the same tests, so the split is the same everywhere and each test runs exactly once.
+    Unset: every test."""
+    import os
+
+    shards = int(os.environ.get("TEST_SHARDS") or 0)
+    if shards <= 1:
+        return
+    shard = int(os.environ.get("TEST_SHARD") or 1)
+    by_file: dict[str, list] = {}
+    for item in items:
+        by_file.setdefault(str(item.fspath), []).append(item)
+    load = [0] * shards
+    part_of: dict[str, int] = {}
+    for f in sorted(by_file, key=lambda f: (-len(by_file[f]), f)):
+        k = load.index(min(load))
+        part_of[f] = k + 1
+        load[k] += len(by_file[f])
+    keep = [i for i in items if part_of[str(i.fspath)] == shard]
+    drop = [i for i in items if part_of[str(i.fspath)] != shard]
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+    items[:] = keep
