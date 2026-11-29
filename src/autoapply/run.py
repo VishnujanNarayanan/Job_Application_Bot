@@ -129,6 +129,29 @@ def run_pipeline(jobs_file: Path | None = None) -> None:
                        cwd=ROOT, stdout=fh, stderr=subprocess.STDOUT, timeout=40 * 60, check=False)
 
 
+RETRY_STATUSES = ("skipped", "error")
+MAX_ATTEMPTS = 3
+
+
+def retry_failed(tried: dict, now: datetime) -> list[dict]:
+    """Jobs a failure stopped, to try again: fewer than 3 tries, first tried under a day ago."""
+    out = []
+    for job_id, rec in tried.items():
+        if rec.get("status") not in RETRY_STATUSES or int(rec.get("attempts") or 1) >= MAX_ATTEMPTS:
+            continue
+        try:
+            first = datetime.fromisoformat(rec.get("at") or "")
+        except ValueError:
+            continue
+        if first.tzinfo is None:
+            first = first.replace(tzinfo=now.tzinfo)
+        if now - first > timedelta(hours=24):
+            continue
+        out.append({"job_id": job_id, "url": f"https://www.linkedin.com/jobs/view/{linkedin_id(job_id)}/",
+                    "role": rec.get("role") or "", "company": rec.get("company") or ""})
+    return out
+
+
 def prefetch_resumes(job_ids: list[str]) -> dict:
     """Render each job's tailored PDF in the background, in order; an Event per job is set
     when its PDF is in the endpoint's cache (or the attempt failed: the upload retries)."""
@@ -256,9 +279,13 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
             waiting = state.setdefault("waiting", {})
             ready_again = [w["job"] for j, w in waiting.items()
                            if not questions.unanswered(w["questions"]) and j not in tried]
-            jobs = ready_again + [j for j in jobs if j["job_id"] not in {r["job_id"] for r in ready_again}
-                                  and j["job_id"] not in waiting]
-            log.info("autoapply_candidates", matched=len(jobs), answered_waiting=len(ready_again))
+            # Jobs a bot failure stopped (since fixed, often) are tried again: 3 tries, within a day.
+            retry = [] if dry else retry_failed(state.get("tried", {}), local)
+            first = ready_again + retry
+            jobs = first + [j for j in jobs if j["job_id"] not in {r["job_id"] for r in first}
+                            and j["job_id"] not in waiting]
+            log.info("autoapply_candidates", matched=len(jobs), answered_waiting=len(ready_again),
+                     retrying=len(retry))
             if not jobs:
                 return {"ran": True, "applied": 0, "why": "no LinkedIn match in this run's scrape"}
             ready = prefetch_resumes([j["job_id"] for j in jobs])
@@ -296,7 +323,9 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     save_state(state)
                     continue
                 state.get("waiting", {}).pop(job["job_id"], None)
-                record = {"status": outcome.status, "detail": outcome.detail, "at": local.isoformat(),
+                before = state.get("dry_tried" if dry else "tried", {}).get(job["job_id"], {})
+                record = {"status": outcome.status, "detail": outcome.detail, "at": before.get("at") or local.isoformat(),
+                          "attempts": int(before.get("attempts") or 0) + 1, "last": local.isoformat(),
                           "role": job["role"], "company": job["company"], "screenshot": outcome.screenshot,
                           "questions": outcome.questions}
                 state.setdefault("dry_tried" if dry else "tried", {})[job["job_id"]] = record
