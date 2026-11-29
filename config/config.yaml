@@ -1036,8 +1036,11 @@ autoapply:
   ignore_applicants: true   # the bot's runs: applicant count neither skips nor marks down a job
   schedule: [fresh, backlog] # in turn every every_minutes: fresh = posted in the last hour (so every hour),
                             # backlog = any age, same search and filters, in the half-hours between
-  backlog_max_found: 60     # job pages a backlog run reads at most
-  close_edge_after_run: true  # no Edge window waiting between runs
+  backlog_terms: [data engineer, etl developer, big data engineer, data platform engineer, analytics engineer]
+                            # the backlog's main terms, in turn: one that runs out rests until tomorrow
+  backlog_new_per_run: 20   # new (never seen) jobs a backlog run looks for, paging deeper and on to the next term
+  backlog_max_pages: 30     # list pages (10 jobs each) per term per run at most
+  close_edge_after_run: false # false: Edge stays open between runs, one tab on the LinkedIn home page
   start_minimized: true     # Edge opens minimised
   ask_unknown: true         # a question with no saved answer: job waits; asked on the questions bot (TELEGRAM_QUESTIONS_BOT_TOKEN)
   easy_apply_only: true     # the bot's scrape asks LinkedIn for Easy Apply postings only (normal runs don't)

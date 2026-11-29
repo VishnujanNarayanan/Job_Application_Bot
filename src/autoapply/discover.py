@@ -145,6 +145,57 @@ def discover(page, term: str, location: str | None, seconds: int | None, *, max_
     return rows
 
 
+def _posting_rows(page, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows = []
+    for card in cards:
+        html = None
+        try:
+            resp = page.goto(POSTING.format(card["id"]), wait_until="domcontentloaded", timeout=40000)
+            if resp and resp.status == 200:
+                html = page.content()
+        except Exception:  # noqa: BLE001 - a card without its page is still a job
+            html = None
+        row = to_row(card, html)
+        if not row.get("closed"):
+            rows.append(row)
+        time.sleep(random.uniform(0.6, 1.4))
+    return rows
+
+
+def discover_unseen(page, term: str, location: str | None, *, skip: set[str], want: int = 20,
+                    max_pages: int = 30, log: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """A backlog search: page through ``term``'s Easy Apply results (any age, newest first),
+    dropping jobs already seen (``skip``, bare LinkedIn ids) from the list itself, before
+    any job page is opened, until ``want`` new ones are found or the list ends.
+
+    Returns ``rows`` (the new jobs, JobSpy-shaped), ``listed`` (every id the list showed,
+    seen or not) and ``exhausted`` (the list ended before ``want`` new ones).
+    """
+    new_cards: list[dict[str, Any]] = []
+    listed: list[str] = []
+    exhausted = False
+    for n in range(max_pages):
+        start = n * PAGE_SIZE
+        resp = page.goto(search_url(term, location, None, start), wait_until="domcontentloaded", timeout=40000)
+        status = resp.status if resp else None
+        cards = parse_cards(page.content()) if status == 200 else []
+        fresh = [c for c in cards if c["id"] not in listed]
+        listed.extend(c["id"] for c in fresh)
+        unseen = [c for c in fresh if c["id"] not in skip]
+        new_cards.extend(unseen)
+        if log:
+            log("autoapply_backlog_page", term=term, start=start, status=status, cards=len(fresh), new=len(unseen))
+        if status != 200 or not fresh:
+            exhausted = status == 200  # a refused page is not the end of the list
+            break
+        if len(new_cards) >= want:
+            break
+        time.sleep(random.uniform(1.0, 2.0))
+    else:
+        exhausted = len(new_cards) < want
+    return {"rows": _posting_rows(page, new_cards[:want]), "listed": listed, "exhausted": exhausted}
+
+
 def write(rows: list[dict[str, Any]], path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(rows, ensure_ascii=False, indent=1))

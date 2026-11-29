@@ -99,7 +99,7 @@ def is_running(port: int | None = None) -> bool:
         return False
 
 
-def ensure_edge(start_url: str = "about:blank", wait_s: float = 25.0) -> None:
+def ensure_edge(start_url: str = "https://www.linkedin.com/feed/", wait_s: float = 25.0) -> None:
     """Start the Job Bot Edge if its DevTools port isn't answering yet."""
     cfg = _cfg()
     ensure_relay()
@@ -126,6 +126,25 @@ def ensure_edge(start_url: str = "about:blank", wait_s: float = 25.0) -> None:
     raise RuntimeError(
         "Edge's DevTools port did not answer through the relay. Is another Edge already using the "
         "Job Bot profile without the port? Close the Job Bot Edge window and run again.")
+
+
+HOME = "https://www.linkedin.com/feed/"
+
+
+def rest() -> None:
+    """Leave the Job Bot Edge between runs as a person would: one tab, on the LinkedIn home page."""
+    if not is_running():
+        return
+    try:
+        with attached() as context:
+            pages = list(context.pages)
+            keep = pages[0] if pages else context.new_page()
+            for p in pages[1:]:
+                p.close()
+            if not keep.url.startswith(HOME):
+                keep.goto(HOME, wait_until="domcontentloaded", timeout=40000)
+    except Exception:  # noqa: BLE001 - a nicety; the next run copes either way
+        pass
 
 
 def close() -> None:
