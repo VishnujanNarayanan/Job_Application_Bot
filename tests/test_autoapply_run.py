@@ -197,3 +197,12 @@ def test_a_waiting_backlog_queue_resumes_instead_of_searching_again(state_file, 
         pass
     # it never searched; the queue is still there for the real resume
     assert run.load_state()["backlog_queue"] == queue
+
+
+def test_linkedins_todays_limit_dialog_is_recognised() -> None:
+    """The dialog LinkedIn showed on 29 Nov 2026 after ~33 Easy Apply submissions."""
+    from src.autoapply.linkedin import _LIMIT
+
+    text = ("You reached today’s Easy Apply limit Great effort applying today. We limit Easy Apply submissions to "
+            "help ensure each application gets the right attention. Save this job and continue applying tomorrow.")
+    assert _LIMIT.search(text)

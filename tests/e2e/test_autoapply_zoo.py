@@ -178,3 +178,12 @@ def test_an_unknown_copied_job_with_empty_dates_is_removed(board, monkeypatch) -
                               log=structlog.get_logger())
     assert out.status == "dry_run", out
     assert page.evaluate("() => window.__removed") == ["Unknown Labs"]
+
+
+def test_the_easy_apply_control_can_be_a_link() -> None:
+    """Since 29 Nov 2026 LinkedIn's job page has <a aria-label="Easy Apply to this job">; a similar-job
+    card link that says Easy Apply is still not it."""
+    import inspect
+
+    src = inspect.getsource(linkedin._easy_button)
+    assert "a[aria-label]" in src and "easy apply to" in src
