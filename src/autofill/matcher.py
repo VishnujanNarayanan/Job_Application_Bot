@@ -376,6 +376,14 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     # are filters). Not visas, relocation, records, relatives or dates.
     if _SKILL_YES.search(t) and not _NOT_SKILL.search(t):
         return "skill_experience"
+    # The same asked as a label: "Experience with Advanced PySpark" (Yes / No), "AI Experience -
+    # Prompting" (a box). Yes for a Yes/No; for a box, the years (2).
+    if _SKILL_WORDS.search(t) and not _NOT_SKILL.search(t) and not re.search(r"\b(describe|explain|tell us|share|elaborate|summar\w*)\b", t):
+        opts = {norm(o) for o in f.get("options") or []}
+        if opts and opts <= {"yes", "no", "select an option", "select", ""}:
+            return "skill_experience"
+        if not opts and (f.get("type") or "text") in ("text", "number", ""):
+            return "years_experience"
     # "How many years of Information Technology experience do you currently have?": any
     # years-of-experience question the phrase list doesn't word exactly (not managing/leading).
     if re.search(r"\b(how many|number of|no of) (years|months)\b.*\bexperience\b|\b(years|months) of\b.*\bexperience\b", t) \
@@ -717,6 +725,7 @@ _SKILL_YES = re.compile(
     r"proven |relevant |professional |real world |production )*(experience|exposure|knowledge|expertise|proficiency|familiarity|"
     r"worked|work with|implemented|built|developed|designed|used|deployed|managed|handled|delivered|created|written|"
     r"familiar|proficient|skilled|comfortable|experienced|certified|knowledgeable)\b")
+_SKILL_WORDS = re.compile(r"\b(experience|experienced|knowledge|proficiency|proficient|expertise|hands on|familiarity|exposure)\b")
 _NOT_SKILL = re.compile(
     r"\b(sponsor\w*|visa|relocat\w*|criminal|convicted|felony|relative\w*|related to|disabilit\w*|veteran|"
     r"notice period|serving (your |the )?notice|relieved|graduat\w*|degree|backlog\w*|bond|night shift|shift|travel|age|gender|"

@@ -370,3 +370,13 @@ def test_notice_buckets_take_immediate_if_offered_else_the_nearest_up(facts) -> 
     assert _one(facts, q, "select", options=["Select an option", "Immediate", "30 Days", "60 Days"])["value"] == "Immediate"
     assert _one(facts, q, "select", options=["Select an option", "30 Days", "60 Days", "90 Days"])["value"] == "30 Days"
     assert _one(facts, q, "select", options=["Select", "15 days", "30 days"])["value"] == "15 days"
+
+
+def test_experience_asked_as_a_label_and_other_takes_its_question(facts) -> None:
+    from src.autofill.matcher import match_form
+
+    assert _one(facts, "Experience with Advanced PySpark", "radio", options=["Yes", "No"])["value"] == "Yes"
+    assert _one(facts, "AI Experience - Prompting", "text")["value"] == "2"
+    assert _one(facts, "Describe your experience with Spark", "textarea")["key"] is None
+    d = match_form([{"ref": "o", "label": "Other", "context": "Which tools have you used? Other", "type": "text"}], facts, {})[0]
+    assert d["question"].startswith("Which tools have you used")

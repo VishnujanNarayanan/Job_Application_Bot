@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -132,3 +132,68 @@ def test_the_backlog_search_has_no_time_limit() -> None:
 
     assert "f_TPR" not in search_url("data engineer", "India", None)
     assert "f_TPR=r3600" in search_url("data engineer", "India", 3600) and "f_AL=true" in search_url("x", None, None)
+
+
+def test_a_pause_holds_every_run_until_it_ends(state_file, monkeypatch) -> None:
+    _cfg(monkeypatch, enabled=True, dry_run=False, max_per_day=50)
+    monkeypatch.setattr(run, "in_window", lambda at=None: True)
+    monkeypatch.setattr(run, "notify", lambda text: None)
+    later = run.now_local() + timedelta(hours=2)
+    run.pause(run.load_state(), "LinkedIn answered 429 to the job search", later)
+    assert run.run_once()["why"].startswith("paused (LinkedIn rate limit) until")
+
+
+def test_linkedin_limit_messages_are_recognised() -> None:
+    from src.autoapply.linkedin import _LIMIT
+
+    for t in ["You've reached the Easy Apply application limit for today", "We limit daily submissions to help ensure",
+              "Too many requests. Try again later."]:
+        assert _LIMIT.search(t), t
+    assert not _LIMIT.search("There is no limit on salary negotiation")
+
+
+def test_a_refused_search_page_is_a_rate_limit() -> None:
+    import pytest
+
+    from src.autoapply.discover import RateLimited, _check
+
+    for status in (429, 999, 503):
+        with pytest.raises(RateLimited):
+            _check(type("R", (), {"status": status})())
+    _check(type("R", (), {"status": 200})())
+
+
+def test_the_backlog_yields_at_the_next_hourly_slot(monkeypatch) -> None:
+    _cfg(monkeypatch, schedule=["fresh", "backlog"], every_minutes=30)
+    slot = 1800
+    # In a backlog slot (odd), the next fresh start is the following slot boundary.
+    assert run.next_fresh_start(1 * slot + 60) == 2 * slot
+    # In a fresh slot, the next fresh start is two slots on (one hour).
+    assert run.next_fresh_start(2 * slot + 60) == 4 * slot
+    _cfg(monkeypatch, schedule=["backlog"], every_minutes=30)
+    assert run.next_fresh_start(60) is None
+
+
+def test_a_waiting_backlog_queue_resumes_instead_of_searching_again(state_file, monkeypatch) -> None:
+    _cfg(monkeypatch, enabled=True, dry_run=False, max_per_day=50, run_pipeline_first=True, per_run=0,
+         schedule=["fresh", "backlog"])
+    monkeypatch.setattr(run, "in_window", lambda at=None: True)
+    queue = [{"job_id": "linkedin-li-1111111111", "url": "u1", "role": "DE", "company": "A"},
+             {"job_id": "linkedin-li-2222222222", "url": "u2", "role": "DE", "company": "B"}]
+    run.save_state({"tried": {}, "backlog_queue": queue})
+    seen = {}
+
+    def stop(*a, **kw):  # the run gets as far as choosing its jobs
+        seen["mode"] = kw.get("mode")
+        raise SystemExit
+
+    monkeypatch.setattr(run, "find_jobs", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("searched")))
+    import src.autoapply.edge as edge
+
+    monkeypatch.setattr(edge, "attached", lambda: (_ for _ in ()).throw(SystemExit))
+    try:
+        run.run_once(mode="backlog")
+    except SystemExit:
+        pass
+    # it never searched; the queue is still there for the real resume
+    assert run.load_state()["backlog_queue"] == queue

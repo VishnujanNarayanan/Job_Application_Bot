@@ -30,6 +30,16 @@ POSTING = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{}"
 PAGE_SIZE = 10  # LinkedIn's list pages
 
 
+class RateLimited(RuntimeError):
+    """LinkedIn refused the search (429, 999 or similar): stop and wait."""
+
+
+def _check(resp) -> None:
+    status = resp.status if resp else None
+    if status in (429, 999) or (status is not None and status >= 500):
+        raise RateLimited(f"LinkedIn answered {status} to the job search")
+
+
 def search_url(term: str, location: str | None, seconds: int | None, start: int = 0, easy_apply: bool = True) -> str:
     params: dict[str, Any] = {"keywords": term}
     if location:
@@ -118,6 +128,7 @@ def discover(page, term: str, location: str | None, seconds: int | None, *, max_
     seen: set[str] = set()
     for start in range(0, max_jobs, PAGE_SIZE):
         resp = page.goto(search_url(term, location, seconds, start), wait_until="domcontentloaded", timeout=40000)
+        _check(resp)
         status = resp.status if resp else None
         new = [c for c in parse_cards(page.content()) if c["id"] not in seen] if status == 200 else []
         if log:
@@ -177,6 +188,7 @@ def discover_unseen(page, term: str, location: str | None, *, skip: set[str], wa
     for n in range(max_pages):
         start = n * PAGE_SIZE
         resp = page.goto(search_url(term, location, None, start), wait_until="domcontentloaded", timeout=40000)
+        _check(resp)
         status = resp.status if resp else None
         cards = parse_cards(page.content()) if status == 200 else []
         fresh = [c for c in cards if c["id"] not in listed]

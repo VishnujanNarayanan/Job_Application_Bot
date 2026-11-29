@@ -253,7 +253,9 @@ fields:
 # Labels that say nothing about the question: the field's surrounding text is
 # used instead ("Attach" beside Greenhouse's "Resume/CV" heading).
 generic_labels: ["month", "day", "year", "date", "mm", "dd", "yyyy", "no selection", "attach", "upload", "choose file", "browse", "type here", "start typing", "select", "search",
-                 "enter", "enter manually", "drop files here", "or drag and drop", "add file", "your answer"]
+                 "enter", "enter manually", "drop files here", "or drag and drop", "add file", "your answer",
+                 "other", "others", "other please specify", "please specify", "specify", "if other please specify",
+                 "comments", "comment", "remarks", "details", "please explain"]
 
 # A label made only of these words is generic too ("Drop files here or Select files").
 generic_words: ["drop", "files", "file", "here", "or", "select", "upload", "browse", "choose", "attach", "drag",

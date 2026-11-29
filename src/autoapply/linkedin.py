@@ -63,6 +63,7 @@ class Outcome:
     status: str            # applied | dry_run | not_easy_apply | already_applied | closed | skipped | login | error
     detail: str = ""
     screenshot: str = ""
+    posted: str = ""       # "35 minutes ago", as the job page says
     questions: list[str] = field(default_factory=list)
     defaults: list[str] = field(default_factory=list)   # questions answered by the never-skip defaults
     asks: list[dict] = field(default_factory=list)      # those questions in full (options, guess): asked on Telegram
@@ -395,6 +396,19 @@ def _fail(page, job_id: str, tag: str, status: str, detail: str, questions: list
     return Outcome(status, detail, shot, list(questions or []))
 
 
+_LIMIT = re.compile(r"(reached|hit|exceeded) (the |your )?(daily |easy apply )*(application )?limit|limit (daily|the number of) "
+                    r"(submissions|applications)|too many (requests|applications)|try again (tomorrow|later)|"
+                    r"we limit daily submissions", re.I)
+
+
+def limit_reached(page) -> bool:
+    """LinkedIn telling us to stop: its Easy Apply limit or a too-many-requests page."""
+    try:
+        return bool(_LIMIT.search(page.evaluate("() => (document.body.innerText || '').slice(0, 20000)")))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _profile_companies() -> list[str]:
     from src.autofill.facts import load_facts
     from src.autofill.matcher import norm
@@ -470,7 +484,20 @@ def _question_shot(page, job_id: str, question: str) -> str:
                 if not box.count():
                     box = hit.locator("xpath=..").first
                 box.scroll_into_view_if_needed(timeout=3000)
-        (box if box is not None and box.count() else modal).screenshot(path=str(path), timeout=5000)
+        if box is not None and box.count():
+            b = box.bounding_box()
+            if b:
+                # A margin around the box: Telegram refuses a thin strip (PHOTO_INVALID_DIMENSIONS).
+                vw = page.viewport_size or {"width": 1280, "height": 900}
+                h = max(b["height"] + 60, 220)
+                top = max(0, b["y"] + b["height"] / 2 - h / 2)
+                page.screenshot(path=str(path), clip={"x": max(0, b["x"] - 20), "y": top,
+                                                     "width": min(vw["width"], b["width"] + 40), "height": h})
+                return str(path)
+    except Exception:  # noqa: BLE001 - fall back to the whole dialog
+        pass
+    try:
+        page.locator(MODAL).first.screenshot(path=str(path), timeout=5000)
         return str(path)
     except Exception:  # noqa: BLE001
         return ""
@@ -485,9 +512,27 @@ def _signature(modal) -> str:
 
 
 def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcome:
+    out = _easy_apply(page, job_id, job_url, dry_run=dry_run, log=log)
+    if not out.posted:
+        out.posted = _POSTED.get(job_id, "")
+    return out
+
+
+_POSTED: dict[str, str] = {}
+
+
+def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcome:
     """Open the job and apply with Easy Apply. Never guesses; discards on doubt."""
     page.goto(job_url, wait_until="domcontentloaded", timeout=60000)
     _pause(2.0, 4.0)
+    if limit_reached(page):
+        return Outcome("rate_limited", "LinkedIn says the Easy Apply limit is reached")
+    try:
+        top = page.evaluate("() => (document.body.innerText || '').slice(0, 5000)")
+        m = re.search(r"(Reposted )?\b\d+\s+(second|minute|hour|day|week|month|year)s?\s+ago", top, re.I)
+        _POSTED[job_id] = m.group(0) if m else ""
+    except Exception:  # noqa: BLE001
+        pass
     state = page_state(page)
     if state == "applied":
         return Outcome("already_applied")
@@ -534,6 +579,9 @@ def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcom
             for fb in fbs[len(pictured):]:
                 pictured.append(_question_shot(page, job_id, fb.get("question") or ""))
         _pause(0.2, 0.5)
+        if limit_reached(page):
+            _discard(page)
+            return Outcome("rate_limited", "LinkedIn says the Easy Apply limit is reached")
         problems = _problems(modal)
         if problems and all(p.startswith("LinkedIn:") for p in problems):
             if retyped:
