@@ -47,14 +47,8 @@ def _poll_taps(stop: threading.Event, every: float) -> None:
     """
     from src.telegram_actions import process_pending_taps
 
-    from src.autoapply import questions
-
     while not stop.wait(every):
         process_pending_taps()
-        try:
-            questions.poll()  # the Easy Apply bot's questions bot: the operator's answers
-        except Exception as exc:  # noqa: BLE001 - the taps keep going
-            log.warning("questions_poll_failed", error=str(exc)[:200])
 
 
 @asynccontextmanager
@@ -68,6 +62,10 @@ async def _lifespan(_app: FastAPI):
             target=_poll_taps, args=(stop, every), name="telegram-taps", daemon=True
         ).start()
         log.info("telegram_tap_poller_started", every_seconds=every)
+    from src.autoapply import questions
+
+    # The Easy Apply questions bot: a listener, so a tap is picked up within a second.
+    threading.Thread(target=questions.listen, args=(stop,), name="questions-bot", daemon=True).start()
     yield
     stop.set()
 

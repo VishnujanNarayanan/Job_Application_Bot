@@ -352,7 +352,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
         # Answers given on the questions bot since the last run (the endpoint polls too).
         from src.autoapply import questions
 
-        questions.poll()
+        questions.resolve_known()  # waiting questions a newer rule or answer settles
         # Dry runs keep their own list: each one moves to a new job, and none blocks a real apply later.
         tried = {**state.get("tried", {}), **(state.get("dry_tried", {}) if dry else {})}
         done = []

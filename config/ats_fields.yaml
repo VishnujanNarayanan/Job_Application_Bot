@@ -194,6 +194,7 @@ fields:
     asks: ["notice period", "notice", "how soon can you join", "joining time", "time to join", "availability to join",
            "days notice", "official notice period", "how soon can you start", "how early can you join",
            "how many days can you join", "in how many days can you join", "how many days to join",
+           "how many days you can join", "in how many days you can join", "within how many days",
            "days to join", "join us in how many days", "how many days will you take to join"]
     not: ["are you serving", "currently serving", "buyout", "buy out", "negotiable", "last working", "privacy notice", "notice of",
           "notice at collection", "read the", "acknowledge", "agree"]

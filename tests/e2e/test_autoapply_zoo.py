@@ -146,3 +146,24 @@ def test_a_box_that_rejects_every_form_is_asked_and_the_job_waits(board) -> None
     ask = next(a for a in out.asks if "notice period" in a["question"].lower())
     assert "15 days" in ask["note"] and ", 15" in ask["note"] and "Invalid input" in ask["note"]
     assert page.evaluate("() => window.__submitted") is None
+
+
+def test_each_asked_question_comes_with_a_picture_of_its_box(board) -> None:
+    from pathlib import Path
+
+    page = board.new_page()
+    out = linkedin.easy_apply(page, "linkedin-li-1234567890", JOB_URL + "?reject=1", dry_run=False,
+                              log=structlog.get_logger())
+    ask = next(a for a in out.asks if "notice period" in a["question"].lower())
+    assert ask["shot"] and Path(ask["shot"]).stat().st_size > 1000
+    assert "/20" not in ask["note"] and "characters" not in ask["note"]   # LinkedIn's words, not its counter
+
+
+def test_a_flagged_yes_no_with_no_answer_is_asked_not_dropped(board) -> None:
+    """Valorem Reply's consent question: optional-looking, flagged by LinkedIn in plain text."""
+    page = board.new_page()
+    out = linkedin.easy_apply(page, "linkedin-li-1234567890", JOB_URL + "?consent=1", dry_run=False,
+                              log=structlog.get_logger())
+    assert out.status == "waiting", out
+    ask = next(a for a in out.asks if "contact me about future job" in a["question"])
+    assert ask["options"] == ["Yes", "No"] and ask["shot"]

@@ -77,3 +77,47 @@ def test_a_quiet_poll_does_not_rewrite_the_file(bot) -> None:
     before = questions.STORE.stat().st_mtime_ns
     assert questions.poll() == 0
     assert questions.STORE.stat().st_mtime_ns == before
+
+
+def test_a_question_comes_with_its_picture(bot, monkeypatch, tmp_path) -> None:
+    sent, learned, updates = bot
+    pic = tmp_path / "q.png"
+    pic.write_bytes(b"png")
+    photos = []
+    monkeypatch.setattr(questions, "_send_photo", lambda path, caption, markup: photos.append((path, caption)) or {"message_id": 77})
+    ids = questions.ask([{"question": "Your current location?", "shot": str(pic),
+                          "note": "LinkedIn said “Invalid input” to: Kochi, Kerala, India"}], JOB)
+    assert photos and photos[0][0] == str(pic) and "Your current location?" in photos[0][1]
+    assert "Invalid input" in photos[0][1] and not [m for m, _ in sent if m == "sendMessage"]
+    updates.append({"update_id": 5, "message": {"message_id": 8, "chat": {"id": 42}, "text": "0",
+                                                "reply_to_message": {"message_id": 77}}})
+    assert questions.poll() == 1 and questions.unanswered(ids) == []
+
+
+def test_waiting_questions_a_rule_now_answers_are_closed(bot, monkeypatch) -> None:
+    sent, learned, updates = bot
+    import src.autofill.facts as facts_mod
+    import src.autofill.matcher as matcher
+
+    ids = questions.ask([{"question": "Do you have hands-on experience with Azure Data Factory?", "options": ["Yes", "No"]},
+                         {"question": "Your favourite colour?"},
+                         {"question": "Your Email ID?", "note": "LinkedIn said “Invalid input” to: a@b.c"}], JOB)
+    monkeypatch.setattr(facts_mod, "load_facts", lambda: None)
+    monkeypatch.setattr(matcher, "match_form", lambda fields, facts, site="": [
+        {"action": "fill", "value": "Yes", "source": "fact:skill_experience"} if "Azure" in fields[0]["label"]
+        else {"action": "fill", "value": "a@b.c"} if "Email" in fields[0]["label"] else {"action": "unknown"}])
+    assert questions.resolve_known() == 1
+    assert questions.unanswered(ids) == ids[1:]     # a rejected known answer stays asked
+    assert any(m == "editMessageText" and "known now" in p["text"] for m, p in sent)
+
+
+def test_a_tap_is_acknowledged_before_it_is_saved(bot) -> None:
+    sent, learned, updates = bot
+    questions.ask([{"question": "Do you hold a valid passport?", "options": ["Yes", "No"]}], JOB)
+    data = sent[0][1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    updates.append({"update_id": 9, "callback_query": {"id": "c9", "data": data,
+                                                       "message": {"message_id": 101, "chat": {"id": 42}}}})
+    questions.poll(wait=25)
+    calls = [m for m, _ in sent]
+    assert calls.index("answerCallbackQuery") < calls.index("editMessageText")
+    assert next(p for m, p in sent if m == "getUpdates")["timeout"] == 25

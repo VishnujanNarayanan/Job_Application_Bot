@@ -304,3 +304,28 @@ def test_a_question_inside_a_work_section_is_not_an_entry_box(facts) -> None:
     d = _one(facts, "Will you now or in the future require sponsorship to work in India?", "radio",
              options=["Yes", "No"], group="Work Experience 1")
     assert (d["action"], d["value"]) == ("fill", "No")
+
+
+def test_phone_carries_its_digit_forms_and_join_in_days_is_notice(facts) -> None:
+    facts.values.update(phone="8129688626", phone_full="+91-8129-688-626", notice_days=15)
+    d = _one(facts, "Your Mobile Number?", "text")
+    assert d["value"] == "+91-8129-688-626" and d["alts"][:2] == ["8129688626", "918129688626"]
+    assert _one(facts, "If Offered, in how many days you can join us ?", "text")["key"] == "notice_period"
+
+
+def test_skill_screening_questions_are_yes_and_graduation_years_are_checked(facts) -> None:
+    yes = ["Do you have hands-on experience working with Microsoft Azure data services, including ADLS Gen2?",
+           "Are you familiar with Kafka?", "Have you implemented Medallion Architecture (Bronze, Silver, Gold)?"]
+    for q in yes:
+        assert _one(facts, q, "radio", options=["Yes", "No"])["value"] == "Yes", q
+    assert _one(facts, "Will you now or in the future require sponsorship?", "radio", options=["Yes", "No"])["key"] != "skill_experience"
+    facts.values["_education"] = [{"end": (2025, 4)}]
+    assert _one(facts, "Did you Graduate in 2021/2022/2023/2024 ?", "radio", options=["Yes", "No"])["value"] == "No"
+    assert _one(facts, "Are you a 2024 or 2025 pass out?", "radio", options=["Yes", "No"])["value"] == "Yes"
+
+
+def test_based_in_a_place_is_answered_from_where_the_operator_lives(facts) -> None:
+    facts.values.update(city="Kochi", state="Kerala", country="India", location="Kochi, Kerala, India")
+    ask = lambda q: _one(facts, q, "radio", options=["Yes", "No"])["value"]  # noqa: E731
+    assert ask("Are you currently based out of Bengaluru? (Interview process requires atleast 1 round in person)") == "No"
+    assert ask("Are you based in Kochi?") == "Yes" and ask("Are you currently located in Kerala?") == "Yes"
