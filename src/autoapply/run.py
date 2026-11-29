@@ -103,16 +103,80 @@ def find_jobs(context, mode: str = "fresh") -> Path | None:
     from src.autoapply.discover import discover, write
 
     c = cfg()
+    if mode == "backlog":
+        return find_backlog(context)
     page = context.new_page()
     try:
-        backlog = mode == "backlog"
-        rows = discover(page, str(c.search_term), c.get("location"),
-                        None if backlog else int(c.get("posted_within_minutes", 60)) * 60,
-                        max_jobs=int(c.get("backlog_max_found", 60) if backlog else c.get("max_found_per_run", 40)),
-                        log=log.info)
+        rows = discover(page, str(c.search_term), c.get("location"), int(c.get("posted_within_minutes", 60)) * 60,
+                        max_jobs=int(c.get("max_found_per_run", 40)), log=log.info)
     finally:
         page.close()
     log.info("autoapply_found", jobs=len(rows))
+    return write(rows, ROOT / "data" / "autoapply" / "found.json")
+
+
+def _known_linkedin() -> tuple[set[str], set[str]]:
+    """(every LinkedIn job id the pipeline has seen, those of them that are matches still
+    pending) as bare LinkedIn ids."""
+    from sqlalchemy import select
+
+    from src.state.db import session_scope
+    from src.state.models import AllJobs, Applied
+
+    with session_scope() as s:
+        seen = {linkedin_id(j) for (j,) in s.execute(select(AllJobs.job_id).where(AllJobs.site == "linkedin"))}
+        pending = {linkedin_id(j) for (j,) in s.execute(
+            select(Applied.job_id).join(AllJobs, AllJobs.job_id == Applied.job_id)
+            .where(AllJobs.site == "linkedin", Applied.user_status == "pending"))}
+    return seen - {""}, pending - {""}
+
+
+def find_backlog(context) -> Path:
+    """The backlog run: older Easy Apply postings for the main search terms.
+
+    Jobs already seen are dropped from LinkedIn's list before any is opened; the list is
+    paged deeper until ``backlog_new_per_run`` new ones are found. A term whose list runs
+    out rests until tomorrow and the next main term (``backlog_terms``) takes over. Matches
+    the pipeline already scored but the bot never tried (pending, seen in these lists) are
+    kept too, without being scored again. Writes found.json and found_known.json.
+    """
+    from src.autoapply.discover import discover_unseen, write
+
+    c = cfg()
+    terms = [str(t) for t in (c.get("backlog_terms") or [c.search_term])]
+    want = int(c.get("backlog_new_per_run", 20))
+    state = load_state()
+    bk = state.setdefault("backlog", {"term": 0, "rested": {}})
+    today = now_local().strftime("%Y-%m-%d")
+    seen, pending = _known_linkedin()
+    tried = {linkedin_id(j) for j in state.get("tried", {})}
+    skip = seen | tried
+    rows: list[dict] = []
+    known: set[str] = set()
+    page = context.new_page()
+    try:
+        first = int(bk.get("term", 0)) % len(terms)
+        for k in range(len(terms)):
+            i = (first + k) % len(terms)
+            term = terms[i]
+            if bk.get("rested", {}).get(term) == today:
+                continue  # ran out today: new postings tomorrow
+            got = discover_unseen(page, term, c.get("location"), skip=skip | {r["id"].removeprefix("li-") for r in rows},
+                                  want=want - len(rows), max_pages=int(c.get("backlog_max_pages", 30)), log=log.info)
+            rows += got["rows"]
+            known |= (set(got["listed"]) & pending) - tried
+            bk["term"] = i
+            if got["exhausted"]:
+                bk.setdefault("rested", {})[term] = today
+                bk["term"] = (i + 1) % len(terms)
+                log.info("autoapply_backlog_term_done", term=term)
+            if len(rows) >= want:
+                break
+    finally:
+        page.close()
+        save_state({**load_state(), "backlog": bk})
+    log.info("autoapply_found", jobs=len(rows), known_matches=len(known), mode="backlog")
+    write([{"id": f"li-{j}"} for j in sorted(known)], ROOT / "data" / "autoapply" / "found_known.json")
     return write(rows, ROOT / "data" / "autoapply" / "found.json")
 
 
@@ -280,7 +344,8 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
             if str(c.get("find_jobs_in", "edge")) == "edge":
                 with edge.attached() as context:
                     found = find_jobs(context, mode)
-            run_pipeline(found, mode)  # the search term, last hour only: its matches are this run's jobs
+            run_pipeline(found, mode)  # this run's jobs, scored and tailored
+            state["backlog"] = load_state().get("backlog", state.get("backlog", {}))  # where the backlog got to
 
         # Answers given on the questions bot since the last run (the endpoint polls too).
         from src.autoapply import questions
@@ -297,6 +362,9 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                 found_ids = None
                 if mode == "backlog" and found is not None:
                     found_ids = {f"linkedin-{r['id']}" for r in json.loads(found.read_text())}
+                    known = ROOT / "data" / "autoapply" / "found_known.json"
+                    if known.exists():  # earlier matches these searches showed, never tried
+                        found_ids |= {f"linkedin-{r['id']}" for r in json.loads(known.read_text())}
                 jobs = candidates(tried, since=since, ids=found_ids)
                 # Jobs that waited for answers come first once every question of theirs is answered.
                 waiting = state.setdefault("waiting", {})
@@ -378,5 +446,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                 page.close()
         return {"ran": True, "dry_run": dry, "results": [{k: d[k] for k in ("job_id", "status", "detail")} for d in done]}
     finally:
-        if bool(c.get("close_edge_after_run", True)):
-            edge.close()  # however the run ended: no Edge window waits for the next one
+        if bool(c.get("close_edge_after_run", False)):
+            edge.close()
+        else:
+            edge.rest()  # between runs: one tab, on the LinkedIn home page

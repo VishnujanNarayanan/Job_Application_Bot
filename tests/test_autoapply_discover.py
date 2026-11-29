@@ -92,3 +92,76 @@ def test_the_bot_ignores_the_applicant_count(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(run.subprocess, "run", lambda a, **kw: args.setdefault("a", a))
     run.run_pipeline(tmp_path / "found.json")
     assert "--ignore-applicants" in args["a"]
+
+
+class FakePage:
+    """LinkedIn's list pages (10 cards each, ids 1000..) and posting pages, served from memory."""
+
+    def __init__(self, total: int):
+        self.total, self.url, self.loads = total, "", []
+
+    def goto(self, url, **kw):
+        self.url = url
+        self.loads.append(url)
+        return type("R", (), {"status": 200})()
+
+    def content(self):
+        if "seeMoreJobPostings" in self.url:
+            start = int(self.url.rsplit("start=", 1)[1])
+            ids = range(1000 + start, 1000 + min(start + 10, self.total))
+            return "".join(f'<li><div data-entity-urn="urn:li:jobPosting:{i}"><h3 class="base-search-card__title">DE</h3>'
+                           f'<h4 class="base-search-card__subtitle">Co</h4></div></li>' for i in ids)
+        return POSTING
+
+
+def test_the_backlog_drops_seen_jobs_from_the_list_and_pages_deeper(monkeypatch) -> None:
+    monkeypatch.setattr(discover.time, "sleep", lambda s: None)
+    page = FakePage(total=100)
+    seen = {str(i) for i in range(1000, 1035)}       # the first 35 were seen before
+    got = discover.discover_unseen(page, "data engineer", "India", skip=seen, want=20)
+    assert [r["id"] for r in got["rows"]] == [f"li-{i}" for i in range(1035, 1055)]
+    postings = [u for u in page.loads if "jobPosting/" in u]
+    assert len(postings) == 20                          # only new jobs were opened
+    assert not got["exhausted"] and "f_TPR" not in page.loads[0]
+
+    short = discover.discover_unseen(FakePage(total=25), "etl developer", None, skip=set(), want=20)
+    assert len(short["rows"]) == 20 and not short["exhausted"]
+    dry = discover.discover_unseen(FakePage(total=12), "etl developer", None, skip=set(), want=20)
+    assert len(dry["rows"]) == 12 and dry["exhausted"]  # the list ended: this term rests
+
+
+def test_a_term_that_runs_out_rests_and_the_next_takes_over(monkeypatch, tmp_path) -> None:
+    import json
+
+    store = {"tried": {}}
+    monkeypatch.setattr(run, "load_state", lambda: json.loads(json.dumps(store)))
+    monkeypatch.setattr(run, "save_state", lambda s: store.update(s))
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    monkeypatch.setattr(run, "_known_linkedin", lambda: ({"1"}, {"1"}))
+
+    class C(dict):
+        __getattr__ = dict.__getitem__
+
+    monkeypatch.setattr(run, "cfg", lambda: C(search_term="data engineer", location="India",
+                                              backlog_terms=["data engineer", "etl developer"],
+                                              backlog_new_per_run=20, backlog_max_pages=30,
+                                              timezone="Asia/Kolkata"))
+    calls = []
+
+    def fake(page, term, location, *, skip, want, max_pages, log):
+        calls.append((term, want))
+        if term == "data engineer":   # 5 new, then the list ends; it also showed known match 1
+            return {"rows": [{"id": f"li-{i}"} for i in range(5)], "listed": ["1", "2"], "exhausted": True}
+        return {"rows": [{"id": f"li-{i}"} for i in range(100, 115)], "listed": [], "exhausted": False}
+
+    import src.autoapply.discover as d
+    monkeypatch.setattr(d, "discover_unseen", fake)
+    ctx = type("Ctx", (), {"new_page": lambda self: type("P", (), {"close": lambda self: None})()})()
+    path = run.find_backlog(ctx)
+    assert calls == [("data engineer", 20), ("etl developer", 15)]
+    assert len(json.loads(path.read_text())) == 20
+    assert json.loads((tmp_path / "data/autoapply/found_known.json").read_text()) == [{"id": "li-1"}]
+    assert store["backlog"]["term"] == 1 and "data engineer" in store["backlog"]["rested"]
+    calls.clear()
+    run.find_backlog(ctx)                                # same day: data engineer rests
+    assert [t for t, _ in calls] == ["etl developer"]
