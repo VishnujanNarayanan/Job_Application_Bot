@@ -63,10 +63,10 @@ class Outcome:
     status: str            # applied | dry_run | not_easy_apply | already_applied | closed | skipped | login | error
     detail: str = ""
     screenshot: str = ""
-    posted: str = ""       # "35 minutes ago", as the job page says
     questions: list[str] = field(default_factory=list)
     defaults: list[str] = field(default_factory=list)   # questions answered by the never-skip defaults
     asks: list[dict] = field(default_factory=list)      # those questions in full (options, guess): asked on Telegram
+    posted: str = ""       # "35 minutes ago", as the job page says (last: positional callers never reach it)
 
 
 def _pause(lo: float = 0.7, hi: float = 1.8) -> None:
@@ -450,7 +450,9 @@ def _remove_unknown_jobs(page, job_id: str, log) -> int:
             break
         if known is None:
             known = _profile_companies()
-        target = next((e for e in entries if e["datesEmpty"] and not _known_company(e["company"], known)), None)
+        # The operator's rule: a copied job without dates goes, whatever the company (the ones
+        # LinkedIn has dates for stay). Filling it from the profile proved unreliable.
+        target = next((e for e in entries if e["datesEmpty"]), None)
         if target is None:
             break
         try:

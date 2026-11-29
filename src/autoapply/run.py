@@ -92,6 +92,39 @@ def pause(state: dict, why: str, until: datetime) -> None:
     notify(f"⏸ Auto-apply paused until {until:%a %H:%M}: {why}. It resumes by itself.")
 
 
+def _retry_note(record: dict) -> str:
+    n = int(record.get("attempts") or 1)
+    return f"\nTried {n} of {MAX_ATTEMPTS}; " + ("it will try again." if n < MAX_ATTEMPTS else "it won't try again.")
+
+
+def notify_photo(text: str, path: str | None) -> None:
+    """A failure on the main bot, with the screenshot taken just before the form was closed
+    (what made it stop). Text only if there is no picture or it can't be sent."""
+    import os
+    import threading
+    from pathlib import Path as _P
+
+    def send() -> None:
+        try:
+            import requests
+
+            token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+            if token and chat and path and _P(path).exists():
+                with open(path, "rb") as fh:
+                    r = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto", timeout=30,
+                                      data={"chat_id": chat, "caption": text[:1024]}, files={"photo": fh})
+                if r.ok and r.json().get("ok"):
+                    return
+            notify(text)
+        except Exception as exc:  # noqa: BLE001
+            from src.autoapply.questions import _redact
+
+            log.warning("autoapply_notify_failed", error=_redact(str(exc))[:200])
+            notify(text)
+
+    threading.Thread(target=send, daemon=True).start()
+
+
 def done_ids(done: list[dict]) -> set[str]:
     return {d["job_id"] for d in done}
 
@@ -496,13 +529,15 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                                + _defaults_text(outcome.defaults))
                     elif outcome.status == "skipped":
                         qs = "\n".join("• " + q for q in outcome.questions[:6])
-                        notify(f"⏭ Skipped {title}: {outcome.detail}\n{qs}\n{job['url']}")
+                        notify_photo(f"⏭ Not applied: {title}\nWhy: {outcome.detail}\n{qs}\n{job['url']}"
+                                     + _retry_note(record), outcome.screenshot)
                     elif outcome.status == "login":
                         notify("🔒 LinkedIn wants you to log in again in the Job Bot Edge:\n"
                                "python -m src.cli.autoapply login")
                         break
                     elif outcome.status == "error":
-                        notify(f"⚠ Easy Apply failed for {title}: {outcome.detail}\n{job['url']}")
+                        notify_photo(f"⚠ Not applied: {title}\nWhy: {outcome.detail}\n{job['url']}"
+                                     + _retry_note(record), outcome.screenshot)
                     save_state(state)
             finally:
                 edge.release(page)
