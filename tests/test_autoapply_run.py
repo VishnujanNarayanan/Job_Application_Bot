@@ -102,3 +102,17 @@ def test_whole_number_years_round_up() -> None:
 
     ans, action = _computed("years_experience", f, {"years_experience": 1.5}, {}, date(2026, 11, 28))
     assert (ans.text, action) == ("2", "fill")
+
+
+def test_failed_jobs_are_retried_three_times_within_a_day() -> None:
+    now = datetime(2026, 11, 29, 14, 0, tzinfo=IST)
+    tried = {
+        "linkedin-li-1111111111": {"status": "skipped", "at": "2026-11-29T13:07:00+05:30", "attempts": 1, "role": "DE", "company": "A"},
+        "linkedin-li-2222222222": {"status": "error", "at": "2026-11-29T13:07:00+05:30", "attempts": 3},       # used up
+        "linkedin-li-3333333333": {"status": "error", "at": "2026-11-28T09:00:00+05:30", "attempts": 1},       # over a day
+        "linkedin-li-4444444444": {"status": "applied", "at": "2026-11-29T13:07:00+05:30", "attempts": 1},
+        "linkedin-li-5555555555": {"status": "not_easy_apply", "at": "2026-11-29T13:07:00+05:30"},
+    }
+    out = run.retry_failed(tried, now)
+    assert [j["job_id"] for j in out] == ["linkedin-li-1111111111"]
+    assert out[0]["url"] == "https://www.linkedin.com/jobs/view/1111111111/" and out[0]["company"] == "A"

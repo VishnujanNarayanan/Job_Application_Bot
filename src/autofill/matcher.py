@@ -345,6 +345,12 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         key, _ = _match_spec(norm(t), extra)
         if key:
             return key
+    # "How many years of Information Technology experience do you currently have?": any
+    # years-of-experience question the phrase list doesn't word exactly (not managing/leading).
+    t = norm(texts[0])
+    if re.search(r"\b(how many|number of|no of) (years|months)\b.*\bexperience\b|\b(years|months) of\b.*\bexperience\b", t) \
+            and not re.search(r"\b(manag\w*|lead\w*|people|team|supervis\w*|describe|explain|tell us)\b", t):
+        return "years_experience"
     return _match_attrs([f.get("name") or "", f.get("id") or "", f.get("automation_id") or ""])
 
 
