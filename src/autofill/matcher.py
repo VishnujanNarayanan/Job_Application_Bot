@@ -199,6 +199,18 @@ def _as_days(text: str) -> float | None:
     return float(m.group(1)) * _UNIT_DAYS[m.group(2)] if m else None
 
 
+def _bucket_up(real: list[str], days: float) -> str | None:
+    """The smallest plain "N days/weeks/months" option at or above ``days``."""
+    best = None
+    for opt in real:
+        m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(day|week|month|year)s?\s*", opt.lower())
+        if m:
+            d = float(m.group(1)) * _UNIT_DAYS[m.group(2)]
+            if d >= days and (best is None or d < best[0]):
+                best = (d, opt)
+    return best[1] if best else None
+
+
 def _duration_option(real: list[str], days: float) -> str | None:
     """A duration against options in any unit: "15 days" picks "Less than 1 month"."""
     for opt in real:
@@ -335,6 +347,11 @@ _FOLLOW_UP = re.compile(r"^(if (yes|so|applicable|any|other)|if you (have|are|an
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
         return None
+    # "If you were referred by a current employee, please list their name ... else N/A".
+    if _REFERRER_NAME.search(norm(f.get("label") or f.get("context") or "")):
+        return "referrer_name"
+    if re.search(r"^(were|are|have|was) you (been )?referred\b", norm(f.get("label") or f.get("context") or "")):
+        return "was_referred"
     # "Are you currently based out of Bengaluru?": answered from where the operator lives.
     if _BASED_IN.search(norm(f.get("label") or f.get("context") or "")):
         return "based_in_place"
@@ -531,7 +548,7 @@ def _study_answer(study: str) -> Answer:
 
 
 def _ym_text(ym: tuple[int, int | None] | None, part: str | None, f: dict[str, Any],
-             end: bool = False) -> str | None:
+             end: bool = False) -> Any:
     """A (year, month) as one date box wants it: "2025", "06", "06/2025", "2025-06",
     or a whole date for a date picker (the 1st of a start month, the last day of an end month)."""
     if ym is None:
@@ -545,7 +562,12 @@ def _ym_text(ym: tuple[int, int | None] | None, part: str | None, f: dict[str, A
     if part == "year":
         return str(year)
     if part == "month":
-        return f"{month:02d}" if month else None
+        if not month:
+            return None
+        import calendar
+
+        # "06" for a text box; a month list names it ("June", "Jun") or numbers it (6).
+        return Answer(f"{month:02d}", [f"{month:02d}", month, calendar.month_name[month], calendar.month_abbr[month]])
     hint = norm(f"{f.get('placeholder') or ''} {f.get('label') or ''}")
     if (f.get("type") or "") == "month" and month:
         return f"{year}-{month:02d}"
@@ -557,6 +579,30 @@ def _ym_text(ym: tuple[int, int | None] | None, part: str | None, f: dict[str, A
 
 
 _SECTION = re.compile(r"^(work experience|experience|employment|education) (\d+)")
+
+
+_DATE_WORDS = {"month", "year", "from", "to", "start", "end", "date", "mm", "yyyy", "dates"}
+
+
+def _as_entry_field(f: dict[str, Any], v: dict[str, Any]) -> dict[str, Any]:
+    """A date box in a job's block (LinkedIn's experience editor names no "Work Experience
+    1"): read it as that job's entry, so its From / To come from the profile."""
+    label = norm(f.get("label") or "")
+    if f.get("group") or not (f.get("entry_company") or f.get("entry_title")) \
+            or not label or not set(label.split()) <= _DATE_WORDS:
+        return f
+    company, title = norm(f.get("entry_company") or ""), norm(f.get("entry_title") or "")
+    rows = v.get("_work") or []
+    idx = next((i for i, w in enumerate(rows) if company and norm(w.get("company") or "") == company), None)
+    if idx is None:
+        idx = next((i for i, w in enumerate(rows) if title and norm(w.get("title") or "") == title), None)
+    if idx is None:
+        return f
+    words = norm(f.get("context") or "").split()
+    sides = [w for w in words if w in ("from", "start", "to", "end")]
+    side = sides[-1] if sides else "from"
+    side = "to" if side in ("to", "end") else "from"
+    return {**f, "group": f"Work Experience {idx + 1}", "label": f"{side} {f.get('label')}"}
 
 
 def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | None:
@@ -621,6 +667,18 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
 _DEVICE = ["Mobile", "Mobile Phone", "Cell", "Cell Phone", "Cellular", "Personal Mobile", "Mobile (Personal)"]
 
 
+_REFERRER_NAME = re.compile(r"\breferr(ed|al|er)\b.*\b(name|who|list|mention|specify|provide)\b|"
+                            r"\b(name|who)\b.*\breferr(ed|al|er)\b")
+# The question's own instruction for "not applicable": "if not, please enter N/A".
+_SAYS_NA = re.compile(r"\b(?:enter|write|type|put|mention|fill(?: in)?|answer|say)\s+[\"'“]?(?P<val>n\s*/\s*a|na|none|nil|not applicable)\b", re.I)
+
+
+def _na_form(said: str) -> str:
+    """The "not applicable" word as the question spells it ("N/A", "NA", "None")."""
+    s = said.strip()
+    return re.sub(r"\s+", "", s).upper() if "/" in s or s.lower() == "na" else s.capitalize()
+
+
 _BASED_IN = re.compile(r"\b(are|do) you (currently )?(based|located|living|residing|reside|staying|stay|live)\b"
                        r".{0,12}\b(out of|in|at|near|around)\b\s+\w")
 
@@ -661,7 +719,7 @@ _SKILL_YES = re.compile(
     r"familiar|proficient|skilled|comfortable|experienced|certified|knowledgeable)\b")
 _NOT_SKILL = re.compile(
     r"\b(sponsor\w*|visa|relocat\w*|criminal|convicted|felony|relative\w*|related to|disabilit\w*|veteran|"
-    r"notice period|serving|relieved|graduat\w*|degree|backlog\w*|bond|night shift|shift|travel|age|gender|"
+    r"notice period|serving (your |the )?notice|relieved|graduat\w*|degree|backlog\w*|bond|night shift|shift|travel|age|gender|"
     r"currently employed|worked (for|at|with) (us|this company)|previously (worked|employed)|employee of|"
     r"non compete|offer|interviewed|applied)\b")
 
@@ -692,7 +750,14 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             return None, "unknown"
         days = int(days)
         if key == "notice_period":
-            choose = [days, f"{days} days"] + (["Immediate", "Immediately"] if days == 0 else [])
+            # A list offering "Immediate" gets it (the operator's call); else the exact days,
+            # else the smallest bucket that covers them (15 days -> "30 Days").
+            choose = ["Immediate", "Immediately", "Immediate joiner", days, f"{days} days"]
+            opts = [str(o) for o in f.get("options") or []]
+            if opts and not any(re.search(r"\bimmediate", o, re.I) for o in opts):
+                up = _bucket_up(opts, float(days))
+                if up:
+                    choose.append(up)
             if (f.get("type") or "") == "number":
                 return Answer(str(days), choose), "fill"
             return Answer(f"{days} days", choose), "fill"
@@ -758,6 +823,12 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         cur = str(v.get("salary_currency") or "INR")
         names = {"INR": ["INR", "Indian Rupee", "INR - Indian Rupee", "Indian Rupee (INR)", "Rupee", "Rupees", "₹"]}
         return Answer(cur, names.get(cur.upper(), [cur])), "fill"
+    if key == "was_referred":
+        return Answer("No", ["No", "N", "False"]), "fill"  # the bot applies directly: no referral
+    if key == "referrer_name":
+        # Not referred (the operator applies alone): the question's own "N/A" form.
+        m = _SAYS_NA.search(question)
+        return (_na_form(m.group("val")) if m else "N/A"), "fill"
     if key == "based_in_place":
         return _based_in_answer(question, v) or (None, "unknown")
     if key == "graduation_year_in":
@@ -968,6 +1039,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         # beats the facts -- it is what a form rejected the facts' answer for.
         asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True) \
             if question else (None, 0.0)
+        f = _as_entry_field(f, facts.values)
         grouped = None if asked is not None and asked_score >= SAME else _group_answer(f, facts.values)
         if asked is not None and asked_score >= SAME:
             value = Answer(asked["answer"], asked.get("choose") or [], False)
@@ -984,6 +1056,10 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                 source = own.get("source") if own else f"fact:{key}"
                 if own and not own.get("trusted", True) and action == "fill":
                     action = "review"
+        if value is None and action == "unknown" and question and ftype in ("text", "textarea", "") \
+                and (m := _SAYS_NA.search(question)):
+            # Nothing better known, and the question says what to enter when it doesn't apply.
+            value, action, source = _na_form(m.group("val")), "review", "rule:says_na"
         if value is None and action == "unknown" and question:
             # Not a known key, or a known key with no value: the operator's own answers.
             own, score = _operator_answer(question, f.get("options"), facts, site)

@@ -329,3 +329,44 @@ def test_based_in_a_place_is_answered_from_where_the_operator_lives(facts) -> No
     ask = lambda q: _one(facts, q, "radio", options=["Yes", "No"])["value"]  # noqa: E731
     assert ask("Are you currently based out of Bengaluru? (Interview process requires atleast 1 round in person)") == "No"
     assert ask("Are you based in Kochi?") == "Yes" and ask("Are you currently located in Kerala?") == "Yes"
+
+
+def test_dates_in_a_job_block_come_from_that_job(facts) -> None:
+    """LinkedIn's experience editor: Company/Title boxes beside unnumbered From Month/Year lists."""
+    from src.autofill.matcher import match_form
+
+    facts.values["_work"] = [{"title": "AI Quant Researcher", "company": "Citesert", "location": "", "start": (2025, 6),
+                              "end": None, "current": True},
+                             {"title": "Freelance Python Developer", "company": "Independent", "location": "",
+                              "start": (2024, 8), "end": (2025, 6), "current": False}]
+    months = ["Month", "January", "February", "March", "April", "May", "June", "July", "August", "September",
+              "October", "November", "December"]
+    fields = [{"ref": "m", "label": "Month", "context": "Dates of employment From", "type": "select", "options": months,
+               "entry_company": "Citesert"},
+              {"ref": "y", "label": "Year", "context": "Dates of employment From", "type": "select",
+               "options": ["Year", "2026", "2025", "2024"], "entry_company": "Citesert"},
+              {"ref": "e", "label": "Month", "context": "Dates of employment From To", "type": "select",
+               "options": months, "entry_company": "Independent"}]
+    assert [d.get("value") for d in match_form(fields, facts, {})] == ["June", "2025", "June"]
+
+
+def test_a_pipeline_that_ends_in_serving_is_still_a_skill_question(facts) -> None:
+    d = _one(facts, "Have you built end-to-end data pipelines (ingestion → transformation → serving)?", "radio",
+             options=["Yes", "No"])
+    assert d["value"] == "Yes"
+
+
+def test_referral_questions_and_the_questions_own_na(facts) -> None:
+    name = ("If you were referred by a current ACME employee, please list their name. If you were not "
+            "referred by a current ACME employee, please enter N/A.")
+    assert _one(facts, name, "text")["value"] == "N/A"
+    assert _one(facts, "Were you referred by a current ACME employee?", "radio", options=["Yes", "No"])["value"] == "No"
+    assert _one(facts, "Any certifications? If none, please write NA", "text")["value"] == "NA"
+
+
+def test_notice_buckets_take_immediate_if_offered_else_the_nearest_up(facts) -> None:
+    facts.values["notice_days"] = 15
+    q = "What is your current notice period (or earliest available joining date)?"
+    assert _one(facts, q, "select", options=["Select an option", "Immediate", "30 Days", "60 Days"])["value"] == "Immediate"
+    assert _one(facts, q, "select", options=["Select an option", "30 Days", "60 Days", "90 Days"])["value"] == "30 Days"
+    assert _one(facts, q, "select", options=["Select", "15 days", "30 days"])["value"] == "15 days"

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.8.7
+// @version      1.8.9
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -696,7 +696,27 @@
         required: g.els.some((e) => e.required) || /[*✱]/.test(question),
       });
     }
+    // A box inside a job's block (beside its Company / Title boxes): which job it is, so
+    // its dates come from that job ("From: Month / Year" in LinkedIn's experience editor).
+    for (const f of fields) {
+      const r = refs.get(f.ref);
+      const e = r && r.els && r.els[0] ? jobBlockOf(r.els[0]) : null;
+      if (e) { f.entry_company = e.company; f.entry_title = e.title; }
+    }
     return fields;
+  }
+
+  function jobBlockOf(el) {
+    let box = el.parentElement;
+    for (let i = 0; i < 10 && box; i++, box = box.parentElement) {
+      const ins = [...box.querySelectorAll('input:not([type]), input[type=text]')];
+      const comp = ins.find((x) => x !== el && /^(company|company name|employer|organi[sz]ation)\b/i.test(clean(labelOf(x) || '')));
+      if (comp) {
+        const tit = ins.find((x) => x !== el && /^(title|job title|position|designation|role)\b/i.test(clean(labelOf(x) || '')));
+        return (comp.value || (tit && tit.value)) ? { company: comp.value || '', title: tit ? tit.value || '' : '' } : null;
+      }
+    }
+    return null;
   }
 
   // ------------------------------------------------------------------------
@@ -716,13 +736,13 @@
   }
 
   const FORMS = new WeakMap();
-  function formState(el, first, alts) {
+  function formState(el, first, alts, question) {
     let fs = FORMS.get(el);
     if (!fs) {
       const forms = [first].concat((alts || []).map(String));
       const digits = (first.match(/^\s*(\d+(?:\.\d+)?)\b/) || [])[1];
       if (digits) forms.push(digits);  // "15 days" -> "15": number-only boxes
-      fs = { forms: forms.filter((f, i) => f && forms.indexOf(f) === i), at: 0 };
+      fs = { forms: forms.filter((f, i) => f && forms.indexOf(f) === i), at: 0, question: question || '' };
       FORMS.set(el, fs);
     }
     return fs;
@@ -748,7 +768,9 @@
         .join('\n').split('\n').map((t) => t.trim())
         .filter((t) => t && !/^\d+\s*\/\s*\d+$|^\d+ of \d+ characters$/i.test(t)
           && /invalid|enter|must|number|whole|decimal|between|required/i.test(t)).join('; ');
-      out.push({ question: clean(labelOf(el) || el.getAttribute('aria-label') || ''), tried: fs.forms.slice(0, fs.at + 1),
+      // The question as the matcher read it (with its section: "Work Experience 1 - From"),
+      // never a bare label or the site's own error text.
+      out.push({ question: clean(fs.question || labelOf(el) || el.getAttribute('aria-label') || ''), tried: fs.forms.slice(0, fs.at + 1),
                  said: said || 'Invalid input', type: 'text', options: [] });
     }
     // Choices LinkedIn flags ("This field is required") with nothing chosen: a Yes/No, a list.
@@ -761,7 +783,11 @@
       seen.add(box);
       const opts = g.tagName === 'SELECT' ? [...g.options].slice(1).map((o) => clean(o.textContent))
         : [...g.querySelectorAll('input[type=radio], input[type=checkbox], [role=radio]')].map(optionLabel);
-      const q = clean(labelOf(g) || (box.querySelector('legend, label, p, span') || {}).innerText || '');
+      const ERR = /^(this field is required|invalid input|please (enter|select|make)|enter a )/i;
+      const cand = [labelOf(g)].concat([...box.querySelectorAll('legend, label, p, span')].map((e) => e.innerText))
+        .map((t) => clean(t || '')).filter((t) => t && !ERR.test(t) && !/^(yes|no|select an option)$/i.test(t));
+      const q = cand[0] || '';
+      if (!q) continue;
       out.push({ question: q.replace(/\s*\*$/, ''), tried: [], said: 'This field is required',
                  type: g.tagName === 'SELECT' ? 'select' : 'radio', options: opts.filter(Boolean) });
     }
@@ -1399,6 +1425,11 @@
     const r = refs.get(decision.ref);
     if (!r) return;
     const el = r.els[0];
+    // A job block the site already filled (LinkedIn copies jobs from the LinkedIn profile)
+    // keeps what it has: never renamed after another job of the profile. Its empty boxes
+    // (missing dates) are still filled.
+    if (el && el.tagName === 'INPUT' && /^(text|)$/.test((el.getAttribute('type') || '').toLowerCase())
+        && (el.value || '').trim() && jobBlockOf(el)) return;
     const a = decision.action;
     if (a === 'skip') return;
     if (a === 'resume' && NO_FILES) return;  // auto-apply: the bot uploads the tailored PDF itself
@@ -1510,7 +1541,7 @@
     } else {
       // The answer's equivalent forms ("15 days", "15"; "600000", "6", "6 LPA"): a site that
       // rejects one gets the next (__jabNextForm). A form already switched to stays switched.
-      const fs = formState(el, String(v), decision.alts);
+      const fs = formState(el, String(v), decision.alts, decision.question);
       const form = fs.forms[fs.at];
       typeInto(el, form);
       // Some fields drop a value set at once (masked phone boxes, custom inputs): type it.

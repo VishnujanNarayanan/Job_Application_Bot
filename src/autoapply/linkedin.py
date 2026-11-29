@@ -395,6 +395,63 @@ def _fail(page, job_id: str, tag: str, status: str, detail: str, questions: list
     return Outcome(status, detail, shot, list(questions or []))
 
 
+def _profile_companies() -> list[str]:
+    from src.autofill.facts import load_facts
+    from src.autofill.matcher import norm
+
+    return [norm(w.get("company") or "") for w in load_facts().values.get("_work") or [] if w.get("company")]
+
+
+def _known_company(name: str, known: list[str]) -> bool:
+    from src.autofill.matcher import norm
+
+    n = norm(name)
+    return bool(n) and any(n == k or (len(n) > 3 and (n in k or k in n)) for k in known)
+
+
+def _remove_unknown_jobs(page, job_id: str, log) -> int:
+    """LinkedIn copies jobs from the operator's LinkedIn profile into the form. One the bot's
+    profile doesn't know, with its dates left empty, can't be filled honestly: it is removed
+    (Delete experience, then Remove), as the operator does by hand. LinkedIn: "This will not
+    affect your LinkedIn profile or future applications". Returns how many were removed."""
+    find = """(m) => [...m.querySelectorAll('button')].filter(b => /^\\s*delete experience\\s*$/i.test(b.innerText || '')).map((b, i) => {
+        let box = b.parentElement;
+        for (let k = 0; k < 8 && box && !box.querySelector('input'); k++) box = box.parentElement;
+        for (let k = 0; k < 8 && box && ![...box.querySelectorAll('input')].some(x => /company/i.test((x.labels && x.labels[0] && x.labels[0].innerText) || x.getAttribute('aria-label') || '')); k++) box = box.parentElement;
+        const ins = box ? [...box.querySelectorAll('input')] : [];
+        const lab = (x) => ((x.labels && x.labels[0] && x.labels[0].innerText) || x.getAttribute('aria-label') || '').trim();
+        const company = (ins.find(x => /^company/i.test(lab(x))) || {}).value || '';
+        const sels = box ? [...box.querySelectorAll('select')] : [];
+        const datesEmpty = sels.length > 0 && sels.some(s => s.selectedIndex <= 0 || /^(month|year)$/i.test((s.value || '').trim()));
+        return {i, company, datesEmpty};
+    })"""
+    modal = _modal(page)
+    if modal is None:
+        return 0
+    known = None
+    removed = 0
+    for _ in range(10):
+        entries = modal.evaluate(find)
+        if not entries:
+            break
+        if known is None:
+            known = _profile_companies()
+        target = next((e for e in entries if e["datesEmpty"] and not _known_company(e["company"], known)), None)
+        if target is None:
+            break
+        try:
+            page.locator(MODAL).first.get_by_role("button", name=re.compile(r"^\s*delete experience\s*$", re.I)).nth(target["i"]).click(timeout=5000)
+            page.get_by_role("button", name=re.compile(r"^\s*remove\s*$", re.I)).last.click(timeout=5000)
+        except Exception as exc:  # noqa: BLE001 - leave it; the question path takes over
+            log.warning("autoapply_remove_job_failed", job_id=job_id, company=target["company"], error=str(exc)[:200])
+            break
+        removed += 1
+        log.info("autoapply_removed_unknown_job", job_id=job_id, company=target["company"])
+        time.sleep(0.8)
+        modal = _modal(page) or modal
+    return removed
+
+
 def _question_shot(page, job_id: str, question: str) -> str:
     """A picture of one question as LinkedIn shows it (its box, else the whole dialog), for
     the operator to answer from. "" when none could be taken."""
@@ -469,6 +526,7 @@ def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcom
             if not upload_tailored(page, modal, job_id, filename):
                 return _fail(page, job_id, "resume", "skipped", "could not upload and select the tailored resume", job_url=job_url)
         else:
+            _remove_unknown_jobs(page, job_id, log)
             before = page.evaluate("() => window.__jabPasses || 0")
             _wait_filled(page, before if step else -1)  # moves on as soon as the step is filled; 8 s at most
             # Questions met on this step with no saved answer: picture each while it's on screen.
