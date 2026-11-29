@@ -335,6 +335,14 @@ _FOLLOW_UP = re.compile(r"^(if (yes|so|applicable|any|other)|if you (have|are|an
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
         return None
+    # "Are you currently based out of Bengaluru?": answered from where the operator lives.
+    if _BASED_IN.search(norm(f.get("label") or f.get("context") or "")):
+        return "based_in_place"
+    # "Did you graduate in 2021/2022/2023/2024?": a year filter, answered from the
+    # graduation year, never from a plain "have you graduated" answer.
+    gq = f.get("label") or f.get("context") or ""
+    if _GRAD_YEARS.search(gq) and re.search(r"\b(19[89]\d|20[0-4]\d)\b", gq):
+        return "graduation_year_in"
     ac = (f.get("autocomplete") or "").strip().lower().split()
     if ac and ac[-1] in _AUTOCOMPLETE:
         return _AUTOCOMPLETE[ac[-1]]
@@ -345,9 +353,14 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         key, _ = _match_spec(norm(t), extra)
         if key:
             return key
+    t = norm(texts[0])
+    # "Do you have hands-on experience with Azure ...?", "Have you implemented Medallion
+    # Architecture ...?": a skill screening question, answered Yes (the operator's call: these
+    # are filters). Not visas, relocation, records, relatives or dates.
+    if _SKILL_YES.search(t) and not _NOT_SKILL.search(t):
+        return "skill_experience"
     # "How many years of Information Technology experience do you currently have?": any
     # years-of-experience question the phrase list doesn't word exactly (not managing/leading).
-    t = norm(texts[0])
     if re.search(r"\b(how many|number of|no of) (years|months)\b.*\bexperience\b|\b(years|months) of\b.*\bexperience\b", t) \
             and not re.search(r"\b(manag\w*|lead\w*|people|team|supervis\w*|describe|explain|tell us)\b", t):
         return "years_experience"
@@ -608,6 +621,51 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
 _DEVICE = ["Mobile", "Mobile Phone", "Cell", "Cell Phone", "Cellular", "Personal Mobile", "Mobile (Personal)"]
 
 
+_BASED_IN = re.compile(r"\b(are|do) you (currently )?(based|located|living|residing|reside|staying|stay|live)\b"
+                       r".{0,12}\b(out of|in|at|near|around)\b\s+\w")
+
+
+def _based_in_answer(question: str, v: dict[str, Any]) -> tuple[Any, str] | None:
+    """Yes if the place asked about is where the operator lives (city, district, state, country)."""
+    here = " ".join(str(v.get(k) or "") for k in ("city", "state", "country", "location", "address"))
+    words = {w for w in norm(here).split() if len(w) > 2 and not w.isdigit()}
+    if not words:
+        return None
+    m = _BASED_IN.search(norm(question))
+    asked = norm(question)[m.end() - 1:] if m else ""
+    place = re.split(r"\b(interview|because|as|for|since|with|the role|this role|and)\b", asked)[0]
+    asked_words = {w for w in place.split() if len(w) > 2}
+    if not asked_words:
+        return None
+    return ("Yes" if asked_words & words else "No"), "fill"
+
+
+_GRAD_YEARS = re.compile(r"graduat\w*|pass(ed)?[ -]?out|batch of|year of (passing|completion)", re.I)
+
+
+def _graduation_years_answer(question: str, v: dict[str, Any]) -> tuple[Any, str] | None:
+    years = {int(y) for y in re.findall(r"\b(19[89]\d|20[0-4]\d)\b", question)}
+    if len(years) >= 1 and (m := re.search(r"\b(20[0-4]\d)\s*(?:-|–|to)\s*(20[0-4]\d)\b", question)):
+        years |= set(range(int(m.group(1)), int(m.group(2)) + 1))
+    ends = [e["end"][0] for e in v.get("_education") or [] if e.get("end")]
+    if not years or not ends:
+        return None
+    grad = max(ends)
+    return ("Yes" if grad in years else "No"), "fill"
+
+
+_SKILL_YES = re.compile(
+    r"^(do|did|have|has|are|can) you (have |possess |got )?(any )?(hands on |prior |practical |working |strong |good |solid |"
+    r"proven |relevant |professional |real world |production )*(experience|exposure|knowledge|expertise|proficiency|familiarity|"
+    r"worked|work with|implemented|built|developed|designed|used|deployed|managed|handled|delivered|created|written|"
+    r"familiar|proficient|skilled|comfortable|experienced|certified|knowledgeable)\b")
+_NOT_SKILL = re.compile(
+    r"\b(sponsor\w*|visa|relocat\w*|criminal|convicted|felony|relative\w*|related to|disabilit\w*|veteran|"
+    r"notice period|serving|relieved|graduat\w*|degree|backlog\w*|bond|night shift|shift|travel|age|gender|"
+    r"currently employed|worked (for|at|with) (us|this company)|previously (worked|employed)|employee of|"
+    r"non compete|offer|interviewed|applied)\b")
+
+
 def _experience_unit(question: str) -> str:
     """"month" when the question wants the figure in months, "year" in years, "" unsaid."""
     if re.search(r"\(\s*months?\s*\)|\bin months\b|\bhow many months\b|\bmonths of\b|\bno\.? of months\b|\bnumber of months\b",
@@ -700,6 +758,12 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         cur = str(v.get("salary_currency") or "INR")
         names = {"INR": ["INR", "Indian Rupee", "INR - Indian Rupee", "Indian Rupee (INR)", "Rupee", "Rupees", "₹"]}
         return Answer(cur, names.get(cur.upper(), [cur])), "fill"
+    if key == "based_in_place":
+        return _based_in_answer(question, v) or (None, "unknown")
+    if key == "graduation_year_in":
+        return _graduation_years_answer(question, v) or (None, "unknown")
+    if key == "skill_experience":
+        return Answer("Yes", ["Yes", "Y", "True"]), "fill"
     if key == "self_rating":
         # "Rate your DSA skills on a scale of 1-10": the operator's rating, out of the scale's top.
         m = re.search(r"(\d+)\s*(?:-|–|—|to)\s*(\d+)", question) or re.search(r"out of\s*(\d+)", question)
@@ -754,7 +818,12 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
     if key == "phone":
         if "phone" not in v:
             return None, "unknown"
-        return (v["phone"] if form_has_code else v.get("phone_full", v["phone"])), "fill"
+        first = str(v["phone"] if form_has_code else v.get("phone_full", v["phone"]))
+        # A numbers-only box rejects "+91-..." : the same number as digits, national then full.
+        digits = re.sub(r"\D", "", str(v.get("phone_full") or v["phone"]))
+        national = re.sub(r"\D", "", str(v["phone"]))[-10:]
+        forms = [first, national, digits, "+" + digits]
+        return Answer(first, [f for i, f in enumerate(forms) if f and f not in forms[:i]]), "fill"
     if key in ("current_ctc", "expected_ctc", "ctc_both"):
         if key in v:  # an operator override wins
             return v[key], "review"

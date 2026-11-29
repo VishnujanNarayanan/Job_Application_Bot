@@ -28,6 +28,13 @@ const steps = [
    <div><label for="az">How many years of work experience do you have with Microsoft Azure?*</label><input id="az" required></div>
    <div><label for="py">How many years of work experience do you have with Python (Programming Language)?*</label><input id="py" value="5" required aria-describedby="error-message-py"><p id="error-message-py" class="ekferr"></p></div>
    <div><label for="wy">How many years of work experience do you have? (Only Whole Numbers Allowed)*</label><input id="wy" required></div>
+   <!-- ?consent=1: a Yes/No whose "*" sits after a link, flagged with plain text after Next;
+        its aria-describedby points at an id that doesn't exist (as on LinkedIn, 2026). -->
+   ${new URLSearchParams(location.search).get('consent') === '1' ? `<div componentkey="cons"><p>I am allowing Acme to contact me about future job opportunities for up to 6 months. <a href="#">Privacy Policy</a> *</p>
+     <fieldset role="radiogroup" aria-describedby="error-message-gone">
+       <div><div><div><input id="cs1" type="radio" name="radio-group-cons" aria-label="I am allowing Acme to contact me about future job opportunities for up to 6 months."><label for="cs1"></label></div><div><p>Yes</p></div></div></div>
+       <div><div><div><input id="cs2" type="radio" name="radio-group-cons" aria-label="I am allowing Acme to contact me about future job opportunities for up to 6 months."><label for="cs2"></label></div><div><p>No</p></div></div></div>
+     </fieldset><p class="ekfreq"></p></div>` : ''}
    <!-- Digits only, said only after Next: "15 days" gets "Invalid input"; the bot retypes 15. -->
    <div componentkey="np"><label for="np">What is your Notice Period?*</label><input id="np" required aria-describedby="error-message-np"><p id="error-message-np" class="ekferr"></p></div>
    <fieldset><legend>Will you now or in the future require sponsorship to work in India?*</legend>
@@ -96,6 +103,8 @@ dlg.querySelector('.primary').addEventListener('click', () => {
   if (at === 2) {
     const py = body.querySelector('#py');
     if (!/^\d+$/.test(py.value)) { body.querySelector('#error-message-py').textContent = 'Invalid input'; return; }
+    const cons = body.querySelector('[componentkey=cons]');
+    if (cons && !body.querySelector('input[name=radio-group-cons]:checked')) { cons.querySelector('.ekfreq').textContent = 'This field is required'; return; }
     const np = body.querySelector('#np');
     if (!/^\d+$/.test(np.value) || new URLSearchParams(location.search).get('reject') === '1') { body.querySelector('#error-message-np').textContent = 'Invalid input'; return; }
     body.querySelector('#error-message-np').textContent = '';

@@ -210,7 +210,13 @@ def _problems(modal) -> list[str]:
         const errs = [...m.querySelectorAll('.artdeco-inline-feedback--error, [role=alert], [aria-live=assertive], [id^="error-message"]')];
         for (const f of m.querySelectorAll('[aria-describedby]'))
             for (const id of f.getAttribute('aria-describedby').split(/\s+/)) { const e = id && m.querySelector('#' + CSS.escape(id)); if (e) errs.push(e); }
-        for (const e of errs) {
+        // LinkedIn's words in plain text too (2026: the describedby id may not exist).
+        for (const e of m.querySelectorAll('p, span, div')) {
+            if (e.children.length) continue;
+            if (/^(this field is required|invalid input|please (enter|select|make|provide) [^.]{0,60}|enter a (valid|whole|decimal|number)[^.]{0,60})\.?$/i
+                .test((e.innerText || '').trim())) errs.push(e);
+        }
+        for (const e of [...new Set(errs)]) {
             const t = (e.innerText || '').trim();
             if (!(e.offsetWidth || e.offsetHeight) || !t || /success|uploaded|saved|added/i.test(t)) continue;
             if (/please|required|invalid|enter a|select a|must|error|can.?t be|cannot be|too (long|short)|larger than|smaller than|between/i.test(t))
@@ -389,6 +395,30 @@ def _fail(page, job_id: str, tag: str, status: str, detail: str, questions: list
     return Outcome(status, detail, shot, list(questions or []))
 
 
+def _question_shot(page, job_id: str, question: str) -> str:
+    """A picture of one question as LinkedIn shows it (its box, else the whole dialog), for
+    the operator to answer from. "" when none could be taken."""
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    path = SHOTS / f"{datetime.now():%Y%m%d-%H%M%S%f}-{re.sub(r'[^a-z0-9-]+', '-', job_id.lower())}-q.png"
+    try:
+        modal = page.locator(MODAL).first
+        q = question.strip()[:80]
+        box = None
+        if q:
+            hit = modal.locator(f"[aria-label={json.dumps(question.strip())}]").first
+            if not hit.count():
+                hit = modal.get_by_text(q, exact=False).first
+            if hit.count():
+                box = hit.locator("xpath=ancestor-or-self::*[@componentkey or self::fieldset][1]").first
+                if not box.count():
+                    box = hit.locator("xpath=..").first
+                box.scroll_into_view_if_needed(timeout=3000)
+        (box if box is not None and box.count() else modal).screenshot(path=str(path), timeout=5000)
+        return str(path)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _signature(modal) -> str:
     """What the step shows: if pressing Next leaves it unchanged, LinkedIn refused it."""
     try:
@@ -428,6 +458,7 @@ def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcom
     _inject(page, job_id)
     filename = settings.resume_filename
     retypes, retyped = 0, False
+    pictured: list[str] = []  # a screenshot per unknown question, in __jabFallbacks order
     for step in range(25):
         modal = _modal(page)
         if modal is None:
@@ -440,6 +471,10 @@ def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcom
         else:
             before = page.evaluate("() => window.__jabPasses || 0")
             _wait_filled(page, before if step else -1)  # moves on as soon as the step is filled; 8 s at most
+            # Questions met on this step with no saved answer: picture each while it's on screen.
+            fbs = page.evaluate("() => window.__jabFallbacks || []")
+            for fb in fbs[len(pictured):]:
+                pictured.append(_question_shot(page, job_id, fb.get("question") or ""))
         _pause(0.2, 0.5)
         problems = _problems(modal)
         if problems and all(p.startswith("LinkedIn:") for p in problems):
@@ -458,6 +493,8 @@ def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcom
                 stuck = page.evaluate("() => window.__jabStuck ? window.__jabStuck() : []")
                 if stuck:
                     # Every form we have was rejected: ask the operator (the job waits).
+                    for st in stuck:
+                        st["shot"] = _question_shot(page, job_id, st["question"])
                     shot = record_failure(page, job_id, "rejected", "LinkedIn rejected every form of an answer",
                                           [f"{s['question']} (tried {', '.join(s['tried'])}; LinkedIn: {s['said']})"
                                            for s in stuck], job_url)
@@ -465,7 +502,8 @@ def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcom
                     return Outcome("waiting", "LinkedIn rejected every form of an answer", shot,
                                    [s["question"] for s in stuck], asks=[
                                        {"question": s["question"], "answer": None, "type": "text", "options": [],
-                                        "note": f"LinkedIn said “{s['said']}” to: {', '.join(s['tried'])}"}
+                                        "note": f"LinkedIn said “{s['said']}” to: {', '.join(s['tried'])}",
+                                        "shot": s.get("shot", "")}
                                        for s in stuck])
         if problems:
             return _fail(page, job_id, "unanswered", "skipped", "a question has no stored answer", problems, job_url)
@@ -480,6 +518,8 @@ def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcom
                 # and the questions go to the operator on Telegram (src/autoapply/questions.py).
                 shot = _shot(page, job_id, "waiting")
                 _discard(page)
+                for d, pic in zip(fallbacks, pictured):
+                    d["shot"] = pic
                 return Outcome("waiting", f"{len(fallbacks)} question(s) need your answer on Telegram",
                                shot, [d["question"] for d in fallbacks], defaults, asks=fallbacks)
             if dry_run:

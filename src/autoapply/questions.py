@@ -77,7 +77,7 @@ def _norm(q: str) -> str:
     return norm(q)
 
 
-def _call(method: str, **payload: Any) -> dict[str, Any] | None:
+def _call(method: str, _timeout: float = 15, **payload: Any) -> dict[str, Any] | None:
     import requests
 
     token = _token()
@@ -85,7 +85,7 @@ def _call(method: str, **payload: Any) -> dict[str, Any] | None:
         log.warning("questions_bot_missing", why="no TELEGRAM_QUESTIONS_BOT_TOKEN or TELEGRAM_BOT_TOKEN")
         return None
     try:
-        r = requests.post(API.format(token=token, method=method), json=payload, timeout=15)
+        r = requests.post(API.format(token=token, method=method), json=payload, timeout=_timeout)
         body = r.json()
         if not body.get("ok"):
             log.warning("questions_bot_call_failed", method=method, error=str(body.get("description"))[:200])
@@ -93,6 +93,29 @@ def _call(method: str, **payload: Any) -> dict[str, Any] | None:
         return body.get("result")
     except Exception as exc:  # noqa: BLE001 - never break a run over a message
         log.warning("questions_bot_call_failed", method=method, error=str(exc)[:200])
+        return None
+
+
+def _send_photo(path: str | None, caption: str, markup: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The question as a photo of its box, captioned; None if it can't be sent."""
+    import requests
+
+    token = _token()
+    if not token or not path or not Path(path).exists():
+        return None
+    try:
+        with open(path, "rb") as fh:
+            r = requests.post(API.format(token=token, method="sendPhoto"), timeout=30,
+                              data={"chat_id": _chat(), "caption": caption[:1024],
+                                    **({"reply_markup": json.dumps(markup)} if markup else {})},
+                              files={"photo": fh})
+        body = r.json()
+        if not body.get("ok"):
+            log.warning("questions_bot_call_failed", method="sendPhoto", error=str(body.get("description"))[:200])
+            return None
+        return body.get("result")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("questions_bot_call_failed", method="sendPhoto", error=str(exc)[:200])
         return None
 
 
@@ -131,7 +154,9 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
                 state["next"] += 1
                 state["questions"].append(q)
                 text, markup = _message(q, job)
-                sent = _call("sendMessage", chat_id=_chat(), text=text, reply_markup=markup)
+                sent = _send_photo(a.get("shot"), text, markup) if a.get("shot") else None
+                if sent is None:  # no picture (or it failed): the question as text
+                    sent = _call("sendMessage", chat_id=_chat(), text=text, reply_markup=markup)
                 q["message_id"] = sent.get("message_id") if sent else None
             if job.get("job_id") and job["job_id"] not in q["jobs"]:
                 q["jobs"].append(job["job_id"])
@@ -159,21 +184,64 @@ def _keep(q: dict[str, Any], answer: str) -> None:
     log.info("questions_answered", id=q["id"], question=q["question"][:120], answer=answer[:120])
 
 
-def poll() -> int:
-    """Pick up the operator's answers (button taps and replies). Returns how many were saved."""
+def resolve_known() -> int:
+    """Open questions the answers can settle now (a rule added since they were asked, an
+    answer saved elsewhere): marked answered, and their message says so. Returns how many."""
+    from src.autofill.facts import load_facts
+    from src.autofill.matcher import match_form
+
+    facts = load_facts()
+    done = 0
+    with _locked():
+        state = load()
+        for q in state["questions"]:
+            if q.get("answer") is not None or q.get("note"):  # a form rejected the known answer: keep asking
+                continue
+            ftype = q.get("type") or ("radio" if q.get("options") else "text")
+            d = match_form([{"ref": "q", "label": q["question"], "type": ftype, "options": q.get("options") or [],
+                             "required": True}], facts, site="linkedin.com")[0]
+            if d.get("action") != "fill" or d.get("value") in (None, ""):
+                continue
+            q["answer"], q["answered_at"], q["by"] = str(d["value"]), datetime.now().isoformat(timespec="seconds"), d.get("source")
+            done += 1
+            if q.get("message_id"):
+                text = f"✅ {q['question']}\n→ {q['answer']} (known now; no need to answer)"
+                if not _call("editMessageText", chat_id=_chat(), message_id=q["message_id"], text=text):
+                    _call("editMessageCaption", chat_id=_chat(), message_id=q["message_id"], caption=text)
+        if done:
+            save(state)
+    if done:
+        log.info("questions_resolved_by_rules", count=done)
+    return done
+
+
+def poll(wait: int = 0) -> int:
+    """Pick up the operator's answers (button taps and replies). Returns how many were saved.
+
+    ``wait`` > 0 holds the request open that long for the next update (the endpoint's
+    listener), so a tap arrives at once. Each tap is acknowledged the moment it arrives
+    ("Got it: Yes, saving..."); the message turns to ✅ once the answer is saved.
+    """
     chat = str(_chat() or "")
     if not _token() or not chat:
         return 0
+    offset = int(load().get("offset") or 0)  # read without the lock: the long wait must not hold it
+    updates = _call("getUpdates", _timeout=wait + 15, offset=offset, timeout=wait,
+                    allowed_updates=["callback_query", "message"]) or []
+    if not updates:
+        return 0
+    for u in updates:  # feedback first, before any saving
+        cq = u.get("callback_query")
+        if cq and str(cq.get("message", {}).get("chat", {}).get("id")) == chat:
+            _call("answerCallbackQuery", callback_query_id=cq["id"], text="Got it, saving…")
     saved = 0
     with _locked():
         state = load()
-        updates = _call("getUpdates", offset=int(state.get("offset") or 0), timeout=0,
-                        allowed_updates=["callback_query", "message"]) or []
-        if not updates:
-            return 0  # nothing to write: the file stays as it is
         by_id = {q["id"]: q for q in state["questions"]}
         by_msg = {q.get("message_id"): q for q in state["questions"] if q.get("message_id")}
         for u in updates:
+            if int(u["update_id"]) < int(state.get("offset") or 0):
+                continue  # handled already (another poll got there first)
             state["offset"] = int(u["update_id"]) + 1
             cq = u.get("callback_query")
             if cq:
@@ -182,14 +250,15 @@ def poll() -> int:
                 parts = (cq.get("data") or "").split(":")
                 q = by_id.get(parts[1]) if len(parts) == 3 and parts[0] == "qa" else None
                 if q is None or not parts[2].isdigit() or int(parts[2]) >= len(q.get("options") or []):
-                    _call("answerCallbackQuery", callback_query_id=cq["id"], text="Not a question I know")
                     continue
                 answer = q["options"][int(parts[2])]
                 _keep(q, answer)
                 saved += 1
-                _call("answerCallbackQuery", callback_query_id=cq["id"], text=f"Saved: {answer[:40]}")
-                _call("editMessageText", chat_id=chat, message_id=cq["message"]["message_id"],
-                      text=f"✅ {q['question']}\n→ {answer}\n\nSaved; the waiting job is applied on the next run.")
+                done = f"✅ {q['question']}\n→ {answer}\n\nSaved; the waiting job is applied on the next run."
+                if cq["message"].get("photo"):  # a question sent with its picture: edit the caption
+                    _call("editMessageCaption", chat_id=chat, message_id=cq["message"]["message_id"], caption=done)
+                else:
+                    _call("editMessageText", chat_id=chat, message_id=cq["message"]["message_id"], text=done)
                 continue
             msg = u.get("message") or {}
             if str(msg.get("chat", {}).get("id")) != chat or not msg.get("text"):
@@ -208,9 +277,21 @@ def poll() -> int:
                             "long-press → Reply), so it goes to the right one.") if open_qs else
                       "No question is waiting for an answer.")
                 continue
-            _keep(q, msg["text"].strip())
+            _keep(q, text)
             saved += 1
             _call("sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"],
                   text="✅ Saved; the waiting job is applied on the next run.")
         save(state)
     return saved
+
+
+def listen(stop: threading.Event) -> None:
+    """The endpoint's listener: answers arrive within a second. Only one listener per bot
+    (Telegram allows one getUpdates at a time), so runs don't poll; they only close
+    questions a rule now answers (resolve_known)."""
+    while not stop.is_set():
+        try:
+            poll(wait=25)
+        except Exception as exc:  # noqa: BLE001 - keep listening
+            log.warning("questions_listen_failed", error=str(exc)[:200])
+            stop.wait(5)

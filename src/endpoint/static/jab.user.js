@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.8.5
+// @version      1.8.7
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -734,7 +734,7 @@
     const said = ids.map((id) => { const e = document.getElementById(id); return e ? e.innerText || '' : ''; }).join(' ');
     const box = el.closest('[componentkey], [data-test-form-element], fieldset') || el.parentElement;
     const near = box ? box.innerText || '' : '';
-    return /invalid|enter a (valid|whole|number|decimal)|must be (a )?(number|numeric|whole|between)|only numbers|numeric value|whole number/i.test(said + ' ' + near);
+    return /invalid|enter a (valid|whole|number|decimal)|must be (a )?(number|numeric|whole|between)|only numbers|numeric value|whole number|field is required|please (select|make a selection|choose)/i.test(said + ' ' + near);
   }
   // Boxes the site rejected in every form we have: what to ask the operator.
   window.__jabStuck = () => {
@@ -743,10 +743,27 @@
       const fs = FORMS.get(el);
       if (!fs || !rejected(el)) continue;
       const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
-      const said = ids.map((id) => { const e = document.getElementById(id); return e ? (e.innerText || '').trim() : ''; })
-        .filter((t) => /invalid|enter|must|number|whole|decimal|between/i.test(t)).join(' ');
+      // LinkedIn's words only ("Invalid input"), not its character counter ("25/20", "25 of 20 characters").
+      const said = ids.map((id) => { const e = document.getElementById(id); return e ? (e.innerText || '') : ''; })
+        .join('\n').split('\n').map((t) => t.trim())
+        .filter((t) => t && !/^\d+\s*\/\s*\d+$|^\d+ of \d+ characters$/i.test(t)
+          && /invalid|enter|must|number|whole|decimal|between|required/i.test(t)).join('; ');
       out.push({ question: clean(labelOf(el) || el.getAttribute('aria-label') || ''), tried: fs.forms.slice(0, fs.at + 1),
                  said: said || 'Invalid input', type: 'text', options: [] });
+    }
+    // Choices LinkedIn flags ("This field is required") with nothing chosen: a Yes/No, a list.
+    const seen = new Set();
+    for (const g of document.querySelectorAll('dialog[open] fieldset, dialog[open] [role=radiogroup], dialog[open] select')) {
+      const box = g.closest('[componentkey], [data-test-form-element]') || g.parentElement;
+      if (!box || seen.has(box) || !rejected(g)) continue;
+      const picked = g.tagName === 'SELECT' ? (g.selectedIndex > 0) : !!g.querySelector('input:checked, [aria-checked=true]');
+      if (picked) continue;
+      seen.add(box);
+      const opts = g.tagName === 'SELECT' ? [...g.options].slice(1).map((o) => clean(o.textContent))
+        : [...g.querySelectorAll('input[type=radio], input[type=checkbox], [role=radio]')].map(optionLabel);
+      const q = clean(labelOf(g) || (box.querySelector('legend, label, p, span') || {}).innerText || '');
+      out.push({ question: q.replace(/\s*\*$/, ''), tried: [], said: 'This field is required',
+                 type: g.tagName === 'SELECT' ? 'select' : 'radio', options: opts.filter(Boolean) });
     }
     return out;
   };
