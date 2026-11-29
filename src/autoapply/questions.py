@@ -85,6 +85,8 @@ def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any
     text = (f"❓ {q['question']}\n\n"
             f"Asked by {job.get('company', '?')} — {job.get('role', '?')}. That job waits, unapplied, "
             f"until you answer; the answer is kept for every later form.")
+    if q.get("note"):
+        text += f"\n{q['note']}. What should it enter?"
     if q.get("guess"):
         text += f"\n(Its guess would have been: {q['guess']})"
     opts = [o for o in q.get("options") or [] if o and not o.lower().startswith("select")][:12]
@@ -109,7 +111,7 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
             if q is None:
                 q = {"id": f"q{state['next']}", "key": key, "question": question,
                      "options": [str(o) for o in a.get("options") or []], "type": a.get("type") or "",
-                     "guess": a.get("answer"), "jobs": [], "asked_at": datetime.now().isoformat(timespec="seconds"),
+                     "guess": a.get("answer"), "note": a.get("note"), "jobs": [], "asked_at": datetime.now().isoformat(timespec="seconds"),
                      "answer": None, "message_id": None}
                 state["next"] += 1
                 state["questions"].append(q)
@@ -138,7 +140,7 @@ def _keep(q: dict[str, Any], answer: str) -> None:
     q["answered_at"] = datetime.now().isoformat(timespec="seconds")
     record_submission([{"question": q["question"], "value": answer, "options": q.get("options") or [],
                         "type": q.get("type") or ("radio" if q.get("options") else "text"),
-                        "source": "", "filled": None}], "https://www.linkedin.com/jobs/")
+                        "source": "", "filled": None, "asked": True}], "https://www.linkedin.com/jobs/")
     log.info("questions_answered", id=q["id"], question=q["question"][:120], answer=answer[:120])
 
 

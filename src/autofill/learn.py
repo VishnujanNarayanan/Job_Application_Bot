@@ -212,12 +212,16 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
             if row is not None:
                 _correct(row, value, day)
                 counts["corrected"] += 1
+                if f.get("asked"):
+                    row["asked"] = True
             else:
                 row = {"id": _next_id(rows), "ask": question, "type": f.get("type") or "text"}
                 if options:
                     row["options"] = options
                 row.update(answer=value, replaces=replaces, company=scope, confirms=0,
                            added=day, updated=day, seen_at=site)
+                if f.get("asked"):
+                    row["asked"] = True  # answered by the operator when asked: wins for this wording
                 rows.append(row)
                 by_id[row["id"]] = row
                 counts["added"] += 1

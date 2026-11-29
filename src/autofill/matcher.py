@@ -393,11 +393,13 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
 
 
 def _operator_answer(question: str, options: Any, facts: Facts,
-                     site: str = "") -> tuple[dict[str, Any] | None, float]:
+                     site: str = "", asked_only: bool = False) -> tuple[dict[str, Any] | None, float]:
     """The operator's entry for the most alike stored question, and how alike."""
     best: tuple[dict[str, Any] | None, float] = (None, 0.0)
     for entry in facts.answers:
         if entry.get("answer") is None or entry.get("key") in field_keys():
+            continue
+        if asked_only and not entry.get("asked"):
             continue
         if entry.get("company") and entry["company"] != site:
             continue
@@ -762,7 +764,12 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
         if ftype in _CHOICE_TYPES:
             return lpa, "review"
         text, _why = salary_text(lpa, label, ftype)
-        return (text, "review") if text else (None, "unknown")
+        if not text:
+            return None, "unknown"
+        # The same figure in the other forms forms ask for; a form that rejects the first
+        # ("Invalid input") gets the next (jab.user.js __jabNextForm).
+        forms = [text, str(round(lpa * 100000)), _num(lpa), f"{_num(lpa)} LPA"]
+        return Answer(text, [f for i, f in enumerate(forms) if f not in forms[:i]]), "review"
     if key == "resume":
         return True, "resume"
     if key == "cover_letter":
@@ -882,8 +889,15 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         question = question_text(f)
         ftype = f.get("type") or ""
         value, action, source = (None, "unknown", None)
-        grouped = _group_answer(f, facts.values)
-        if grouped is not None:
+        # The operator's answer when the bot asked them (questions bot): for this wording it
+        # beats the facts -- it is what a form rejected the facts' answer for.
+        asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True) \
+            if question else (None, 0.0)
+        grouped = None if asked is not None and asked_score >= SAME else _group_answer(f, facts.values)
+        if asked is not None and asked_score >= SAME:
+            value = Answer(asked["answer"], asked.get("choose") or [], False)
+            action, source = "fill", asked.get("source")
+        elif grouped is not None:
             (value, action), source = grouped, "fact:profile"
             if action == "skip":
                 out.append({"ref": ref, "key": key, "question": question, "source": source, "action": "skip"})

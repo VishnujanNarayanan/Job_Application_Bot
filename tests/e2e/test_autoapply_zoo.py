@@ -71,6 +71,7 @@ def test_dry_run_fills_every_step_and_stops_before_submit(board) -> None:
     assert page.evaluate("() => window.__whole") == "2"            # "(Only Whole Numbers Allowed)": rounded up
     assert page.evaluate("() => window.__auth") == "Yes"           # radios labelled with the question itself
     assert page.evaluate("() => window.__start") == "Yes"          # already answered by LinkedIn: not "missing"
+    assert page.evaluate("() => window.__notice") == "15"          # "15 days" rejected, retyped as 15
     assert page.evaluate("() => window.__sponsor") == "No"
 
 
@@ -133,3 +134,15 @@ def test_with_never_skip_off_an_unanswered_question_skips_the_job(board, monkeyp
     assert any("sponsorship" in q.lower() for q in out.questions), out.questions
     assert page.evaluate("() => window.__submitted") is None
     assert page.evaluate("() => window.__discarded") is True
+
+
+def test_a_box_that_rejects_every_form_is_asked_and_the_job_waits(board) -> None:
+    """The operator's rule: try every form we have; if all are rejected, ask them which
+    question it was and what LinkedIn said -- never drop the job silently."""
+    page = board.new_page()
+    out = linkedin.easy_apply(page, "linkedin-li-1234567890", JOB_URL + "?reject=1", dry_run=False,
+                              log=structlog.get_logger())
+    assert out.status == "waiting", out
+    ask = next(a for a in out.asks if "notice period" in a["question"].lower())
+    assert "15 days" in ask["note"] and ", 15" in ask["note"] and "Invalid input" in ask["note"]
+    assert page.evaluate("() => window.__submitted") is None
