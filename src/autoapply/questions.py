@@ -77,6 +77,13 @@ def _norm(q: str) -> str:
     return norm(q)
 
 
+def _redact(text: str) -> str:
+    """Errors carry the request address, and the address carries the bot token: never log it."""
+    import re
+
+    return re.sub(r"bot\d+:[A-Za-z0-9_-]+", "bot<token>", text)
+
+
 def _call(method: str, _timeout: float = 15, **payload: Any) -> dict[str, Any] | None:
     import requests
 
@@ -92,7 +99,7 @@ def _call(method: str, _timeout: float = 15, **payload: Any) -> dict[str, Any] |
             return None
         return body.get("result")
     except Exception as exc:  # noqa: BLE001 - never break a run over a message
-        log.warning("questions_bot_call_failed", method=method, error=str(exc)[:200])
+        log.warning("questions_bot_call_failed", method=method, error=_redact(str(exc))[:200])
         return None
 
 
@@ -115,7 +122,7 @@ def _send_photo(path: str | None, caption: str, markup: dict[str, Any] | None) -
             return None
         return body.get("result")
     except Exception as exc:  # noqa: BLE001
-        log.warning("questions_bot_call_failed", method="sendPhoto", error=str(exc)[:200])
+        log.warning("questions_bot_call_failed", method="sendPhoto", error=_redact(str(exc))[:200])
         return None
 
 
@@ -293,5 +300,5 @@ def listen(stop: threading.Event) -> None:
         try:
             poll(wait=25)
         except Exception as exc:  # noqa: BLE001 - keep listening
-            log.warning("questions_listen_failed", error=str(exc)[:200])
+            log.warning("questions_listen_failed", error=_redact(str(exc))[:200])
             stop.wait(5)

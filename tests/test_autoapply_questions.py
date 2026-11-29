@@ -121,3 +121,8 @@ def test_a_tap_is_acknowledged_before_it_is_saved(bot) -> None:
     calls = [m for m, _ in sent]
     assert calls.index("answerCallbackQuery") < calls.index("editMessageText")
     assert next(p for m, p in sent if m == "getUpdates")["timeout"] == 25
+
+
+def test_a_bot_token_never_reaches_the_log() -> None:
+    err = "HTTPSConnectionPool(host='api.telegram.org'): url: /bot9032419713:AAFTq_x-Y1/sendMessage"
+    assert "AAFTq" not in questions._redact(err) and "bot<token>/sendMessage" in questions._redact(err)

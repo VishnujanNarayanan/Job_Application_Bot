@@ -75,7 +75,9 @@ def notify(text: str) -> None:
 
             asyncio.run(_send(text))
         except Exception as exc:  # noqa: BLE001
-            log.warning("autoapply_notify_failed", error=str(exc)[:200])
+            from src.autoapply.questions import _redact
+
+            log.warning("autoapply_notify_failed", error=_redact(str(exc))[:200])
 
     t = threading.Thread(target=send, daemon=True)
     t.start()
