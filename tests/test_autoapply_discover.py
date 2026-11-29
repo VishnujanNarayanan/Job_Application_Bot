@@ -156,7 +156,8 @@ def test_a_term_that_runs_out_rests_and_the_next_takes_over(monkeypatch, tmp_pat
 
     import src.autoapply.discover as d
     monkeypatch.setattr(d, "discover_unseen", fake)
-    ctx = type("Ctx", (), {"new_page": lambda self: type("P", (), {"close": lambda self: None})()})()
+    tab = type("P", (), {"close": lambda self: None, "is_closed": lambda self: False})()
+    ctx = type("Ctx", (), {"pages": [tab], "new_page": lambda self: tab})()
     path = run.find_backlog(ctx)
     assert calls == [("data engineer", 20), ("etl developer", 15)]
     assert len(json.loads(path.read_text())) == 20
@@ -165,3 +166,14 @@ def test_a_term_that_runs_out_rests_and_the_next_takes_over(monkeypatch, tmp_pat
     calls.clear()
     run.find_backlog(ctx)                                # same day: data engineer rests
     assert [t for t, _ in calls] == ["etl developer"]
+
+
+def test_the_bot_works_in_the_open_tab_and_never_opens_another(monkeypatch) -> None:
+    """A new tab brings Edge's window up for a moment; the operator wants it never seen."""
+    from src.autoapply import edge
+
+    monkeypatch.setattr(edge, "minimize", lambda page: None)
+    made = []
+    tab = type("P", (), {"is_closed": lambda self: False})()
+    ctx = type("Ctx", (), {"pages": [tab], "new_page": lambda self: made.append(1)})()
+    assert edge.new_tab(ctx) is tab and made == []

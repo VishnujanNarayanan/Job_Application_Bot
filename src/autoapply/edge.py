@@ -150,10 +150,21 @@ def minimize(page) -> None:
 
 
 def new_tab(context):
-    """A new tab for the bot, with the window kept minimised."""
-    page = context.new_page()
+    """The tab the bot works in: the one already open, never a new one.
+
+    Opening a tab brings Edge's window up before it can be minimised again (a flash on
+    the operator's screen); navigating inside a minimised window's own tab does not.
+    Only with no tab at all is one created (Edge is then started minimised anyway).
+    """
+    pages = [p for p in context.pages if not p.is_closed()]
+    page = pages[0] if pages else context.new_page()
     minimize(page)
     return page
+
+
+def release(page) -> None:
+    """Done with the bot's tab: it stays open (it is the only one); rest() takes it home."""
+    return None
 
 
 def rest() -> None:
@@ -206,18 +217,13 @@ def restart() -> None:
 
 
 def healthy(context, timeout_ms: int = 20000) -> bool:
-    """Can a new tab navigate at all?"""
+    """Can the bot's tab navigate at all?"""
     page = new_tab(context)
     try:
         page.goto("https://www.linkedin.com/robots.txt", wait_until="commit", timeout=timeout_ms)
         return True
     except Exception:  # noqa: BLE001
         return False
-    finally:
-        try:
-            page.close()
-        except Exception:  # noqa: BLE001
-            pass
 
 
 @contextmanager

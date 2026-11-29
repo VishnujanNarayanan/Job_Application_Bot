@@ -111,7 +111,7 @@ def find_jobs(context, mode: str = "fresh") -> Path | None:
         rows = discover(page, str(c.search_term), c.get("location"), int(c.get("posted_within_minutes", 60)) * 60,
                         max_jobs=int(c.get("max_found_per_run", 40)), log=log.info)
     finally:
-        page.close()
+        edge.release(page)
     log.info("autoapply_found", jobs=len(rows))
     return write(rows, ROOT / "data" / "autoapply" / "found.json")
 
@@ -175,7 +175,7 @@ def find_backlog(context) -> Path:
             if len(rows) >= want:
                 break
     finally:
-        page.close()
+        edge.release(page)
         save_state({**load_state(), "backlog": bk})
     log.info("autoapply_found", jobs=len(rows), known_matches=len(known), mode="backlog")
     write([{"id": f"li-{j}"} for j in sorted(known)], ROOT / "data" / "autoapply" / "found_known.json")
@@ -445,7 +445,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                         notify(f"⚠ Easy Apply failed for {title}: {outcome.detail}\n{job['url']}")
                     save_state(state)
             finally:
-                page.close()
+                edge.release(page)
         return {"ran": True, "dry_run": dry, "results": [{k: d[k] for k in ("job_id", "status", "detail")} for d in done]}
     finally:
         if bool(c.get("close_edge_after_run", False)):
