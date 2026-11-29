@@ -109,13 +109,17 @@ def page_state(page) -> str:
 
 
 def _easy_button(page):
-    """The job's own Easy Apply button: a <button> reading exactly "Easy Apply"
-    (aria-label "Easy Apply to this job"). Similar-job cards are links."""
-    for b in page.query_selector_all("button"):
+    """The job's own Easy Apply control: aria-label "Easy Apply to this job". Since 29 Nov 2026
+    LinkedIn makes it a link (<a>) with the icon and "Easy Apply" inside; before, a <button>
+    reading "Easy Apply". Similar-job cards are links too, but never carry that label."""
+    for b in page.query_selector_all("a[aria-label], button"):
         try:
             if not b.is_visible():
                 continue
-            if EASY_BUTTON.match(b.get_attribute("aria-label") or "") or EASY_BUTTON.match((b.inner_text() or "").strip()):
+            label = (b.get_attribute("aria-label") or "").strip()
+            if re.match(r"^easy apply to\b", label, re.I):
+                return b
+            if b.evaluate("e => e.tagName") == "BUTTON" and (EASY_BUTTON.match(label) or EASY_BUTTON.match((b.inner_text() or "").strip())):
                 return b
         except Exception:  # noqa: BLE001 - detached while looking
             continue
@@ -396,9 +400,9 @@ def _fail(page, job_id: str, tag: str, status: str, detail: str, questions: list
     return Outcome(status, detail, shot, list(questions or []))
 
 
-_LIMIT = re.compile(r"(reached|hit|exceeded) (the |your )?(daily |easy apply )*(application )?limit|limit (daily|the number of) "
-                    r"(submissions|applications)|too many (requests|applications)|try again (tomorrow|later)|"
-                    r"we limit daily submissions", re.I)
+_LIMIT = re.compile(r"(reached|hit|exceeded) (the |your |today.s |today's )?(daily |easy apply )*(application |submission )?limit|"
+                    r"\blimit (daily |easy apply )*(the number of )?(submissions|applications)\b|too many (requests|applications)|"
+                    r"try again (tomorrow|later)|continue applying tomorrow", re.I)
 
 
 def limit_reached(page) -> bool:

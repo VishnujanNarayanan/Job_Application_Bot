@@ -1046,7 +1046,7 @@ autoapply:
   easy_apply_only: true     # the bot's scrape asks LinkedIn for Easy Apply postings only (normal runs don't)
   per_run: 0               # 0: every Easy Apply match of the run, up to max_per_day
   never_skip: true          # a required question with no answer gets a default (reported), not a skip
-  max_per_day: 50            # the operator's cap; 0 = none. LinkedIn's own limit pauses runs until tomorrow
+  max_per_day: 30            # the operator's cap (LinkedIn's own Easy Apply limit hit at ~33 on 2026-11-29); 0 = none
   every_minutes: 30
   days: [mon, tue, wed, thu, fri, sat, sun]   # every day the laptop is on (the operator's call)
   hours: [9, 18]            # from 09:00 to before 18:00
