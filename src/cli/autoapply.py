@@ -30,7 +30,7 @@ def _login() -> int:
 def _status() -> int:
     state = runner.load_state()
     day = runner.now_local().strftime("%Y-%m-%d")
-    print(f"applied today: {runner.applied_today(state, day)}/{int(runner.cfg().max_per_day)}"
+    print(f"applied today: {runner.applied_today(state, day)}"
           f" | in window now: {runner.in_window()} | enabled: {bool(runner.cfg().enabled)}"
           f" | dry_run: {bool(runner.cfg().dry_run)} | Edge up: {edge.is_running()}")
     rows = sorted(((v["at"], k, v) for key in ("tried", "dry_tried") for k, v in state.get(key, {}).items()),
@@ -42,8 +42,8 @@ def _status() -> int:
 
 def _loop() -> int:
     every = int(runner.cfg().every_minutes) * 60
-    print(f"auto-apply loop: every {every // 60} min, {runner.cfg().days} {runner.cfg().hours} "
-          f"{runner.cfg().timezone}; Ctrl+C to stop")
+    print(f"auto-apply loop: every {every // 60} min, runs {runner.cfg().get('schedule') or ['fresh']} in turn, "
+          f"{runner.cfg().days} {runner.cfg().hours} {runner.cfg().timezone}; Ctrl+C to stop")
     while True:
         try:
             result = runner.run_once()

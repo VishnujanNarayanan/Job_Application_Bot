@@ -30,11 +30,12 @@ POSTING = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{}"
 PAGE_SIZE = 10  # LinkedIn's list pages
 
 
-def search_url(term: str, location: str | None, seconds: int, start: int = 0, easy_apply: bool = True) -> str:
+def search_url(term: str, location: str | None, seconds: int | None, start: int = 0, easy_apply: bool = True) -> str:
     params: dict[str, Any] = {"keywords": term}
     if location:
         params["location"] = location
-    params["f_TPR"] = f"r{int(seconds)}"
+    if seconds:  # None: any age (the backlog run)
+        params["f_TPR"] = f"r{int(seconds)}"
     if easy_apply:
         params["f_AL"] = "true"
     params["sortBy"] = "DD"  # newest first
@@ -110,7 +111,7 @@ def to_row(card: dict[str, Any], posting_html: str | None) -> dict[str, Any]:
     return row
 
 
-def discover(page, term: str, location: str | None, seconds: int, *, max_jobs: int = 40,
+def discover(page, term: str, location: str | None, seconds: int | None, *, max_jobs: int = 40,
              log: Callable[..., Any] | None = None) -> list[dict[str, Any]]:
     """The last ``seconds`` of Easy Apply postings for ``term``, read in the given Edge tab."""
     cards: list[dict[str, Any]] = []

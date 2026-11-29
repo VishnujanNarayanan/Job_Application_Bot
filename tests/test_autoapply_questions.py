@@ -61,3 +61,19 @@ def test_typed_answers_come_as_replies_and_other_chats_are_ignored(bot) -> None:
     assert questions.poll() == 1
     assert learned[0]["value"] == "The data platform work" and questions.unanswered(ids) == []
     assert questions.load()["offset"] == 3
+
+
+def test_a_plain_message_is_never_matched_it_asks_for_a_reply(bot) -> None:
+    """The operator's rule: answers come as replies; a plain message gets a reminder."""
+    sent, learned, updates = bot
+    ids = questions.ask([{"question": "How many years of IT experience do you currently have?", "answer": "2"}], JOB)
+    updates.append({"update_id": 3, "message": {"message_id": 9, "chat": {"id": 42}, "text": "2"}})
+    assert questions.poll() == 0 and not learned and questions.unanswered(ids) == ids
+    assert "reply to the question" in sent[-1][1]["text"]
+
+
+def test_a_quiet_poll_does_not_rewrite_the_file(bot) -> None:
+    questions.ask([{"question": "Question one?"}], JOB)
+    before = questions.STORE.stat().st_mtime_ns
+    assert questions.poll() == 0
+    assert questions.STORE.stat().st_mtime_ns == before

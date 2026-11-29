@@ -105,10 +105,19 @@ def ensure_edge(start_url: str = "about:blank", wait_s: float = 25.0) -> None:
     ensure_relay()
     if is_running():
         return
-    subprocess.Popen(
-        [wsl_path(str(cfg.edge_exe)), f"--remote-debugging-port={int(cfg.cdp_port)}",
-         f"--user-data-dir={cfg.edge_profile}", "--no-first-run", "--no-default-browser-check", start_url],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    args = [f"--remote-debugging-port={int(cfg.cdp_port)}", f"--user-data-dir={cfg.edge_profile}",
+            "--no-first-run", "--no-default-browser-check",
+            # No "Restore pages" bubble after an unclean exit: the bot opens its own tabs.
+            "--hide-crash-restore-bubble", "--disable-session-crashed-bubble", start_url]
+    if bool(cfg.get("start_minimized", True)):
+        # Minimised, so a run never puts a window in front of the operator.
+        quoted = ",".join("'" + a.replace("'", "''") + "'" for a in args)
+        subprocess.Popen([POWERSHELL, "-NoProfile", "-Command",
+                          f"Start-Process -FilePath '{cfg.edge_exe}' -WindowStyle Minimized -ArgumentList {quoted}"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    else:
+        subprocess.Popen([wsl_path(str(cfg.edge_exe)), *args],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     deadline = time.monotonic() + wait_s
     while time.monotonic() < deadline:
         if is_running():
@@ -117,6 +126,21 @@ def ensure_edge(start_url: str = "about:blank", wait_s: float = 25.0) -> None:
     raise RuntimeError(
         "Edge's DevTools port did not answer through the relay. Is another Edge already using the "
         "Job Bot profile without the port? Close the Job Bot Edge window and run again.")
+
+
+def close() -> None:
+    """Close the Job Bot Edge cleanly (as its X would), so no window waits between runs and
+    no "Restore pages" bubble follows. The next run starts it again, still logged in."""
+    if not is_running():
+        return
+    from playwright.sync_api import sync_playwright
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.connect_over_cdp(devtools_url())
+            browser.new_browser_cdp_session().send("Browser.close")
+    except Exception:  # noqa: BLE001 - closing it is a nicety; the next run copes either way
+        pass
 
 
 def restart() -> None:

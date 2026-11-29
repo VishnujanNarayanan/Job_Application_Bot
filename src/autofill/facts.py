@@ -141,7 +141,7 @@ def profile_facts(profile: dict[str, Any]) -> dict[str, Any]:
         # Whole years, rounded up, on every form (the operator's call: 2, never 1.5).
         import math
 
-        out["years_experience"] = math.ceil(float(years))
+        out["years_experience"] = max(2, math.ceil(float(years)))
 
     current = [w for w in profile.get("work_experience") or []
                if w.get("employment_type", "employment") == "employment"

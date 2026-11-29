@@ -712,7 +712,7 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         return Answer(str(n), [n]), "fill"
     if key == "years_experience" and v.get("years_experience") is not None:
         # Whole years, rounded up, from whatever source (the operator's call: 2, never 1.5).
-        years = float(math.ceil(float(v["years_experience"])))
+        years = float(max(2, math.ceil(float(v["years_experience"]))))  # never below 2 (the operator's call)
         # "(Only Whole Numbers Allowed)": no decimals -- rounded UP (1.5 -> 2; the operator's call).
         if re.search(r"whole number|integer|no decimal|without decimal|digits only", question, re.I) \
                 or (f.get("type") or "") == "number" and re.search(r"\bwhole\b", f.get("placeholder") or "", re.I):
