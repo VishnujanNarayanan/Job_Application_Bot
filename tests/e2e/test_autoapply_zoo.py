@@ -167,3 +167,14 @@ def test_a_flagged_yes_no_with_no_answer_is_asked_not_dropped(board) -> None:
     assert out.status == "waiting", out
     ask = next(a for a in out.asks if "contact me about future job" in a["question"])
     assert ask["options"] == ["Yes", "No"] and ask["shot"]
+
+
+def test_an_unknown_copied_job_with_empty_dates_is_removed(board, monkeypatch) -> None:
+    """LinkedIn copies jobs from the LinkedIn profile; one the bot's profile doesn't know, with
+    empty dates, is removed as the operator does by hand; a known one stays."""
+    monkeypatch.setattr(linkedin, "_profile_companies", lambda: ["acme analytics"])
+    page = board.new_page()
+    out = linkedin.easy_apply(page, "linkedin-li-1234567890", JOB_URL + "?jobs=1", dry_run=True,
+                              log=structlog.get_logger())
+    assert out.status == "dry_run", out
+    assert page.evaluate("() => window.__removed") == ["Unknown Labs"]

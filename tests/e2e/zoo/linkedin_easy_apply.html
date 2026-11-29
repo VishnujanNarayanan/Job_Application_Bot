@@ -16,7 +16,20 @@ const steps = [
   `<h3>Contact info</h3>
    <div><label for="em">Email address*</label><select id="em" required><option>test@example.com</option></select></div>
    <div><label for="cc">Phone country code*</label><select id="cc"><option>Select an option</option><option selected>India (+91)</option><option>United States (+1)</option></select></div>
-   <div><label for="ph">Mobile phone number*</label><input id="ph" value="9000000000" required></div>`,
+   <div><label for="ph">Mobile phone number*</label><input id="ph" value="9000000000" required></div>
+   ${new URLSearchParams(location.search).get('jobs') === '1' ? `
+   <!-- ?jobs=1: jobs LinkedIn copied from the LinkedIn profile. A known one with its dates; an
+        unknown one with empty dates: the bot removes it (Delete experience, then Remove). -->
+   <div class="exp"><label for="t1">Your title*</label><input id="t1" value="Data Engineer">
+     <label for="c1">Company</label><input id="c1" value="Acme Analytics">
+     <p>Dates of employment</p><p>From</p><select><option>Month</option><option selected>June</option></select>
+     <select><option>Year</option><option selected>2025</option></select>
+     <button type="button" class="del">Delete experience</button></div>
+   <div class="exp"><label for="t2">Your title*</label><input id="t2" value="Data Manager">
+     <label for="c2">Company</label><input id="c2" value="Unknown Labs">
+     <p>Dates of employment</p><p>From</p><select class="need"><option>Month</option><option>June</option></select>
+     <select class="need"><option>Year</option><option>2023</option></select><p class="err"></p>
+     <button type="button" class="del">Delete experience</button></div>` : ''}`,
   `<h3>Resume*</h3><p>Select or upload a resume in DOC, DOCX, or PDF format that is less than 2MB</p>
    <div class="cards">
      <div class="card"><span>PDF</span> Test_Person_Resume.pdf 11/9/2026 <input type="radio" name="doc" checked></div>
@@ -58,6 +71,15 @@ function render() {
   const body = dlg.querySelector('.body');
   body.innerHTML = steps[at];
   dlg.querySelector('.primary').textContent = at < 2 ? 'Next' : at === 2 ? 'Review' : 'Submit application';
+  body.querySelectorAll('.del').forEach((b) => b.addEventListener('click', () => {
+    const box = document.createElement('div'); box.setAttribute('role', 'dialog');
+    box.innerHTML = '<h2>Remove from your application?</h2><p>This will not affect your LinkedIn profile or future applications</p><button type="button">Remove</button> <button type="button">Cancel</button>';
+    dlg.appendChild(box);  // on top of the form, as on LinkedIn
+    box.querySelectorAll('button')[0].addEventListener('click', () => {
+      window.__removed = (window.__removed || []).concat(b.closest('.exp').querySelector('[id^=c]').value);
+      b.closest('.exp').remove(); box.remove(); });
+    box.querySelectorAll('button')[1].addEventListener('click', () => box.remove());
+  }));
   const up = body.querySelector('.upload');
   if (up) up.addEventListener('click', () => {
     const input = document.createElement('input'); input.type = 'file'; input.accept = '.pdf,.doc,.docx';
@@ -110,6 +132,8 @@ dlg.querySelector('.primary').addEventListener('click', () => {
     body.querySelector('#error-message-np').textContent = '';
     if (!body.querySelector('input[name=radio-group-auth]:checked')) { body.querySelector('#error-message-auth').textContent = 'This field is required'; return; }
   }
+  if (at === 0 && [...body.querySelectorAll('select.need')].some((x) => x.selectedIndex === 0)) {
+    body.querySelectorAll('.exp .err').forEach((e) => { e.textContent = 'This field is required'; }); return; }
   if (at === 0) window.__phone = body.querySelector('#ph').value;
   if (at === 1) { const r = body.querySelector('input[name=doc]:checked'); window.__resume = r ? r.parentElement.innerText.trim() : ''; }
   if (at === 2) { window.__azure = body.querySelector('#az').value; window.__python = body.querySelector('#py').value; window.__whole = body.querySelector('#wy').value; window.__notice = body.querySelector('#np').value;
