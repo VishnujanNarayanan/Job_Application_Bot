@@ -1036,7 +1036,7 @@ autoapply:
   ignore_applicants: true   # the bot's runs: applicant count neither skips nor marks down a job
   schedule: [fresh, backlog] # in turn every every_minutes: fresh = posted in the last hour (so every hour),
                             # backlog = any age, same search and filters, in the half-hours between
-  backlog_terms: [data engineer, etl developer, big data engineer, data platform engineer, analytics engineer]
+  backlog_terms: [data engineer, backend developer, python developer, machine learning engineer, AI engineer, data scientist, data analyst]
                             # the backlog's main terms, in turn: one that runs out rests until tomorrow
   backlog_new_per_run: 20   # new (never seen) jobs a backlog run looks for, paging deeper and on to the next term
   backlog_max_pages: 30     # list pages (10 jobs each) per term per run at most
