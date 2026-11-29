@@ -220,7 +220,9 @@ def healthy(context, timeout_ms: int = 20000) -> bool:
     """Can the bot's tab navigate at all?"""
     page = new_tab(context)
     try:
-        page.goto("https://www.linkedin.com/robots.txt", wait_until="commit", timeout=timeout_ms)
+        # The LinkedIn home page, where the bot rests anyway: a person's page, not robots.txt
+        # (opened every half hour from a logged-in browser, that is a bot's signature).
+        page.goto(HOME, wait_until="commit", timeout=timeout_ms)
         return True
     except Exception:  # noqa: BLE001
         return False
