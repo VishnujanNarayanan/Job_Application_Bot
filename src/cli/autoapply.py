@@ -48,6 +48,10 @@ def _loop() -> int:
         try:
             result = runner.run_once()
             print(time.strftime("%H:%M"), json.dumps(result)[:300], flush=True)
+            # The hourly run is done: the backlog it interrupted carries on at once.
+            if result.get("mode") == "fresh" and runner.load_state().get("backlog_queue"):
+                result = runner.run_once(mode="resume")
+                print(time.strftime("%H:%M"), "(backlog resumed)", json.dumps(result)[:300], flush=True)
         except Exception as exc:  # noqa: BLE001 - the loop outlives one bad run
             print(time.strftime("%H:%M"), "run failed:", exc, flush=True)
         # Next slot on the half hour, plus up to 3 min of jitter so it isn't clockwork.

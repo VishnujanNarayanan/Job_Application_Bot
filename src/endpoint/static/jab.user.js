@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.8.9
+// @version      1.9.0
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -1288,6 +1288,9 @@
   }
 
   function report() {
+    // The Easy Apply bot drives the form: what the boxes hold are its own answers and guesses,
+    // not the operator's, so nothing is learned (their answers come via the questions bot).
+    if (AUTO) return;
     const fields = [];
     for (const [ref, r] of refs) {
       if (!r.decision || !r.decision.question || !r.els[0] || !r.els[0].isConnected) continue;

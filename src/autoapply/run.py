@@ -84,6 +84,64 @@ def notify(text: str) -> None:
     t.join(timeout=30)
 
 
+def pause(state: dict, why: str, until: datetime) -> None:
+    """Stop all runs until ``until``: LinkedIn is limiting us. Saved, and the operator told."""
+    state["paused_until"] = until.isoformat(timespec="minutes")
+    save_state(state)
+    log.warning("autoapply_paused", why=why, until=state["paused_until"])
+    notify(f"⏸ Auto-apply paused until {until:%a %H:%M}: {why}. It resumes by itself.")
+
+
+def _retry_note(record: dict) -> str:
+    n = int(record.get("attempts") or 1)
+    return f"\nTried {n} of {MAX_ATTEMPTS}; " + ("it will try again." if n < MAX_ATTEMPTS else "it won't try again.")
+
+
+def notify_photo(text: str, path: str | None) -> None:
+    """A failure on the main bot, with the screenshot taken just before the form was closed
+    (what made it stop). Text only if there is no picture or it can't be sent."""
+    import os
+    import threading
+    from pathlib import Path as _P
+
+    def send() -> None:
+        try:
+            import requests
+
+            token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+            if token and chat and path and _P(path).exists():
+                with open(path, "rb") as fh:
+                    r = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto", timeout=30,
+                                      data={"chat_id": chat, "caption": text[:1024]}, files={"photo": fh})
+                if r.ok and r.json().get("ok"):
+                    return
+            notify(text)
+        except Exception as exc:  # noqa: BLE001
+            from src.autoapply.questions import _redact
+
+            log.warning("autoapply_notify_failed", error=_redact(str(exc))[:200])
+            notify(text)
+
+    threading.Thread(target=send, daemon=True).start()
+
+
+def done_ids(done: list[dict]) -> set[str]:
+    return {d["job_id"] for d in done}
+
+
+def next_fresh_start(now: float | None = None) -> float | None:
+    """When the next fresh (hourly) slot begins, as a timestamp; None without fresh runs."""
+    import time as _time
+
+    every = int(cfg().every_minutes) * 60
+    t = (now if now is not None else _time.time())
+    start = (int(t // every) + 1) * every
+    for k in range(len(cfg().get("schedule") or ["fresh"]) + 1):
+        if mode_now(start + k * every + 1) == "fresh":
+            return float(start + k * every)
+    return None
+
+
 def mode_now(at: float | None = None) -> str:
     """Which run this half-hour slot is: ``autoapply.schedule`` in turn ("fresh": posted in
     the last hour; "backlog": any age, the same search and filters). [fresh, backlog] runs
@@ -330,7 +388,14 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
     cap = int(c.get("max_per_day") or 0)  # 0: no cap
     if not dry and cap and applied_today(state, day) >= cap:
         return {"ran": False, "why": "daily cap reached"}
+    paused = state.get("paused_until")
+    if not force and paused and local < datetime.fromisoformat(paused):
+        return {"ran": False, "why": f"paused (LinkedIn rate limit) until {paused[11:16]}"}
     mode = mode or mode_now()
+    # A backlog that yielded to the hourly run picks up where it stopped (no new search).
+    if mode == "backlog" and state.get("backlog_queue"):
+        mode = "resume"
+    deadline = next_fresh_start() if mode in ("backlog", "resume") else None
 
     try:
         # A Job Bot Edge that stopped navigating (it happens after long sessions) is restarted first.
@@ -341,13 +406,21 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
             edge.restart()
 
         since, found = None, None
-        if bool(c.run_pipeline_first) if pipeline is None else pipeline:
+        if mode != "resume" and (bool(c.run_pipeline_first) if pipeline is None else pipeline):
             log.info("autoapply_pipeline_start", term=str(c.search_term), mode=mode)
             since = datetime.now(timezone.utc) - timedelta(minutes=1)
             found = None
             if str(c.get("find_jobs_in", "edge")) == "edge":
                 with edge.attached() as context:
-                    found = find_jobs(context, mode)
+                    try:
+                        found = find_jobs(context, mode)
+                    except Exception as exc:  # noqa: BLE001
+                        from src.autoapply.discover import RateLimited
+
+                        if isinstance(exc, RateLimited):
+                            pause(state, str(exc), local + timedelta(hours=2))
+                            return {"ran": False, "why": f"paused: {exc}"}
+                        raise
             run_pipeline(found, mode)  # this run's jobs, scored and tailored
             state["backlog"] = load_state().get("backlog", state.get("backlog", {}))  # where the backlog got to
 
@@ -369,7 +442,12 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     known = ROOT / "data" / "autoapply" / "found_known.json"
                     if known.exists():  # earlier matches these searches showed, never tried
                         found_ids |= {f"linkedin-{r['id']}" for r in json.loads(known.read_text())}
-                jobs = candidates(tried, since=since, ids=found_ids)
+                if mode == "resume":
+                    jobs = [j for j in state.get("backlog_queue", []) if j["job_id"] not in tried]
+                    state["backlog_queue"] = []
+                    save_state(state)
+                else:
+                    jobs = candidates(tried, since=since, ids=found_ids)
                 # Jobs that waited for answers come first once every question of theirs is answered.
                 waiting = state.setdefault("waiting", {})
                 ready_again = [w["job"] for j, w in waiting.items()
@@ -384,7 +462,14 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                 if not jobs:
                     return {"ran": True, "applied": 0, "why": "no LinkedIn match in this run's scrape"}
                 ready = prefetch_resumes([j["job_id"] for j in jobs])
-                for job in jobs:
+                for n, job in enumerate(jobs):
+                    if deadline and datetime.now().timestamp() >= deadline:
+                        # The hourly (fresh) run is due: the backlog yields between applications,
+                        # never inside one, and keeps the rest for right after it.
+                        state["backlog_queue"] = [j for j in jobs[n:] if j["job_id"] not in done_ids(done)]
+                        save_state(state)
+                        log.info("autoapply_backlog_yields", left=len(state["backlog_queue"]))
+                        break
                     # Its tailored PDF is rendered before LinkedIn is opened, never while the
                     # resume step waits (a render takes ~30 s); the next job's renders meanwhile.
                     ready[job["job_id"]].wait(timeout=180)
@@ -409,6 +494,10 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                             except Exception:  # noqa: BLE001
                                 pass
                     log.info("autoapply_outcome", job_id=job["job_id"], status=outcome.status, detail=outcome.detail)
+                    if outcome.status == "rate_limited":
+                        tomorrow = (local + timedelta(days=1)).replace(hour=int(c.hours[0]), minute=0, second=0, microsecond=0)
+                        pause(state, outcome.detail, tomorrow)
+                        break
                     if outcome.status == "waiting":
                         # Unapplied until answered: not "tried", so a later run applies it.
                         qids = questions.ask(outcome.asks, job)
@@ -430,7 +519,9 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                         mark_applied(job["job_id"])
                         today = state.setdefault("days", {}).setdefault(day, {"applied": 0})
                         today["applied"] = int(today.get("applied", 0)) + 1
-                        notify(f"✅ Applied (Easy Apply): {title}\n{job['url']}\nApplied today: {today['applied']}"
+                        notify(f"✅ Applied (Easy Apply): {title}\n{job['url']}"
+                               + (f"\nPosted {outcome.posted}" if outcome.posted else "")
+                               + f"\nApplied today: {today['applied']}"
                                + (f"/{cap}" if cap else "")
                                + _defaults_text(outcome.defaults))
                     elif outcome.status == "dry_run":
@@ -438,17 +529,20 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                                + _defaults_text(outcome.defaults))
                     elif outcome.status == "skipped":
                         qs = "\n".join("• " + q for q in outcome.questions[:6])
-                        notify(f"⏭ Skipped {title}: {outcome.detail}\n{qs}\n{job['url']}")
+                        notify_photo(f"⏭ Not applied: {title}\nWhy: {outcome.detail}\n{qs}\n{job['url']}"
+                                     + _retry_note(record), outcome.screenshot)
                     elif outcome.status == "login":
                         notify("🔒 LinkedIn wants you to log in again in the Job Bot Edge:\n"
                                "python -m src.cli.autoapply login")
                         break
                     elif outcome.status == "error":
-                        notify(f"⚠ Easy Apply failed for {title}: {outcome.detail}\n{job['url']}")
+                        notify_photo(f"⚠ Not applied: {title}\nWhy: {outcome.detail}\n{job['url']}"
+                                     + _retry_note(record), outcome.screenshot)
                     save_state(state)
             finally:
                 edge.release(page)
-        return {"ran": True, "dry_run": dry, "results": [{k: d[k] for k in ("job_id", "status", "detail")} for d in done]}
+        return {"ran": True, "mode": mode, "dry_run": dry,
+                "results": [{k: d[k] for k in ("job_id", "status", "detail")} for d in done]}
     finally:
         if bool(c.get("close_edge_after_run", False)):
             edge.close()
