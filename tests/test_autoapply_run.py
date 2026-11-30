@@ -206,3 +206,19 @@ def test_linkedins_todays_limit_dialog_is_recognised() -> None:
     text = ("You reached today’s Easy Apply limit Great effort applying today. We limit Easy Apply submissions to "
             "help ensure each application gets the right attention. Save this job and continue applying tomorrow.")
     assert _LIMIT.search(text)
+
+
+def test_questions_are_not_read_as_errors() -> None:
+    """VenPep, 30 Nov 2026: 'Please enter your notice period in days*' is a question."""
+    import re
+
+    from src.autoapply import linkedin
+
+    src = __import__("inspect").getsource(linkedin._problems)
+    pattern = re.search(r"if \(/(\^.*?\$)/i", src).group(1).replace("\\\\", "\\")
+    rx = re.compile(pattern.replace("(?:", "(?:"), re.I)
+    for q in ["Please enter your notice period in days*", "Please select your total years of professional experience:*",
+              "Please enter your LinkedIn profile URL"]:
+        assert not rx.search(q), q
+    for e in ["This field is required", "Invalid input", "Please enter a valid answer", "Please select an option"]:
+        assert rx.search(e), e

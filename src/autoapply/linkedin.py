@@ -218,7 +218,8 @@ def _problems(modal) -> list[str]:
         // LinkedIn's words in plain text too (2026: the describedby id may not exist).
         for (const e of m.querySelectorAll('p, span, div')) {
             if (e.children.length) continue;
-            if (/^(this field is required|invalid input|please (enter|select|make|provide) [^.]{0,60}|enter a (valid|whole|decimal|number)[^.]{0,60})\.?$/i
+            // LinkedIn's error wording only; never a question ("Please enter your notice period").
+            if (/^(this field is required|invalid input|please enter a valid [^.]{0,40}|please (select|choose) an option|please make a selection|enter a (valid|whole|decimal) (number|value)[^.]{0,40})\.?$/i
                 .test((e.innerText || '').trim())) errs.push(e);
         }
         for (const e of [...new Set(errs)]) {
@@ -406,9 +407,12 @@ _LIMIT = re.compile(r"(reached|hit|exceeded) (the |your |today.s |today's )?(dai
 
 
 def limit_reached(page) -> bool:
-    """LinkedIn telling us to stop: its Easy Apply limit or a too-many-requests page."""
+    """LinkedIn telling us to stop: its Easy Apply limit pop-up. Only dialogs are read, never the
+    page (a job description saying "try again later" is not a limit)."""
     try:
-        return bool(_LIMIT.search(page.evaluate("() => (document.body.innerText || '').slice(0, 20000)")))
+        text = page.evaluate("""() => [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')]
+            .map(d => d.innerText || '').join(' \\n ').slice(0, 5000)""")
+        return bool(_LIMIT.search(text))
     except Exception:  # noqa: BLE001
         return False
 
