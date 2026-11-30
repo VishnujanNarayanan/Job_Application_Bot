@@ -401,9 +401,8 @@ def _fail(page, job_id: str, tag: str, status: str, detail: str, questions: list
     return Outcome(status, detail, shot, list(questions or []))
 
 
-_LIMIT = re.compile(r"(reached|hit|exceeded) (the |your |today.s |today's )?(daily |easy apply )*(application |submission )?limit|"
-                    r"\blimit (daily |easy apply )*(the number of )?(submissions|applications)\b|too many (requests|applications)|"
-                    r"try again (tomorrow|later)|continue applying tomorrow", re.I)
+_LIMIT = re.compile(r"reached (today.s |today's |your |the )?(daily )?easy apply limit|limit easy apply submissions|"
+                    r"easy apply limit for today|continue applying tomorrow", re.I)
 
 
 def limit_reached(page) -> bool:
@@ -513,6 +512,37 @@ def _question_shot(page, job_id: str, question: str) -> str:
         return ""
 
 
+STEPS = ROOT / "data" / "autoapply" / "steps"
+
+
+def capture_step(page, job_id: str, step: int, button: str) -> None:
+    """Before pressing a button: a screenshot of the dialog, its text as read, and every field the
+    form-filler found (question, kind, options, value now, where the answer came from). Kept per
+    job in data/autoapply/steps/ (gitignored) to compare what was shown with what was read.
+    Switched off with autoapply.capture_steps: false."""
+    if not bool(settings.autoapply.get("capture_steps", True)):
+        return
+    import json as _json
+
+    try:
+        folder = STEPS / f"{datetime.now():%Y%m%d}-{re.sub(r'[^a-z0-9-]+', '-', job_id.lower())}"
+        folder.mkdir(parents=True, exist_ok=True)
+        stem = folder / f"{datetime.now():%H%M%S}-{step:02d}-{re.sub(r'[^a-z0-9]+', '-', button.lower()).strip('-')[:30]}"
+        modal = page.locator(MODAL).first
+        try:
+            modal.screenshot(path=str(stem) + ".png", timeout=5000)
+        except Exception:  # noqa: BLE001
+            page.screenshot(path=str(stem) + ".png")
+        text = page.evaluate("""() => [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')]
+            .map(d => d.innerText || '').join('\\n-----\\n')""")
+        (stem.with_suffix(".txt")).write_text(text or "")
+        fields = page.evaluate("() => window.__jabFieldsNow ? window.__jabFieldsNow() : []")
+        (stem.with_suffix(".json")).write_text(_json.dumps({"url": page.url, "button": button, "step": step,
+                                                            "fields": fields}, indent=1, ensure_ascii=False))
+    except Exception:  # noqa: BLE001 - a missed capture never stops an application
+        pass
+
+
 def _signature(modal) -> str:
     """What the step shows: if pressing Next leaves it unchanged, LinkedIn refused it."""
     try:
@@ -590,8 +620,9 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
                 pictured.append(_question_shot(page, job_id, fb.get("question") or ""))
         _pause(0.2, 0.5)
         if limit_reached(page):
+            shot = record_failure(page, job_id, "limit", "LinkedIn says the Easy Apply limit is reached", job_url=job_url)
             _discard(page)
-            return Outcome("rate_limited", "LinkedIn says the Easy Apply limit is reached")
+            return Outcome("rate_limited", "LinkedIn says the Easy Apply limit is reached", shot)
         problems = _problems(modal)
         if problems and all(p.startswith("LinkedIn:") for p in problems):
             if retyped:
@@ -642,6 +673,7 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
                 shot = _shot(page, job_id, "ready-to-submit")
                 _discard(page)
                 return Outcome("dry_run", "filled; stopped before Submit", shot, defaults=defaults)
+            capture_step(page, job_id, step, label)
             btn.click()
             for _ in range(30):
                 time.sleep(0.5)
@@ -661,6 +693,7 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
             shot = record_failure(page, job_id, "no-confirm", "pressed Submit but saw no confirmation", job_url=job_url)
             return Outcome("error", "pressed Submit but saw no confirmation", shot)
         log.info("autoapply_step", job_id=job_id, step=step, button=label)
+        capture_step(page, job_id, step, label)
         seen = _signature(modal)
         retyped = False
         btn.click()

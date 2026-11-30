@@ -146,10 +146,13 @@ def test_a_pause_holds_every_run_until_it_ends(state_file, monkeypatch) -> None:
 def test_linkedin_limit_messages_are_recognised() -> None:
     from src.autoapply.linkedin import _LIMIT
 
-    for t in ["You've reached the Easy Apply application limit for today", "We limit daily submissions to help ensure",
-              "Too many requests. Try again later."]:
+    for t in ["You reached today’s Easy Apply limit", "We limit Easy Apply submissions to help ensure",
+              "Save this job and continue applying tomorrow."]:
         assert _LIMIT.search(t), t
-    assert not _LIMIT.search("There is no limit on salary negotiation")
+    # A form's own wording never pauses the bot (SWITS, 30 Nov 2026).
+    for t in ["There is no limit on salary negotiation", "If the upload fails, try again later",
+              "Too many applications? Shortlisted candidates hear within a week"]:
+        assert not _LIMIT.search(t), t
 
 
 def test_a_refused_search_page_is_a_rate_limit() -> None:
