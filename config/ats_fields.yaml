@@ -207,7 +207,9 @@ fields:
   how_heard:
     asks: ["how did you hear", "where did you hear", "how did you find", "how did you learn about",
            "source of application", "how did you come across", "where did you find", "referral source",
-           "application source", "how did you get to know", "where did you see", "how did you discover"]
+           "application source", "how did you get to know", "where did you see", "how did you discover",
+           "how did you first hear", "where did you first hear", "first hear about", "how did you first learn",
+           "how did you first come across", "first come to know", "first find out"]
 
   # --- money & availability -------------------------------------------------
   ctc_both:
