@@ -387,8 +387,11 @@ def test_consent_boxes_are_ticked_and_entry_places_are_the_entrys(facts) -> None
     from src.autofill.matcher import match_form
 
     ctx = "You declare that you have read and agree to the privacy notice of ACME.* I consent"
-    d = match_form([{"ref": "a", "label": "I consent", "context": ctx, "type": "checkbox_group", "options": ["I consent"]}], facts, {})[0]
+    d = match_form([{"ref": "a", "label": "I consent", "context": ctx, "type": "checkbox_group", "options": ["I consent"]}],
+                   facts, {}, auto=True)[0]
     assert (d["action"], d["value"]) == ("fill", ["I consent"])
+    d = match_form([{"ref": "a", "label": "I consent", "context": ctx, "type": "checkbox_group", "options": ["I consent"]}], facts, {})[0]
+    assert d["action"] != "fill"        # the operator's own browser: theirs to tick
     facts.values["_education"] = [{"institution": "Example University, Dehradun", "degree": "B.Tech", "degree_full": "",
                                    "field": "CS", "score": "", "start": (2021, 8), "end": (2025, 4)}]
     facts.values["city"] = "Kochi"

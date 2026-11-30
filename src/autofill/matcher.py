@@ -1026,7 +1026,7 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
 
 def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
                site: str = "", today: date | None = None,
-               prefilled: list[str] | None = None) -> list[dict[str, Any]]:
+               prefilled: list[str] | None = None, auto: bool = False) -> list[dict[str, Any]]:
     """One decision per field, in the order sent.
 
     Each decision carries ``source``: where its answer came from ("fact:email",
@@ -1050,6 +1050,10 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         fields = [{**f, "type": "number"} if (f.get("type") or "text") == "text"
                   and _NUMERIC_ASK.search(question_text(f)) else f for f in fields]
     matched = [(f, _key_for(f, extra)) for f in fields]
+    # Consent boxes: the Easy Apply bot ticks them (an unticked one fails the application); in the
+    # operator's own browser they stay for the operator to tick.
+    if not auto:
+        matched = [(f, None if k == "consent_box" else k) for f, k in matched]
     # A form with an experience box in years: its months box is the remainder, not the total.
     if any(k == "years_experience" and _experience_unit(question_text(f)) == "year" for f, k in matched):
         matched = [({**f, "_years_box": True} if k == "years_experience" else f, k) for f, k in matched]
