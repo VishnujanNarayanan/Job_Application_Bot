@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.9.1
+// @version      1.9.3
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -706,6 +706,16 @@
     return fields;
   }
 
+  function copiedEntry(el) {
+    let box = el.parentElement;
+    for (let i = 0; i < 12 && box; i++, box = box.parentElement) {
+      const dels = [...box.querySelectorAll('button')].filter((b) => /^\s*delete (experience|education)\s*$/i.test(b.innerText || ''));
+      if (dels.length === 1) return true;
+      if (dels.length > 1) return false;  // the list around several entries: not one entry
+    }
+    return false;
+  }
+
   function jobBlockOf(el) {
     let box = el.parentElement;
     for (let i = 0; i < 10 && box; i++, box = box.parentElement) {
@@ -1299,7 +1309,9 @@
       try { value = readValue(r); } catch (e) { value = '(unreadable)'; }
       out.push({
         question: d.question || clean(labelOf(el) || ''), kind: r.ftype || r.kind || '', options: (r.options || []).slice(0, 15),
-        value: typeof value === 'string' ? value.slice(0, 200) : value, action: d.action || '', source: d.source || '',
+        value: typeof value === 'string' ? value.slice(0, 200) : value,
+        before: r.before === undefined ? '(untouched)' : (typeof r.before === 'string' ? r.before.slice(0, 200) : r.before),
+        action: d.action || '', source: d.source || '',
         fallback: !!d.fallback, required: !!r.required, mark: (el.closest('[title^="Job Bot"]') || el).title || '',
       });
     }
@@ -1447,6 +1459,11 @@
     const r = refs.get(decision.ref);
     if (!r) return;
     const el = r.els[0];
+    // What the site had in this box before the form-filler touched it (step captures compare it).
+    if (r.before === undefined) { try { r.before = readValue(r); } catch (e) { r.before = null; } }
+    // An entry LinkedIn copied from the LinkedIn profile (its block has a "Delete experience" /
+    // "Delete education" button) is never edited: the bot only keeps it or deletes it.
+    if (el && copiedEntry(el)) return;
     // A job block the site already filled (LinkedIn copies jobs from the LinkedIn profile)
     // keeps what it has: never renamed after another job of the profile. Its empty boxes
     // (missing dates) are still filled.
@@ -1614,6 +1631,7 @@
         res = await matchFields({
           url: location.href, job_id: current && current.jobId,
           first: !!(current && !current.opened), fields, prefilled: [...prefilled].filter(Boolean).slice(0, 100),
+          auto: !!AUTO,
         });
       } catch (e) {
         fields.forEach((f) => { const r = refs.get(f.ref); r && r.els.forEach((x) => handled.delete(x)); });

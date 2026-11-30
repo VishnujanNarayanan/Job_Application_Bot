@@ -347,6 +347,10 @@ _FOLLOW_UP = re.compile(r"^(if (yes|so|applicable|any|other)|if you (have|are|an
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
         return None
+    # "You declare that you have read and agree to the privacy notice ...": [ ] I consent.
+    if (f.get("type") or "") in ("checkbox", "checkbox_group") and _CONSENT.search(
+            " ".join([f.get("label") or "", f.get("context") or ""] + [str(o) for o in f.get("options") or []])):
+        return "consent_box"
     # "If you were referred by a current employee, please list their name ... else N/A".
     if _REFERRER_NAME.search(norm(f.get("label") or f.get("context") or "")):
         return "referrer_name"
@@ -640,6 +644,11 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
             return (_study_answer(e["field"]), "fill") if e["field"] else None
         if "degree" in words:
             return (degree_answer(e["degree"], e["degree_full"]), "fill") if e["degree"] else None
+        if words & {"city", "location", "place", "town"}:
+            # The school's place ("UPES, Dehradun" -> Dehradun), never where the operator lives.
+            inst = e.get("institution") or ""
+            place = inst.rsplit(",", 1)[1].strip() if "," in inst else ""
+            return (place, "fill") if place else (None, "unknown")
         if words & {"gpa", "cgpa", "grade", "result", "score", "percentage", "marks"}:
             num = _number(e["score"])
             return (num, "fill") if num else None
@@ -659,8 +668,9 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
         return w["title"], "fill"
     if words & {"company", "employer", "organization", "organisation"}:
         return w["company"], "fill"
-    if "location" in words:
-        return (w["location"], "fill") if w["location"] else None
+    if words & {"location", "city", "place", "town"}:
+        # That job's place, never where the operator lives.
+        return (w["location"], "fill") if w["location"] else (None, "unknown")
     if is_from:
         text = _ym_text(w["start"], part, f)
         return (text, "fill") if text else None
@@ -673,6 +683,10 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
 
 
 _DEVICE = ["Mobile", "Mobile Phone", "Cell", "Cell Phone", "Cellular", "Personal Mobile", "Mobile (Personal)"]
+
+
+_CONSENT = re.compile(r"\b(consent|privacy|agree|declare|declaration|acknowledg\w*|terms|accept|authori[sz]e)\b", re.I)
+_CONSENT_OPTION = re.compile(r"\b(i )?(consent|agree|accept|acknowledge|confirm|declare|yes|authori[sz]e)\b", re.I)
 
 
 _REFERRER_NAME = re.compile(r"\breferr(ed|al|er)\b.*\b(name|who|list|mention|specify|provide)\b|"
@@ -832,6 +846,13 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         cur = str(v.get("salary_currency") or "INR")
         names = {"INR": ["INR", "Indian Rupee", "INR - Indian Rupee", "Indian Rupee (INR)", "Rupee", "Rupees", "₹"]}
         return Answer(cur, names.get(cur.upper(), [cur])), "fill"
+    if key == "consent_box":
+        # Tick the consent option(s): a box about the privacy notice / terms is always agreed to.
+        opts = [str(o) for o in f.get("options") or []]
+        picks = [o for o in opts if _CONSENT_OPTION.search(o) and not re.search(r"\b(not|don.t|do not|disagree|decline)\b", o, re.I)]
+        if (f.get("type") or "") == "checkbox_group":
+            return (Answer(picks, picks), "fill") if picks else (None, "unknown")
+        return True, "fill"
     if key == "was_referred":
         return Answer("No", ["No", "N", "False"]), "fill"  # the bot applies directly: no referral
     if key == "referrer_name":
@@ -1005,7 +1026,7 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
 
 def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
                site: str = "", today: date | None = None,
-               prefilled: list[str] | None = None) -> list[dict[str, Any]]:
+               prefilled: list[str] | None = None, auto: bool = False) -> list[dict[str, Any]]:
     """One decision per field, in the order sent.
 
     Each decision carries ``source``: where its answer came from ("fact:email",
@@ -1029,6 +1050,10 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         fields = [{**f, "type": "number"} if (f.get("type") or "text") == "text"
                   and _NUMERIC_ASK.search(question_text(f)) else f for f in fields]
     matched = [(f, _key_for(f, extra)) for f in fields]
+    # Consent boxes: the Easy Apply bot ticks them (an unticked one fails the application); in the
+    # operator's own browser they stay for the operator to tick.
+    if not auto:
+        matched = [(f, None if k == "consent_box" else k) for f, k in matched]
     # A form with an experience box in years: its months box is the remainder, not the total.
     if any(k == "years_experience" and _experience_unit(question_text(f)) == "year" for f, k in matched):
         matched = [({**f, "_years_box": True} if k == "years_experience" else f, k) for f, k in matched]

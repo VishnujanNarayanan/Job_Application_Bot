@@ -81,6 +81,8 @@ class MatchRequest(BaseModel):
     fields: list[FormField] = Field(default_factory=list, max_length=_MAX_FIELDS)
     #: Labels of fields the page had already answered (Workday pre-selects the phone code).
     prefilled: list[str] = Field(default_factory=list, max_length=100)
+    #: The Easy Apply bot drives the form (not the operator's own browser).
+    auto: bool = False
 
 
 Value = str | list[str] | bool | None
@@ -311,7 +313,7 @@ def match(req: MatchRequest, request: Request,
     fields = [f.model_dump() for f in req.fields]
     job = _with_source(_job_facts(req.job_id), req.url)
     facts = load_facts()
-    decisions = match_form(fields, facts, job, site=seen_at, prefilled=req.prefilled)
+    decisions = match_form(fields, facts, job, site=seen_at, prefilled=req.prefilled, auto=req.auto)
     if req.first:
         _copy_resume_soon(req.job_id)
 
