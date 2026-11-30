@@ -40,7 +40,7 @@ def board(browser, tmp_path, monkeypatch):  # noqa: F811
         out: dict = {}
         if url.endswith("/autofill/match"):
             out = {"decisions": match_form(body["fields"], zoo.facts(), {}, site=ats_of(body["url"]),
-                                           prefilled=body.get("prefilled")),
+                                           prefilled=body.get("prefilled"), auto=bool(body.get("auto"))),
                    "resume": {"url": "http://localhost:8000/resume/j.pdf", "filename": linkedin.settings.resume_filename},
                    "job": {}}
         elif url.endswith("/autofill/site") or "/autofill/site?" in url:
@@ -72,6 +72,7 @@ def test_dry_run_fills_every_step_and_stops_before_submit(board) -> None:
     assert page.evaluate("() => window.__auth") == "Yes"           # radios labelled with the question itself
     assert page.evaluate("() => window.__start") == "Yes"          # already answered by LinkedIn: not "missing"
     assert page.evaluate("() => window.__notice") == "15"          # "15 days" rejected, retyped as 15
+    assert page.evaluate("() => window.__consent") is True         # lone "I consent" box beside its text
     assert page.evaluate("() => window.__sponsor") == "No"
 
 

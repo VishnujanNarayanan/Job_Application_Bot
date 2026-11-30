@@ -48,6 +48,11 @@ const steps = [
        <div><div><div><input id="cs1" type="radio" name="radio-group-cons" aria-label="I am allowing Acme to contact me about future job opportunities for up to 6 months."><label for="cs1"></label></div><div><p>Yes</p></div></div></div>
        <div><div><div><input id="cs2" type="radio" name="radio-group-cons" aria-label="I am allowing Acme to contact me about future job opportunities for up to 6 months."><label for="cs2"></label></div><div><p>No</p></div></div></div>
      </fieldset><p class="ekfreq"></p></div>` : ''}
+   <!-- Hitachi / IFS (2026): a lone consent tick box whose text sits in a block beside it; its
+        value is "on" and its label is empty. Required, said only by the "*" on the sentence. -->
+   <div componentkey="privacy"><p>You declare that you have read and understand the privacy notice of Acme.*</p>
+     <fieldset><div><div><input id="pc" type="checkbox" value="on"><label for="pc"></label></div><div><p>I consent</p></div></div></fieldset>
+     <p class="pcerr"></p></div>
    <!-- Digits only, said only after Next: "15 days" gets "Invalid input"; the bot retypes 15. -->
    <div componentkey="np"><label for="np">What is your Notice Period?*</label><input id="np" required aria-describedby="error-message-np"><p id="error-message-np" class="ekferr"></p></div>
    <fieldset><legend>Will you now or in the future require sponsorship to work in India?*</legend>
@@ -127,6 +132,7 @@ dlg.querySelector('.primary').addEventListener('click', () => {
     if (!/^\d+$/.test(py.value)) { body.querySelector('#error-message-py').textContent = 'Invalid input'; return; }
     const cons = body.querySelector('[componentkey=cons]');
     if (cons && !body.querySelector('input[name=radio-group-cons]:checked')) { cons.querySelector('.ekfreq').textContent = 'This field is required'; return; }
+    if (!body.querySelector('#pc').checked) { body.querySelector('.pcerr').textContent = 'This field is required'; return; }
     const np = body.querySelector('#np');
     if (!/^\d+$/.test(np.value) || new URLSearchParams(location.search).get('reject') === '1') { body.querySelector('#error-message-np').textContent = 'Invalid input'; return; }
     body.querySelector('#error-message-np').textContent = '';
@@ -136,7 +142,7 @@ dlg.querySelector('.primary').addEventListener('click', () => {
     body.querySelectorAll('.exp .err').forEach((e) => { e.textContent = 'This field is required'; }); return; }
   if (at === 0) window.__phone = body.querySelector('#ph').value;
   if (at === 1) { const r = body.querySelector('input[name=doc]:checked'); window.__resume = r ? r.parentElement.innerText.trim() : ''; }
-  if (at === 2) { window.__azure = body.querySelector('#az').value; window.__python = body.querySelector('#py').value; window.__whole = body.querySelector('#wy').value; window.__notice = body.querySelector('#np').value;
+  if (at === 2) { window.__azure = body.querySelector('#az').value; window.__python = body.querySelector('#py').value; window.__whole = body.querySelector('#wy').value; window.__consent = body.querySelector('#pc').checked; window.__notice = body.querySelector('#np').value;
                   const st = body.querySelector('input[name=radio-group-start]:checked'); window.__start = st ? st.parentElement.parentElement.innerText.trim() : '';
                   const au = body.querySelector('input[name=radio-group-auth]:checked'); window.__auth = au ? au.parentElement.parentElement.innerText.trim() : '';
                   const s = body.querySelector('input[name=sp]:checked'); window.__sponsor = s ? s.value : ''; }
