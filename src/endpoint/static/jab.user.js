@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.9.0
+// @version      1.9.1
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -1286,6 +1286,25 @@
     }
     if (failed.length) GM_setValue(QUEUE, failed.concat(GM_getValue(QUEUE, [])).slice(-20));
   }
+
+  // What the form-filler sees right now, field by field (the Easy Apply bot saves it before
+  // every button it presses, next to a screenshot, to find what it misread or missed).
+  window.__jabFieldsNow = () => {
+    const out = [];
+    for (const [ref, r] of refs) {
+      const el = r.els && r.els[0];
+      if (!el || !el.isConnected) continue;
+      const d = r.decision || {};
+      let value = '';
+      try { value = readValue(r); } catch (e) { value = '(unreadable)'; }
+      out.push({
+        question: d.question || clean(labelOf(el) || ''), kind: r.ftype || r.kind || '', options: (r.options || []).slice(0, 15),
+        value: typeof value === 'string' ? value.slice(0, 200) : value, action: d.action || '', source: d.source || '',
+        fallback: !!d.fallback, required: !!r.required, mark: (el.closest('[title^="Job Bot"]') || el).title || '',
+      });
+    }
+    return out;
+  };
 
   function report() {
     // The Easy Apply bot drives the form: what the boxes hold are its own answers and guesses,
