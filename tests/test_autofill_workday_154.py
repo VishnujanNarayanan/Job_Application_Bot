@@ -380,3 +380,17 @@ def test_experience_asked_as_a_label_and_other_takes_its_question(facts) -> None
     assert _one(facts, "Describe your experience with Spark", "textarea")["key"] is None
     d = match_form([{"ref": "o", "label": "Other", "context": "Which tools have you used? Other", "type": "text"}], facts, {})[0]
     assert d["question"].startswith("Which tools have you used")
+
+
+def test_consent_boxes_are_ticked_and_entry_places_are_the_entrys(facts) -> None:
+    """Hitachi / IFS, 30 Nov 2026: a one-option 'I consent' list left unticked failed both."""
+    from src.autofill.matcher import match_form
+
+    ctx = "You declare that you have read and agree to the privacy notice of ACME.* I consent"
+    d = match_form([{"ref": "a", "label": "I consent", "context": ctx, "type": "checkbox_group", "options": ["I consent"]}], facts, {})[0]
+    assert (d["action"], d["value"]) == ("fill", ["I consent"])
+    facts.values["_education"] = [{"institution": "Example University, Dehradun", "degree": "B.Tech", "degree_full": "",
+                                   "field": "CS", "score": "", "start": (2021, 8), "end": (2025, 4)}]
+    facts.values["city"] = "Kochi"
+    d = match_form([{"ref": "c", "label": "City", "type": "text", "group": "Education 1"}], facts, {})[0]
+    assert d["value"] == "Dehradun"      # the school's place, never the home city

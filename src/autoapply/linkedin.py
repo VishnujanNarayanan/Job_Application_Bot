@@ -431,11 +431,11 @@ def _known_company(name: str, known: list[str]) -> bool:
 
 
 def _remove_unknown_jobs(page, job_id: str, log) -> int:
-    """LinkedIn copies jobs from the operator's LinkedIn profile into the form. One the bot's
+    """LinkedIn copies jobs and schools from the operator's LinkedIn profile into the form. One the bot's
     profile doesn't know, with its dates left empty, can't be filled honestly: it is removed
     (Delete experience, then Remove), as the operator does by hand. LinkedIn: "This will not
     affect your LinkedIn profile or future applications". Returns how many were removed."""
-    find = """(m) => [...m.querySelectorAll('button')].filter(b => /^\\s*delete experience\\s*$/i.test(b.innerText || '')).map((b, i) => {
+    find = """(m) => [...m.querySelectorAll('button')].filter(b => /^\\s*delete (experience|education)\\s*$/i.test(b.innerText || '')).map((b, i) => {
         let box = b.parentElement;
         for (let k = 0; k < 8 && box && !box.querySelector('input'); k++) box = box.parentElement;
         for (let k = 0; k < 8 && box && ![...box.querySelectorAll('input')].some(x => /company/i.test((x.labels && x.labels[0] && x.labels[0].innerText) || x.getAttribute('aria-label') || '')); k++) box = box.parentElement;
@@ -463,13 +463,13 @@ def _remove_unknown_jobs(page, job_id: str, log) -> int:
         if target is None:
             break
         try:
-            page.locator(MODAL).first.get_by_role("button", name=re.compile(r"^\s*delete experience\s*$", re.I)).nth(target["i"]).click(timeout=5000)
+            page.locator(MODAL).first.get_by_role("button", name=re.compile(r"^\s*delete (experience|education)\s*$", re.I)).nth(target["i"]).click(timeout=5000)
             page.get_by_role("button", name=re.compile(r"^\s*remove\s*$", re.I)).last.click(timeout=5000)
         except Exception as exc:  # noqa: BLE001 - leave it; the question path takes over
             log.warning("autoapply_remove_job_failed", job_id=job_id, company=target["company"], error=str(exc)[:200])
             break
         removed += 1
-        log.info("autoapply_removed_unknown_job", job_id=job_id, company=target["company"])
+        log.info("autoapply_removed_dateless_entry", job_id=job_id, name=target["company"])
         time.sleep(0.8)
         modal = _modal(page) or modal
     return removed
@@ -527,7 +527,8 @@ def capture_step(page, job_id: str, step: int, button: str) -> None:
     try:
         folder = STEPS / f"{datetime.now():%Y%m%d}-{re.sub(r'[^a-z0-9-]+', '-', job_id.lower())}"
         folder.mkdir(parents=True, exist_ok=True)
-        stem = folder / f"{datetime.now():%H%M%S}-{step:02d}-{re.sub(r'[^a-z0-9]+', '-', button.lower()).strip('-')[:30]}"
+        moment = button if button == "arrived" else f"before-{button}"
+        stem = folder / f"{datetime.now():%H%M%S}-{step:02d}-{re.sub(r'[^a-z0-9]+', '-', moment.lower()).strip('-')[:36]}"
         modal = page.locator(MODAL).first
         try:
             modal.screenshot(path=str(stem) + ".png", timeout=5000)
@@ -606,6 +607,8 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
         if modal is None:
             shot = record_failure(page, job_id, "closed", "the Easy Apply dialog closed unexpectedly", job_url=job_url)
             return Outcome("error", "the Easy Apply dialog closed unexpectedly", shot)
+        if not retyped:
+            capture_step(page, job_id, step, "arrived")  # as LinkedIn showed it, before the bot touches it
         if _resume_step(modal):
             # Nothing to answer here: upload the tailored resume straight away.
             if not upload_tailored(page, modal, job_id, filename):

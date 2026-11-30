@@ -501,6 +501,9 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     if outcome.status == "waiting":
                         # Unapplied until answered: not "tried", so a later run applies it.
                         qids = questions.ask(outcome.asks, job)
+                        notify_photo(f"⏳ Not applied yet: {job['company']} — {job['role']}\nWaiting for your answer on the questions bot:\n"
+                                     + "\n".join("• " + q[:120] for q in outcome.questions[:5]) + f"\n{job['url']}",
+                                     outcome.screenshot)
                         state.setdefault("waiting", {})[job["job_id"]] = {"job": job, "questions": qids,
                                                                          "since": local.isoformat()}
                         done.append({**job, "status": "waiting", "detail": outcome.detail})
