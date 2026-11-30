@@ -126,3 +126,15 @@ def test_a_tap_is_acknowledged_before_it_is_saved(bot) -> None:
 def test_a_bot_token_never_reaches_the_log() -> None:
     err = "HTTPSConnectionPool(host='api.telegram.org'): url: /bot9032419713:AAFTq_x-Y1/sendMessage"
     assert "AAFTq" not in questions._redact(err) and "bot<token>/sendMessage" in questions._redact(err)
+
+
+def test_a_post_forwarded_from_a_channel_connects_the_review_channel(bot, monkeypatch, tmp_path) -> None:
+    sent, learned, updates = bot
+    monkeypatch.setattr(questions, "REVIEW_CHANNEL", tmp_path / "review_channel.json")
+    monkeypatch.delenv("TELEGRAM_REVIEW_CHAT_ID", raising=False)
+    questions.ask([{"question": "Question one?"}], JOB)
+    updates.append({"update_id": 11, "message": {"message_id": 30, "chat": {"id": 42}, "text": "hi",
+                                                 "forward_origin": {"type": "channel", "chat": {"id": -1001234567890, "type": "channel", "title": "Job Bot Reviews"}}}})
+    questions.poll()
+    assert questions.review_chat() == "-1001234567890"
+    assert "Review channel connected" in sent[-1][1]["text"]

@@ -106,7 +106,9 @@ def post_review(title: str, shots: list[str], review_text: str) -> str | None:
 
     import requests
 
-    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_REVIEW_CHAT_ID")
+    from src.autoapply.questions import review_chat
+
+    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), review_chat()
     if not (token and chat):
         return None
     api = f"https://api.telegram.org/bot{token}"
