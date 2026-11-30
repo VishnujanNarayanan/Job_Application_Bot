@@ -31,6 +31,17 @@ log = structlog.get_logger()
 
 ROOT = Path(__file__).resolve().parents[2]
 STORE = ROOT / "data" / "autoapply" / "questions.json"
+REVIEW_CHANNEL = ROOT / "data" / "autoapply" / "review_channel.json"
+
+
+def review_chat() -> str | None:
+    """The private review channel: TELEGRAM_REVIEW_CHAT_ID, else the one connected by forwarding."""
+    if os.environ.get("TELEGRAM_REVIEW_CHAT_ID"):
+        return os.environ["TELEGRAM_REVIEW_CHAT_ID"]
+    try:
+        return str(json.loads(REVIEW_CHANNEL.read_text())["chat_id"])
+    except (FileNotFoundError, ValueError, KeyError):
+        return None
 _LOCK = threading.Lock()
 API = "https://api.telegram.org/bot{token}/{method}"
 
@@ -268,11 +279,21 @@ def poll(wait: int = 0) -> int:
                     _call("editMessageText", chat_id=chat, message_id=cq["message"]["message_id"], text=done)
                 continue
             msg = u.get("message") or {}
-            if str(msg.get("chat", {}).get("id")) != chat or not msg.get("text"):
+            if str(msg.get("chat", {}).get("id")) != chat or not (msg.get("text") or msg.get("forward_origin")
+                                                                  or msg.get("forward_from_chat")):
+                continue
+            origin = msg.get("forward_origin") or {}
+            fchat = origin.get("chat") or msg.get("forward_from_chat") or {}
+            if fchat.get("type") == "channel":
+                # A post forwarded from the operator's private channel: it becomes the review channel.
+                REVIEW_CHANNEL.parent.mkdir(parents=True, exist_ok=True)
+                REVIEW_CHANNEL.write_text(json.dumps({"chat_id": fchat["id"], "title": fchat.get("title")}))
+                _call("sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"],
+                      text=f"✅ Review channel connected: {fchat.get('title') or fchat['id']}. Each Applied message will link to what was sent there.")
                 continue
             reply = (msg.get("reply_to_message") or {}).get("message_id")
             q = by_msg.get(reply)
-            text = msg["text"].strip()
+            text = (msg.get("text") or "").strip()
             if q is None and text.startswith("/start"):
                 _call("sendMessage", chat_id=chat, text="Ready. I'll ask here when a form has a question I can't answer.")
                 continue
