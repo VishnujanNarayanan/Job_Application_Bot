@@ -97,6 +97,46 @@ def _retry_note(record: dict) -> str:
     return f"\nTried {n} of {MAX_ATTEMPTS}; " + ("it will try again." if n < MAX_ATTEMPTS else "it won't try again.")
 
 
+def notify_review(text: str, shots: list[str], review_text: str, job_id: str) -> None:
+    """The Applied message with what was sent: the Review page's pictures as one album (the
+    message as its caption) and its full text as a file."""
+    import json as _json
+    import os
+    import threading
+
+    def send() -> None:
+        try:
+            import requests
+
+            token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+            if not (token and chat):
+                return notify(text)
+            api = f"https://api.telegram.org/bot{token}"
+            files, media = {}, []
+            for n, path in enumerate([p for p in shots if os.path.exists(p)][:10]):
+                files[f"p{n}"] = open(path, "rb")
+                media.append({"type": "photo", "media": f"attach://p{n}", **({"caption": text[:1024]} if n == 0 else {})})
+            if media:
+                r = requests.post(f"{api}/sendMediaGroup", data={"chat_id": chat, "media": _json.dumps(media)},
+                                  files=files, timeout=60)
+                for fh in files.values():
+                    fh.close()
+                if not (r.ok and r.json().get("ok")):
+                    notify(text)
+            else:
+                notify(text)
+            if review_text:
+                requests.post(f"{api}/sendDocument", data={"chat_id": chat, "caption": "Everything that was sent"},
+                              files={"document": (f"review-{job_id}.txt", review_text.encode())}, timeout=30)
+        except Exception as exc:  # noqa: BLE001
+            from src.autoapply.questions import _redact
+
+            log.warning("autoapply_notify_failed", error=_redact(str(exc))[:200])
+            notify(text)
+
+    threading.Thread(target=send, daemon=True).start()
+
+
 def notify_photo(text: str, path: str | None) -> None:
     """A failure on the main bot, with the screenshot taken just before the form was closed
     (what made it stop). Text only if there is no picture or it can't be sent."""
@@ -522,11 +562,15 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                         mark_applied(job["job_id"])
                         today = state.setdefault("days", {}).setdefault(day, {"applied": 0})
                         today["applied"] = int(today.get("applied", 0)) + 1
-                        notify(f"✅ Applied (Easy Apply): {title}\n{job['url']}"
-                               + (f"\nPosted {outcome.posted}" if outcome.posted else "")
-                               + f"\nApplied today: {today['applied']}"
-                               + (f"/{cap}" if cap else "")
-                               + _defaults_text(outcome.defaults))
+                        text = (f"✅ Applied (Easy Apply): {title}\n{job['url']}"
+                                + (f"\nPosted {outcome.posted}" if outcome.posted else "")
+                                + f"\nApplied today: {today['applied']}"
+                                + (f"/{cap}" if cap else "")
+                                + _defaults_text(outcome.defaults))
+                        if outcome.review or outcome.review_text:
+                            notify_review(text, outcome.review, outcome.review_text, job["job_id"])
+                        else:
+                            notify(text)
                     elif outcome.status == "dry_run":
                         notify(f"🧪 Dry run, ready to submit: {title}\n{job['url']}\nScreenshot: {outcome.screenshot}"
                                + _defaults_text(outcome.defaults))

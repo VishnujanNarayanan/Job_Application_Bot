@@ -188,3 +188,14 @@ def test_the_easy_apply_control_can_be_a_link() -> None:
 
     src = inspect.getsource(linkedin._easy_button)
     assert "a[aria-label]" in src and "easy apply to" in src
+
+
+def test_the_review_page_is_recorded_before_submit(board, tmp_path, monkeypatch) -> None:
+    from pathlib import Path
+
+    monkeypatch.setattr(linkedin, "APPLIED", tmp_path / "applied")
+    page = board.new_page()
+    out = linkedin.easy_apply(page, "linkedin-li-1234567890", JOB_URL, dry_run=True, log=structlog.get_logger())
+    assert out.status == "dry_run", out
+    assert out.review and all(Path(p).stat().st_size > 1000 for p in out.review)
+    assert "Review your application" in out.review_text

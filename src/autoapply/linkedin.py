@@ -67,6 +67,8 @@ class Outcome:
     defaults: list[str] = field(default_factory=list)   # questions answered by the never-skip defaults
     asks: list[dict] = field(default_factory=list)      # those questions in full (options, guess): asked on Telegram
     posted: str = ""       # "35 minutes ago", as the job page says (last: positional callers never reach it)
+    review: list[str] = field(default_factory=list)     # the Review page, top to bottom, as pictures
+    review_text: str = ""                               # and as text: every answer that was sent
 
 
 def _pause(lo: float = 0.7, hi: float = 1.8) -> None:
@@ -515,6 +517,38 @@ def _question_shot(page, job_id: str, question: str) -> str:
 STEPS = ROOT / "data" / "autoapply" / "steps"
 
 
+APPLIED = ROOT / "data" / "autoapply" / "applied"
+
+
+def record_review(page, job_id: str, max_shots: int = 6) -> tuple[list[str], str]:
+    """The Review page as sent: pictures top to bottom (the dialog scrolls) and its whole text,
+    kept in data/autoapply/applied/<job>/ (gitignored) and sent with the Applied message."""
+    folder = APPLIED / f"{datetime.now():%Y%m%d-%H%M}-{re.sub(r'[^a-z0-9-]+', '-', job_id.lower())}"
+    shots: list[str] = []
+    text = ""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        modal = page.locator(MODAL).first
+        text = modal.inner_text(timeout=5000)
+        (folder / "review.txt").write_text(text)
+        # The part of the dialog that scrolls.
+        box = modal.evaluate_handle("""(m) => [...m.querySelectorAll('*')].find(e => e.scrollHeight > e.clientHeight + 40
+            && /(auto|scroll)/.test(getComputedStyle(e).overflowY)) || m""")
+        box.evaluate("e => { e.scrollTop = 0; }")
+        for n in range(max_shots):
+            time.sleep(0.3)
+            path = folder / f"review-{n + 1}.png"
+            modal.screenshot(path=str(path), timeout=5000)
+            shots.append(str(path))
+            moved = box.evaluate("e => { const t = e.scrollTop; e.scrollTop = t + e.clientHeight * 0.85; return e.scrollTop > t; }")
+            if not moved:
+                break
+        box.evaluate("e => { e.scrollTop = e.scrollHeight; }")  # the Submit button in view again
+    except Exception:  # noqa: BLE001 - a missing record never stops an application
+        pass
+    return shots, text
+
+
 def capture_step(page, job_id: str, step: int, button: str) -> None:
     """Before pressing a button: a screenshot of the dialog, its text as read, and every field the
     form-filler found (question, kind, options, value now, where the answer came from). Kept per
@@ -672,10 +706,12 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
                     d["shot"] = pic
                 return Outcome("waiting", f"{len(fallbacks)} question(s) need your answer on Telegram",
                                shot, [d["question"] for d in fallbacks], defaults, asks=fallbacks)
+            review, review_text = record_review(page, job_id)
             if dry_run:
                 shot = _shot(page, job_id, "ready-to-submit")
                 _discard(page)
-                return Outcome("dry_run", "filled; stopped before Submit", shot, defaults=defaults)
+                return Outcome("dry_run", "filled; stopped before Submit", shot, defaults=defaults,
+                               review=review, review_text=review_text)
             capture_step(page, job_id, step, label)
             btn.click()
             for _ in range(30):
@@ -692,7 +728,8 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
                                 break
                         except Exception:  # noqa: BLE001
                             pass
-                    return Outcome("applied", "Easy Apply submitted", shot, defaults=defaults)
+                    return Outcome("applied", "Easy Apply submitted", shot, defaults=defaults,
+                                   review=review, review_text=review_text)
             shot = record_failure(page, job_id, "no-confirm", "pressed Submit but saw no confirmation", job_url=job_url)
             return Outcome("error", "pressed Submit but saw no confirmation", shot)
         log.info("autoapply_step", job_id=job_id, step=step, button=label)
