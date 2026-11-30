@@ -247,6 +247,8 @@ def load_facts(profile_path: Path = PROFILE_JSON, answers_path: Path = ANSWERS_P
     salary_cfg = data.get("salary") or {}
     salary = Salary(current=salary_cfg.get("current_ctc_lpa"),
                     expected_min=salary_cfg.get("expected_min_lpa"))
+    if salary_cfg.get("expected_min_lpa") is not None:
+        values["_expected_lpa"] = float(salary_cfg["expected_min_lpa"])  # "ECTC upto 32 LPA?" questions
 
     answers: list[dict[str, Any]] = []
     for key, entry in (data.get("answers") or {}).items():

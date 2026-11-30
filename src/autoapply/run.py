@@ -97,37 +97,56 @@ def _retry_note(record: dict) -> str:
     return f"\nTried {n} of {MAX_ATTEMPTS}; " + ("it will try again." if n < MAX_ATTEMPTS else "it won't try again.")
 
 
-def notify_review(text: str, shots: list[str], review_text: str, job_id: str) -> None:
-    """The Applied message with what was sent: the Review page's pictures as one album (the
-    message as its caption) and its full text as a file."""
+def post_review(title: str, shots: list[str], review_text: str) -> str | None:
+    """The Review page that was sent, as a post in the operator's private review channel
+    (TELEGRAM_REVIEW_CHAT_ID): the pictures as an album, then the whole text as readable
+    messages. Returns a link to the post, or None when there's no channel or it failed."""
     import json as _json
     import os
+
+    import requests
+
+    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_REVIEW_CHAT_ID")
+    if not (token and chat):
+        return None
+    api = f"https://api.telegram.org/bot{token}"
+    first = None
+    paths = [p for p in shots if os.path.exists(p)][:10]
+    if paths:
+        files = {f"p{n}": open(p, "rb") for n, p in enumerate(paths)}
+        media = [{"type": "photo", "media": f"attach://p{n}", **({"caption": f"📄 {title}"[:1024]} if n == 0 else {})}
+                 for n in range(len(paths))]
+        r = requests.post(f"{api}/sendMediaGroup", data={"chat_id": chat, "media": _json.dumps(media)}, files=files, timeout=60)
+        for fh in files.values():
+            fh.close()
+        if r.ok and r.json().get("ok"):
+            first = r.json()["result"][0]["message_id"]
+    # The operator reads the pictures; the text goes too only if asked (autoapply.review_text: true).
+    if first is None or bool(cfg().get("review_text", False)):
+        body = f"📄 {title}\n\n" + "\n".join(line for line in (review_text or "").splitlines() if line.strip())
+        for n in range(0, min(len(body), 4000 * 6), 4000):
+            r = requests.post(f"{api}/sendMessage", json={"chat_id": chat, "text": body[n:n + 4000]}, timeout=30)
+            if first is None and r.ok and r.json().get("ok"):
+                first = r.json()["result"]["message_id"]
+    if first is None:
+        return None
+    cid = str(chat)
+    return f"https://t.me/c/{cid[4:] if cid.startswith('-100') else cid.lstrip('-')}/{first}"
+
+
+def notify_review(text: str, shots: list[str], review_text: str, job_id: str) -> None:
+    """The Applied message, with a link to its review post (what was sent). Without a review
+    channel, the pictures go with the message as before."""
     import threading
 
     def send() -> None:
         try:
-            import requests
-
-            token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
-            if not (token and chat):
-                return notify(text)
-            api = f"https://api.telegram.org/bot{token}"
-            files, media = {}, []
-            for n, path in enumerate([p for p in shots if os.path.exists(p)][:10]):
-                files[f"p{n}"] = open(path, "rb")
-                media.append({"type": "photo", "media": f"attach://p{n}", **({"caption": text[:1024]} if n == 0 else {})})
-            if media:
-                r = requests.post(f"{api}/sendMediaGroup", data={"chat_id": chat, "media": _json.dumps(media)},
-                                  files=files, timeout=60)
-                for fh in files.values():
-                    fh.close()
-                if not (r.ok and r.json().get("ok")):
-                    notify(text)
+            title = text.splitlines()[0].replace("✅ Applied (Easy Apply): ", "")
+            link = post_review(title, shots, review_text)
+            if link:
+                notify(text + f"\n\n🔎 See what was sent → {link}")
             else:
-                notify(text)
-            if review_text:
-                requests.post(f"{api}/sendDocument", data={"chat_id": chat, "caption": "Everything that was sent"},
-                              files={"document": (f"review-{job_id}.txt", review_text.encode())}, timeout=30)
+                notify_photo(text, shots[0] if shots else None)
         except Exception as exc:  # noqa: BLE001
             from src.autoapply.questions import _redact
 
