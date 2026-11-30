@@ -397,3 +397,10 @@ def test_consent_boxes_are_ticked_and_entry_places_are_the_entrys(facts) -> None
     facts.values["city"] = "Kochi"
     d = match_form([{"ref": "c", "label": "City", "type": "text", "group": "Education 1"}], facts, {})[0]
     assert d["value"] == "Dehradun"      # the school's place, never the home city
+
+
+def test_a_ctc_ceiling_question_compares_with_the_expected_ctc(facts) -> None:
+    facts.values["_expected_lpa"] = 6.0
+    ask = lambda q: _one(facts, q, "radio", options=["Yes", "No"])["value"]  # noqa: E731
+    assert ask("ECTC upto 32LPA") == "Yes"
+    assert ask("Our budget is 5 LPA for this role, is that okay?") == "No"

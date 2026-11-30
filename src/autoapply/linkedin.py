@@ -133,10 +133,12 @@ def _through_interstitials(page) -> None:
     its "Continue applying" button opens the application."""
     for _ in range(2):
         cont = None
-        # Not always inside the apply dialog: any visible button on the page.
-        for b in page.query_selector_all("button"):
+        # Not always inside the apply dialog; a button or (since LinkedIn's 2026 change) a link.
+        for b in page.query_selector_all("button, a, [role=button]"):
             try:
-                if b.is_visible() and re.fullmatch(r"\s*continue( applying)?\s*", b.inner_text() or "", re.I):
+                label = (b.get_attribute("aria-label") or "").strip()
+                if b.is_visible() and (re.fullmatch(r"\s*continue( applying)?\s*", b.inner_text() or "", re.I)
+                                       or re.fullmatch(r"continue applying.*", label, re.I)):
                     cont = b
                     break
             except Exception:  # noqa: BLE001
@@ -478,44 +480,25 @@ def _remove_unknown_jobs(page, job_id: str, log) -> int:
 
 
 def _question_shot(page, job_id: str, question: str) -> str:
-    """A picture of one question as LinkedIn shows it (its box, else the whole dialog), for
-    the operator to answer from. "" when none could be taken."""
+    """A picture of one question as LinkedIn shows it: the question scrolled to the middle of
+    the dialog, and the whole dialog photographed (a cut-out rectangle came out garbled in a
+    scrolling dialog). "" when none could be taken."""
     SHOTS.mkdir(parents=True, exist_ok=True)
     path = SHOTS / f"{datetime.now():%Y%m%d-%H%M%S%f}-{re.sub(r'[^a-z0-9-]+', '-', job_id.lower())}-q.png"
     try:
         modal = page.locator(MODAL).first
-        q = question.strip()[:80]
-        box = None
+        q = question.strip()
         if q:
-            hit = modal.locator(f"[aria-label={json.dumps(question.strip())}]").first
+            hit = modal.locator(f"[aria-label={json.dumps(q)}]").first
             if not hit.count():
-                hit = modal.get_by_text(q, exact=False).first
+                hit = modal.get_by_text(q[:80], exact=False).first
             if hit.count():
-                box = hit.locator("xpath=ancestor-or-self::*[@componentkey or self::fieldset][1]").first
-                if not box.count():
-                    box = hit.locator("xpath=..").first
-                box.scroll_into_view_if_needed(timeout=3000)
-        if box is not None and box.count():
-            b = box.bounding_box()
-            if b:
-                # A margin around the box: Telegram refuses a thin strip (PHOTO_INVALID_DIMENSIONS).
-                vw = page.viewport_size or {"width": 1280, "height": 900}
-                h = max(b["height"] + 60, 220)
-                top = max(0, b["y"] + b["height"] / 2 - h / 2)
-                page.screenshot(path=str(path), clip={"x": max(0, b["x"] - 20), "y": top,
-                                                     "width": min(vw["width"], b["width"] + 40), "height": h})
-                return str(path)
-    except Exception:  # noqa: BLE001 - fall back to the whole dialog
-        pass
-    try:
-        page.locator(MODAL).first.screenshot(path=str(path), timeout=5000)
+                hit.evaluate("e => e.scrollIntoView({block: 'center'})")
+                time.sleep(0.3)
+        modal.screenshot(path=str(path), timeout=5000)
         return str(path)
     except Exception:  # noqa: BLE001
         return ""
-
-
-STEPS = ROOT / "data" / "autoapply" / "steps"
-
 
 APPLIED = ROOT / "data" / "autoapply" / "applied"
 
@@ -637,6 +620,7 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
     retypes, retyped = 0, False
     pictured: list[str] = []  # a screenshot per unknown question, in __jabFallbacks order
     for step in range(25):
+        _through_interstitials(page)  # the safety reminder can come up at any step
         modal = _modal(page)
         if modal is None:
             shot = record_failure(page, job_id, "closed", "the Easy Apply dialog closed unexpectedly", job_url=job_url)

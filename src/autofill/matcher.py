@@ -351,6 +351,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if (f.get("type") or "") in ("checkbox", "checkbox_group") and _CONSENT.search(
             " ".join([f.get("label") or "", f.get("context") or ""] + [str(o) for o in f.get("options") or []])):
         return "consent_box"
+    # "ECTC upto 32LPA" / "Budget is 12 LPA, is that OK?" (Yes / No): within the operator's expectation?
+    opts_n = {norm(str(o)) for o in f.get("options") or []}
+    if opts_n and opts_n <= {"yes", "no", "select an option", "select", ""} and _BUDGET.search(norm(f.get("label") or "")):
+        return "ctc_within"
     # "If you were referred by a current employee, please list their name ... else N/A".
     if _REFERRER_NAME.search(norm(f.get("label") or f.get("context") or "")):
         return "referrer_name"
@@ -685,6 +689,10 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
 _DEVICE = ["Mobile", "Mobile Phone", "Cell", "Cell Phone", "Cellular", "Personal Mobile", "Mobile (Personal)"]
 
 
+_BUDGET = re.compile(r"\b(ectc|ctc|salary|budget|compensation|package|pay)\b.*\b\d+(\.\d+)?\s*(lpa|lakhs?|lacs?|l)\b|"
+                     r"\b\d+(\.\d+)?\s*(lpa|lakhs?|lacs?)\b.*\b(ctc|salary|budget|compensation|package)\b")
+
+
 _CONSENT = re.compile(r"\b(consent|privacy|agree|declare|declaration|acknowledg\w*|terms|accept|authori[sz]e)\b", re.I)
 _CONSENT_OPTION = re.compile(r"\b(i )?(consent|agree|accept|acknowledge|confirm|declare|yes|authori[sz]e)\b", re.I)
 
@@ -846,6 +854,13 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         cur = str(v.get("salary_currency") or "INR")
         names = {"INR": ["INR", "Indian Rupee", "INR - Indian Rupee", "Indian Rupee (INR)", "Rupee", "Rupees", "₹"]}
         return Answer(cur, names.get(cur.upper(), [cur])), "fill"
+    if key == "ctc_within":
+        nums = [float(x) for x in re.findall(r"(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?|lacs?|l)\b", question, re.I)]
+        exp = v.get("_expected_lpa")
+        if not nums or exp is None:
+            return None, "unknown"
+        top = max(nums)
+        return ("Yes" if float(exp) <= top else "No"), "fill"
     if key == "consent_box":
         # Tick the consent option(s): a box about the privacy notice / terms is always agreed to.
         opts = [str(o) for o in f.get("options") or []]
