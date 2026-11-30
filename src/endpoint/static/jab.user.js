@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.9.3
+// @version      1.9.4
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -486,14 +486,24 @@
     const group = el.name && root.querySelectorAll
       ? [...root.querySelectorAll('input[name="' + CSS.escape(el.name) + '"]')] : [];
     const shared = own && group.length > 1 && group.every((o) => o === el || clean(labelOf(o) || '') === own);
-    if (!shared) return clean(own || (el.parentElement && textOf(el.parentElement)) || el.value);
+    if (!shared) {
+      const near = own || (el.parentElement && clean(textOf(el.parentElement)));
+      if (near) return clean(near);
+      // LinkedIn (2026) puts a tick box's text ("I consent") in a block beside it, not in its label:
+      // read the box's own block, never its internal value ("on").
+    }
     let box = el.parentElement, best = '';
-    while (box && !group.some((o) => o !== el && box.contains(o))) {
+    // The option's own block: the largest holding no other option and no other form control.
+    const others = (b) => group.some((o) => o !== el && b.contains(o))
+      || [...b.querySelectorAll('input, select, textarea, [role=radio], [role=checkbox]')].some((o) => o !== el);
+    while (box && !others(box)) {
       const t = clean(textOf(box));
       if (t) best = t;
       box = box.parentElement;
     }
-    return best || clean(el.value) || own;
+    if (best) return best;
+    const v = clean(el.value || '');
+    return /^(on|off|true|false|1|0)$/i.test(v) ? '' : (v || own);
   }
 
   function scan() {
