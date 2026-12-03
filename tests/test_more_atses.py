@@ -413,3 +413,14 @@ def test_date_only_sources_are_flagged():
     # Real times, and epoch numbers, are not dates.
     assert not isinstance(ats._when("2026-09-21T09:30:00Z"), ats.PostedDate)
     assert not isinstance(ats._when(1_790_000_000_000), ats.PostedDate)
+
+
+# --- why a description is missing (#202) ---------------------------------------------------
+
+def test_a_failed_detail_call_records_why():
+    p = ats.Posting("greenhouse", "acme", "1", "Backend Engineer", "Pune")
+    lane, _http = _lane("greenhouse", (403, "denied"))
+    assert not poller.fetch_detail(lane, p) and p.detail_error == "http_403"
+    p = ats.Posting("greenhouse", "acme", "2", "Backend Engineer", "Pune")
+    lane, _http = _lane("greenhouse", (200, "<html>not json</html>"))
+    assert not poller.fetch_detail(lane, p) and p.detail_error == "parse_error:JSONDecodeError"

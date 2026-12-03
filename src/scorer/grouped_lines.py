@@ -384,154 +384,171 @@ def apply_grouped_lines(entries: list, profile: Any, keywords: Sequence[Keyword]
         if kl is None:
             continue
         extra_ids = {b.id for blk in cand.blocks for b in blk.bullets if b.is_extra}
-        movable = [
-            b for b in se.bullets
-            if b.id in extra_ids and not b.is_summary
-            and not (g_terms and is_gated(norm(b.text), g_terms))
-        ]
-        # A line may also take a slot the entry has free under its cap, but
-        # only for a required skill the page would otherwise not show. The
-        # entries leading the page may hold more (lead_entry_cap).
-        cap = int(getattr(se, "cap", 0) or 0)
-        if idx < lead_n:
-            cap = max(cap, lead_cap)
-        spare = max(0, cap - len(se.bullets))
-        stay = [b for b in se.bullets if b not in movable]
-        before = kws_in(b.text for b in se.bullets)
-        shown = kws_in(b.text for b in stay)
-        others = [o for j, o in enumerate(entries) if j != idx]
-        elsewhere = kws_in(b.text for o in others for b in o.bullets)
-        # #190: a WEAK main bullet (every asked keyword it says is shown by
-        # another bullet on the page) may give its slot to a line carrying a
-        # required skill the page lacks. Never the lead (summary) bullet,
-        # never a gated bullet, never one holding a real figure.
-        main_ids = {b.id for blk in cand.blocks for b in blk.bullets if not b.is_extra}
-        weak = []
-        for b in stay:
-            if b.is_summary or b.id not in main_ids or _FIGURE.search(b.text):
-                continue
-            if g_terms and is_gated(norm(b.text), g_terms):
-                continue
-            says = kws_in([b.text])
-            rest = kws_in(x.text for x in stay if x is not b) | elsewhere
-            # Only a main carrying at most one asked keyword, all shown elsewhere.
-            if len(says) <= 1 and says <= rest:
-                weak.append(b)
-        weak.sort(key=lambda b: b.score)
-        # An entry with room for a single line may take one more, over its
-        # cap, when that line saves a required skill the page would lose.
-        bonus = 1 if len(movable) + spare + len(weak) == 1 else 0
-        if not movable and not spare and not weak:
-            continue
-        capped_full = {
-            t for t in elsewhere
-            if kw_cap and c_terms and any(hit(c, norm(t)) for c in c_terms)
-            and sum(t in kws_in(b.text for b in o.bullets) for o in others) >= kw_cap
-        }
-
-        cands: list[_Cand] = []
-        for ph in kl.phrases:
-            hits = covered_by(norm(ph.text), keywords)
-            # What the keyword itself implies ("API testing" says Testing) is
-            # not a repeat; anything else the phrase says must be new.
-            own = covered_by(norm(ph.kw), keywords) & shown
-            hits -= own
-            if not hits or hits & shown or hits & capped_full:
-                continue
-            if g_terms and is_gated(norm(ph.text), g_terms):
-                continue
-            # Worth a place: what the extras showed, or what the page lacks.
-            useful = {t for t in hits if t in before or t not in elsewhere}
-            if not useful:
-                continue
-            cands.append(_Cand(ph, hits, useful, weight_of(useful, keywords)))
-
-        # Fillers complete a short line: phrases saying no advert keyword, or
-        # asked keywords only ANOTHER entry shows (repetition across entries is
-        # allowed and counts as evidence), and no tool this entry already names.
-        stay_norm = norm(" \n ".join(b.text for b in stay))
-        cand_ids = {c.phrase.id for c in cands}
-        fillers, filler_hits = [], {}
-        for ph in kl.phrases:
-            if ph.id in cand_ids or (g_terms and is_gated(norm(ph.text), g_terms)):
-                continue
-            if matches(ph.kw, stay_norm):
-                continue
-            h = covered_by(norm(ph.text), keywords)
-            if h & shown or h & capped_full or (h - elsewhere):
-                continue
-            fillers.append(ph)
-            filler_hits[ph.id] = h
-        lines = build_lines(
-            se.id, kl, shown, cands,
-            weights={k.token: k.weight for k in keywords},
-            max_lines=min(max_lines, len(movable) + spare + len(weak) + bonus), max_chars=max_chars,
-            min_keywords=min_kw,
-            overflow_chars=overflow, min_phrases=min_phrases, fillers=fillers,
-            phrase_min_groups=min_groups, priority=required - before - elsewhere,
-            filler_hits=filler_hits,
-        )
-        # Lines past the extras they replace take free slots: each must carry
-        # a required skill no bullet on the page shows.
-        lost = required - before - elsewhere
-        kept, extra_slots, swapped = [], 0, []
-        for parts, new in lines:
-            if len(kept) < len(movable):
-                kept.append((parts, new))
-            elif not new & lost:
-                continue
-            elif extra_slots < spare:
-                kept.append((parts, new))
-                extra_slots += 1
-            elif len(swapped) < len(weak) and _pairs(kl, parts, new, keywords):
-                kept.append((parts, new))
-                swapped.append(weak[len(swapped)])
-            elif bonus:
-                kept.append((parts, new))
-                extra_slots += 1
-                bonus = 0
-        lines = kept
-        if swapped:
-            stay = [b for b in stay if b not in swapped]
+        pinned: set[str] = set()
+        first_bonus: int | None = None
+        for _try in range(3):
+            movable = [
+                b for b in se.bullets
+                if b.id in extra_ids and not b.is_summary and b.id not in pinned
+                and not (g_terms and is_gated(norm(b.text), g_terms))
+            ]
+            # A line may also take a slot the entry has free under its cap, but
+            # only for a required skill the page would otherwise not show. The
+            # entries leading the page may hold more (lead_entry_cap).
+            cap = int(getattr(se, "cap", 0) or 0)
+            if idx < lead_n:
+                cap = max(cap, lead_cap)
+            spare = max(0, cap - len(se.bullets))
+            stay = [b for b in se.bullets if b not in movable]
+            before = kws_in(b.text for b in se.bullets)
             shown = kws_in(b.text for b in stay)
-        if not lines:
-            continue
-        line_bullets = []
-        now_shown = set(shown)
-        for parts, new in lines:
-            text = compose(kl, parts)
-            line_bullets.append(SelectedBullet(line_id(se.id, parts), text, 0.0, False, sorted(new), via="jd"))
-            now_shown |= covered_by(norm(text), keywords)
-        # An extra comes back only for a keyword no line holds, and only into a
-        # freed slot, and only if it repeats nothing.
-        # An unused bonus slot (single-line entries) may keep an extra instead.
-        slots = len(movable) - (len(line_bullets) - extra_slots - len(swapped)) + bonus
-        restored = []
-        for b in sorted(movable, key=lambda b: -weight_of(kws_in([b.text]) - now_shown, keywords)):
-            hits = kws_in([b.text])
-            if slots <= 0 or not (hits - now_shown) or hits & now_shown:
+            others = [o for j, o in enumerate(entries) if j != idx]
+            elsewhere = kws_in(b.text for o in others for b in o.bullets)
+            # #190: a WEAK main bullet (every asked keyword it says is shown by
+            # another bullet on the page) may give its slot to a line carrying a
+            # required skill the page lacks. Never the lead (summary) bullet,
+            # never a gated bullet, never one holding a real figure.
+            main_ids = {b.id for blk in cand.blocks for b in blk.bullets if not b.is_extra}
+            weak = []
+            for b in stay:
+                if b.is_summary or b.id not in main_ids or _FIGURE.search(b.text):
+                    continue
+                if g_terms and is_gated(norm(b.text), g_terms):
+                    continue
+                says = kws_in([b.text])
+                rest = kws_in(x.text for x in stay if x is not b) | elsewhere
+                # Only a main carrying at most one asked keyword, all shown elsewhere.
+                if len(says) <= 1 and says <= rest:
+                    weak.append(b)
+            weak.sort(key=lambda b: b.score)
+            # An entry with room for a single line may take one more, over its
+            # cap, when that line saves a required skill the page would lose.
+            # (A retry keeps the first try's bonus: pinning frees no room.)
+            if first_bonus is None:
+                first_bonus = 1 if len(movable) + spare + len(weak) == 1 else 0
+            bonus = first_bonus
+            if not movable and not spare and not weak and not bonus:
+                break
+            capped_full = {
+                t for t in elsewhere
+                if kw_cap and c_terms and any(hit(c, norm(t)) for c in c_terms)
+                and sum(t in kws_in(b.text for b in o.bullets) for o in others) >= kw_cap
+            }
+
+            cands: list[_Cand] = []
+            for ph in kl.phrases:
+                hits = covered_by(norm(ph.text), keywords)
+                # What the keyword itself implies ("API testing" says Testing) is
+                # not a repeat; anything else the phrase says must be new.
+                own = covered_by(norm(ph.kw), keywords) & shown
+                hits -= own
+                if not hits or hits & shown or hits & capped_full:
+                    continue
+                if g_terms and is_gated(norm(ph.text), g_terms):
+                    continue
+                # Worth a place: what the extras showed, or what the page lacks.
+                useful = {t for t in hits if t in before or t not in elsewhere}
+                if not useful:
+                    continue
+                cands.append(_Cand(ph, hits, useful, weight_of(useful, keywords)))
+
+            # Fillers complete a short line: phrases saying no advert keyword, or
+            # asked keywords only ANOTHER entry shows (repetition across entries is
+            # allowed and counts as evidence), and no tool this entry already names.
+            stay_norm = norm(" \n ".join(b.text for b in stay))
+            cand_ids = {c.phrase.id for c in cands}
+            fillers, filler_hits = [], {}
+            for ph in kl.phrases:
+                if ph.id in cand_ids or (g_terms and is_gated(norm(ph.text), g_terms)):
+                    continue
+                if matches(ph.kw, stay_norm):
+                    continue
+                h = covered_by(norm(ph.text), keywords)
+                if h & shown or h & capped_full or (h - elsewhere):
+                    continue
+                fillers.append(ph)
+                filler_hits[ph.id] = h
+            lines = build_lines(
+                se.id, kl, shown, cands,
+                weights={k.token: k.weight for k in keywords},
+                max_lines=min(max_lines, len(movable) + spare + len(weak) + bonus), max_chars=max_chars,
+                min_keywords=min_kw,
+                overflow_chars=overflow, min_phrases=min_phrases, fillers=fillers,
+                phrase_min_groups=min_groups, priority=required - before - elsewhere,
+                filler_hits=filler_hits,
+            )
+            # Lines past the extras they replace take free slots: each must carry
+            # a required skill no bullet on the page shows.
+            lost = required - before - elsewhere
+            kept, extra_slots, swapped = [], 0, []
+            for parts, new in lines:
+                if len(kept) < len(movable):
+                    kept.append((parts, new))
+                elif not new & lost:
+                    continue
+                elif extra_slots < spare:
+                    kept.append((parts, new))
+                    extra_slots += 1
+                elif len(swapped) < len(weak) and _pairs(kl, parts, new, keywords):
+                    kept.append((parts, new))
+                    swapped.append(weak[len(swapped)])
+                elif bonus:
+                    kept.append((parts, new))
+                    extra_slots += 1
+                    bonus = 0
+            lines = kept
+            if swapped:
+                stay = [b for b in stay if b not in swapped]
+                shown = kws_in(b.text for b in stay)
+            if not lines:
+                break
+            line_bullets = []
+            now_shown = set(shown)
+            for parts, new in lines:
+                text = compose(kl, parts)
+                line_bullets.append(SelectedBullet(line_id(se.id, parts), text, 0.0, False, sorted(new), via="jd"))
+                now_shown |= covered_by(norm(text), keywords)
+            # An extra comes back only for a keyword no line holds, and only into a
+            # freed slot, and only if it repeats nothing.
+            # An unused bonus slot (single-line entries) may keep an extra instead.
+            slots = len(movable) - (len(line_bullets) - extra_slots - len(swapped)) + bonus
+            restored = []
+            for b in sorted(movable, key=lambda b: -weight_of(kws_in([b.text]) - now_shown, keywords)):
+                hits = kws_in([b.text])
+                if slots <= 0 or not (hits - now_shown) or hits & now_shown:
+                    continue
+                restored.append(b)
+                now_shown |= hits
+                slots -= 1
+            new_bullets = stay[:]
+            if movable:
+                at = se.bullets.index(movable[0])
+                at = sum(1 for b in se.bullets[:at] if b in stay)
+            elif swapped:
+                at = sum(1 for b in se.bullets[:se.bullets.index(swapped[0])] if b in stay)
+            else:
+                at = len(new_bullets)
+            new_bullets[at:at] = [*line_bullets, *restored]
+            after = kws_in(b.text for b in new_bullets)
+            # Nothing the page showed may leave it: a keyword may move out of this
+            # entry only when another entry still shows it.
+            gone = (before - after) - elsewhere
+            if any(b.is_summary for b in swapped):
+                break
+            if gone:
+                # Keep the extras saying what would be lost and build the
+                # lines around them, on the same budget.
+                pin = {b.id for b in movable if kws_in([b.text]) & gone}
+                log.debug("grouped_lines_reverted", entry=se.id, lost=sorted(gone),
+                          retry=bool(pin))
+                if not pin:
+                    break
+                pinned |= pin
                 continue
-            restored.append(b)
-            now_shown |= hits
-            slots -= 1
-        new_bullets = stay[:]
-        if movable:
-            at = se.bullets.index(movable[0])
-            at = sum(1 for b in se.bullets[:at] if b in stay)
-        elif swapped:
-            at = sum(1 for b in se.bullets[:se.bullets.index(swapped[0])] if b in stay)
-        else:
-            at = len(new_bullets)
-        new_bullets[at:at] = [*line_bullets, *restored]
-        after = kws_in(b.text for b in new_bullets)
-        # Nothing the page showed may leave it: a keyword may move out of this
-        # entry only when another entry still shows it.
-        gone = (before - after) - elsewhere
-        if gone or any(b.is_summary for b in swapped):
-            log.debug("grouped_lines_reverted", entry=se.id, lost=sorted(gone))
-            continue
-        se.bullets = new_bullets
-        se.covered = set(se.covered) | (after - before)
-        log.debug("grouped_lines", entry=se.id, lines=len(line_bullets),
-                  extras_kept=len(restored), extras_before=len(movable),
-                  mains_swapped=[b.id for b in swapped])
+            se.bullets = new_bullets
+            se.covered = set(se.covered) | (after - before)
+            log.debug("grouped_lines", entry=se.id, lines=len(line_bullets),
+                      extras_kept=len(restored), extras_before=len(movable),
+                      mains_swapped=[b.id for b in swapped])
+            break
+

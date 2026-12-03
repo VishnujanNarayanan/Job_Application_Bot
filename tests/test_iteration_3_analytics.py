@@ -67,10 +67,48 @@ def _make_not_applied(reason: str, **overrides) -> NotApplied:
 
 
 def _session_returning(pairs: list[tuple]) -> MagicMock:
-    """A session whose single `execute()` yields the given row tuples."""
+    """A session whose single `execute()` yields the given (verdict, job)
+    pairs as the flat rows the column queries return (#201): one row with
+    both models' columns, the verdict's winning a shared name."""
+    from types import SimpleNamespace
+
+    import hashlib
+
+    from src.state.selection_compat import title_alias_of
+
+    def flat(pair):
+        row = SimpleNamespace()
+        for obj in reversed(pair):
+            for col in obj.__table__.columns:
+                setattr(row, col.key, getattr(obj, col.key))
+        # What the SQL computes: the title alias and the description's md5.
+        row.alias = title_alias_of(getattr(row, "selection_json", None)) or None
+        jd = getattr(row, "jd_text", None)
+        row.jd_md5 = hashlib.md5(jd.encode()).hexdigest() if jd else None
+        _TEXTS[row.job_id] = jd
+        return row
+
+    rows = [flat(p) for p in pairs]
     session = MagicMock()
-    session.execute.return_value = pairs
+    session.execute.return_value = _Rows(rows)
     return session
+
+
+#: job_id -> description, served by the patched text cache.
+_TEXTS: dict = {}
+
+
+class _Rows(list):
+    def all(self):
+        return list(self)
+
+
+@pytest.fixture(autouse=True)
+def _text_cache(monkeypatch):
+    from src.state import text_cache
+
+    _TEXTS.clear()
+    monkeypatch.setattr(text_cache, "jd_texts", lambda _s, wanted, **_k: {k: _TEXTS.get(k) for k in wanted})
 
 
 def _read_csv(path: Path) -> list[list[str]]:

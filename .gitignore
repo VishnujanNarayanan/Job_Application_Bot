@@ -60,6 +60,8 @@ data/reports/*
 data/registry/
 # Match-quality benchmark (#179): JD text, the profile and gold labels.
 data/benchmark/
+# Live adverts fetched for term discovery (tools.advert_corpus): third-party text.
+data/corpus/
 data/tailored/*
 !data/tailored/.gitkeep
 # Saved role_category/role_level classifier models (local, regenerable)
@@ -116,3 +118,16 @@ Thumbs.db
 
 # ATS form answers (personal; questions live in docs/ats_questions.yaml)
 data/ats_answers.yaml
+# Questions the autofill has seen (#154), merged into the catalog by
+# tools/ats_catalog_sync.py; and the answers file's temp copy while it is written.
+data/ats_questions_seen.jsonl
+data/ats_answers.yaml.tmp
+data/ats_learned.yaml
+data/ats_learned.yaml.tmp
+data/ats_sites.json
+data/ats_sites.json.tmp
+# Easy Apply bot: screenshots of filled forms (personal data) and its run state.
+data/autoapply/
+
+# Local caches: the profile embeddings cache holds profile text (#201)
+data/cache/

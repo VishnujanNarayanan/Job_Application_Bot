@@ -153,6 +153,7 @@ def world(monkeypatch):
         yield db
 
     monkeypatch.setattr(ta, "_session_scope", scope)
+    monkeypatch.setattr(ta, "_offset_memo", {})
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", CHAT)
     return db
@@ -260,3 +261,18 @@ def test_match_notification_has_a_decision_row():
     assert [b.text for b in rows[0]] == ["Apply", "Resume PDF", "Resume DOCX"]
     assert [b.text for b in rows[1]] == ["Mark applied", "Dismiss"]
     assert ta.parse_callback(rows[1][0].callback_data) == ("applied", "job123")
+
+
+def test_idle_polls_never_touch_the_database(world, monkeypatch):
+    """#201: the offset is read once per process, then kept in memory, so
+    a poll with no taps opens no session (it used to every 5 seconds)."""
+    opened = []
+    inner = ta._session_scope
+    monkeypatch.setattr(ta, "_session_scope", lambda: opened.append(1) or inner())
+    _run(_Bot([]))
+    assert len(opened) == 1          # the first poll reads the offset
+    _run(_Bot([]))
+    _run(_Bot([]))
+    assert len(opened) == 1          # idle polls: nothing
+    _run(_Bot([_tap(10, ta.callback_data("applied", "job1"))]))
+    assert ta._offset_memo["offset"] == 11

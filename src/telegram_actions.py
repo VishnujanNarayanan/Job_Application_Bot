@@ -151,9 +151,20 @@ def _session_scope():
     return session_scope()
 
 
+#: The update offset as this process last read or wrote it. The endpoint
+#: polls every 5 seconds; reading the offset from the database each time was
+#: ~17,000 queries a day that also kept Neon's compute from ever suspending
+#: (#201). It is read once, then written (to memory and the database) only
+#: when updates arrive. Another process advancing it is harmless: Telegram
+#: never returns an update a later offset has confirmed.
+_offset_memo: dict[str, int | None] = {}
+
+
 async def _process(token: str, chat_id: str) -> int:
-    with _session_scope() as session:
-        offset = _load_offset(session)
+    if "offset" not in _offset_memo:
+        with _session_scope() as session:
+            _offset_memo["offset"] = _load_offset(session)
+    offset = _offset_memo["offset"]
 
     recorded = 0
     async with Bot(token=token) as bot:
@@ -167,6 +178,7 @@ async def _process(token: str, chat_id: str) -> int:
                 recorded += 1
             with _session_scope() as session:
                 _save_offset(session, update.update_id + 1)
+            _offset_memo["offset"] = max(_offset_memo.get("offset") or 0, update.update_id + 1)
     return recorded
 
 

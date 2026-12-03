@@ -36,6 +36,8 @@ fitting jobs), ``active`` (anything posted in the last 7 days), ``quiet``
 
 from __future__ import annotations
 
+import hashlib
+
 import difflib
 import re
 import threading
@@ -45,6 +47,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import requests
 import structlog
@@ -158,12 +161,14 @@ class Board:
     poll_error: str | None = None
     # The list's ETag from the last poll, sent as If-None-Match (#112).
     etag: str | None = None
+    # Fingerprint of the last complete list's posting ids (0019).
+    list_fp: str | None = None
 
     @classmethod
     def of(cls, row) -> "Board":
         return cls(row.ats, row.board_id, row.board_name or row.company, row.company_key,
                    row.polled_at, row.fits_7d, row.target_posted_7d, row.tier, row.poll_error,
-                   row.etag)
+                   row.etag, getattr(row, "list_fp", None))
 
     @property
     def gone_count(self) -> int:
@@ -198,6 +203,23 @@ class BoardResult:
     not_modified: bool = False
     etag: str | None = None
 
+    @property
+    def fp(self) -> str | None:
+        """The list's fingerprint: a hash of its posting ids, or None when the
+        list was not read in full."""
+        if not self.complete or self.error or self.not_modified:
+            return None
+        ids = sorted({p.posting_id for p in self.postings})
+        return hashlib.sha1("\n".join(ids).encode()).hexdigest()
+
+    @property
+    def unchanged(self) -> bool:
+        """The list is the one recorded last time: a 304, or a complete list
+        whose fingerprint matches the board's."""
+        if self.not_modified:
+            return True
+        return bool(self.board.list_fp) and self.fp == self.board.list_fp
+
 
 # --- Fetching ------------------------------------------------------------------------
 
@@ -213,8 +235,12 @@ def due_boards(session, now: datetime, atses) -> list[Board]:
 
     from src.state.models import AtsBoard
 
-    rows = session.scalars(
-        select(AtsBoard)
+    # Only the columns Board.of reads: whole rows were ~2.5 MB of transfer a
+    # run, two thirds of it locations and jobs_url, which polling never uses.
+    rows = session.execute(
+        select(AtsBoard.ats, AtsBoard.board_id, AtsBoard.board_name, AtsBoard.company, AtsBoard.company_key,
+               AtsBoard.polled_at, AtsBoard.fits_7d, AtsBoard.target_posted_7d, AtsBoard.tier,
+               AtsBoard.poll_error, AtsBoard.etag, AtsBoard.list_fp)
         .where(AtsBoard.poll.is_(True), AtsBoard.ats.in_(list(atses)))
         .where(or_(AtsBoard.next_poll_at.is_(None), AtsBoard.next_poll_at <= now))
         .order_by(AtsBoard.next_poll_at.asc().nullsfirst(), AtsBoard.polled_at.asc().nullsfirst())
@@ -508,10 +534,12 @@ def fetch_detail(lane: Lane, posting: ats.Posting) -> bool:
     else:
         status, body = lane.get(url)
     if status != 200:
+        posting.detail_error = f"http_{status}"
         return False
     try:
         ats.parse_detail(posting, body)
-    except (ValueError, AttributeError, TypeError):
+    except (ValueError, AttributeError, TypeError) as exc:
+        posting.detail_error = f"parse_error:{type(exc).__name__}"
         return False
     return True
 
@@ -642,7 +670,7 @@ def fetch_lists(boards: list[Board], lanes: dict[str, Lane], *, budget_s: float,
 def fetch_details(postings: list[ats.Posting], lanes: dict[str, Lane], *, delay: float = 1.0,
                   budget_s: float | None = None, parallel: int = 1) -> dict[str, bool]:
     """job_id -> whether the description was fetched. A posting the lanes did
-    not reach within ``budget_s`` is absent (the caller forgets it, so the
+    not reach within ``budget_s`` is absent (the caller leaves it PENDING, so the
     next run fetches it): the first sweep of big Workday tenants spent 26
     minutes here and the run hit the job's 58-minute limit (2026-11-03)."""
     work: dict[str, list] = {}
@@ -735,6 +763,13 @@ class PollStats:
     postings_failed: int = 0
     # Later copies of a requisition already seen on another board (#186).
     repeat_requisitions: int = 0
+    # Boards last read more than ats_poll.stale_board_hours ago, baselined.
+    stale_boards: int = 0
+    # PENDING postings retired at the run's start: closed, or older than the
+    # backlog window (never sent again).
+    retired_pending: int = 0
+    # Postings given up on after ats_poll.detail_max_tries failed fetches (#202).
+    gave_up: int = 0
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -766,6 +801,11 @@ class Ledger:
         self.now = now
         self.known: dict[tuple[str, str], dict[str, Known]] = known or {}
         self.hours = {**TIER_HOURS, **(tier_hours or {})}
+        # Boards whose list is unchanged: only their PENDING rows are in
+        # ``known``; ``summary`` holds (newest unskipped first_seen_at, newest
+        # open posted_at) for the tier.
+        self.unchanged: set[tuple[str, str]] = set()
+        self.summary: dict[tuple[str, str], tuple] = {}
         self.inserts: list[dict] = []
         self.seen: list[tuple[str, str, str]] = []
         self.closed: list[tuple[str, str, str]] = []
@@ -773,31 +813,63 @@ class Ledger:
         self._sent: set[tuple[str, str]] = set()
 
     @classmethod
-    def load(cls, session, boards: list[Board], now: datetime, tier_hours: dict | None = None) -> "Ledger":
-        from sqlalchemy import select, tuple_
+    def load(cls, session, items: list, now: datetime, tier_hours: dict | None = None) -> "Ledger":
+        """Load what :meth:`record` needs. ``items`` are the fetched
+        :class:`BoardResult` (or plain boards, all loaded in full).
+
+        A board whose list is unchanged (a 304, or the same fingerprint as its
+        last complete list) needs only its PENDING rows and two dates for its
+        tier, not every posting it ever listed: re-reading those every poll was
+        most of the database's network transfer (0019)."""
+        from sqlalchemy import func, select, tuple_
 
         from src.state.models import AtsPosting
 
+        results = [i for i in items if isinstance(i, BoardResult)]
+        boards = [i.board if isinstance(i, BoardResult) else i for i in items]
+        same = {(r.board.ats, r.board.board_id) for r in results if r.unchanged}
         known: dict[tuple[str, str], dict[str, Known]] = {(b.ats, b.board_id): {} for b in boards}
-        keys = list(known)
-        for i in range(0, len(keys), 1000):
-            rows = session.execute(
-                select(AtsPosting.ats, AtsPosting.board_id, AtsPosting.posting_id, AtsPosting.first_seen_at,
-                       AtsPosting.skipped, AtsPosting.closed_at, AtsPosting.posted_at, AtsPosting.status)
-                .where(tuple_(AtsPosting.ats, AtsPosting.board_id).in_(keys[i:i + 1000])))
+        full = [k for k in known if k not in same]
+        cols = (AtsPosting.ats, AtsPosting.board_id, AtsPosting.posting_id, AtsPosting.first_seen_at,
+                AtsPosting.skipped, AtsPosting.closed_at, AtsPosting.posted_at, AtsPosting.status)
+        for i in range(0, len(full), 1000):
+            rows = session.execute(select(*cols).where(tuple_(AtsPosting.ats, AtsPosting.board_id).in_(full[i:i + 1000])))
             for a, b, pid, first, skipped, closed, posted, status in rows:
                 known[(a, b)][pid] = Known(first, skipped, closed, posted, status)
-        return cls(now, known, tier_hours)
+        keys = sorted(same)
+        summary = {}
+        for i in range(0, len(keys), 1000):
+            chunk = keys[i:i + 1000]
+            where = tuple_(AtsPosting.ats, AtsPosting.board_id).in_(chunk)
+            for a, b, pid, first, skipped, closed, posted, status in session.execute(
+                    select(*cols).where(where, AtsPosting.status == PENDING)):
+                known[(a, b)][pid] = Known(first, skipped, closed, posted, status)
+            for a, b, sent, posted in session.execute(
+                    select(AtsPosting.ats, AtsPosting.board_id,
+                           func.max(AtsPosting.first_seen_at).filter(AtsPosting.skipped.is_(None)),
+                           func.max(AtsPosting.posted_at).filter(AtsPosting.closed_at.is_(None)))
+                    .where(where).group_by(AtsPosting.ats, AtsPosting.board_id)):
+                summary[(a, b)] = (sent, posted)
+        ledger = cls(now, known, tier_hours)
+        ledger.unchanged, ledger.summary = same, summary
+        return ledger
 
     def record(self, res: BoardResult, classify: Callable, *, baseline_hours: float,
-               stats: PollStats) -> list[ats.Posting]:
+               stats: PollStats, stale_hours: float | None = None) -> list[ats.Posting]:
         """New postings to send on (not skipped, not a first poll's
-        baseline); queues what to write."""
+        baseline); queues what to write.
+
+        A board last read more than ``stale_hours`` ago is baselined like a
+        first poll: after an outage (Neon locked for four weeks, #203) its
+        unseen postings are weeks deep, and only the last ``baseline_hours``
+        of them are worth sending on."""
         board, now = res.board, self.now
         known = self.known.setdefault((board.ats, board.board_id), {})
         if res.not_modified:
             stats.not_modified += 1
             return []
+        if (board.ats, board.board_id) in self.unchanged:
+            return self._record_unchanged(res, classify, known, stats)
         if (not res.postings and board.poll_error != EMPTY_ONCE
                 and any(k.closed_at is None for k in known.values())):
             # Could be a glitch or quiet throttling: close nothing until a
@@ -808,6 +880,10 @@ class Ledger:
                         open=sum(k.closed_at is None for k in known.values()))
             return []
         first_poll = board.polled_at is None or not known
+        if (not first_poll and stale_hours and board.polled_at is not None
+                and now - board.polled_at > timedelta(hours=stale_hours)):
+            first_poll = True
+            stats.stale_boards += 1
         send, kept = [], set()
         for p in res.postings:
             # A list can name one posting twice (a paged search reshuffling
@@ -854,10 +930,39 @@ class Ledger:
                     stats.closed += 1
         return send
 
+    def _record_unchanged(self, res: BoardResult, classify: Callable, known: dict, stats) -> list:
+        """A list identical to the last one: every posting is already known,
+        so stamp them seen and re-send any still PENDING; insert and close
+        nothing."""
+        board, now = res.board, self.now
+        send, kept = [], set()
+        for p in res.postings:
+            if p.posting_id in kept:
+                continue
+            reason = classify(p)
+            if reason == DROP:
+                continue
+            kept.add(p.posting_id)
+            self.seen.append((p.ats, p.board_id, p.posting_id))
+            row = known.get(p.posting_id)
+            if row and row.status == PENDING and row.first_seen_at < now and reason is None:
+                stats.requeued += 1
+                send.append(p)
+                self._sent.add((board.ats, board.board_id))
+        return send
+
     def tier(self, res: BoardResult) -> str:
         """hot / active / quiet, from what this board has shown."""
         board, week = res.board, self.now - timedelta(days=7)
         known = self.known.get((board.ats, board.board_id), {})
+        key = (board.ats, board.board_id)
+        if key in self.unchanged:
+            last_sent, last_open = self.summary.get(key, (None, None))
+            sent = key in self._sent or bool(last_sent and last_sent >= week)
+            if sent:
+                return "hot"
+            posted = [last_open] if res.not_modified else [p.posted_at for p in res.postings]
+            return "active" if any(t and t >= week for t in posted) else "quiet"
         sent = (board.ats, board.board_id) in self._sent or any(
             k.skipped is None and k.first_seen_at >= week for k in known.values())
         if sent or (board.polled_at is None and ((board.fits_7d or 0) > 0 or (board.target_posted_7d or 0) > 0)):
@@ -897,8 +1002,10 @@ class Ledger:
         # An empty list held open keeps the old one, so the next poll reads
         # the list again rather than getting a 304 for the empty one.
         etag = res.board.etag if (res.error or res.held_empty or res.not_modified) else res.etag
+        # The fingerprint of a list read in full; otherwise the old one stands.
+        fp = None if (res.error or res.held_empty) else res.fp
         self.boards.append(dict(ats=res.board.ats, board_id=res.board.board_id, error=error,
-                                tier=tier, due=due, stop=stop, etag=etag))
+                                tier=tier, due=due, stop=stop, etag=etag, fp=fp))
 
     def flush(self, session) -> int:
         """Write everything queued; returns the number of statements sent."""
@@ -922,7 +1029,7 @@ class Ledger:
                 "now": self.now, "a": [r["ats"] for r in chunk], "b": [r["board_id"] for r in chunk],
                 "err": [r["error"] for r in chunk], "tier": [r["tier"] for r in chunk],
                 "due": [r["due"] for r in chunk], "stop": [r["stop"] for r in chunk],
-                "etag": [r["etag"] for r in chunk]})
+                "etag": [r["etag"] for r in chunk], "fp": [r.get("fp") for r in chunk]})
             statements += 1
         self.inserts, self.seen, self.closed, self.boards = [], [], [], []
         return statements
@@ -934,10 +1041,11 @@ _SEEN_SQL = f"UPDATE ats_postings AS p SET last_seen_at = :now, closed_at = NULL
 _CLOSED_SQL = f"UPDATE ats_postings AS p SET closed_at = :now {_KEYS}"
 _BOARDS_SQL = (
     "UPDATE ats_boards AS x SET polled_at = :now, poll_error = u.err, "
-    "tier = COALESCE(u.tier, x.tier), next_poll_at = u.due, poll = x.poll AND NOT u.stop, etag = u.etag "
+    "tier = COALESCE(u.tier, x.tier), next_poll_at = u.due, poll = x.poll AND NOT u.stop, etag = u.etag, "
+    "list_fp = COALESCE(u.fp, x.list_fp) "
     "FROM unnest(CAST(:a AS text[]), CAST(:b AS text[]), CAST(:err AS text[]), CAST(:tier AS text[]), "
-    "CAST(:due AS timestamptz[]), CAST(:stop AS boolean[]), CAST(:etag AS text[])) "
-    "AS u(ats, board_id, err, tier, due, stop, etag) "
+    "CAST(:due AS timestamptz[]), CAST(:stop AS boolean[]), CAST(:etag AS text[]), CAST(:fp AS text[])) "
+    "AS u(ats, board_id, err, tier, due, stop, etag, fp) "
     "WHERE x.ats = u.ats AND x.board_id = u.board_id")
 
 
@@ -958,8 +1066,25 @@ def mark_done(session, job_ids: list[str]) -> int:
     if not job_ids:
         return 0
     return session.execute(text(
-        "UPDATE ats_postings SET status = :done WHERE status = :pending AND job_id = ANY(CAST(:ids AS text[]))"),
+        "UPDATE ats_postings SET status = :done WHERE status = :pending AND skipped IS NULL "
+        "AND job_id = ANY(CAST(:ids AS text[]))"),
         {"done": DONE, "pending": PENDING, "ids": list(job_ids)}).rowcount
+
+
+def retire_pending(session, *, now: datetime, max_age_days: float) -> int:
+    """Stop re-sending PENDING postings that can no longer be sent: ones whose
+    posting has closed (no list will name it again) and ones first seen more
+    than ``max_age_days`` ago (past the backlog window). Each such row made
+    :func:`requeue_pending` clear its board's ETag, so the board was read in
+    full on every run, for ever. Returns how many were retired."""
+    from sqlalchemy import text
+
+    return session.execute(text(
+        "UPDATE ats_postings SET status = NULL, "
+        "skipped = CASE WHEN closed_at IS NOT NULL THEN 'closed_pending' ELSE 'stale_pending' END "
+        "WHERE status = :pending AND (closed_at IS NOT NULL OR first_seen_at < :oldest) "
+        "AND NOT EXISTS (SELECT 1 FROM all_jobs j WHERE j.job_id = ats_postings.job_id)"),
+        {"pending": PENDING, "oldest": now - timedelta(days=max_age_days)}).rowcount or 0
 
 
 def requeue_pending(session) -> int:
@@ -988,30 +1113,47 @@ def requeue_pending(session) -> int:
     return int(stranded)
 
 
-def forget(session, p: ats.Posting) -> None:
-    """Drop a posting's row so the next poll treats it as new (its
-    description could not be fetched). The board's ETag goes too: the next
-    poll must read the list, not get a 304 for it."""
-    from sqlalchemy import delete, update
+def detail_failed(session, p: ats.Posting, *, counts: bool, max_tries: int) -> bool:
+    """A posting sent on this run that could not become a job (no
+    description, or it failed to convert). Its row stays PENDING, so the next
+    run sends it again (:func:`requeue_pending`), and the board keeps its list
+    fingerprint: an unchanged list re-sends its PENDING rows without a full
+    read. A failure that ``counts`` (not one the detail budget merely
+    deferred) adds a try; at ``max_tries`` the posting is recorded as skipped
+    ``no_description`` and never retried (#202: 300-430 postings a run were
+    retried for ever, each making its board read in full). Returns True when
+    it was given up on."""
+    from sqlalchemy import text
 
-    from src.state.models import AtsBoard, AtsPosting
+    if not counts:
+        return False
+    row = session.execute(text(
+        "UPDATE ats_postings SET detail_tries = detail_tries + 1 "
+        "WHERE ats = :a AND board_id = :b AND posting_id = :p RETURNING detail_tries"),
+        {"a": p.ats, "b": p.board_id, "p": p.posting_id}).first()
+    if row is None or row[0] < max_tries:
+        return False
+    session.execute(text(
+        "UPDATE ats_postings SET status = NULL, skipped = 'no_description' "
+        "WHERE ats = :a AND board_id = :b AND posting_id = :p"),
+        {"a": p.ats, "b": p.board_id, "p": p.posting_id})
+    return True
 
-    session.execute(delete(AtsPosting).where(AtsPosting.ats == p.ats, AtsPosting.board_id == p.board_id,
-                                             AtsPosting.posting_id == p.posting_id))
-    # Due again at once: a posting deferred by the detail budget should wait
-    # for the next run, not for the board's tier interval.
-    session.execute(update(AtsBoard).where(AtsBoard.ats == p.ats, AtsBoard.board_id == p.board_id)
-                    .values(etag=None, next_poll_at=None))
 
-
-def prune(session, *, now: datetime | None = None, days: int = 60) -> int:
-    """Forget postings closed more than ``days`` ago."""
-    from sqlalchemy import delete
+def prune(session, *, now: datetime | None = None, days: int = 60, skipped_days: int = 7) -> int:
+    """Forget postings closed more than ``days`` ago, or ``skipped_days`` for
+    postings that were skipped. A skipped posting's row only stops it being
+    checked as new; if one reopens after it is forgotten, its filter skips it
+    again. Sent-on postings keep the longer window, which the requisition
+    dedupe (ats_dedupe.REQUISITION_DAYS) reads."""
+    from sqlalchemy import and_, delete, or_
 
     from src.state.models import AtsPosting
 
     now = now or datetime.now(timezone.utc)
-    result = session.execute(delete(AtsPosting).where(AtsPosting.closed_at < now - timedelta(days=days)))
+    result = session.execute(delete(AtsPosting).where(or_(
+        AtsPosting.closed_at < now - timedelta(days=days),
+        and_(AtsPosting.skipped.isnot(None), AtsPosting.closed_at < now - timedelta(days=skipped_days)))))
     return result.rowcount or 0
 
 
@@ -1024,7 +1166,8 @@ def closed_job_ids(session, job_ids: list[str]) -> set[str]:
     if not job_ids:
         return set()
     return set(session.scalars(
-        select(AtsPosting.job_id).where(AtsPosting.job_id.in_(job_ids), AtsPosting.closed_at.isnot(None))))
+        select(AtsPosting.job_id).where(AtsPosting.job_id.in_(job_ids), AtsPosting.skipped.is_(None),
+                                        AtsPosting.closed_at.isnot(None))))
 
 
 # --- Dedupe against LinkedIn / Naukri ---------------------------------------------------
@@ -1135,19 +1278,56 @@ def portal_jobs(session, now: datetime, days: int) -> list:
     ).all()
 
 
-def ats_index(session, now: datetime, days: int) -> dict[str, list[tuple[str, str]]]:
+#: Where :func:`ats_index` keeps its rows between runs (gitignored data/cache).
+ATS_INDEX_CACHE = Path(__file__).resolve().parents[2] / "data" / "cache" / "ats_index.json"
+#: Re-read this far behind the newest row held: an ATS run commits jobs up to
+#: ~2 h after their scraped_at, so a row can appear "in the past".
+ATS_INDEX_OVERLAP = timedelta(hours=3)
+
+
+def ats_index(session, now: datetime, days: int, *, cache: Path | None = ATS_INDEX_CACHE
+              ) -> dict[str, list[tuple[str, str]]]:
     """ATS jobs from the last ``days`` by company key: {key: [(job_id, title)]}.
     For the JobSpy run, to spot a LinkedIn/Naukri copy of a job the ATS poll
-    already found."""
+    already found.
+
+    The rows are kept on disk between runs (#201): ~8,400 rows, 0.9 MB, read
+    whole by every JobSpy and Easy Apply run (about 20 a day). Each run now
+    reads only rows scraped since the newest it holds (less an overlap), and
+    drops ones older than ``days``. ``cache=None`` reads everything."""
+    import json
+
     from sqlalchemy import select
 
     from src.state.models import AllJobs
 
-    index: dict[str, list[tuple[str, str]]] = {}
+    oldest = now - timedelta(days=days)
+    held: dict[str, list] = {}
+    if cache is not None:
+        try:
+            held = json.loads(cache.read_text())
+        except (OSError, ValueError):
+            held = {}
+    held = {k: v for k, v in held.items() if datetime.fromisoformat(v[2]) >= oldest}
+    since = oldest
+    if held:
+        since = max(oldest, max(datetime.fromisoformat(v[2]) for v in held.values()) - ATS_INDEX_OVERLAP)
     rows = session.execute(
-        select(AllJobs.job_id, AllJobs.company, AllJobs.role)
-        .where(AllJobs.site.like("ats:%"), AllJobs.scraped_at >= now - timedelta(days=days)))
-    for job_id, company, role in rows:
+        select(AllJobs.job_id, AllJobs.company, AllJobs.role, AllJobs.scraped_at)
+        .where(AllJobs.site.like("ats:%"), AllJobs.scraped_at >= since)).all()
+    for job_id, company, role, scraped in rows:
+        held[job_id] = [company, role, scraped.isoformat()]
+    if cache is not None:
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cache.with_suffix(".tmp")
+            tmp.write_text(json.dumps(held))
+            tmp.replace(cache)
+        except OSError as exc:
+            log.warning("ats_index_cache_unwritable", error=str(exc))
+    log.info("ats_index", held=len(held), read=len(rows))
+    index: dict[str, list[tuple[str, str]]] = {}
+    for job_id, (company, role, _scraped) in held.items():
         index.setdefault(ats.key(company or ""), []).append((job_id, role))
     return index
 

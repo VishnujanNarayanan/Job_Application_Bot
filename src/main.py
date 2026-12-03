@@ -5,6 +5,7 @@ Usage:
     python -m src.main --dry-run   # scrape/score/build, notify to test chat
     python -m src.main --term "junior data engineer"   # one term, no menu
     python -m src.main --auto      # no menu: the rotation's next term
+    python -m src.main --term "data engineer" --hours-old 1   # only the last hour (the Easy Apply bot)
 
 Pipeline (architecture doc §4):
 
@@ -104,6 +105,24 @@ def main(argv: list[str] | None = None) -> int:
         "--auto", action="store_true",
         help="skip the term menu and take the rotation's next term",
     )
+    parser.add_argument(
+        "--hours-old", type=int, metavar="N",
+        help="only postings from the last N hours (default: scraper.hours_old)",
+    )
+    parser.add_argument(
+        "--jobs-file", metavar="PATH",
+        help="score and tailor these jobs (JobSpy-shaped JSON rows) instead of scraping; "
+             "the Easy Apply bot finds its jobs in the Job Bot Edge and hands them over this way",
+    )
+    parser.add_argument(
+        "--ignore-applicants", action="store_true",
+        help="the applicant count neither skips nor marks down a job (the Easy Apply bot)",
+    )
+    parser.add_argument(
+        "--easy-apply", action="store_true",
+        help="LinkedIn only, Easy Apply postings only (the Easy Apply bot's runs; "
+             "normal runs keep every site and posting)",
+    )
     args = parser.parse_args(argv)
 
     _configure_logging()
@@ -120,6 +139,15 @@ def main(argv: list[str] | None = None) -> int:
     except (ImportError, OSError):
         # Lock already held by another run (or Windows where fcntl is absent).
         log.info("run_skipped", reason="lock_held")
+        return 0
+
+    # Neon's monthly transfer: stop before the first query near the cap (#201).
+    from src.config import settings
+    from src.state import neon_budget
+
+    verdict, usage = neon_budget.check(settings, log=log)
+    if verdict == neon_budget.STOP:
+        log.info("run_skipped", reason="neon_budget")
         return 0
 
     # Dashboard clicks queued since the last run, written to Postgres
@@ -144,9 +172,16 @@ def main(argv: list[str] | None = None) -> int:
             except _Cancelled:
                 log.info("run_cancelled", reason="term_menu")
                 return 0
-        return _run(args.dry_run, log, manual_terms=manual_terms)
+        return _run(args.dry_run, log, manual_terms=manual_terms, hours_old=args.hours_old,
+                    easy_apply=args.easy_apply, jobs_file=args.jobs_file,
+                    ignore_applicants=args.ignore_applicants)
     finally:
         flusher.join()
+        # This run's database transfer, by statement, and Neon's own count (#201).
+        from src.state import egress
+
+        egress.report(log)
+        neon_budget.log_run_transfer(usage, log=log)
         import fcntl as _fcntl
         _fcntl.flock(lock_file, _fcntl.LOCK_UN)
         lock_file.close()
@@ -186,7 +221,9 @@ def _record_taps(log, when: str) -> None:
         log.info("telegram_taps_recorded", count=recorded, at=when)
 
 
-def _run(dry_run: bool, log, manual_terms: list[str] | None = None) -> int:
+def _run(dry_run: bool, log, manual_terms: list[str] | None = None, hours_old: int | None = None,
+         easy_apply: bool = False, jobs_file: str | None = None,
+         ignore_applicants: bool = False) -> int:
     from src import analytics
     from src.config import settings, resolve_endpoint_base_url
     from src.endpoint.cache import for_notification
@@ -261,7 +298,8 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None) -> int:
         log.info("terms_chosen", terms=run_terms,
                  source="manual" if manual_terms else "rotation")
         is_peak = True  # TODO: detect from time-of-day in Layer 1
-        hours_old = int(cfg.scraper.hours_old.peak if is_peak else cfg.scraper.hours_old.off_peak)
+        if hours_old is None:
+            hours_old = int(cfg.scraper.hours_old.peak if is_peak else cfg.scraper.hours_old.off_peak)
 
         log.info(
             "scrape_start", terms=run_terms, hours_old=hours_old, dry_run=dry_run
@@ -277,24 +315,29 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None) -> int:
         for term in run_terms:
             term_stats: dict = {}
             try:
-                term_jobs = jobspy_wrapper.scrape(
-                    term,
-                    sites=list(cfg.scraper.sites),
-                    country=str(cfg.scraper.country),
-                    location=cfg.scraper.get("location"),
-                    results_wanted=int(cfg.scraper.results_wanted_per_term),
-                    hours_old=hours_old,
-                    fetch_description=bool(cfg.scraper.fetch_description),
-                    linkedin_results_wanted=int(rl.linkedin_results_wanted),
-                    per_site=bool(rl.per_site),
-                    max_retries=int(rl.max_retries),
-                    backoff_base_seconds=float(rl.backoff_base_seconds),
-                    inter_site_delay_seconds=float(rl.inter_site_delay_seconds),
-                    proxies=list(rl.proxies),
-                    remote_results_wanted=int(remote_cfg.get("results_wanted", 0)),
-                    remote_hours_old=remote_cfg.get("hours_old"),
-                    stats=term_stats,
-                )
+                if jobs_file:  # found elsewhere (the Easy Apply bot, in Edge): no scrape
+                    term_jobs = jobspy_wrapper.jobs_from_file(jobs_file)
+                else:
+                    term_jobs = jobspy_wrapper.scrape(
+                        term,
+                        # The Easy Apply bot: LinkedIn only, Easy Apply postings only.
+                        sites=["linkedin"] if easy_apply else list(cfg.scraper.sites),
+                        country=str(cfg.scraper.country),
+                        location=cfg.scraper.get("location"),
+                        results_wanted=int(cfg.scraper.results_wanted_per_term),
+                        hours_old=hours_old,
+                        fetch_description=bool(cfg.scraper.fetch_description),
+                        linkedin_results_wanted=int(rl.linkedin_results_wanted),
+                        per_site=bool(rl.per_site),
+                        max_retries=int(rl.max_retries),
+                        backoff_base_seconds=float(rl.backoff_base_seconds),
+                        inter_site_delay_seconds=float(rl.inter_site_delay_seconds),
+                        proxies=list(rl.proxies),
+                        remote_results_wanted=int(remote_cfg.get("results_wanted", 0)),
+                        remote_hours_old=remote_cfg.get("hours_old"),
+                        stats=term_stats,
+                        easy_apply=easy_apply,
+                    )
             except Exception as exc:
                 # One term failing must not discard the other terms' results.
                 log.error("scraper_error", term=term, error=str(exc))
@@ -341,7 +384,8 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None) -> int:
             log.warning("ats_coverage_failed", error=str(exc))
 
         # --- Backlog: earlier jobs that never got a verdict, processed FIRST ---
-        backlog = _load_backlog(
+        # A handed-over list (the Easy Apply bot) is exactly this run's jobs: no backlog.
+        backlog = [] if jobs_file else _load_backlog(
             session, now, int(cfg.scraper.get("backlog_days", 0) or 0), seen_job_ids
         )
         refreshed_changed = 0
@@ -418,7 +462,8 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None) -> int:
             if filters.experience_exceeds_ceiling(job.experience_range, years_ceiling):
                 not_applied_queue.append((job, EXPERIENCE_TOO_HIGH, job.experience_range, None))
                 continue
-            if filters.cannot_reach_threshold(job.applicants_count, best_fit, threshold):
+            if not ignore_applicants and filters.cannot_reach_threshold(
+                    job.applicants_count, best_fit, threshold):
                 not_applied_queue.append(
                     (job, TOO_MANY_APPLICANTS, str(job.applicants_count), None))
                 continue
@@ -450,6 +495,8 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None) -> int:
             passing = _upsert_scraped(session, passing)
 
         matched_count = 0
+        # LLM parses this run: the vocabulary learns only from those.
+        llm_parses = 0
         skipped_count = 0
         # Set once every LLM provider is out of quota; the rest of the run then
         # parses with the dictionary instead of stopping.
@@ -495,7 +542,7 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None) -> int:
             try:
                 routed = parse_job(job, profile=profile, llm_calls_today=llm_calls_today,
                                    rules=routing_rules, scrape_window_hours=hours_old,
-                                   llm_available=llm_available)
+                                   llm_available=llm_available, ignore_applicants=ignore_applicants)
             except LLMBudgetError as exc:
                 # Every provider is out of budget or daily quota, so every
                 # remaining job would fail the same way. Rather than stop the
@@ -514,7 +561,7 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None) -> int:
                 llm_exhausted = True
                 routed = parse_job(job, profile=profile, llm_calls_today=llm_calls_today,
                                    rules=routing_rules, scrape_window_hours=hours_old,
-                                   llm_available=False)
+                                   llm_available=False, ignore_applicants=ignore_applicants)
             except LLMError as exc:
                 # No verdict: a job whose parse failed has not been judged, so
                 # it stays in the backlog and the next run tries again. Writing
@@ -531,6 +578,7 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None) -> int:
 
             record_route(job, routed, routing_rules, now=now)
             llm_calls_today += int(routed.llm_called)
+            llm_parses += int(routed.decision.route is router.Route.LLM)
             if routed.decision.route is router.Route.CARRIED_OVER:
                 # Daily LLM budget spent (#71): no verdict, so the job stays in
                 # the backlog for the next run, like a failed parse.
@@ -570,7 +618,8 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None) -> int:
                 continue
 
             # --- Layer 4: scoring (shared with pasted adverts, src.tailor) ---
-            result = score_job(profile, job, parsed, scrape_window_hours=hours_old)
+            result = score_job(profile, job, parsed, scrape_window_hours=hours_old,
+                               ignore_applicants=ignore_applicants)
 
             # Log every score, matched or not, with the components that made
             # it. Without this a run is opaque: a batch of near-misses at 0.48
@@ -688,11 +737,18 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None) -> int:
         # 2026-08-19 to 2026-10-16 while ~1,000 parsed jobs went uncounted
         # (BigQuery, Redshift, Delta Lake all missing). Best-effort -- a
         # failure leaves last run's vocabulary, which still works.
+        # Only after a run that parsed with the LLM: the vocabulary counts the
+        # model's own skills, so without new ones a rebuild re-reads every
+        # stored parse (~0.1 MB, ~20 runs a day with the Easy Apply bot) to
+        # write the same counts (#201).
         try:
             from src.state import vocabulary
 
-            vocabulary.rebuild(session)
-            session.commit()
+            if llm_parses:
+                vocabulary.rebuild(session)
+                session.commit()
+            else:
+                log.info("vocabulary_rebuild_skipped", reason="no LLM parses this run")
         except Exception as exc:  # noqa: BLE001 - must not fail the run
             session.rollback()
             log.warning("vocabulary_rebuild_failed", error=str(exc)[:200])
@@ -705,6 +761,12 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None) -> int:
         # this run's results included.
         if os.environ.get("GITHUB_ACTIONS"):
             log.info("index_export_skipped", reason="ephemeral_runner")
+        elif not settings.analytics.local.get("export_after_run", False):
+            # Off by default (#201): a full export read every match on every
+            # run (33.8 MB on Neon; the Easy Apply loop runs ~20 a day). The
+            # dashboard shows the same rows; `python -m src.cli.export` writes
+            # the CSVs on demand.
+            log.info("index_export_skipped", reason="export_after_run off")
         else:
             analytics.export_index(session)
 
@@ -853,15 +915,20 @@ def _upsert_scraped(session, jobs: list) -> list:
     the rest of the run mutates.
     """
     from sqlalchemy import select
+    from sqlalchemy.orm import defer
 
     from src.state.models import AllJobs
 
     if not jobs:
         return []
+    # Without the description and its embedding (7 of ~9 KB a row): the
+    # scrape overwrites both just below, so reading them was pure network
+    # transfer (#201). A row whose scrape lacks one loads it on first use.
     present = {
         row.job_id: row
         for row in session.scalars(
-            select(AllJobs).where(AllJobs.job_id.in_([j.job_id for j in jobs]))
+            select(AllJobs).options(defer(AllJobs.jd_text), defer(AllJobs.jd_embedding))
+            .where(AllJobs.job_id.in_([j.job_id for j in jobs]))
         )
     }
     out = []

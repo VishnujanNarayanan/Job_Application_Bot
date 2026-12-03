@@ -1,41 +1,108 @@
 name: CI
 
-# When this pipeline runs.
+# When this pipeline runs. A change that touches only Markdown (README, docs,
+# CHANGELOG) cannot change a test result, so it does not start a run (#183).
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md"]
   pull_request:
+    paths-ignore: ["**.md"]
+
+# A new push to a PR supersedes the run still testing the old one: cancel it
+# rather than finish a result nobody will read. Pushes to main each keep
+# their run (each has its own sha, so its own group).
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 jobs:
-  test:
+  # The suite in 4 parts at once, one machine each (tests/conftest.py splits it
+  # by file, balanced); the run takes about as long as one part.
+  test-part:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
 
     steps:
       # 1. Pull your code into the clean runner.
       - name: Check out repository
         uses: actions/checkout@v4
 
-      # 2. Install the same Python you run locally (3.11). cache: pip reuses
-      #    downloaded wheels across runs so torch isn't re-fetched every time.
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+      # 2. Python 3.11 and the virtualenv, restored from cache when
+      #    requirements*.txt is unchanged (#183). The cache key is the
+      #    requirements' hash, so any pin change installs from scratch: the
+      #    honest test that requirements.txt is complete (CLAUDE.md rule #21)
+      #    still runs every time it could fail.
+      #    LibreOffice too (cached), so the test that converts a real DOCX to
+      #    PDF runs here instead of being skipped. It also proves, on every PR,
+      #    that the cached LibreOffice the polls rely on still converts.
+      - name: Set up runtime
+        uses: ./.github/actions/setup-runtime
         with:
-          python-version: "3.11"
-          cache: pip
+          libreoffice: "true"
 
-      # 3. Install dependencies exactly as a fresh contributor would — this is
-      #    the honest test that requirements.txt is complete (CLAUDE.md rule #21).
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
-
-      # 4. Run the suite. No secrets needed: tests mock Gemini, the DB,
+      # 3. Run the suite. No secrets needed: tests mock Gemini, the DB,
       #    boto3 (moto), and FastAPI (TestClient). DATABASE_URL is a throwaway
       #    value — src/state/db.py builds the engine at import time, but the
       #    engine is lazy (never connects here) and the DB tests mock
       #    session_scope. The value only needs to exist so imports succeed.
-      - name: Run tests
+      - name: Run tests (part ${{ matrix.part }} of 4)
         env:
           DATABASE_URL: "postgresql://ci:ci@localhost:5432/ci"
+          TEST_SHARDS: "4"
+          TEST_SHARD: ${{ matrix.part }}
         run: pytest -v
+
+  # One check named "test" that passes only when every part passed.
+  test:
+    runs-on: ubuntu-latest
+    needs: test-part
+    if: always()
+    steps:
+      - name: All parts passed
+        run: test "${{ needs.test-part.result }}" = "success"
+
+  # The form zoo (#215): every application-form design met on live sites, rebuilt
+  # with made-up data in tests/e2e/zoo, filled by the real userscript in a
+  # headless Chromium. A change that breaks a design that used to fill fails here,
+  # before it is merged. The main job skips these (no Playwright there).
+  form-zoo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up runtime
+        uses: ./.github/actions/setup-runtime
+
+      - name: Install Playwright
+        run: |
+          source .venv/bin/activate
+          pip install -r requirements-e2e.txt
+
+      # The browser build, cached per Playwright version.
+      - name: Cache Playwright browser
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('requirements-e2e.txt') }}
+
+      - name: Install Chromium (headless shell) and its system libraries
+        run: |
+          source .venv/bin/activate
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            python -m playwright install-deps chromium
+          else
+            python -m playwright install chromium --only-shell --with-deps
+          fi
+
+      - name: Run the form zoo
+        env:
+          DATABASE_URL: "postgresql://ci:ci@localhost:5432/ci"
+        run: |
+          source .venv/bin/activate
+          pytest tests/e2e -v

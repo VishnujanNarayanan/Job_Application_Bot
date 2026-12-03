@@ -27,6 +27,8 @@ without a DB.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import re
@@ -39,7 +41,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from src.scorer.embeddings import Vector, embed
 import structlog
@@ -69,6 +71,7 @@ SKILLS_PARENT = "__skills_pool__"
 
 # master_meta keys.
 _META_MTIME = "master_profile_mtime"
+_META_SHA = "master_profile_sha256"
 _META_PROCESSED = "master_profile_processed_at"
 
 
@@ -151,8 +154,11 @@ class KeywordPhrase(BaseModel):
     collector in Docker"): the line builder joins several and adds the entry's
     ending. ``source`` is the bullet (main or extra, any block of this entry)
     that proves the keyword, so a phrase can never claim more than the entry
-    already says. ``group`` is the kind of skill ("orchestration", "cloud"),
-    used only to read related phrases together.
+    already says. ``evidence`` replaces ``source`` for a keyword the operator
+    proved outside the profile, with no bullet for it: where the work is
+    ("downloader@8aa8bbd: Grafana dashboard over Athena and CloudWatch"). A
+    phrase has exactly one of the two. ``group`` is the kind of skill
+    ("orchestration", "cloud"), used only to read related phrases together.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -161,7 +167,8 @@ class KeywordPhrase(BaseModel):
     kw: str
     group: str
     text: str
-    source: str
+    source: str | None = None
+    evidence: str | None = None
 
 
 class KeywordFrame(BaseModel):
@@ -457,9 +464,13 @@ def _check_keyword_lines(entry: "_Entry") -> None:
         if not _PART_ID.match(i):
             raise ValueError(f"{where}: id '{i}' must be lower-case letters, digits or _")
     for ph in kl.phrases:
-        if ph.source not in texts:
+        if (ph.source is None) == (not (ph.evidence or "").strip()):
+            raise ValueError(f"{where}: phrase '{ph.id}' needs exactly one of source (a bullet) or evidence")
+        if ph.source is None:
+            pass  # proved outside the profile: the evidence names where
+        elif ph.source not in texts:
             raise ValueError(f"{where}: phrase '{ph.id}' source '{ph.source}' is not a bullet of this entry")
-        if not matches(ph.kw, norm(texts[ph.source])):
+        elif not matches(ph.kw, norm(texts[ph.source])):
             raise ValueError(f"{where}: phrase '{ph.id}': source '{ph.source}' does not say '{ph.kw}'")
         if not matches(ph.kw, norm(ph.text)):
             raise ValueError(f"{where}: phrase '{ph.id}' does not say its keyword '{ph.kw}'")
@@ -650,8 +661,13 @@ def rebuild(
     embed_fn = embed_fn or embed
     now = datetime.now(timezone.utc)
 
+    # Skip on the CONTENT, not the file time: every runner downloads a fresh
+    # copy of the profile, so its mtime always differs and the sync (which
+    # reads every bullet's embedding back from the database) ran on every
+    # poll, for nothing.
     mtime = str(os.path.getmtime(yaml_path))
-    if not force and _get_meta(session, _META_MTIME) == mtime:
+    digest = hashlib.sha256(Path(yaml_path).read_bytes()).hexdigest()
+    if not force and _get_meta(session, _META_SHA) == digest:
         return RebuildReport(skipped=True)
 
     with open(yaml_path) as f:
@@ -667,12 +683,16 @@ def rebuild(
     _sync_aliases(session, profile, embed_fn, report)
 
     _set_meta(session, _META_MTIME, mtime)
+    _set_meta(session, _META_SHA, digest)
     _set_meta(session, _META_PROCESSED, now.isoformat())
     return report
 
 
 def _sync_bullets(session, profile, embed_fn, now, report) -> None:
-    rows = {r.bullet_id: r for r in session.scalars(select(MasterBullets)).all()}
+    # Without embeddings: the plan compares text, and an update overwrites the
+    # vector. Reading them back cost ~10 MB of database transfer (#201).
+    rows = {r.bullet_id: r for r in session.scalars(
+        select(MasterBullets).options(defer(MasterBullets.embedding))).all()}
     desired = {d.id: d for d in desired_bullets(profile)}
     plan = plan_sync(
         {bid: (r.text, r.is_active) for bid, r in rows.items()},
@@ -714,7 +734,8 @@ def _sync_bullets(session, profile, embed_fn, now, report) -> None:
 
 
 def _sync_aliases(session, profile, embed_fn, report) -> None:
-    rows = {r.id: r for r in session.scalars(select(MasterTitleAliases)).all()}
+    rows = {r.id: r for r in session.scalars(
+        select(MasterTitleAliases).options(defer(MasterTitleAliases.embedding))).all()}
     desired = desired_aliases(profile)
     plan = plan_sync(
         # Alias content == its id (alias text is baked into the id), so a
@@ -744,6 +765,66 @@ def _sync_aliases(session, profile, embed_fn, report) -> None:
 # ---------------------------------------------------------------------------
 
 
+_ROWS_CACHE_DIR = _ROOT / "data" / "cache"
+_BULLET_FIELDS = ("bullet_id", "parent_id", "parent_type", "text")
+_ALIAS_FIELDS = ("id", "parent_id", "block_id", "alias")
+
+
+def _pack(vec: Any) -> str | None:
+    import numpy as np
+
+    return None if vec is None else base64.b64encode(np.asarray(vec, dtype=np.float32).tobytes()).decode()
+
+
+def _unpack(text: str | None) -> list[float] | None:
+    import numpy as np
+
+    return None if text is None else np.frombuffer(base64.b64decode(text), dtype=np.float32).tolist()
+
+
+def _active_rows(session: Session) -> tuple[list, list]:
+    """The active bullet and title-alias rows, with their embeddings.
+
+    They change only when :func:`rebuild` writes them, so they are kept on
+    disk under the rebuild's content hash and time (``master_meta``), and a
+    run reads the database's ~15 MB of embeddings only after a rebuild: it
+    was the largest share of each run's network transfer (#201). The polls
+    keep the file between runs with the Actions cache. float32, as stored,
+    so the vectors are exact.
+    """
+    sha, done = _get_meta(session, _META_SHA), _get_meta(session, _META_PROCESSED)
+    path = None
+    if sha and done:
+        tag = hashlib.sha256(f"{sha}|{done}".encode()).hexdigest()[:16]
+        path = _ROWS_CACHE_DIR / f"profile_rows_{tag}.json"
+        if path.exists():
+            try:
+                data = json.loads(path.read_text())
+                return ([MasterBullets(**{**d, "embedding": _unpack(d["embedding"])}) for d in data["bullets"]],
+                        [MasterTitleAliases(**{**d, "embedding": _unpack(d["embedding"])})
+                         for d in data["aliases"]])
+            except Exception as exc:  # noqa: BLE001 - a bad cache file is just a miss
+                log.warning("profile_rows_cache_unreadable", path=str(path), error=str(exc))
+    bullets = session.scalars(select(MasterBullets).where(MasterBullets.is_active.is_(True))).all()
+    aliases = session.scalars(select(MasterTitleAliases).where(MasterTitleAliases.is_active.is_(True))).all()
+    if path is not None:
+        try:
+            _ROWS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            for old in _ROWS_CACHE_DIR.glob("profile_rows_*.json"):
+                old.unlink(missing_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({
+                "bullets": [{**{f: getattr(b, f) for f in _BULLET_FIELDS}, "embedding": _pack(b.embedding)}
+                            for b in bullets],
+                "aliases": [{**{f: getattr(a, f) for f in _ALIAS_FIELDS}, "embedding": _pack(a.embedding)}
+                            for a in aliases],
+            }))
+            tmp.replace(path)
+        except OSError as exc:
+            log.warning("profile_rows_cache_unwritable", path=str(path), error=str(exc))
+    return list(bullets), list(aliases)
+
+
 def _vec(value: Any) -> Vector:
     return list(value) if value is not None else []
 
@@ -766,11 +847,10 @@ def load_profile(session: Session, *, json_path: Path | None = None) -> Profile:
         )
     profile = MasterProfile.model_validate(json.loads(path.read_text()))
 
+    bullet_rows, alias_rows = _active_rows(session)
     rows: dict[str, MasterBullets] = {}
     skills: list[SkillCand] = []
-    for b in session.scalars(
-        select(MasterBullets).where(MasterBullets.is_active.is_(True))
-    ).all():
+    for b in bullet_rows:
         if b.parent_type == "skill":
             skills.append(SkillCand(b.text, _vec(b.embedding)))
             from src.state import registry
@@ -781,9 +861,7 @@ def load_profile(session: Session, *, json_path: Path | None = None) -> Profile:
             rows[b.bullet_id] = b
 
     aliases_by_block: dict[str, list[MasterTitleAliases]] = defaultdict(list)
-    for a in session.scalars(
-        select(MasterTitleAliases).where(MasterTitleAliases.is_active.is_(True))
-    ).all():
+    for a in alias_rows:
         aliases_by_block[a.block_id or a.parent_id].append(a)
 
     def _blocks(entry) -> list[RoleBlockCand]:

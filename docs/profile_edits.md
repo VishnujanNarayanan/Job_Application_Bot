@@ -12,7 +12,9 @@ keyword** (a new tool, method or practice), in the same edit:
 1. **Phrase:** add one to that entry's `keyword_lines.phrases`: a short clause
    naming the keyword, true to its `source` bullet (a bullet of the same entry
    that says it). Never claim more than the bullet does ("weighed Airflow",
-   not "ran Airflow").
+   not "ran Airflow"). A keyword proved outside the profile, with no bullet
+   for it, takes `evidence:` (repo, branch and commits) in place of `source:`;
+   a phrase has exactly one of the two.
 2. **Frames:** add the phrase id to the `allowed` list of **every** frame whose
    verb is true for it. If none fits, write a new frame: a clause with `{kws}`
    and its own ending (the business WHY, true for every member, not repeating
