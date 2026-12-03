@@ -23,6 +23,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     Text,
     false,
     func,
@@ -531,6 +532,9 @@ class AtsPosting(Base):
     # sent it stopped first; it is sent again (ats_poller.requeue_pending).
     # Null for skipped postings.
     status: Mapped[str | None] = mapped_column(Text)
+    # Failed description fetches so far (#202); at ats_poll.detail_max_tries
+    # the posting is skipped as no_description instead of retried again.
+    detail_tries: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0", default=0)
 
     __table_args__ = (
         Index("ix_ats_postings_job_id", "job_id"),

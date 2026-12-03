@@ -196,9 +196,11 @@ def test_collect_runs_the_stages_in_order(monkeypatch):
     monkeypatch.setattr(poller, "portal_jobs", lambda *_a: [("linkedin-li-9", "Acme", "Data Engineer")])
     monkeypatch.setattr(poller, "fetch_details", lambda ps, lanes, **_k: {p.job_id: p.description is not None for p in ps})
     monkeypatch.setattr(poller, "mark_skipped", lambda s, p, reason: marked.__setitem__(p.posting_id, reason))
-    monkeypatch.setattr(poller, "forget", lambda s, p: forgotten.append(p.posting_id))
+    monkeypatch.setattr(poller, "detail_failed",
+                        lambda s, p, **kw: forgotten.append((p.posting_id, kw)) or False)
     monkeypatch.setattr(poller, "prune", lambda *_a, **_k: 0)
     monkeypatch.setattr(poller, "requeue_pending", lambda *_a, **_k: 0)
+    monkeypatch.setattr(poller, "retire_pending", lambda *_a, **_k: 0)
     cfg = SimpleNamespace(filters=SimpleNamespace(get=lambda k, d=None: {
         "job_type": "fulltime", "title_blocklist": [], "job_level_blocklist": [], "disallowed_regions": []}.get(k, d)),
         get=lambda k, d=None: {"ats_poll": {}}.get(k, d))
@@ -209,7 +211,8 @@ def test_collect_runs_the_stages_in_order(monkeypatch):
     assert [j.job_id for j in jobs] == ["lever-acme-ok"]
     assert jobs[0].company == "Acme" and jobs[0].site == "ats:lever"
     assert marked == {"dup": "duplicate:linkedin-li-9"}
-    assert forgotten == ["nodesc"]  # retried next poll
+    # Left PENDING for the next run; a real failure counts toward the limit.
+    assert forgotten == [("nodesc", {"counts": True, "max_tries": 3})]
     assert stats.duplicates == 1 and stats.no_description == 1 and stats.new == 1
 
 

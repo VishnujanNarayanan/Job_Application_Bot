@@ -236,6 +236,10 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
 
     # Postings an earlier run sent on but never saved to all_jobs (it stopped
     # in between): make their boards due so this run sends them again.
+    # Except ones that can no longer be sent (closed, or older than the
+    # backlog window): those would make their boards read in full every run.
+    stats.retired_pending = ats_poller.retire_pending(session, now=now,
+                                                      max_age_days=float(a.get("backlog_days", 2)))
     stranded = ats_poller.requeue_pending(session)
     session.commit()
     if stranded:
@@ -259,7 +263,8 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
         else:
             stats.postings += len(res.postings)
             sent = ledger.record(res, lambda p: classify(p, rules),
-                                 baseline_hours=float(a.get("baseline_hours", 24)), stats=stats)
+                                 baseline_hours=float(a.get("baseline_hours", 24)), stats=stats,
+                                 stale_hours=a.get("stale_board_hours"))
             candidates += [(p, res.board) for p in sent]
         ledger.schedule(res, stats)
     statements = ledger.flush(session)
@@ -315,16 +320,20 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
 
     jobs = []
     missing: dict[str, list] = {}
+    max_tries = int(a.get("detail_max_tries", 3))
     for p, board in fresh:
         if not fetched.get(p.job_id) or not (p.description or "").strip():
-            # Unrecorded, so the next poll of this board tries it again.
+            # Left PENDING, so the next run tries it again; after max_tries
+            # real failures it is skipped (#202). Deferred ones don't count.
             stats.no_description += 1
-            missing.setdefault(p.ats, []).append((p, no_description_reason(p, fetched)))
-            ats_poller.forget(session, p)
+            why = no_description_reason(p, fetched)
+            missing.setdefault(p.ats, []).append((p, why))
+            if ats_poller.detail_failed(session, p, counts=why != "deferred", max_tries=max_tries):
+                stats.gave_up += 1
             continue
         # One malformed posting must never end the run (a list where a string
         # was expected stopped every run for six hours, 2026-11-04): log it,
-        # forget it so the next poll retries, and carry on.
+        # leave it PENDING so the next run retries (up to max_tries), and carry on.
         try:
             reason = decide(p, rules)  # G
             if reason:
@@ -336,7 +345,8 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
             log.warning("ats_posting_failed", ats=p.ats, board=p.board_id, posting=p.posting_id,
                         error=f"{type(exc).__name__}: {exc}"[:200])
             stats.postings_failed += 1
-            ats_poller.forget(session, p)
+            if ats_poller.detail_failed(session, p, counts=True, max_tries=max_tries):
+                stats.gave_up += 1
     log_no_description(missing, log)
     pruned = ats_poller.prune(session, now=now, days=int(a.get("closed_retention_days", 60)))
     session.commit()
@@ -902,7 +912,19 @@ def main(argv: list[str] | None = None) -> int:
         log.info("run_skipped", reason="lock_held")
         return 0
     try:
-        return run(args.dry_run, log, atses=args.ats)
+        # Neon's monthly transfer: stop before the first query near the cap
+        # (#201). Exit 0, so cron-job.org doesn't disable a job that "fails".
+        from src.config import settings
+        from src.state import neon_budget
+
+        verdict, usage = neon_budget.check(settings, log=log)
+        if verdict == neon_budget.STOP:
+            log.info("run_skipped", reason="neon_budget")
+            return 0
+        try:
+            return run(args.dry_run, log, atses=args.ats)
+        finally:
+            neon_budget.log_run_transfer(usage, log=log)
     finally:
         import fcntl as _fcntl
         _fcntl.flock(lock_file, _fcntl.LOCK_UN)

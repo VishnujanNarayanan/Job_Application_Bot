@@ -141,6 +141,14 @@ def main(argv: list[str] | None = None) -> int:
         log.info("run_skipped", reason="lock_held")
         return 0
 
+    # Neon's monthly transfer: stop before the first query near the cap (#201).
+    from src.config import settings
+    from src.state import neon_budget
+
+    if neon_budget.check(settings, log=log)[0] == neon_budget.STOP:
+        log.info("run_skipped", reason="neon_budget")
+        return 0
+
     # Dashboard clicks queued since the last run, written to Postgres
     # alongside the run rather than ahead of it. Joined before the lock goes.
     import threading

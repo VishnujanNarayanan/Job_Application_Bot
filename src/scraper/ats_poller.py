@@ -665,7 +665,7 @@ def fetch_lists(boards: list[Board], lanes: dict[str, Lane], *, budget_s: float,
 def fetch_details(postings: list[ats.Posting], lanes: dict[str, Lane], *, delay: float = 1.0,
                   budget_s: float | None = None, parallel: int = 1) -> dict[str, bool]:
     """job_id -> whether the description was fetched. A posting the lanes did
-    not reach within ``budget_s`` is absent (the caller forgets it, so the
+    not reach within ``budget_s`` is absent (the caller leaves it PENDING, so the
     next run fetches it): the first sweep of big Workday tenants spent 26
     minutes here and the run hit the job's 58-minute limit (2026-11-03)."""
     work: dict[str, list] = {}
@@ -758,6 +758,13 @@ class PollStats:
     postings_failed: int = 0
     # Later copies of a requisition already seen on another board (#186).
     repeat_requisitions: int = 0
+    # Boards last read more than ats_poll.stale_board_hours ago, baselined.
+    stale_boards: int = 0
+    # PENDING postings retired at the run's start: closed, or older than the
+    # backlog window (never sent again).
+    retired_pending: int = 0
+    # Postings given up on after ats_poll.detail_max_tries failed fetches (#202).
+    gave_up: int = 0
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -843,9 +850,14 @@ class Ledger:
         return ledger
 
     def record(self, res: BoardResult, classify: Callable, *, baseline_hours: float,
-               stats: PollStats) -> list[ats.Posting]:
+               stats: PollStats, stale_hours: float | None = None) -> list[ats.Posting]:
         """New postings to send on (not skipped, not a first poll's
-        baseline); queues what to write."""
+        baseline); queues what to write.
+
+        A board last read more than ``stale_hours`` ago is baselined like a
+        first poll: after an outage (Neon locked for four weeks, #203) its
+        unseen postings are weeks deep, and only the last ``baseline_hours``
+        of them are worth sending on."""
         board, now = res.board, self.now
         known = self.known.setdefault((board.ats, board.board_id), {})
         if res.not_modified:
@@ -863,6 +875,10 @@ class Ledger:
                         open=sum(k.closed_at is None for k in known.values()))
             return []
         first_poll = board.polled_at is None or not known
+        if (not first_poll and stale_hours and board.polled_at is not None
+                and now - board.polled_at > timedelta(hours=stale_hours)):
+            first_poll = True
+            stats.stale_boards += 1
         send, kept = [], set()
         for p in res.postings:
             # A list can name one posting twice (a paged search reshuffling
@@ -1049,6 +1065,22 @@ def mark_done(session, job_ids: list[str]) -> int:
         {"done": DONE, "pending": PENDING, "ids": list(job_ids)}).rowcount
 
 
+def retire_pending(session, *, now: datetime, max_age_days: float) -> int:
+    """Stop re-sending PENDING postings that can no longer be sent: ones whose
+    posting has closed (no list will name it again) and ones first seen more
+    than ``max_age_days`` ago (past the backlog window). Each such row made
+    :func:`requeue_pending` clear its board's ETag, so the board was read in
+    full on every run, for ever. Returns how many were retired."""
+    from sqlalchemy import text
+
+    return session.execute(text(
+        "UPDATE ats_postings SET status = NULL, "
+        "skipped = CASE WHEN closed_at IS NOT NULL THEN 'closed_pending' ELSE 'stale_pending' END "
+        "WHERE status = :pending AND (closed_at IS NOT NULL OR first_seen_at < :oldest) "
+        "AND NOT EXISTS (SELECT 1 FROM all_jobs j WHERE j.job_id = ats_postings.job_id)"),
+        {"pending": PENDING, "oldest": now - timedelta(days=max_age_days)}).rowcount or 0
+
+
 def requeue_pending(session) -> int:
     """Make boards with stranded postings due now; returns how many are stranded.
 
@@ -1075,22 +1107,31 @@ def requeue_pending(session) -> int:
     return int(stranded)
 
 
-def forget(session, p: ats.Posting) -> None:
-    """Drop a posting's row so the next poll treats it as new (its
-    description could not be fetched). The board's ETag and list fingerprint
-    go too: the next poll must read the list in full, not get a 304 for it or
-    take the unchanged-list path, which inserts nothing and would lose the
-    posting for good (its id is in the fingerprint saved this run)."""
-    from sqlalchemy import delete, update
+def detail_failed(session, p: ats.Posting, *, counts: bool, max_tries: int) -> bool:
+    """A posting sent on this run that could not become a job (no
+    description, or it failed to convert). Its row stays PENDING, so the next
+    run sends it again (:func:`requeue_pending`), and the board keeps its list
+    fingerprint: an unchanged list re-sends its PENDING rows without a full
+    read. A failure that ``counts`` (not one the detail budget merely
+    deferred) adds a try; at ``max_tries`` the posting is recorded as skipped
+    ``no_description`` and never retried (#202: 300-430 postings a run were
+    retried for ever, each making its board read in full). Returns True when
+    it was given up on."""
+    from sqlalchemy import text
 
-    from src.state.models import AtsBoard, AtsPosting
-
-    session.execute(delete(AtsPosting).where(AtsPosting.ats == p.ats, AtsPosting.board_id == p.board_id,
-                                             AtsPosting.posting_id == p.posting_id))
-    # Due again at once: a posting deferred by the detail budget should wait
-    # for the next run, not for the board's tier interval.
-    session.execute(update(AtsBoard).where(AtsBoard.ats == p.ats, AtsBoard.board_id == p.board_id)
-                    .values(etag=None, list_fp=None, next_poll_at=None))
+    if not counts:
+        return False
+    row = session.execute(text(
+        "UPDATE ats_postings SET detail_tries = detail_tries + 1 "
+        "WHERE ats = :a AND board_id = :b AND posting_id = :p RETURNING detail_tries"),
+        {"a": p.ats, "b": p.board_id, "p": p.posting_id}).first()
+    if row is None or row[0] < max_tries:
+        return False
+    session.execute(text(
+        "UPDATE ats_postings SET status = NULL, skipped = 'no_description' "
+        "WHERE ats = :a AND board_id = :b AND posting_id = :p"),
+        {"a": p.ats, "b": p.board_id, "p": p.posting_id})
+    return True
 
 
 def prune(session, *, now: datetime | None = None, days: int = 60) -> int:

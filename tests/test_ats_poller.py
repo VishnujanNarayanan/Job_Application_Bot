@@ -407,24 +407,6 @@ def test_the_lane_counts_the_characters_it_reads():
     assert lane.bytes == 2 and lane.requests == 2
 
 
-def test_forgetting_a_posting_clears_its_boards_etag_and_fingerprint():
-    """The fingerprint saved this run includes the forgotten posting: left in
-    place, the next poll would see an unchanged list and never insert it."""
-    class _Session:
-        def __init__(self):
-            self.statements = []
-
-        def execute(self, stmt):
-            self.statements.append(stmt)
-
-    session = _Session()
-    poller.forget(session, _posting("7"))
-    delete, update = session.statements
-    assert delete.table.name == "ats_postings"
-    assert update.table.name == "ats_boards"
-    assert update.compile().params == {"etag": None, "list_fp": None, "next_poll_at": None, "ats_1": "lever", "board_id_1": "acme"}
-
-
 # --- pending / done status (stranded postings) --------------------------------------
 
 def test_a_sent_posting_is_recorded_pending_and_a_skipped_one_has_no_status():
@@ -609,3 +591,74 @@ def test_schedule_saves_the_fingerprint_of_a_full_list_and_keeps_the_old_one_oth
     ledger.schedule(poller.BoardResult(board, [], error="HTTP 503"))
     ledger.schedule(poller.BoardResult(board, [_posting("a")], complete=False))
     assert [r["fp"] for r in ledger.boards] == [full.fp, None, None], "None keeps the stored one (COALESCE)"
+
+
+# --- after an outage: stale boards, stranded postings, failed details (#202, #203) ---
+
+def test_a_board_unread_for_longer_than_stale_hours_is_baselined_like_a_first_poll():
+    board = _board(polled_at=NOW - timedelta(days=27))
+    postings = [_posting("today", posted=NOW - timedelta(hours=3)),
+                _posting("lastweek", posted=NOW - timedelta(days=5)),
+                _posting("undated")]
+    ledger = poller.Ledger(NOW, {(board.ats, board.board_id): _known("old")})
+    stats = poller.PollStats()
+    sent = ledger.record(poller.BoardResult(board, postings), _classify, baseline_hours=24, stats=stats,
+                         stale_hours=48)
+    assert [p.posting_id for p in sent] == ["today"]
+    assert stats.stale_boards == 1 and stats.baseline == 2
+
+
+def test_a_board_polled_within_stale_hours_sends_everything_new():
+    board = _board(polled_at=NOW - timedelta(hours=30))
+    ledger = poller.Ledger(NOW, {(board.ats, board.board_id): _known("old")})
+    stats = poller.PollStats()
+    sent = ledger.record(poller.BoardResult(board, [_posting("undated")]), _classify, baseline_hours=24,
+                         stats=stats, stale_hours=48)
+    assert [p.posting_id for p in sent] == ["undated"] and stats.stale_boards == 0
+
+
+def test_a_stale_boards_stranded_pending_posting_is_still_sent_again():
+    board = _board(polled_at=NOW - timedelta(days=3))
+    known = {"p": poller.Known(NOW - timedelta(days=3), None, None, None, poller.PENDING)}
+    ledger = poller.Ledger(NOW, {(board.ats, board.board_id): known})
+    stats = poller.PollStats()
+    sent = ledger.record(poller.BoardResult(board, [_posting("p")]), _classify, baseline_hours=24, stats=stats,
+                         stale_hours=48)
+    assert [p.posting_id for p in sent] == ["p"] and stats.requeued == 1
+
+
+class _SqlSession:
+    """Records text() statements; answers RETURNING with the given tries."""
+
+    def __init__(self, tries=None):
+        self.statements, self.tries = [], tries
+
+    def execute(self, stmt, params=None):
+        self.statements.append((str(stmt), params))
+        tries = self.tries
+        return SimpleNamespace(first=lambda: None if tries is None else (tries,), rowcount=4)
+
+
+def test_a_deferred_detail_is_not_counted_as_a_try():
+    session = _SqlSession(tries=1)
+    assert poller.detail_failed(session, _posting("7"), counts=False, max_tries=3) is False
+    assert session.statements == []  # stays PENDING, untouched
+
+
+def test_a_failed_detail_counts_and_is_given_up_at_max_tries():
+    session = _SqlSession(tries=2)
+    assert poller.detail_failed(session, _posting("7"), counts=True, max_tries=3) is False
+    assert len(session.statements) == 1 and "detail_tries + 1" in session.statements[0][0]
+    session = _SqlSession(tries=3)
+    assert poller.detail_failed(session, _posting("7"), counts=True, max_tries=3) is True
+    sql, params = session.statements[-1]
+    assert "skipped = 'no_description'" in sql and "status = NULL" in sql
+    assert params == {"a": "lever", "b": "acme", "p": "7"}
+
+
+def test_retire_pending_stops_closed_and_old_postings_being_resent():
+    session = _SqlSession()
+    assert poller.retire_pending(session, now=NOW, max_age_days=2) == 4
+    sql, params = session.statements[0]
+    assert "closed_at IS NOT NULL OR first_seen_at < :oldest" in sql
+    assert params["oldest"] == NOW - timedelta(days=2)
