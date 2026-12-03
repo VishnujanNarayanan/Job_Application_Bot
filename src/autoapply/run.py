@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -350,6 +351,15 @@ def run_pipeline(jobs_file: Path | None = None, mode: str = "fresh") -> None:
 
 
 RETRY_STATUSES = ("skipped", "error")
+
+#: Errors that say nothing about the job: the laptop is offline, or Edge has closed.
+_NOT_THE_JOB = re.compile(r"net::ERR_(NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|NETWORK_CHANGED|NETWORK_IO_SUSPENDED|"
+                          r"ADDRESS_UNREACHABLE|CONNECTION_\w+|TIMED_OUT|PROXY_\w+)|has been closed|Connection closed")
+
+
+def not_the_jobs_fault(detail: str | None) -> bool:
+    """True for an error from the laptop or browser, not the job's form."""
+    return bool(_NOT_THE_JOB.search(detail or ""))
 MAX_ATTEMPTS = 3
 
 
@@ -574,6 +584,14 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                             except Exception:  # noqa: BLE001
                                 pass
                     log.info("autoapply_outcome", job_id=job["job_id"], status=outcome.status, detail=outcome.detail)
+                    if outcome.status == "error" and not_the_jobs_fault(outcome.detail):
+                        # No internet, or Edge gone: every job after this one would fail the
+                        # same way. Stop the run without using up a try; the next run (with a
+                        # fresh Edge) starts again from here (2026-12-03: a one-hour outage
+                        # used up all three tries of 24 matched jobs).
+                        log.warning("autoapply_stopped_offline", job_id=job["job_id"], detail=outcome.detail[:120])
+                        done.append({**job, "status": "offline", "detail": outcome.detail})
+                        break
                     if outcome.status == "rate_limited":
                         tomorrow = (local + timedelta(days=1)).replace(hour=int(c.hours[0]), minute=0, second=0, microsecond=0)
                         pause(state, outcome.detail, tomorrow)
