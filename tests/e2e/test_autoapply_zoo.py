@@ -51,6 +51,7 @@ def board(browser, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(linkedin, "_pause", lambda lo=0, hi=0: None)
     monkeypatch.setattr(linkedin, "SHOTS", tmp_path / "shots")
     monkeypatch.setattr(linkedin, "FAILURES", tmp_path / "failures")
+    monkeypatch.setattr(linkedin, "STEPS", tmp_path / "steps")
     yield context
     context.close()
 
@@ -199,3 +200,31 @@ def test_the_review_page_is_recorded_before_submit(board, tmp_path, monkeypatch)
     assert out.status == "dry_run", out
     assert out.review and all(Path(p).stat().st_size > 1000 for p in out.review)
     assert "Review your application" in out.review_text
+
+
+def test_the_safety_reminder_is_found_in_one_call_among_hundreds_of_links(browser) -> None:  # noqa: F811
+    """From 2026-11-30 every step checked each button and link with three
+    browser calls, 30-100 s a step on a LinkedIn page. One in-page search now;
+    a hidden "Continue" is passed over, the visible link is clicked."""
+    import time
+
+    context = browser.new_context()
+    page = context.new_page()
+    links = "".join(f'<a href="#j{i}">Similar job {i}</a>' for i in range(600))
+    page.set_content(f"""<body>{links}
+        <button style="display:none" onclick="document.title='hidden'">Continue</button>
+        <a href="#" aria-label="Continue applying to this job"
+           onclick="document.title='continued'; this.remove(); return false">Continue applying</a></body>""")
+    calls = []
+    real = page.evaluate
+    page.evaluate = lambda *a, **k: calls.append(1) or real(*a, **k)
+    started = time.monotonic()
+    linkedin._through_interstitials(page)
+    assert real("document.title") == "continued"
+    assert len(calls) == 2            # found and clicked, then none left
+    assert time.monotonic() - started < 5
+    page.set_content(links)
+    calls.clear()
+    linkedin._through_interstitials(page)
+    assert len(calls) == 1            # no reminder: one look, nothing clicked
+    context.close()
