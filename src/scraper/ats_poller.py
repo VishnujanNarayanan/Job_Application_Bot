@@ -47,6 +47,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import requests
 import structlog
@@ -1269,19 +1270,56 @@ def portal_jobs(session, now: datetime, days: int) -> list:
     ).all()
 
 
-def ats_index(session, now: datetime, days: int) -> dict[str, list[tuple[str, str]]]:
+#: Where :func:`ats_index` keeps its rows between runs (gitignored data/cache).
+ATS_INDEX_CACHE = Path(__file__).resolve().parents[2] / "data" / "cache" / "ats_index.json"
+#: Re-read this far behind the newest row held: an ATS run commits jobs up to
+#: ~2 h after their scraped_at, so a row can appear "in the past".
+ATS_INDEX_OVERLAP = timedelta(hours=3)
+
+
+def ats_index(session, now: datetime, days: int, *, cache: Path | None = ATS_INDEX_CACHE
+              ) -> dict[str, list[tuple[str, str]]]:
     """ATS jobs from the last ``days`` by company key: {key: [(job_id, title)]}.
     For the JobSpy run, to spot a LinkedIn/Naukri copy of a job the ATS poll
-    already found."""
+    already found.
+
+    The rows are kept on disk between runs (#201): ~8,400 rows, 0.9 MB, read
+    whole by every JobSpy and Easy Apply run (about 20 a day). Each run now
+    reads only rows scraped since the newest it holds (less an overlap), and
+    drops ones older than ``days``. ``cache=None`` reads everything."""
+    import json
+
     from sqlalchemy import select
 
     from src.state.models import AllJobs
 
-    index: dict[str, list[tuple[str, str]]] = {}
+    oldest = now - timedelta(days=days)
+    held: dict[str, list] = {}
+    if cache is not None:
+        try:
+            held = json.loads(cache.read_text())
+        except (OSError, ValueError):
+            held = {}
+    held = {k: v for k, v in held.items() if datetime.fromisoformat(v[2]) >= oldest}
+    since = oldest
+    if held:
+        since = max(oldest, max(datetime.fromisoformat(v[2]) for v in held.values()) - ATS_INDEX_OVERLAP)
     rows = session.execute(
-        select(AllJobs.job_id, AllJobs.company, AllJobs.role)
-        .where(AllJobs.site.like("ats:%"), AllJobs.scraped_at >= now - timedelta(days=days)))
-    for job_id, company, role in rows:
+        select(AllJobs.job_id, AllJobs.company, AllJobs.role, AllJobs.scraped_at)
+        .where(AllJobs.site.like("ats:%"), AllJobs.scraped_at >= since)).all()
+    for job_id, company, role, scraped in rows:
+        held[job_id] = [company, role, scraped.isoformat()]
+    if cache is not None:
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cache.with_suffix(".tmp")
+            tmp.write_text(json.dumps(held))
+            tmp.replace(cache)
+        except OSError as exc:
+            log.warning("ats_index_cache_unwritable", error=str(exc))
+    log.info("ats_index", held=len(held), read=len(rows))
+    index: dict[str, list[tuple[str, str]]] = {}
+    for job_id, (company, role, _scraped) in held.items():
         index.setdefault(ats.key(company or ""), []).append((job_id, role))
     return index
 

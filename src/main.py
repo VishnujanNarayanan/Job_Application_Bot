@@ -489,6 +489,8 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None, hours_old: i
             passing = _upsert_scraped(session, passing)
 
         matched_count = 0
+        # LLM parses this run: the vocabulary learns only from those.
+        llm_parses = 0
         skipped_count = 0
         # Set once every LLM provider is out of quota; the rest of the run then
         # parses with the dictionary instead of stopping.
@@ -570,6 +572,7 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None, hours_old: i
 
             record_route(job, routed, routing_rules, now=now)
             llm_calls_today += int(routed.llm_called)
+            llm_parses += int(routed.decision.route is router.Route.LLM)
             if routed.decision.route is router.Route.CARRIED_OVER:
                 # Daily LLM budget spent (#71): no verdict, so the job stays in
                 # the backlog for the next run, like a failed parse.
@@ -728,11 +731,18 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None, hours_old: i
         # 2026-08-19 to 2026-10-16 while ~1,000 parsed jobs went uncounted
         # (BigQuery, Redshift, Delta Lake all missing). Best-effort -- a
         # failure leaves last run's vocabulary, which still works.
+        # Only after a run that parsed with the LLM: the vocabulary counts the
+        # model's own skills, so without new ones a rebuild re-reads every
+        # stored parse (~0.1 MB, ~20 runs a day with the Easy Apply bot) to
+        # write the same counts (#201).
         try:
             from src.state import vocabulary
 
-            vocabulary.rebuild(session)
-            session.commit()
+            if llm_parses:
+                vocabulary.rebuild(session)
+                session.commit()
+            else:
+                log.info("vocabulary_rebuild_skipped", reason="no LLM parses this run")
         except Exception as exc:  # noqa: BLE001 - must not fail the run
             session.rollback()
             log.warning("vocabulary_rebuild_failed", error=str(exc)[:200])
@@ -893,15 +903,20 @@ def _upsert_scraped(session, jobs: list) -> list:
     the rest of the run mutates.
     """
     from sqlalchemy import select
+    from sqlalchemy.orm import defer
 
     from src.state.models import AllJobs
 
     if not jobs:
         return []
+    # Without the description and its embedding (7 of ~9 KB a row): the
+    # scrape overwrites both just below, so reading them was pure network
+    # transfer (#201). A row whose scrape lacks one loads it on first use.
     present = {
         row.job_id: row
         for row in session.scalars(
-            select(AllJobs).where(AllJobs.job_id.in_([j.job_id for j in jobs]))
+            select(AllJobs).options(defer(AllJobs.jd_text), defer(AllJobs.jd_embedding))
+            .where(AllJobs.job_id.in_([j.job_id for j in jobs]))
         )
     }
     out = []

@@ -667,3 +667,31 @@ def test_retire_pending_stops_closed_and_old_postings_being_resent():
     sql, params = session.statements[0]
     assert "closed_at IS NOT NULL OR first_seen_at < :oldest" in sql
     assert params["oldest"] == NOW - timedelta(days=2)
+
+
+def test_ats_index_reads_only_rows_newer_than_those_it_holds(tmp_path):
+    """#201: the JobSpy/Easy Apply runs kept re-reading 30 days of ATS jobs."""
+    class _S:
+        def __init__(self, rows):
+            self.rows, self.since = rows, []
+
+        def execute(self, stmt):
+            self.since.append(stmt.compile().params["scraped_at_1"])
+            cut = self.since[-1]
+            return SimpleNamespace(all=lambda: [r for r in self.rows if r[3] >= cut])
+
+    cache = tmp_path / "ats_index.json"
+    old = ("greenhouse-acme-1", "Acme", "Backend Engineer", NOW - timedelta(days=40))
+    a = ("greenhouse-acme-2", "Acme Technologies", "Data Analyst", NOW - timedelta(days=2))
+    b = ("lever-zeta-3", "Zeta", "SRE", NOW - timedelta(hours=1))
+    s = _S([old, a])
+    index = poller.ats_index(s, NOW, 30, cache=cache)
+    assert index == {"acme": [("greenhouse-acme-2", "Data Analyst")]}
+    assert s.since[0] == NOW - timedelta(days=30)
+    s.rows.append(b)
+    later = NOW + timedelta(hours=2)
+    index = poller.ats_index(s, later, 30, cache=cache)
+    # Only rows from the newest held (a) less the overlap were read again.
+    assert s.since[1] == a[3] - poller.ATS_INDEX_OVERLAP
+    assert index == {"acme": [("greenhouse-acme-2", "Data Analyst")], "zeta": [("lever-zeta-3", "SRE")]}
+    assert poller.ats_index(_S([a, b]), later, 30, cache=None) == index
