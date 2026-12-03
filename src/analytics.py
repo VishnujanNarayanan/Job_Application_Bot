@@ -117,13 +117,18 @@ def _match_rows(session, endpoint_base_url: str) -> list[list[str]]:
     from src.endpoint.relocation import printed_location
     from src.state.models import AllJobs, Applied
 
+    # The columns written, not whole rows: AllJobs carries the description's
+    # embedding and the parse, which the CSV never uses (#201).
     stmt = (
-        select(Applied, AllJobs)
+        select(Applied.built_at, Applied.selection_json, Applied.final_score, Applied.user_status,
+               Applied.gap_skills, AllJobs.job_id, AllJobs.company, AllJobs.role, AllJobs.salary_max_lpa,
+               AllJobs.site, AllJobs.job_url, AllJobs.location, AllJobs.jd_text)
         .join(AllJobs, Applied.job_id == AllJobs.job_id)
         .order_by(Applied.built_at)
     )
     rows: list[list[str]] = []
-    for applied, job in session.execute(stmt):
+    for r in session.execute(stmt):
+        applied = job = r
         # Prefer the LLM-chosen title alias from the stored selection so the
         # CSV shows the same role text the resume and Telegram message use.
         rows.append([
@@ -155,14 +160,21 @@ def _skipped_rows(session) -> list[list[str]]:
     from src.reasons import LOW_SCORE
     from src.state.models import AllJobs, NotApplied
 
+    from sqlalchemy import func
+
+    # The columns written, and only the description's first 300 characters
+    # (#201): whole rows were ~10 KB each across every LOW_SCORE job.
     stmt = (
-        select(NotApplied, AllJobs)
+        select(NotApplied.final_score, NotApplied.reason_detail, NotApplied.not_applied_at,
+               NotApplied.reason_category, AllJobs.company, AllJobs.role, AllJobs.site,
+               func.substr(AllJobs.jd_text, 1, 300).label("jd_text"))
         .join(AllJobs, NotApplied.job_id == AllJobs.job_id)
         .where(NotApplied.reason_category == LOW_SCORE)
         .order_by(NotApplied.not_applied_at)
     )
     rows: list[list[str]] = []
-    for na, job in session.execute(stmt):
+    for r in session.execute(stmt):
+        na = job = r
         # `final_score` is populated on the row when available; the orchestrator
         # also stashes the score string in reason_detail, so fall back to that.
         score = na.final_score
@@ -192,13 +204,15 @@ def _near_duplicate_rows(session) -> list[list[str]]:
     from src.state.models import AllJobs, NotApplied
 
     stmt = (
-        select(NotApplied, AllJobs)
+        select(NotApplied.not_applied_at, AllJobs.company, AllJobs.role, AllJobs.site,
+               AllJobs.near_duplicate_of)
         .join(AllJobs, NotApplied.job_id == AllJobs.job_id)
         .where(NotApplied.reason_category == DUPLICATE)
         .order_by(NotApplied.not_applied_at)
     )
     rows: list[list[str]] = []
-    for na, job in session.execute(stmt):
+    for r in session.execute(stmt):
+        na = job = r
         rows.append([
             _fmt_ts(na.not_applied_at),
             job.company or "",

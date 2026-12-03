@@ -1132,6 +1132,10 @@ endpoint:
   dashboard:
     # Only the top of the skipped table is ever scanned.
     skipped_limit: 200
+    # Rewrite the CSV index (data/index) on every dashboard load. Off: each
+    # load re-read every match and rejection from the database (150-300 MB of
+    # network transfer, #201). `python -m src.cli.export` writes it on demand.
+    export_on_load: false
     github:
       # Workflow the "GitHub" run option dispatches. GITHUB_REPO / GITHUB_TOKEN
       # come from .env; the token needs only `actions: write`.

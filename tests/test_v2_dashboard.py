@@ -132,12 +132,18 @@ def test_dashboard_survives_a_null_score(client):
     assert "0.00" in response.text
 
 
-def test_dashboard_refreshes_the_csv_index(client):
-    """Opening the page is what pulls a phone-triggered run into the CSVs."""
+def test_dashboard_exports_the_csv_index_only_when_configured(client, monkeypatch):
+    """#201: each export re-read every match and rejection (150-300 MB of
+    database transfer), so a page load no longer runs one unless asked."""
     p1, p2, p3, _ = _patch_page(matches=[])
     with p1, p2, p3, patch("src.analytics.export_index") as export:
         client.get("/dashboard")
+    export.assert_not_called()
 
+    monkeypatch.setitem(settings.endpoint.dashboard.as_dict(), "export_on_load", True)
+    p1, p2, p3, _ = _patch_page(matches=[])
+    with p1, p2, p3, patch("src.analytics.export_index") as export:
+        client.get("/dashboard")
     export.assert_called_once()
 
 

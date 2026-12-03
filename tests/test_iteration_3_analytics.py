@@ -67,9 +67,20 @@ def _make_not_applied(reason: str, **overrides) -> NotApplied:
 
 
 def _session_returning(pairs: list[tuple]) -> MagicMock:
-    """A session whose single `execute()` yields the given row tuples."""
+    """A session whose single `execute()` yields the given (verdict, job)
+    pairs as the flat rows the column queries return (#201): one row with
+    both models' columns, the verdict's winning a shared name."""
+    from types import SimpleNamespace
+
+    def flat(pair):
+        row = SimpleNamespace()
+        for obj in reversed(pair):
+            for col in obj.__table__.columns:
+                setattr(row, col.key, getattr(obj, col.key))
+        return row
+
     session = MagicMock()
-    session.execute.return_value = pairs
+    session.execute.return_value = [flat(p) for p in pairs]
     return session
 
 

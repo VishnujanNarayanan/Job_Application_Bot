@@ -259,7 +259,11 @@ def dashboard(request: Request):
     with session_scope() as session:
         context = _page_context(request, session)
         context["matches"] = _match_views(session, "pending")
-        export_index(session)
+        # Off by default (#201): every load re-read every match and rejection
+        # from the database, 150-300 MB of network transfer a visit. The CSVs
+        # come from `python -m src.cli.export` instead.
+        if settings.endpoint.dashboard.get("export_on_load", False):
+            export_index(session)
 
     return templates.TemplateResponse(request, "dashboard.html", context)
 
