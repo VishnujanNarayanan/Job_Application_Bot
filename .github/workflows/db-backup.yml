@@ -1,0 +1,62 @@
+# Daily backup of the tables only we can rebuild, Neon -> S3 (#201).
+#
+# python -m src.cli.dbbackup run: reads hashes from Neon and only the rows that
+# changed since the last backup (the first run reads each table whole, ~175 MB
+# of Neon transfer once), and writes gzip JSON lines under
+# s3://<AWS_S3_BUCKET>/backups/db/ with the same credentials as the asset pull.
+# Neon's transfer guard runs first and skips the backup near the monthly cap.
+#
+# Manual only for now: the operator turns it on. Either add a cron-job.org job
+# that calls this workflow's workflow_dispatch API once a day (as ats-poll is
+# started), or add a `schedule:` trigger below. Run it once by hand with
+# dry_run first: the log says what each table would read, and its size.
+
+name: db-backup
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Read hashes and size the change; write nothing to S3"
+        type: boolean
+        default: true
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
+      TZ: Asia/Kolkata
+      LOG_LEVEL: INFO
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up runtime
+        uses: ./.github/actions/setup-runtime
+
+      - name: Back up
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python -m src.cli.dbbackup run --dry-run
+          else
+            python -m src.cli.dbbackup run
+          fi
+
+      - name: What the backup holds
+        if: ${{ inputs.dry_run != true }}
+        run: python -m src.cli.dbbackup status

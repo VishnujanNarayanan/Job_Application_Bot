@@ -1,11 +1,10 @@
-"""AWS S3 helpers — render cache + daily selection_json backup (§5 / §7.2).
+"""AWS S3 helpers — render cache (§5 / §7.2).
 
 Cache layout:
   s3://{bucket}/pdf_cache/{cache_key}.pdf    (1-month TTL, S3 lifecycle rule)
   s3://{bucket}/docx_cache/{cache_key}.docx
 
-Backup layout:
-  s3://{bucket}/backups/selection_json/{YYYY-MM-DD}/applied_{timestamp}.jsonl
+The database backup (#201) lives under ``backups/db/``: src.state.backup.
 
 ``cache_key`` = ``{job_id}_{render_version}`` (``cache.render_version``: the
 template version plus any render-format revision); the format suffix is
@@ -123,20 +122,3 @@ def cache_presigned_url(
     except Exception as exc:
         log.error("s3_presign_failed", cache_key=cache_key, ext=ext, error=str(exc))
         return None
-
-
-def backup_selections(date_str: str, rows: list[dict]) -> None:
-    """Export a list of selection dicts to S3 as a JSONL backup.
-
-    ``date_str`` should be ``YYYY-MM-DD``. Non-fatal: logs on failure.
-    """
-    import json
-    import time
-
-    key = f"backups/selection_json/{date_str}/applied_{int(time.time())}.jsonl"
-    payload = "\n".join(json.dumps(r) for r in rows).encode()
-    try:
-        _s3().put_object(Bucket=_bucket(), Key=key, Body=payload)
-        log.info("s3_backup_written", date=date_str, key=key, rows=len(rows))
-    except Exception as exc:
-        log.error("s3_backup_failed", date=date_str, error=str(exc))
