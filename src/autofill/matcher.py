@@ -360,8 +360,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "referrer_name"
     if re.search(r"^(were|are|have|was) you (been )?referred\b", norm(f.get("label") or f.get("context") or "")):
         return "was_referred"
-    # "Are you currently based out of Bengaluru?": answered from where the operator lives.
-    if _BASED_IN.search(norm(f.get("label") or f.get("context") or "")):
+    # "Are you currently based out of Bengaluru?" / "Are you currently in Chennai?": a
+    # location filter, answered Yes for any place (_based_in_answer).
+    if (_BASED_IN.search(norm(f.get("label") or f.get("context") or ""))
+            or _CURRENTLY_IN.search(f.get("label") or f.get("context") or "")):
         return "based_in_place"
     # "Did you graduate in 2021/2022/2023/2024?": a year filter, answered from the
     # graduation year, never from a plain "have you graduated" answer.
@@ -422,7 +424,11 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
     "Gender identity"); below that, a different question.
     """
     # "Please state your gender (this question is voluntary...)" asks what "gender" asks.
+    # Both sides alike: a stored question with brackets is the same question
+    # ("Are you an OCI (Overseas Citizenship of India) Card Holder?" scored 0.5
+    # against its own saved copy, and was asked again every time).
     question = re.sub(r"\([^)]*\)", " ", question or "") or question
+    ask = re.sub(r"\([^)]*\)", " ", ask or "") or ask
     q, a = norm(question), norm(ask)
     if not q or not a:
         return 0.0
@@ -457,7 +463,9 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             continue
         for ask in entry["asks"]:
             score = question_score(question, ask, options, entry.get("options"))
-            if score >= LIKELY and score > best[1]:
+            # Entries are oldest first: on a tie the newest answer wins (the
+            # operator answered "based in Bengaluru?" Yes, then No).
+            if score >= LIKELY and score >= best[1]:
                 best = (entry, score)
     return best
 
@@ -709,23 +717,20 @@ def _na_form(said: str) -> str:
     return re.sub(r"\s+", "", s).upper() if "/" in s or s.lower() == "na" else s.capitalize()
 
 
+#: "Are you currently in Chennai?": a capitalised place right after "in"/"at"
+#: (case-sensitive, so "in your notice period" is not one).
+_CURRENTLY_IN = re.compile(
+    r"\b[Aa]re you (?:currently |presently |now )?(?:in|at) (?!Notice\b|Position\b|Agreement\b|Need\b)[A-Z][a-z]+\b")
+
 _BASED_IN = re.compile(r"\b(are|do) you (currently )?(based|located|living|residing|reside|staying|stay|live)\b"
                        r".{0,12}\b(out of|in|at|near|around)\b\s+\w")
 
 
-def _based_in_answer(question: str, v: dict[str, Any]) -> tuple[Any, str] | None:
-    """Yes if the place asked about is where the operator lives (city, district, state, country)."""
-    here = " ".join(str(v.get(k) or "") for k in ("city", "state", "country", "location", "address"))
-    words = {w for w in norm(here).split() if len(w) > 2 and not w.isdigit()}
-    if not words:
-        return None
-    m = _BASED_IN.search(norm(question))
-    asked = norm(question)[m.end() - 1:] if m else ""
-    place = re.split(r"\b(interview|because|as|for|since|with|the role|this role|and)\b", asked)[0]
-    asked_words = {w for w in place.split() if len(w) > 2}
-    if not asked_words:
-        return None
-    return ("Yes" if asked_words & words else "No"), "fill"
+def _based_in_answer(question: str, v: dict[str, Any]) -> tuple[Any, str] | None:  # noqa: ARG001
+    """Yes, whatever the place: "Are you based out of Bengaluru?" is a screening
+    filter, and the operator relocates for the job (operator's rule, 2026-12-03;
+    it was answered from where the operator lives, so every other city got No)."""
+    return Answer("Yes", ["Yes", "Y", "True"]), "fill"
 
 
 _GRAD_YEARS = re.compile(r"graduat\w*|pass(ed)?[ -]?out|batch of|year of (passing|completion)", re.I)

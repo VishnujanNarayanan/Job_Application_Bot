@@ -453,3 +453,35 @@ def test_catalog_sync_adds_new_questions_once(tmp_path: Path) -> None:
     out = new_entries(seen, catalog)
     assert [(e["text"], e["seen_at"], e["kind"]) for e in out] == [
         ("What is your notice period?", ["greenhouse/a", "lever/b"], "unsorted")]
+
+
+# ---------------------------------------------------------------------------
+# Answers given once are reused (the operator answered the same questions
+# again and again on the questions bot, 2026-12-03)
+# ---------------------------------------------------------------------------
+
+def test_a_saved_question_with_brackets_matches_itself() -> None:
+    from src.autofill.matcher import LIKELY, question_score
+
+    q = "Are you an OCI (Overseas Citizenship of India) Card Holder?"
+    assert question_score(q, q, ["Yes", "No"], ["Yes", "No"]) >= LIKELY
+
+
+def test_the_newest_of_equal_answers_wins(facts: Facts) -> None:
+    ask = "Are you currently based out of Bengaluru? (Interview needs one round in person)"
+    old = {"key": None, "asks": [ask], "answer": "Yes", "choose": [], "source": "learned:l1", "asked": True}
+    new = {**old, "answer": "No", "source": "learned:l2"}
+    facts.answers.extend([old, new])
+    d = _one(facts, ask, "radio", options=["Yes", "No"])
+    assert d["source"] == "learned:l2"
+
+
+@pytest.mark.parametrize("label, key", [
+    ("What is your current/last CTC ?", "current_ctc"),
+    ("What is your ECTC?", "expected_ctc"),
+    ("What is your expected yearly gross total compensation for this position in your local currency?",
+     "expected_ctc"),
+])
+def test_salary_wordings_seen_on_linkedin_use_the_saved_amounts(facts: Facts, label: str, key: str) -> None:
+    d = _one(facts, label)
+    assert d["key"] == key and d["action"] in ("fill", "review") and d.get("value")
