@@ -85,6 +85,20 @@ jobs:
       - name: Pull operator assets from S3
         run: python -m src.cli.assets pull
 
+      # The profile's embeddings, kept between runs so a run doesn't read them
+      # from the database (~15 MB of network transfer a run, #201). The file is
+      # named by the profile rebuild it came from; a stale one is just a miss.
+      # A new key every run saves the current file; the prefix restores the
+      # latest one for this profile.
+      - name: Cache profile embeddings
+        uses: actions/cache@v4
+        with:
+          path: data/cache
+          key: profile-rows-${{ hashFiles('master_profile.yaml') }}-${{ github.run_id }}
+          restore-keys: |
+            profile-rows-${{ hashFiles('master_profile.yaml') }}-
+            profile-rows-
+
       - name: Poll ATS boards
         run: |
           if [ "${{ inputs.dry_run }}" = "true" ]; then

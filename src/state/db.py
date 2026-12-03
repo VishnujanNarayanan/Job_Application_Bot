@@ -85,6 +85,11 @@ engine = create_engine(
     connect_args=_connect_args(_db_cfg),
 )
 
+# Bytes each statement returns, reported at the end of a run (#201).
+from src.state import egress as _egress  # noqa: E402
+
+_egress.install(engine)
+
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 

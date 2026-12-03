@@ -367,3 +367,42 @@ def test_rebuild_skips_a_fresh_copy_of_an_unchanged_profile(tmp_path) -> None:
     edited["work_experience"][0]["role_blocks"][0]["bullets"][1]["text"] += " Edited."
     yaml_path.write_text(_yaml.safe_dump(edited))
     assert rebuild(session, path=yaml_path, embed_fn=_embed).skipped is False
+
+
+def test_active_rows_come_from_the_disk_cache_after_the_first_read(tmp_path, monkeypatch):
+    """#201: a run reads the profile's embeddings from the database only after
+    a rebuild; otherwise from data/cache, exactly (float32 round trip)."""
+    from types import SimpleNamespace
+
+    from src.state import master_profile as mp
+    from src.state.models import MasterBullets, MasterTitleAliases
+
+    monkeypatch.setattr(mp, "_ROWS_CACHE_DIR", tmp_path)
+    meta = {mp._META_SHA: "sha1", mp._META_PROCESSED: "t1"}
+    monkeypatch.setattr(mp, "_get_meta", lambda s, k: meta.get(k))
+    vec = [0.1, -0.25, 3.0]
+    bullets = [MasterBullets(bullet_id="b1", parent_id="e", parent_type="work", text="Built X", embedding=vec)]
+    aliases = [MasterTitleAliases(id="a1", parent_id="e", block_id="e::data", alias="Data Engineer", embedding=vec)]
+    reads = []
+
+    class _Session:
+        def scalars(self, stmt):
+            reads.append(stmt)
+            rows = bullets if "master_bullets" in str(stmt) else aliases
+            return SimpleNamespace(all=lambda: rows)
+
+    b1, a1 = mp._active_rows(_Session())
+    assert len(reads) == 2 and len(list(tmp_path.glob("profile_rows_*.json"))) == 1
+    b2, a2 = mp._active_rows(_Session())
+    assert len(reads) == 2, "the second run reads nothing from the database"
+    assert [(b.bullet_id, b.text) for b in b2] == [("b1", "Built X")] and a2[0].block_id == "e::data"
+    import numpy as np
+    assert b2[0].embedding == np.asarray(vec, dtype=np.float32).tolist() == a2[0].embedding
+
+    meta[mp._META_PROCESSED] = "t2"   # a rebuild: miss, read again, old file replaced
+    mp._active_rows(_Session())
+    assert len(reads) == 4 and len(list(tmp_path.glob("profile_rows_*.json"))) == 1
+
+    meta.clear()                      # never rebuilt with a hash: no cache at all
+    mp._active_rows(_Session())
+    assert len(reads) == 6

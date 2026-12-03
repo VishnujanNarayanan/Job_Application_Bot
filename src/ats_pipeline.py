@@ -927,6 +927,9 @@ def main(argv: list[str] | None = None) -> int:
         try:
             return run(args.dry_run, log, atses=args.ats)
         finally:
+            from src.state import egress
+
+            egress.report(log)
             neon_budget.log_run_transfer(usage, log=log)
     finally:
         import fcntl as _fcntl
