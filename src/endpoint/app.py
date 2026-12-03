@@ -2,7 +2,9 @@
 
 Serves on-demand tailored resumes for matched jobs:
 
-    GET /resume/{job_id}.pdf
+    GET /resume/{job_id}/{name}.pdf    (links: the path ends in the download name, #178)
+    GET /resume/{job_id}/{name}.docx
+    GET /resume/{job_id}.pdf           (still served: bots and older links)
     GET /resume/{job_id}.docx
 
 Flow for each request:
@@ -86,6 +88,16 @@ app.include_router(autofill.router)
 _VALID_EXT = re.compile(r"^(pdf|docx)$")
 
 
+def _split_ext(filename: str) -> tuple[str, str]:
+    """``("stem", "pdf")`` from ``stem.pdf``; 400 unless it ends in .pdf/.docx."""
+    if "." not in filename:
+        raise HTTPException(status_code=400, detail="Filename must end in .pdf or .docx")
+    stem, _, ext = filename.rpartition(".")
+    if not _VALID_EXT.match(ext):
+        raise HTTPException(status_code=400, detail=f"Unsupported format: {ext!r}")
+    return stem, ext
+
+
 @app.get("/resume/{filename}")
 def get_resume(filename: str) -> FastAPIResponse:
     """Serve a tailored resume PDF or DOCX for a matched job.
@@ -94,17 +106,23 @@ def get_resume(filename: str) -> FastAPIResponse:
     Returns 404 if no selection exists for the job, 400 for an unrecognised
     format, 500 if assembly or conversion fails.
     """
-    # Parse job_id and extension from filename
-    if "." not in filename:
-        raise HTTPException(status_code=400, detail="Filename must end in .pdf or .docx")
-    job_id, _, ext = filename.rpartition(".")
-
-    if not _VALID_EXT.match(ext):
-        raise HTTPException(status_code=400, detail=f"Unsupported format: {ext!r}")
-
+    job_id, ext = _split_ext(filename)
     if not job_id:
         raise HTTPException(status_code=400, detail="Missing job_id in filename")
+    return _serve_resume(job_id, ext)
 
+
+@app.get("/resume/{job_id}/{name}")
+def get_named_resume(job_id: str, name: str) -> FastAPIResponse:
+    """The same resume at a path ending in its download name (#178):
+    ``/resume/{job_id}/Vishnujan_Narayanan_Resume.pdf``. Only the extension of
+    ``name`` matters; Android's downloader names the file after this segment
+    when it doesn't read the Content-Disposition (an ``inline`` PDF)."""
+    _, ext = _split_ext(name)
+    return _serve_resume(job_id, ext)
+
+
+def _serve_resume(job_id: str, ext: str) -> FastAPIResponse:
     log.info("resume_request", job_id=job_id, ext=ext)
 
     try:

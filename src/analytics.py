@@ -33,6 +33,7 @@ Design rules:
 
 from __future__ import annotations
 
+from src.resume_download import resume_path
 from src.state.selection_compat import title_alias_of
 
 import csv
@@ -145,8 +146,8 @@ def _match_rows(session, endpoint_base_url: str) -> list[list[str]]:
             f"{job.salary_max_lpa:.0f} LPA" if job.salary_max_lpa else "",
             job.site or "",
             job.job_url or "",
-            f"{endpoint_base_url}/resume/{job.job_id}.pdf",
-            f"{endpoint_base_url}/resume/{job.job_id}.docx",
+            f"{endpoint_base_url}{resume_path(job.job_id, 'pdf')}",
+            f"{endpoint_base_url}{resume_path(job.job_id, 'docx')}",
             applied.user_status or "pending",
             ", ".join(str(s) for s in (applied.gap_skills or [])),
             printed_location(job.location, texts.get(job.job_id)) or "",

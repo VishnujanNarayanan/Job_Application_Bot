@@ -47,6 +47,7 @@ from src.state.selection_compat import title_alias_sql
 
 from src.config import settings
 from src.endpoint import runner
+from src.resume_download import resume_path
 from src.state.db import session_scope
 from src.state import status_queue
 from src.state.job_status import STATUSES as _STATUSES
@@ -101,8 +102,8 @@ def _view(applied, job, queued: tuple | None = None, *, title: str | None = None
         "status": status,
         "gap_skills": list(applied.gap_skills or []),
         "apply_url": job.job_url_direct or job.job_url or "",
-        "pdf_url": f"/resume/{job.job_id}.pdf",
-        "docx_url": f"/resume/{job.job_id}.docx",
+        "pdf_url": resume_path(job.job_id, "pdf"),
+        "docx_url": resume_path(job.job_id, "docx"),
         "built_at": applied.built_at.isoformat() if applied.built_at else None,
         "scraped_at": job.scraped_at.isoformat() if job.scraped_at else None,
         "actioned_at": actioned_at.isoformat() if actioned_at else None,
@@ -470,8 +471,8 @@ def _tailor_stream(text: str, kwargs: dict):
                 step("Done")
                 body.update(
                     type="done", ok=True, counts=_counts(session),
-                    pdf_url=f"/resume/{body['job_id']}.pdf",
-                    docx_url=f"/resume/{body['job_id']}.docx",
+                    pdf_url=resume_path(body["job_id"], "pdf"),
+                    docx_url=resume_path(body["job_id"], "docx"),
                 )
             log.info("tailored", job_id=body["job_id"],
                      score=round(body["final_score"], 3), reused_parse=body["reused_parse"])

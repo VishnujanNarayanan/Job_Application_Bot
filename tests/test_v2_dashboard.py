@@ -668,7 +668,8 @@ def _events(resp) -> list[dict]:
     return [json.loads(line) for line in resp.text.splitlines() if line.strip()]
 
 
-def test_tailor_api_streams_steps_then_the_breakdown(client):
+def test_tailor_api_streams_steps_then_the_breakdown(client, monkeypatch):
+    monkeypatch.setattr("src.resume_download._candidate_name", lambda: "A B")
     patches = _patch_page()
     seen = {}
 
@@ -695,8 +696,8 @@ def test_tailor_api_streams_steps_then_the_breakdown(client):
     assert "Rendering the PDF..." in steps
     done = events[-1]
     assert done["type"] == "done" and done["ok"] and done["below_threshold"]
-    assert done["pdf_url"] == "/resume/manual-abc123def456.pdf"
-    assert done["docx_url"] == "/resume/manual-abc123def456.docx"
+    assert done["pdf_url"] == "/resume/manual-abc123def456/A_B_Resume.pdf"
+    assert done["docx_url"] == "/resume/manual-abc123def456/A_B_Resume.docx"
     assert seen["company"] == "NTT DATA" and seen["role"] is None and seen["applicants"] == 40
 
 

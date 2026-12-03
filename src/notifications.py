@@ -201,8 +201,12 @@ def send_match_notification(
     apply_url = fields["apply_url"]
     resume_urls = resume_urls or {}
     base = endpoint_base_url.rstrip("/")
-    pdf_url = resume_urls.get("pdf") or f"{base}/resume/{job.job_id}.pdf"
-    docx_url = resume_urls.get("docx") or f"{base}/resume/{job.job_id}.docx"
+    # The path ends in the download name (#178): a phone saving the link names
+    # the file after it, not after the job id.
+    from src.resume_download import resume_path
+
+    pdf_url = resume_urls.get("pdf") or f"{base}{resume_path(job.job_id, 'pdf')}"
+    docx_url = resume_urls.get("docx") or f"{base}{resume_path(job.job_id, 'docx')}"
 
     try:
         # Build the button row first, then construct the markup once —

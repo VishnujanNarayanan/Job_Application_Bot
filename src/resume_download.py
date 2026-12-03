@@ -17,6 +17,14 @@ Now:
 Whether the browser then asks WHERE to save is its own setting (Firefox:
 Settings > General > Downloads > "Always ask you where to save files");
 no header can force a save dialog.
+
+Links end in the file's own name (#178): ``/resume/{job_id}/<Name>_Resume.pdf``.
+Android's downloader (``URLUtil.guessFileName``, used by the Telegram in-app
+browser and other WebViews) only reads the name out of an ``attachment``
+Content-Disposition; for the ``inline`` PDF it falls back to the URL's last
+path segment, which was ``{job_id}.pdf`` -- ``linkedin-li-4486828296.pdf`` on
+the phone, while the laptop browser honoured the header. With the name in the
+path every client lands on the same name, header read or not.
 """
 
 from __future__ import annotations
@@ -25,6 +33,7 @@ import json
 import re
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote
 
 CONTENT_TYPES = {
     "pdf": "application/pdf",
@@ -56,7 +65,22 @@ def download_stem() -> str:
     return stem or "Resume"
 
 
+def download_filename(ext: str) -> str:
+    """``Vishnujan_Narayanan_Resume.pdf``: what the operator saves and submits."""
+    return f"{download_stem()}.{ext}"
+
+
+def resume_path(job_id: str, ext: str) -> str:
+    """The endpoint path for a job's resume, ending in its download name
+    (``/resume/linkedin-li-1/Vishnujan_Narayanan_Resume.pdf``), so a client
+    that names the file after the URL still saves it under that name."""
+    return f"/resume/{quote(job_id, safe='')}/{quote(download_filename(ext))}"
+
+
 def content_disposition(ext: str) -> str:
-    """The header value: view a PDF in the browser, download a DOCX."""
+    """The header value: view a PDF in the browser, download a DOCX. The name
+    goes in both ``filename=`` and RFC 6266/5987 ``filename*=``, which some
+    clients prefer."""
     mode = "inline" if ext == "pdf" else "attachment"
-    return f'{mode}; filename="{download_stem()}.{ext}"'
+    name = download_filename(ext)
+    return f"{mode}; filename=\"{name}\"; filename*=UTF-8''{quote(name)}"
