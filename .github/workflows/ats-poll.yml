@@ -40,6 +40,9 @@ jobs:
 
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # Neon transfer guard (src/state/neon_budget.py): unset = not checked.
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
       # The LLM provider is chosen in config/config.yaml (llm.base_url +
       # llm.api_key_env). Every supported key is passed through so switching
       # provider stays a config edit and never needs a workflow change. Unset
@@ -81,6 +84,21 @@ jobs:
       # editing master_profile.yaml.
       - name: Pull operator assets from S3
         run: python -m src.cli.assets pull
+
+      # data/cache, kept between runs so a run doesn't read the same data from
+      # the database again (#201): the profile's embeddings (~15 MB a run) and
+      # earlier matches' descriptions. Each file checks itself against the
+      # database (rebuild hash, text md5), so a stale one is only a miss. A
+      # new key every run saves the current files; the prefixes restore the
+      # latest ones, for this profile first.
+      - name: Keep the run cache
+        uses: actions/cache@v4
+        with:
+          path: data/cache
+          key: run-cache-${{ hashFiles('master_profile.yaml') }}-${{ github.run_id }}
+          restore-keys: |
+            run-cache-${{ hashFiles('master_profile.yaml') }}-
+            run-cache-
 
       - name: Poll ATS boards
         run: |

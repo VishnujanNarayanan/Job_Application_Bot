@@ -237,6 +237,11 @@ def find_jobs(context, mode: str = "fresh") -> Path | None:
     return write(rows, ROOT / "data" / "autoapply" / "found.json")
 
 
+#: LinkedIn ids the pipeline has seen, held for the life of the loop process,
+#: and the newest scraped_at among them (_known_linkedin).
+_seen_memo: dict = {}
+
+
 def _known_linkedin() -> tuple[set[str], set[str]]:
     """(every LinkedIn job id the pipeline has seen, those of them that are matches still
     pending) as bare LinkedIn ids."""
@@ -245,8 +250,22 @@ def _known_linkedin() -> tuple[set[str], set[str]]:
     from src.state.db import session_scope
     from src.state.models import AllJobs, Applied
 
+    from datetime import timedelta
+
     with session_scope() as s:
-        seen = {linkedin_id(j) for (j,) in s.execute(select(AllJobs.job_id).where(AllJobs.site == "linkedin"))}
+        # Every LinkedIn id ever seen only grows, and the loop process lives
+        # all day: keep it in memory and read only rows scraped since the
+        # newest held, less an overlap for runs still committing (#201).
+        since = _seen_memo.get("newest")
+        q = select(AllJobs.job_id, AllJobs.scraped_at).where(AllJobs.site == "linkedin")
+        if since is not None:
+            q = q.where(AllJobs.scraped_at >= since - timedelta(hours=3))
+        held = _seen_memo.setdefault("ids", set())
+        for job_id, scraped in s.execute(q):
+            held.add(linkedin_id(job_id))
+            if scraped and (_seen_memo.get("newest") is None or scraped > _seen_memo["newest"]):
+                _seen_memo["newest"] = scraped
+        seen = set(held)
         pending = {linkedin_id(j) for (j,) in s.execute(
             select(Applied.job_id).join(AllJobs, AllJobs.job_id == Applied.job_id)
             .where(AllJobs.site == "linkedin", Applied.user_status == "pending"))}

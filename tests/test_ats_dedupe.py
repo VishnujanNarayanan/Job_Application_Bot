@@ -214,22 +214,47 @@ def test_a_match_sent_before_messages_were_kept_gets_a_standalone_note(telegram)
 
 
 class _ParentSession:
+    """Answers _sent_parents' three reads: the light rows (an md5 in place of
+    the description), the descriptions the runner cache lacks, the found
+    parents' Telegram messages."""
+
     def __init__(self, rows):
-        self.rows = rows
+        self.rows, self.text_reads = rows, []
 
     def execute(self, sql, params=None):
-        return _Rows([SimpleNamespace(_mapping=r, **r) for r in self.rows])
+        import hashlib
+
+        q = str(sql)
+        if "jd_md5" in q:
+            light = [{k: v for k, v in r.items() if k not in ("jd_text", "telegram_message")}
+                     | {"jd_md5": hashlib.md5(r["jd_text"].encode()).hexdigest()} for r in self.rows]
+            return _Rows([SimpleNamespace(_mapping=r, **r) for r in light])
+        if "telegram_message" in q:
+            return _Rows([(r["job_id"], r["telegram_message"]) for r in self.rows if r["job_id"] in params["ids"]])
+        self.text_reads.append(sorted(params["ids"]))
+        return _Rows([(r["job_id"], r["jd_text"]) for r in self.rows if r["job_id"] in params["ids"]])
 
 
-def test_sent_parents_finds_the_earlier_match_with_the_same_description():
+def test_sent_parents_finds_the_earlier_match_with_the_same_description(tmp_path, monkeypatch):
+    from src.state import text_cache
+
+    monkeypatch.setattr(text_cache, "CACHE_PATH", tmp_path / "jd_texts.json")
     sent = dict(job_id="amazon-1", company="Amazon", role="Business Analyst", location="Pune, India",
                 jd_text=JD.format(city="Pune"), job_url="u", job_url_direct=None, user_status="pending",
-                telegram_message=None, built_at=NOW - timedelta(days=2))
+                telegram_message={"id": 7}, built_at=NOW - timedelta(days=2))
     other = dict(sent, job_id="amazon-9", jd_text=JD.replace("Python", "Scala").format(city="Pune"))
+    elsewhere = dict(sent, job_id="amazon-5", role="Data Engineer")
     clusters = d.cluster([_job("amazon-2", "Hyderabad"), _job("amazon-7", "Pune", JD.replace("3 years", "8 years"))],
                          key=pipe._role_key)
-    parents = pipe._sent_parents(_ParentSession([other, sent]), clusters, NOW)
+    session = _ParentSession([other, sent, elsewhere])
+    parents = pipe._sent_parents(session, clusters, NOW)
     assert {k: v.job_id for k, v in parents.items()} == {"amazon-2": "amazon-1"}
+    assert parents["amazon-2"].telegram_message == {"id": 7}
+    # Only same-role candidates' descriptions are read, and the next run
+    # reads none: they are on the runner now.
+    assert session.text_reads == [["amazon-1", "amazon-9"]]
+    pipe._sent_parents(session, clusters, NOW)
+    assert session.text_reads == [["amazon-1", "amazon-9"]]
 
 
 def test_run_groups_before_parsing_and_saves_siblings_with_their_match():

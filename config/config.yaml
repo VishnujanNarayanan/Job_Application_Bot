@@ -272,6 +272,12 @@ ats_poll:
   # A board's first poll sends only postings this recent; the rest are
   # recorded as already open.
   baseline_hours: 24
+  # A board last read longer ago than this is baselined like a first poll:
+  # only postings from the last baseline_hours are sent on, the rest are
+  # recorded as already open. Guards the first run after an outage (Neon was
+  # locked 2026-11-06 to 12-03, and every board's backlog was weeks deep).
+  # Polling was never more than 24 h late before the outage.
+  stale_board_hours: 48
   sr_max_pages: 30
   # An ATS posting matching a LinkedIn/Naukri job (same company, title)
   # from this many days is not processed again.
@@ -304,6 +310,9 @@ ats_poll:
   # postings not reached are fetched next run. The first sweep of the new
   # adapters spent 26 minutes here (2026-11-03) and the run was killed.
   detail_budget_minutes: 8
+  # A posting whose description fetch fails this many times (budget
+  # deferrals don't count) is skipped as no_description, not retried (#202).
+  detail_max_tries: 3
   # Company names read from careers pages, for boards with none (#182): one
   # request per board, once (saved to ats_boards.board_name).
   name_budget_minutes: 2
@@ -323,6 +332,9 @@ ats_poll:
   # one. Undated postings pass. Greenhouse's date is the last update.
   max_posting_age_days: 7
   closed_retention_days: 60
+  # Closed postings that were skipped (95% of the ledger) are forgotten sooner:
+  # their row only stops a re-check, and a reopened one is filtered again (#201).
+  closed_skipped_retention_days: 7
   # The ATS run logs the database size; a warning above this (Neon's free
   # tier is 512 MB, #115).
   db_size_warn_mb: 300
@@ -967,6 +979,9 @@ analytics:
     matches_file: "matches.csv"
     skipped_file: "skipped.csv"
     near_duplicates_file: "near_duplicates.csv"
+    # Rewrite the CSVs after every local run. Off: each export reads every
+    # match from Neon (#201); run `python -m src.cli.export` when wanted.
+    export_after_run: false
   report:
     monthly_enabled: true
     dir: "data/reports"
@@ -1123,6 +1138,10 @@ endpoint:
   dashboard:
     # Only the top of the skipped table is ever scanned.
     skipped_limit: 200
+    # Rewrite the CSV index (data/index) on every dashboard load. Off: each
+    # load re-read every match and rejection from the database (150-300 MB of
+    # network transfer, #201). `python -m src.cli.export` writes it on demand.
+    export_on_load: false
     github:
       # Workflow the "GitHub" run option dispatches. GITHUB_REPO / GITHUB_TOKEN
       # come from .env; the token needs only `actions: write`.
@@ -1137,3 +1156,18 @@ endpoint:
 logging:
   level: "INFO"   # overridden by LOG_LEVEL env var
   format: "json"  # structlog JSON output
+
+# Neon network transfer guard (#201 §4). Each run on Neon first reads the
+# month's transfer from Neon's API (no database transfer). The free plan's
+# 5 GiB ran out on 2026-11-06 and locked the database for four weeks.
+# Needs NEON_API_KEY (and NEON_PROJECT_ID, else the key's only project).
+neon_budget:
+  limit_bytes: 5368709120
+  # Warn on Telegram at this share of the allowance, or when the month's pace
+  # would pass the allowance before it resets.
+  warn_pct: 70
+  # Runs stop before touching the database at this share, until the reset.
+  stop_pct: 90
+  # Telegram warnings go out at most once a day: from runs that start before
+  # this hour (IST), i.e. the first scheduled poll at 07:00.
+  notify_before_hour: 9

@@ -27,6 +27,7 @@ without a DB.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -40,7 +41,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from src.scorer.embeddings import Vector, embed
 import structlog
@@ -688,7 +689,10 @@ def rebuild(
 
 
 def _sync_bullets(session, profile, embed_fn, now, report) -> None:
-    rows = {r.bullet_id: r for r in session.scalars(select(MasterBullets)).all()}
+    # Without embeddings: the plan compares text, and an update overwrites the
+    # vector. Reading them back cost ~10 MB of database transfer (#201).
+    rows = {r.bullet_id: r for r in session.scalars(
+        select(MasterBullets).options(defer(MasterBullets.embedding))).all()}
     desired = {d.id: d for d in desired_bullets(profile)}
     plan = plan_sync(
         {bid: (r.text, r.is_active) for bid, r in rows.items()},
@@ -730,7 +734,8 @@ def _sync_bullets(session, profile, embed_fn, now, report) -> None:
 
 
 def _sync_aliases(session, profile, embed_fn, report) -> None:
-    rows = {r.id: r for r in session.scalars(select(MasterTitleAliases)).all()}
+    rows = {r.id: r for r in session.scalars(
+        select(MasterTitleAliases).options(defer(MasterTitleAliases.embedding))).all()}
     desired = desired_aliases(profile)
     plan = plan_sync(
         # Alias content == its id (alias text is baked into the id), so a
@@ -760,6 +765,66 @@ def _sync_aliases(session, profile, embed_fn, report) -> None:
 # ---------------------------------------------------------------------------
 
 
+_ROWS_CACHE_DIR = _ROOT / "data" / "cache"
+_BULLET_FIELDS = ("bullet_id", "parent_id", "parent_type", "text")
+_ALIAS_FIELDS = ("id", "parent_id", "block_id", "alias")
+
+
+def _pack(vec: Any) -> str | None:
+    import numpy as np
+
+    return None if vec is None else base64.b64encode(np.asarray(vec, dtype=np.float32).tobytes()).decode()
+
+
+def _unpack(text: str | None) -> list[float] | None:
+    import numpy as np
+
+    return None if text is None else np.frombuffer(base64.b64decode(text), dtype=np.float32).tolist()
+
+
+def _active_rows(session: Session) -> tuple[list, list]:
+    """The active bullet and title-alias rows, with their embeddings.
+
+    They change only when :func:`rebuild` writes them, so they are kept on
+    disk under the rebuild's content hash and time (``master_meta``), and a
+    run reads the database's ~15 MB of embeddings only after a rebuild: it
+    was the largest share of each run's network transfer (#201). The polls
+    keep the file between runs with the Actions cache. float32, as stored,
+    so the vectors are exact.
+    """
+    sha, done = _get_meta(session, _META_SHA), _get_meta(session, _META_PROCESSED)
+    path = None
+    if sha and done:
+        tag = hashlib.sha256(f"{sha}|{done}".encode()).hexdigest()[:16]
+        path = _ROWS_CACHE_DIR / f"profile_rows_{tag}.json"
+        if path.exists():
+            try:
+                data = json.loads(path.read_text())
+                return ([MasterBullets(**{**d, "embedding": _unpack(d["embedding"])}) for d in data["bullets"]],
+                        [MasterTitleAliases(**{**d, "embedding": _unpack(d["embedding"])})
+                         for d in data["aliases"]])
+            except Exception as exc:  # noqa: BLE001 - a bad cache file is just a miss
+                log.warning("profile_rows_cache_unreadable", path=str(path), error=str(exc))
+    bullets = session.scalars(select(MasterBullets).where(MasterBullets.is_active.is_(True))).all()
+    aliases = session.scalars(select(MasterTitleAliases).where(MasterTitleAliases.is_active.is_(True))).all()
+    if path is not None:
+        try:
+            _ROWS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            for old in _ROWS_CACHE_DIR.glob("profile_rows_*.json"):
+                old.unlink(missing_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({
+                "bullets": [{**{f: getattr(b, f) for f in _BULLET_FIELDS}, "embedding": _pack(b.embedding)}
+                            for b in bullets],
+                "aliases": [{**{f: getattr(a, f) for f in _ALIAS_FIELDS}, "embedding": _pack(a.embedding)}
+                            for a in aliases],
+            }))
+            tmp.replace(path)
+        except OSError as exc:
+            log.warning("profile_rows_cache_unwritable", path=str(path), error=str(exc))
+    return list(bullets), list(aliases)
+
+
 def _vec(value: Any) -> Vector:
     return list(value) if value is not None else []
 
@@ -782,11 +847,10 @@ def load_profile(session: Session, *, json_path: Path | None = None) -> Profile:
         )
     profile = MasterProfile.model_validate(json.loads(path.read_text()))
 
+    bullet_rows, alias_rows = _active_rows(session)
     rows: dict[str, MasterBullets] = {}
     skills: list[SkillCand] = []
-    for b in session.scalars(
-        select(MasterBullets).where(MasterBullets.is_active.is_(True))
-    ).all():
+    for b in bullet_rows:
         if b.parent_type == "skill":
             skills.append(SkillCand(b.text, _vec(b.embedding)))
             from src.state import registry
@@ -797,9 +861,7 @@ def load_profile(session: Session, *, json_path: Path | None = None) -> Profile:
             rows[b.bullet_id] = b
 
     aliases_by_block: dict[str, list[MasterTitleAliases]] = defaultdict(list)
-    for a in session.scalars(
-        select(MasterTitleAliases).where(MasterTitleAliases.is_active.is_(True))
-    ).all():
+    for a in alias_rows:
         aliases_by_block[a.block_id or a.parent_id].append(a)
 
     def _blocks(entry) -> list[RoleBlockCand]:

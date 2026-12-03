@@ -50,3 +50,19 @@ def coverage_of(selection_json: Any) -> float | None:
         return None
     value = selection_json.get("keyword_coverage")
     return float(value) if isinstance(value, (int, float)) else None
+
+
+def title_alias_sql(col: str) -> str:
+    """SQL for title_alias_of(col) in Postgres, so a reader can take the title
+    without fetching the whole selection (#201). v1 rows (version 1, or no
+    numeric version and an "experiences" list) use the first experience,
+    every other object its first entry; an empty alias reads as NULL."""
+    return """NULLIF(CASE
+               WHEN jsonb_typeof({col}) IS DISTINCT FROM 'object' THEN NULL
+               WHEN (jsonb_typeof({col} -> 'version') = 'number'
+                     AND ({col} ->> 'version')::numeric = 1)
+                 OR (jsonb_typeof({col} -> 'version') IS DISTINCT FROM 'number'
+                     AND {col} ? 'experiences')
+                 THEN {col} -> 'experiences' -> 0 ->> 'title_alias'
+               ELSE {col} -> 'entries' -> 0 ->> 'title_alias'
+           END, '')""".format(col=col)

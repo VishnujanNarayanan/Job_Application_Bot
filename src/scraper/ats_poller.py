@@ -47,6 +47,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import requests
 import structlog
@@ -234,8 +235,12 @@ def due_boards(session, now: datetime, atses) -> list[Board]:
 
     from src.state.models import AtsBoard
 
-    rows = session.scalars(
-        select(AtsBoard)
+    # Only the columns Board.of reads: whole rows were ~2.5 MB of transfer a
+    # run, two thirds of it locations and jobs_url, which polling never uses.
+    rows = session.execute(
+        select(AtsBoard.ats, AtsBoard.board_id, AtsBoard.board_name, AtsBoard.company, AtsBoard.company_key,
+               AtsBoard.polled_at, AtsBoard.fits_7d, AtsBoard.target_posted_7d, AtsBoard.tier,
+               AtsBoard.poll_error, AtsBoard.etag, AtsBoard.list_fp)
         .where(AtsBoard.poll.is_(True), AtsBoard.ats.in_(list(atses)))
         .where(or_(AtsBoard.next_poll_at.is_(None), AtsBoard.next_poll_at <= now))
         .order_by(AtsBoard.next_poll_at.asc().nullsfirst(), AtsBoard.polled_at.asc().nullsfirst())
@@ -665,7 +670,7 @@ def fetch_lists(boards: list[Board], lanes: dict[str, Lane], *, budget_s: float,
 def fetch_details(postings: list[ats.Posting], lanes: dict[str, Lane], *, delay: float = 1.0,
                   budget_s: float | None = None, parallel: int = 1) -> dict[str, bool]:
     """job_id -> whether the description was fetched. A posting the lanes did
-    not reach within ``budget_s`` is absent (the caller forgets it, so the
+    not reach within ``budget_s`` is absent (the caller leaves it PENDING, so the
     next run fetches it): the first sweep of big Workday tenants spent 26
     minutes here and the run hit the job's 58-minute limit (2026-11-03)."""
     work: dict[str, list] = {}
@@ -758,6 +763,13 @@ class PollStats:
     postings_failed: int = 0
     # Later copies of a requisition already seen on another board (#186).
     repeat_requisitions: int = 0
+    # Boards last read more than ats_poll.stale_board_hours ago, baselined.
+    stale_boards: int = 0
+    # PENDING postings retired at the run's start: closed, or older than the
+    # backlog window (never sent again).
+    retired_pending: int = 0
+    # Postings given up on after ats_poll.detail_max_tries failed fetches (#202).
+    gave_up: int = 0
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -843,9 +855,14 @@ class Ledger:
         return ledger
 
     def record(self, res: BoardResult, classify: Callable, *, baseline_hours: float,
-               stats: PollStats) -> list[ats.Posting]:
+               stats: PollStats, stale_hours: float | None = None) -> list[ats.Posting]:
         """New postings to send on (not skipped, not a first poll's
-        baseline); queues what to write."""
+        baseline); queues what to write.
+
+        A board last read more than ``stale_hours`` ago is baselined like a
+        first poll: after an outage (Neon locked for four weeks, #203) its
+        unseen postings are weeks deep, and only the last ``baseline_hours``
+        of them are worth sending on."""
         board, now = res.board, self.now
         known = self.known.setdefault((board.ats, board.board_id), {})
         if res.not_modified:
@@ -863,6 +880,10 @@ class Ledger:
                         open=sum(k.closed_at is None for k in known.values()))
             return []
         first_poll = board.polled_at is None or not known
+        if (not first_poll and stale_hours and board.polled_at is not None
+                and now - board.polled_at > timedelta(hours=stale_hours)):
+            first_poll = True
+            stats.stale_boards += 1
         send, kept = [], set()
         for p in res.postings:
             # A list can name one posting twice (a paged search reshuffling
@@ -1045,8 +1066,25 @@ def mark_done(session, job_ids: list[str]) -> int:
     if not job_ids:
         return 0
     return session.execute(text(
-        "UPDATE ats_postings SET status = :done WHERE status = :pending AND job_id = ANY(CAST(:ids AS text[]))"),
+        "UPDATE ats_postings SET status = :done WHERE status = :pending AND skipped IS NULL "
+        "AND job_id = ANY(CAST(:ids AS text[]))"),
         {"done": DONE, "pending": PENDING, "ids": list(job_ids)}).rowcount
+
+
+def retire_pending(session, *, now: datetime, max_age_days: float) -> int:
+    """Stop re-sending PENDING postings that can no longer be sent: ones whose
+    posting has closed (no list will name it again) and ones first seen more
+    than ``max_age_days`` ago (past the backlog window). Each such row made
+    :func:`requeue_pending` clear its board's ETag, so the board was read in
+    full on every run, for ever. Returns how many were retired."""
+    from sqlalchemy import text
+
+    return session.execute(text(
+        "UPDATE ats_postings SET status = NULL, "
+        "skipped = CASE WHEN closed_at IS NOT NULL THEN 'closed_pending' ELSE 'stale_pending' END "
+        "WHERE status = :pending AND (closed_at IS NOT NULL OR first_seen_at < :oldest) "
+        "AND NOT EXISTS (SELECT 1 FROM all_jobs j WHERE j.job_id = ats_postings.job_id)"),
+        {"pending": PENDING, "oldest": now - timedelta(days=max_age_days)}).rowcount or 0
 
 
 def requeue_pending(session) -> int:
@@ -1075,32 +1113,47 @@ def requeue_pending(session) -> int:
     return int(stranded)
 
 
-def forget(session, p: ats.Posting) -> None:
-    """Drop a posting's row so the next poll treats it as new (its
-    description could not be fetched). The board's ETag and list fingerprint
-    go too: the next poll must read the list in full, not get a 304 for it or
-    take the unchanged-list path, which inserts nothing and would lose the
-    posting for good (its id is in the fingerprint saved this run)."""
-    from sqlalchemy import delete, update
+def detail_failed(session, p: ats.Posting, *, counts: bool, max_tries: int) -> bool:
+    """A posting sent on this run that could not become a job (no
+    description, or it failed to convert). Its row stays PENDING, so the next
+    run sends it again (:func:`requeue_pending`), and the board keeps its list
+    fingerprint: an unchanged list re-sends its PENDING rows without a full
+    read. A failure that ``counts`` (not one the detail budget merely
+    deferred) adds a try; at ``max_tries`` the posting is recorded as skipped
+    ``no_description`` and never retried (#202: 300-430 postings a run were
+    retried for ever, each making its board read in full). Returns True when
+    it was given up on."""
+    from sqlalchemy import text
 
-    from src.state.models import AtsBoard, AtsPosting
+    if not counts:
+        return False
+    row = session.execute(text(
+        "UPDATE ats_postings SET detail_tries = detail_tries + 1 "
+        "WHERE ats = :a AND board_id = :b AND posting_id = :p RETURNING detail_tries"),
+        {"a": p.ats, "b": p.board_id, "p": p.posting_id}).first()
+    if row is None or row[0] < max_tries:
+        return False
+    session.execute(text(
+        "UPDATE ats_postings SET status = NULL, skipped = 'no_description' "
+        "WHERE ats = :a AND board_id = :b AND posting_id = :p"),
+        {"a": p.ats, "b": p.board_id, "p": p.posting_id})
+    return True
 
-    session.execute(delete(AtsPosting).where(AtsPosting.ats == p.ats, AtsPosting.board_id == p.board_id,
-                                             AtsPosting.posting_id == p.posting_id))
-    # Due again at once: a posting deferred by the detail budget should wait
-    # for the next run, not for the board's tier interval.
-    session.execute(update(AtsBoard).where(AtsBoard.ats == p.ats, AtsBoard.board_id == p.board_id)
-                    .values(etag=None, list_fp=None, next_poll_at=None))
 
-
-def prune(session, *, now: datetime | None = None, days: int = 60) -> int:
-    """Forget postings closed more than ``days`` ago."""
-    from sqlalchemy import delete
+def prune(session, *, now: datetime | None = None, days: int = 60, skipped_days: int = 7) -> int:
+    """Forget postings closed more than ``days`` ago, or ``skipped_days`` for
+    postings that were skipped. A skipped posting's row only stops it being
+    checked as new; if one reopens after it is forgotten, its filter skips it
+    again. Sent-on postings keep the longer window, which the requisition
+    dedupe (ats_dedupe.REQUISITION_DAYS) reads."""
+    from sqlalchemy import and_, delete, or_
 
     from src.state.models import AtsPosting
 
     now = now or datetime.now(timezone.utc)
-    result = session.execute(delete(AtsPosting).where(AtsPosting.closed_at < now - timedelta(days=days)))
+    result = session.execute(delete(AtsPosting).where(or_(
+        AtsPosting.closed_at < now - timedelta(days=days),
+        and_(AtsPosting.skipped.isnot(None), AtsPosting.closed_at < now - timedelta(days=skipped_days)))))
     return result.rowcount or 0
 
 
@@ -1113,7 +1166,8 @@ def closed_job_ids(session, job_ids: list[str]) -> set[str]:
     if not job_ids:
         return set()
     return set(session.scalars(
-        select(AtsPosting.job_id).where(AtsPosting.job_id.in_(job_ids), AtsPosting.closed_at.isnot(None))))
+        select(AtsPosting.job_id).where(AtsPosting.job_id.in_(job_ids), AtsPosting.skipped.is_(None),
+                                        AtsPosting.closed_at.isnot(None))))
 
 
 # --- Dedupe against LinkedIn / Naukri ---------------------------------------------------
@@ -1224,19 +1278,56 @@ def portal_jobs(session, now: datetime, days: int) -> list:
     ).all()
 
 
-def ats_index(session, now: datetime, days: int) -> dict[str, list[tuple[str, str]]]:
+#: Where :func:`ats_index` keeps its rows between runs (gitignored data/cache).
+ATS_INDEX_CACHE = Path(__file__).resolve().parents[2] / "data" / "cache" / "ats_index.json"
+#: Re-read this far behind the newest row held: an ATS run commits jobs up to
+#: ~2 h after their scraped_at, so a row can appear "in the past".
+ATS_INDEX_OVERLAP = timedelta(hours=3)
+
+
+def ats_index(session, now: datetime, days: int, *, cache: Path | None = ATS_INDEX_CACHE
+              ) -> dict[str, list[tuple[str, str]]]:
     """ATS jobs from the last ``days`` by company key: {key: [(job_id, title)]}.
     For the JobSpy run, to spot a LinkedIn/Naukri copy of a job the ATS poll
-    already found."""
+    already found.
+
+    The rows are kept on disk between runs (#201): ~8,400 rows, 0.9 MB, read
+    whole by every JobSpy and Easy Apply run (about 20 a day). Each run now
+    reads only rows scraped since the newest it holds (less an overlap), and
+    drops ones older than ``days``. ``cache=None`` reads everything."""
+    import json
+
     from sqlalchemy import select
 
     from src.state.models import AllJobs
 
-    index: dict[str, list[tuple[str, str]]] = {}
+    oldest = now - timedelta(days=days)
+    held: dict[str, list] = {}
+    if cache is not None:
+        try:
+            held = json.loads(cache.read_text())
+        except (OSError, ValueError):
+            held = {}
+    held = {k: v for k, v in held.items() if datetime.fromisoformat(v[2]) >= oldest}
+    since = oldest
+    if held:
+        since = max(oldest, max(datetime.fromisoformat(v[2]) for v in held.values()) - ATS_INDEX_OVERLAP)
     rows = session.execute(
-        select(AllJobs.job_id, AllJobs.company, AllJobs.role)
-        .where(AllJobs.site.like("ats:%"), AllJobs.scraped_at >= now - timedelta(days=days)))
-    for job_id, company, role in rows:
+        select(AllJobs.job_id, AllJobs.company, AllJobs.role, AllJobs.scraped_at)
+        .where(AllJobs.site.like("ats:%"), AllJobs.scraped_at >= since)).all()
+    for job_id, company, role, scraped in rows:
+        held[job_id] = [company, role, scraped.isoformat()]
+    if cache is not None:
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cache.with_suffix(".tmp")
+            tmp.write_text(json.dumps(held))
+            tmp.replace(cache)
+        except OSError as exc:
+            log.warning("ats_index_cache_unwritable", error=str(exc))
+    log.info("ats_index", held=len(held), read=len(rows))
+    index: dict[str, list[tuple[str, str]]] = {}
+    for job_id, (company, role, _scraped) in held.items():
         index.setdefault(ats.key(company or ""), []).append((job_id, role))
     return index
 

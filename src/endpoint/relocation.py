@@ -373,12 +373,26 @@ def _months() -> int:
     return int(cfg.get("months", 1))
 
 
+_home_memo: dict = {}
+
+
 def _home_location() -> str | None:
+    """The profile's own location. Read once per change of master_profile.json
+    (keyed by its modification time and size): parsing the ~1 MB file for
+    every card took 16 of the dashboard's 25 seconds."""
+    path = _ROOT / "master_profile.json"
     try:
-        data = json.loads((_ROOT / "master_profile.json").read_text())
-    except (OSError, ValueError):
+        st = path.stat()
+    except OSError:
         return None
-    return (data.get("personal") or {}).get("location")
+    key = (st.st_mtime_ns, st.st_size)
+    if _home_memo.get("key") != key:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+        _home_memo.update(key=key, value=(data.get("personal") or {}).get("location"))
+    return _home_memo["value"]
 
 
 def printed_location(location: str | None, jd_text: str | None,
