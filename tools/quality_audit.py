@@ -91,6 +91,11 @@ class _ProfileSession:
             raise RuntimeError(f"unexpected query in the offline audit: {entity}")
         return SimpleNamespace(all=lambda: items)
 
+    def get(self, _model, _key):
+        """No ``master_meta`` row: the profile cache (#201) is never used, so
+        the audit always reads the frozen rows, never a runner's cached ones."""
+        return None
+
 
 def _with_lines(profile_json: Path, lines_from: Path | None) -> Path:
     """The frozen profile, plus each entry's ``keyword_lines`` (#138) taken from
