@@ -87,6 +87,13 @@ def _p(title="Backend Engineer", location="Bengaluru", remote=None, etype=None, 
     ("Mechanical Engineer - Data Centers", "nontech"),
     ("Sales Engineer - Enterprise", "nontech"),
     ("Truck Driver", "nontech"),
+    # Operations engineer titles the operator searches for (2026-11-29): the
+    # description's skills decide, but the business kinds stay non-tech.
+    ("Business Operations Engineer", "unclear"),
+    ("BizOps Engineer", "unclear"),
+    ("Data Operations Engineer", "unclear"),
+    ("Business Operations Analyst", "nontech"),
+    ("BizOps Manager", "nontech"),
 ])
 def test_role_family(title, family):
     assert pipe.role_family(title) == family

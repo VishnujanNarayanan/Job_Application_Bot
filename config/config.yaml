@@ -223,6 +223,16 @@ scraper:
     - "junior infrastructure engineer"
     - "data infrastructure engineer"
     - "junior data infrastructure engineer"
+    # Operations, data-ops and migration roles (operator, 2026-11-29). No
+    # junior variants: these titles are rarely posted as junior.
+    - "technical operations engineer"
+    - "technical operator"
+    - "data operations engineer"
+    - "DataOps engineer"
+    - "data platform support engineer"
+    - "data migration engineer"
+    - "business operations engineer"
+    - "BizOps engineer"
   # Every scraped job is re-parsed and re-scored each run unless already
   # notified, so jobs left without a verdict by an aborted run aren't later
   # dismissed as duplicates. true re-examines notified jobs too, so the same
