@@ -36,3 +36,14 @@ def test_statements_group_by_what_they_read_and_report_the_worst():
     assert event == "db_egress" and kw["top"][0]["calls"] == 2 and kw["top"][0]["rows"] == 6
     assert kw["top"][0]["sql"].endswith("FROM master_bullets")
     egress.reset()
+
+
+def test_both_entry_points_report_the_runs_transfer():
+    import inspect
+
+    import src.ats_pipeline as ats_pipeline
+    import src.main as main
+
+    for mod in (main, ats_pipeline):
+        src = inspect.getsource(mod.main)
+        assert "egress.report(log)" in src and "neon_budget.log_run_transfer(usage" in src

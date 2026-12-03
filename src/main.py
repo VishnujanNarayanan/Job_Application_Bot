@@ -145,7 +145,8 @@ def main(argv: list[str] | None = None) -> int:
     from src.config import settings
     from src.state import neon_budget
 
-    if neon_budget.check(settings, log=log)[0] == neon_budget.STOP:
+    verdict, usage = neon_budget.check(settings, log=log)
+    if verdict == neon_budget.STOP:
         log.info("run_skipped", reason="neon_budget")
         return 0
 
@@ -176,6 +177,11 @@ def main(argv: list[str] | None = None) -> int:
                     ignore_applicants=args.ignore_applicants)
     finally:
         flusher.join()
+        # This run's database transfer, by statement, and Neon's own count (#201).
+        from src.state import egress
+
+        egress.report(log)
+        neon_budget.log_run_transfer(usage, log=log)
         import fcntl as _fcntl
         _fcntl.flock(lock_file, _fcntl.LOCK_UN)
         lock_file.close()
