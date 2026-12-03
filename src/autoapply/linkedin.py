@@ -31,6 +31,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "src" / "endpoint" / "static" / "jab.user.js"
 ENDPOINT = "http://localhost:8000"
 SHOTS = ROOT / "data" / "autoapply" / "screens"
+# Per-step captures (capture_step); deleted by mistake on 2026-11-30, which
+# turned every capture into a silently caught NameError.
+STEPS = ROOT / "data" / "autoapply" / "steps"
 
 # LinkedIn's 2026 pages: obfuscated classes; the apply flow is a native <dialog>.
 MODAL = "dialog[open], div.jobs-easy-apply-modal, div[role='dialog']"
@@ -128,24 +131,38 @@ def _easy_button(page):
     return None
 
 
+#: Finds LinkedIn's "Continue applying" control in one call: a visible button,
+#: link or role=button whose text is "Continue"/"Continue applying" or whose
+#: label starts "Continue applying". It is marked so Playwright clicks it.
+_CONTINUE_JS = """() => {
+    document.querySelectorAll('[data-jab-continue]').forEach(e => e.removeAttribute('data-jab-continue'));
+    const shown = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+        return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+    for (const e of document.querySelectorAll('button, a, [role=button]')) {
+        const text = (e.innerText || '').trim(), label = (e.getAttribute('aria-label') || '').trim();
+        if ((/^continue( applying)?$/i.test(text) || /^continue applying/i.test(label)) && shown(e)) {
+            e.setAttribute('data-jab-continue', '1');
+            return true;
+        }
+    }
+    return false;
+}"""
+
+
 def _through_interstitials(page) -> None:
     """LinkedIn sometimes shows a "Job search safety reminder" before the form:
-    its "Continue applying" button opens the application."""
+    its "Continue applying" button opens the application.
+
+    One search inside the page, not three browser round trips per button and
+    link: a LinkedIn job page has hundreds of links, and this runs at every
+    step, which made each step take 30 to 100 seconds (from 2026-11-30)."""
     for _ in range(2):
-        cont = None
-        # Not always inside the apply dialog; a button or (since LinkedIn's 2026 change) a link.
-        for b in page.query_selector_all("button, a, [role=button]"):
-            try:
-                label = (b.get_attribute("aria-label") or "").strip()
-                if b.is_visible() and (re.fullmatch(r"\s*continue( applying)?\s*", b.inner_text() or "", re.I)
-                                       or re.fullmatch(r"continue applying.*", label, re.I)):
-                    cont = b
-                    break
-            except Exception:  # noqa: BLE001
-                continue
-        if cont is None:
+        try:
+            if not page.evaluate(_CONTINUE_JS):
+                return
+            page.locator("[data-jab-continue]").first.click(timeout=5000)
+        except Exception:  # noqa: BLE001 - the form goes on; a missed reminder shows up as no dialog
             return
-        cont.click()
         time.sleep(1.0)
 
 
