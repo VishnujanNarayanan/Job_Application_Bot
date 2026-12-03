@@ -968,8 +968,15 @@ def main(argv: list[str] | None = None) -> int:
         from src.state import neon_budget
 
         verdict, usage = neon_budget.check(settings, log=log)
-        if verdict == neon_budget.STOP:
+        from src.state import db_health
+        from src.state.db import router
+
+        if verdict == neon_budget.STOP and not router.force_fallback("neon_budget_stop"):
             log.info("run_skipped", reason="neon_budget")
+            return 0
+        # Neon unreachable: one Telegram alert per outage, exit 0 (#201).
+        if not db_health.preflight(log):
+            log.info("run_skipped", reason="db_unreachable")
             return 0
         try:
             return run(args.dry_run, log, atses=args.ats)
