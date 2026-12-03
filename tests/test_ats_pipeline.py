@@ -190,6 +190,8 @@ def test_collect_runs_the_stages_in_order(monkeypatch):
     monkeypatch.setattr(pipe, "log_db_size", lambda *_a, **_k: 0.0)
     monkeypatch.setattr(poller, "fetch_lists", lambda boards, lanes, **_k: [poller.BoardResult(board, postings)])
     class _Ledger:
+        known = {}
+
         def record(self, res, classify, **_k):
             return [p for p in res.postings if classify(p) is None]
 
@@ -449,6 +451,94 @@ def test_get_strategy_is_safe_to_call_from_many_threads_at_once():
         assert len({id(s) for s in got}) == 1
     finally:
         modes.reset_registry()
+
+
+# --- date-only posting times (#180) ------------------------------------------------------
+
+def test_a_same_day_date_only_posting_takes_the_boards_previous_check():
+    """Chosen 2026-12-03 over the first-seen time: the previous check did not
+    list it, so it was posted after; the earliest honest time."""
+    today = ats._when("2026-10-16")            # NOW is 2026-10-16 06:00 UTC
+    assert isinstance(today, ats.PostedDate) and today.hour == 0
+    seen, before = NOW - timedelta(minutes=20), NOW - timedelta(hours=2)
+    assert ats.effective_posted_at(today, seen, NOW, before) == before
+    assert type(ats.effective_posted_at(today, seen, NOW, before)) is datetime, "a plain datetime from here on"
+
+
+def test_after_a_gap_in_polling_the_date_stands():
+    """A catch-up poll after weeks of downtime must not make a posting from
+    early this morning look brand new: the previous check was weeks ago."""
+    today = ats._when("2026-10-16")
+    assert ats.effective_posted_at(today, NOW, NOW, NOW - timedelta(days=28)) == today
+
+
+def test_a_boards_first_poll_keeps_the_date():
+    today = ats._when("2026-10-16")
+    assert ats.effective_posted_at(today, NOW, NOW, None) == today
+
+
+def test_an_older_date_only_posting_keeps_its_date():
+    older = ats._when("2026-10-14")
+    assert ats.effective_posted_at(older, NOW, NOW, NOW - timedelta(hours=1)) == older
+
+
+def test_a_posting_with_a_real_time_is_unchanged():
+    timed = ats._when("2026-10-16T04:12:00Z")
+    assert not isinstance(timed, ats.PostedDate)
+    assert ats.effective_posted_at(timed, NOW, NOW, NOW - timedelta(hours=1)) is timed
+    assert ats.effective_posted_at(None, NOW, NOW, NOW) is None
+
+
+def test_the_effective_time_stays_between_the_date_and_the_first_sighting():
+    # An IST date can be ahead of UTC: dated the 17th, first seen on the 16th.
+    ahead = ats._when("2026-10-17")
+    seen = NOW - timedelta(hours=1)
+    assert ats.effective_posted_at(ahead, seen, NOW, NOW - timedelta(hours=3)) == seen
+    # A requeued posting: this run's previous check is after its first sighting.
+    today = ats._when("2026-10-16")
+    assert ats.effective_posted_at(today, NOW - timedelta(hours=5), NOW, NOW - timedelta(hours=1)) == NOW - timedelta(hours=5)
+
+
+def test_collect_scores_a_same_day_date_only_posting_as_fresh(monkeypatch):
+    """The ledger saves the source's date to ats_postings; the job and every
+    check from G on read the board's previous check (an hour ago)."""
+    board = poller.Board("oracle", "jpmc.fa.oraclecloud.com/CX_1001", polled_at=NOW - timedelta(hours=1))
+    p = ats.Posting("oracle", board.board_id, "7", "Backend Engineer", "Pune",
+                    posted_at=ats._when("2026-10-16"), description="Python")
+    recorded = []
+    monkeypatch.setattr(poller, "due_boards", lambda *_a, **_k: [board])
+    monkeypatch.setattr(pipe, "log_db_size", lambda *_a, **_k: 0.0)
+    monkeypatch.setattr(poller, "fetch_lists", lambda boards, lanes, **_k: [poller.BoardResult(board, [p])])
+
+    class _Ledger:
+        known = {(p.ats, p.board_id): {"7": poller.Known(NOW, None, None, p.posted_at, poller.PENDING)}}
+
+        def record(self, res, classify, **_k):
+            recorded.extend(q.posted_at for q in res.postings)
+            return list(res.postings)
+
+        def schedule(self, res, stats=None):
+            pass
+
+        def flush(self, session):
+            return 0
+
+    monkeypatch.setattr(poller.Ledger, "load", classmethod(lambda cls, *_a, **_k: _Ledger()))
+    monkeypatch.setattr(poller, "portal_jobs", lambda *_a: [])
+    monkeypatch.setattr(pipe.ats_dedupe, "repeat_requisitions", lambda *_a: {})
+    monkeypatch.setattr(poller, "fetch_names", lambda *_a, **_k: {})
+    monkeypatch.setattr(poller, "fetch_details", lambda ps, lanes, **_k: {q.job_id: True for q in ps})
+    monkeypatch.setattr(poller, "prune", lambda *_a, **_k: 0)
+    monkeypatch.setattr(poller, "retire_pending", lambda *_a, **_k: 0)
+    monkeypatch.setattr(poller, "requeue_pending", lambda *_a, **_k: 0)
+    cfg = SimpleNamespace(filters=SimpleNamespace(get=lambda k, d=None: {
+        "job_type": "fulltime", "title_blocklist": [], "job_level_blocklist": [], "disallowed_regions": []}.get(k, d)),
+        get=lambda k, d=None: {"ats_poll": {}}.get(k, d))
+
+    (job,) = pipe.collect(_Session(), cfg, now=NOW, stats=poller.PollStats(), lanes={})
+
+    assert recorded == [datetime(2026, 10, 16, tzinfo=timezone.utc)], "ats_postings keeps the date"
+    assert job.posted_at == NOW - timedelta(hours=1), "posted since the previous check, not at midnight"
 
 
 # --- why a description is missing (#202) ---------------------------------------------------
