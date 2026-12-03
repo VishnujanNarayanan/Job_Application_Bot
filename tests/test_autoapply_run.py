@@ -225,3 +225,14 @@ def test_questions_are_not_read_as_errors() -> None:
         assert not rx.search(q), q
     for e in ["This field is required", "Invalid input", "Please enter a valid answer", "Please select an option"]:
         assert rx.search(e), e
+
+
+def test_offline_and_closed_browser_errors_are_not_the_jobs_fault() -> None:
+    """2026-12-03: a one-hour outage used up all three tries of 24 matched jobs."""
+    for detail in ('Page.goto: net::ERR_NAME_NOT_RESOLVED at https://www.linkedin.com/jobs/view/4497123811/',
+                   "Page.goto: net::ERR_INTERNET_DISCONNECTED at https://www.linkedin.com/jobs/view/1/",
+                   "Page.goto: Target page, context or browser has been closed",
+                   "Page.query_selector: Target page, context or browser has been closed"):
+        assert run.not_the_jobs_fault(detail), detail
+    for detail in ("LinkedIn rejected every form of an answer", "no Easy Apply button", "", None):
+        assert not run.not_the_jobs_fault(detail), detail
