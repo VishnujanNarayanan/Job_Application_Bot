@@ -96,7 +96,12 @@ def header_for(job_id: str, db_session: Session) -> str | None:
     """The header relocation line for this job, or None to keep the profile location."""
     if not relocation_enabled():
         return None
-    job = db_session.get(AllJobs, job_id)
+    from sqlalchemy import select
+
+    # Two columns, not the whole row with its embedding and parse (#201): the
+    # bot asks for each résumé two or three times per application.
+    job = db_session.execute(
+        select(AllJobs.location, AllJobs.jd_text).where(AllJobs.job_id == job_id)).first()
     if job is None:
         return None
     def text(name: str) -> str | None:

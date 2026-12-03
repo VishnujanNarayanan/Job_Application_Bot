@@ -508,17 +508,19 @@ def test_flush_never_raises_and_reports_nothing_written_on_an_empty_queue():
 
 
 def _applied_row(job_id, status, *, built, acted=None, score=0.7):
-    applied = SimpleNamespace(job_id=job_id, user_status=status, user_status_at=acted,
-                              built_at=built, final_score=score)
-    return applied, SimpleNamespace(job_id=job_id)
+    """One flat row of the match query (#201: columns, not whole models)."""
+    m = dict(job_id=job_id, user_status=status, user_status_at=acted, built_at=built,
+             final_score=score, role="Role", title_alias=None, jd_md5=None)
+    return SimpleNamespace(_mapping=m, **m)
 
 
 def _views(rows, status):
     session = MagicMock()
-    session.execute.return_value = rows
+    session.execute.return_value.all.return_value = rows
     with patch.object(dashboard, "_view",
-                      side_effect=lambda a, j, q=None: {"job_id": a.job_id,
-                                                        "status": q[0] if q else a.user_status}):
+                      side_effect=lambda a, j, q=None, title=None: {"job_id": a.job_id,
+                                                                    "status": q[0] if q else a.user_status}), \
+            patch("src.state.text_cache.jd_texts", return_value={}):
         return [v["job_id"] for v in dashboard._match_views(session, status)]
 
 
@@ -739,3 +741,21 @@ def test_a_linkedin_link_in_the_url_box_alone_is_the_source(client):
     assert _events(resp)[-1]["type"] == "done"
     assert seen["text"] == link
     assert seen["url"] is None, "the fetched job keeps its clean URL"
+
+
+def test_match_cards_read_columns_and_take_the_title_from_sql():
+    """#201: the page read every pending match's whole row (53.6 MB a load);
+    it now reads the card's columns, the alias extracted in SQL."""
+    sql = dashboard._MATCH_SQL
+    assert "jd_embedding" not in sql and "selection_json," not in sql
+    assert "md5(a.jd_text)" in sql and "AS title_alias" in sql
+    row = _applied_row("j1", "pending", built=_NOW)
+    row.title_alias = "Data Engineer"
+    session = MagicMock()
+    session.execute.return_value.all.return_value = [row]
+    with patch("src.state.text_cache.jd_texts", return_value={"j1": "Pune, India"}) as texts, \
+            patch.object(dashboard, "_view", side_effect=lambda a, j, q=None, title=None:
+                         {"title": title, "jd": j.jd_text}):
+        (view,) = dashboard._match_views(session, "pending")
+    assert view == {"title": "Data Engineer", "jd": "Pune, India"}
+    texts.assert_called_once_with(session, {"j1": None})

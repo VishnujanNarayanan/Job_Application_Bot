@@ -142,8 +142,14 @@ def _job_facts(job_id: str | None) -> dict[str, Any]:
         from src.state.db import session_scope
         from src.state.models import AllJobs
 
+        from sqlalchemy import select
+
         with session_scope() as session:
-            job = session.get(AllJobs, job_id)
+            # The facts' columns only (#201), not the whole row.
+            job = session.execute(
+                select(AllJobs.company, AllJobs.role, AllJobs.site, AllJobs.location,
+                       AllJobs.salary_min_lpa, AllJobs.salary_max_lpa)
+                .where(AllJobs.job_id == job_id)).first()
             if job is not None:
                 facts = {"found": True, "company": job.company, "role": job.role, "site": job.site,
                          "location": job.location,

@@ -159,7 +159,8 @@ def test_an_uncached_render_never_touches_s3(monkeypatch, tmp_path):
     monkeypatch.setattr(cache, "cache_put", lambda *a: pytest.fail("S3 upload"))
     monkeypatch.setattr(cache, "_record_render_cache", lambda *a: pytest.fail("render_cache write"))
     monkeypatch.setattr(cache, "assemble_docx", lambda output_path, **_k: output_path.write_bytes(b"DOCX"))
-    session = NS(get=lambda _model, _id: NS(selection_json={"v": 3}))
+    session = NS(get=lambda _model, _id: NS(selection_json={"v": 3}),
+                 execute=lambda *_a, **_k: NS(first=lambda: None))
     assert cache.get_or_build("j1", "docx", session, use_cache=False) == (b"DOCX", cache._CONTENT_TYPES["docx"])
 
 
@@ -192,6 +193,7 @@ def db(monkeypatch):
         yield _Session()
 
     monkeypatch.setattr(ta, "_session_scope", scope)
+    monkeypatch.setattr(ta, "_offset_memo", {})
     return rows
 
 
