@@ -184,6 +184,7 @@ def test_collect_runs_the_stages_in_order(monkeypatch):
         ats.Posting("lever", "acme", "dup", "Data Engineer", "Pune", posted_at=fresh, description="Python"),
         ats.Posting("lever", "acme", "nodesc", "ML Engineer", "Pune", posted_at=fresh, description=None),
         ats.Posting("lever", "acme", "sales", "Sales Manager", "Pune", posted_at=fresh, description="x"),
+        ats.Posting("lever", "acme", "blank", "Data Analyst", "Pune", posted_at=fresh, description="  "),
     ]
     marked, forgotten = {}, []
     monkeypatch.setattr(poller, "due_boards", lambda *_a, **_k: [board])
@@ -221,8 +222,10 @@ def test_collect_runs_the_stages_in_order(monkeypatch):
     assert jobs[0].company == "Acme" and jobs[0].site == "ats:lever"
     assert marked == {"dup": "duplicate:linkedin-li-9"}
     # Left PENDING for the next run; a real failure counts toward the limit.
-    assert forgotten == [("nodesc", {"counts": True, "max_tries": 3})]
-    assert stats.duplicates == 1 and stats.no_description == 1 and stats.new == 1
+    # A fetch that worked but has no description is given up on at once (#202).
+    assert forgotten == [("nodesc", {"counts": True, "max_tries": 3}),
+                         ("blank", {"counts": True, "max_tries": 1})]
+    assert stats.duplicates == 1 and stats.no_description == 2 and stats.new == 1
 
 
 def test_ats_jobs_have_their_own_apply_threshold(monkeypatch):

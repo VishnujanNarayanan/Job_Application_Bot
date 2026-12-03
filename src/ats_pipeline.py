@@ -331,7 +331,11 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
             stats.no_description += 1
             why = no_description_reason(p, fetched)
             missing.setdefault(p.ats, []).append((p, why))
-            if ats_poller.detail_failed(session, p, counts=why != "deferred", max_tries=max_tries):
+            # "empty": the source answered and has no description (Kotak's Oracle
+            # roles have every description field blank, 2026-12-03): retrying
+            # gets the same blank, so it is given up on at once.
+            tries = 1 if why == "empty" else max_tries
+            if ats_poller.detail_failed(session, p, counts=why != "deferred", max_tries=tries):
                 stats.gave_up += 1
             continue
         # A same-day date-only posting was posted after the board's previous
