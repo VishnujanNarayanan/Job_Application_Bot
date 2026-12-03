@@ -935,6 +935,18 @@ database:
   keepalives_interval_seconds: 10
   keepalives_count: 3
   tcp_user_timeout_ms: 60000       # socket with an unacked query: dead after 60s
+  # Degraded mode (#201, src.state.db.Router): when Neon doesn't answer or its
+  # transfer guard says stop, the laptop's processes use the local mirror and
+  # record what they write for `python -m src.cli.mirror push`. It only ever
+  # acts on the laptop: DATABASE_URL must be Neon, MIRROR_DATABASE_URL (or
+  # DATABASE_URL_FALLBACK) set, the mirror seeded, and never on GitHub Actions
+  # (the runner sends one alert and exits instead: src.state.db_health).
+  fallback:
+    enabled: true
+    recheck_seconds: 300          # while on the mirror (or Neon is failing): try Neon again
+    budget_recheck_seconds: 1800  # while on Neon: re-read the transfer guard
+    auto_push: true               # `mirror sync` pushes recorded writes before it pulls
+    push_max_rows: 20000          # a larger outbox needs `mirror push --max-rows`
   outage_buffer_path: "data/pending_writes.jsonl"   # drained next run
   outage_backoff_attempts: 3
 
