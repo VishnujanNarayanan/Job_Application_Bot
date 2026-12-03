@@ -2,7 +2,10 @@
 
 For recent ATS jobs whose source gave only a date (ats_postings.posted_at at
 exactly midnight), recompute the recency multiplier with the effective
-posted time (first-seen, for a same-day date) and list what changes:
+posted time (the board's previous check, for a same-day date) and list what
+changes. Poll history is not stored, so the previous check is the latest
+first sighting of another posting on the same board before this one: a time
+the board was certainly checked, never later than the real previous check.
 
 - scored jobs (applied / not_applied): final score, old -> new, and every
   verdict flip across the ATS apply bar;
@@ -29,13 +32,17 @@ from src.scraper import ats
 from src.state.db import session_scope
 
 SQL = text("""
-SELECT j.job_id, j.site, j.company, j.role, p.posted_at, p.first_seen_at,
+SELECT j.job_id, j.site, j.company, j.role, p.posted_at, p.first_seen_at, prev.at AS previous_check,
        a.final_score AS a_final, a.built_at,
        n.final_score AS n_final, n.not_applied_at, n.reason_category
 FROM all_jobs j
 JOIN ats_postings p ON p.job_id = j.job_id
 LEFT JOIN applied a ON a.job_id = j.job_id
 LEFT JOIN not_applied n ON n.job_id = j.job_id
+LEFT JOIN LATERAL (
+    SELECT max(o.first_seen_at) AS at FROM ats_postings o
+    WHERE o.ats = p.ats AND o.board_id = p.board_id AND o.first_seen_at < p.first_seen_at
+) prev ON true
 WHERE j.site LIKE 'ats:%'
   AND p.first_seen_at >= :since
   AND p.posted_at IS NOT NULL
@@ -58,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
         posted = ats.PostedDate(r["posted_at"].year, r["posted_at"].month, r["posted_at"].day,
                                 tzinfo=timezone.utc)
         scored_at = r["built_at"] or r["not_applied_at"] or r["first_seen_at"]
-        new_posted = ats.effective_posted_at(posted, r["first_seen_at"], scored_at)
+        new_posted = ats.effective_posted_at(posted, r["first_seen_at"], scored_at, r["previous_check"])
         if new_posted == posted:
             continue
         changed += 1

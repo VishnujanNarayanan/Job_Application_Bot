@@ -926,7 +926,7 @@ class PostedDate(datetime):
     14:00 IST and found within the hour looks 9-14 hours old and loses
     recency. The type is the flag, so it survives every ``x or
     posting.posted_at`` fallback: :func:`effective_posted_at` gives a same-day
-    one its first-seen time.
+    one the board's previous check as its time.
     """
 
 
@@ -938,22 +938,31 @@ def _date_only(dt: datetime) -> PostedDate:
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 #: A date-only posting first seen within this long after its date's midnight
-#: was posted that day, so its first-seen time stands in for the hour.
+#: was posted that day, so the board's previous check stands in for the hour.
 SAME_DAY = timedelta(hours=24)
 
 
 def effective_posted_at(posted: datetime | None, first_seen: datetime | None,
-                        now: datetime) -> datetime | None:
+                        now: datetime, previous_check: datetime | None = None) -> datetime | None:
     """The time scoring should read as "posted" (#180).
 
-    A date-only posting first seen on its own date takes the first-seen time,
-    never earlier than the date's midnight and never later than ``now``. An
-    older one keeps its midnight: the date is all there is, and for it age in
-    days is what counts. A posting with a real time is returned unchanged.
+    A date-only posting first seen on its own date takes the board's previous
+    check (``previous_check``): the earliest it can have been posted, since
+    that check did not list it. Never earlier than the date's midnight, never
+    later than when it was first seen or ``now``. This was chosen over the
+    first-seen time (operator, 2026-12-03): after a gap in polling, first-seen
+    made a posting hours old look brand new (41 verdicts flipped on the day
+    of a catch-up poll); the previous check stays honest, and in normal
+    polling is at most one check interval early.
+
+    With no previous check (a board's first poll) the date is kept, as is an
+    older posting's: the date is all there is. A posting with a real time is
+    returned unchanged.
     """
-    if not isinstance(posted, PostedDate) or first_seen is None or first_seen - posted >= SAME_DAY:
+    if (not isinstance(posted, PostedDate) or first_seen is None or previous_check is None
+            or first_seen - posted >= SAME_DAY):
         return posted
-    out = min(max(first_seen, posted), now)
+    out = min(max(previous_check, posted), first_seen, now)
     return datetime.fromtimestamp(out.timestamp(), timezone.utc)
 
 
