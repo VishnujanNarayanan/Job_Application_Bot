@@ -1066,7 +1066,8 @@ def mark_done(session, job_ids: list[str]) -> int:
     if not job_ids:
         return 0
     return session.execute(text(
-        "UPDATE ats_postings SET status = :done WHERE status = :pending AND job_id = ANY(CAST(:ids AS text[]))"),
+        "UPDATE ats_postings SET status = :done WHERE status = :pending AND skipped IS NULL "
+        "AND job_id = ANY(CAST(:ids AS text[]))"),
         {"done": DONE, "pending": PENDING, "ids": list(job_ids)}).rowcount
 
 
@@ -1139,14 +1140,20 @@ def detail_failed(session, p: ats.Posting, *, counts: bool, max_tries: int) -> b
     return True
 
 
-def prune(session, *, now: datetime | None = None, days: int = 60) -> int:
-    """Forget postings closed more than ``days`` ago."""
-    from sqlalchemy import delete
+def prune(session, *, now: datetime | None = None, days: int = 60, skipped_days: int = 7) -> int:
+    """Forget postings closed more than ``days`` ago, or ``skipped_days`` for
+    postings that were skipped. A skipped posting's row only stops it being
+    checked as new; if one reopens after it is forgotten, its filter skips it
+    again. Sent-on postings keep the longer window, which the requisition
+    dedupe (ats_dedupe.REQUISITION_DAYS) reads."""
+    from sqlalchemy import and_, delete, or_
 
     from src.state.models import AtsPosting
 
     now = now or datetime.now(timezone.utc)
-    result = session.execute(delete(AtsPosting).where(AtsPosting.closed_at < now - timedelta(days=days)))
+    result = session.execute(delete(AtsPosting).where(or_(
+        AtsPosting.closed_at < now - timedelta(days=days),
+        and_(AtsPosting.skipped.isnot(None), AtsPosting.closed_at < now - timedelta(days=skipped_days)))))
     return result.rowcount or 0
 
 
@@ -1159,7 +1166,8 @@ def closed_job_ids(session, job_ids: list[str]) -> set[str]:
     if not job_ids:
         return set()
     return set(session.scalars(
-        select(AtsPosting.job_id).where(AtsPosting.job_id.in_(job_ids), AtsPosting.closed_at.isnot(None))))
+        select(AtsPosting.job_id).where(AtsPosting.job_id.in_(job_ids), AtsPosting.skipped.is_(None),
+                                        AtsPosting.closed_at.isnot(None))))
 
 
 # --- Dedupe against LinkedIn / Naukri ---------------------------------------------------

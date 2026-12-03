@@ -351,7 +351,8 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
             if ats_poller.detail_failed(session, p, counts=True, max_tries=max_tries):
                 stats.gave_up += 1
     log_no_description(missing, log)
-    pruned = ats_poller.prune(session, now=now, days=int(a.get("closed_retention_days", 60)))
+    pruned = ats_poller.prune(session, now=now, days=int(a.get("closed_retention_days", 60)),
+                              skipped_days=int(a.get("closed_skipped_retention_days", 7)))
     session.commit()
     log_db_size(session, log, warn_mb=float(a.get("db_size_warn_mb", 300)))
     stats.new = len(jobs)

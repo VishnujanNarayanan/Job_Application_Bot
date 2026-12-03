@@ -695,3 +695,29 @@ def test_ats_index_reads_only_rows_newer_than_those_it_holds(tmp_path):
     assert s.since[1] == a[3] - poller.ATS_INDEX_OVERLAP
     assert index == {"acme": [("greenhouse-acme-2", "Data Analyst")], "zeta": [("lever-zeta-3", "SRE")]}
     assert poller.ats_index(_S([a, b]), later, 30, cache=None) == index
+
+
+def test_prune_forgets_closed_skipped_postings_sooner():
+    """#201 storage: skipped postings are 95% of the ledger; once closed they
+    go after 7 days, sent-on ones after 60 (the requisition dedupe's window)."""
+    from unittest.mock import MagicMock
+
+    from sqlalchemy.dialects import postgresql
+
+    session = MagicMock()
+    session.execute.return_value.rowcount = 3
+    now = datetime(2026, 12, 3, tzinfo=timezone.utc)
+    assert poller.prune(session, now=now, days=60, skipped_days=7) == 3
+    stmt = session.execute.call_args[0][0]
+    sql = str(stmt.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "DELETE FROM ats_postings" in sql
+    assert "closed_at < '2026-10-04" in sql
+    assert "skipped IS NOT NULL AND ats_postings.closed_at < '2026-11-26" in sql
+
+
+def test_job_id_and_first_seen_indexes_cover_sent_on_postings_only():
+    from src.state.models import AtsPosting
+
+    idx = {i.name: i for i in AtsPosting.__table__.indexes}
+    for name in ("ix_ats_postings_job_id", "ix_ats_postings_first_seen"):
+        assert str(idx[name].dialect_options["postgresql"]["where"]) == "skipped IS NULL"

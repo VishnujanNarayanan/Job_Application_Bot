@@ -332,6 +332,9 @@ ats_poll:
   # one. Undated postings pass. Greenhouse's date is the last update.
   max_posting_age_days: 7
   closed_retention_days: 60
+  # Closed postings that were skipped (95% of the ledger) are forgotten sooner:
+  # their row only stops a re-check, and a reopened one is filtered again (#201).
+  closed_skipped_retention_days: 7
   # The ATS run logs the database size; a warning above this (Neon's free
   # tier is 512 MB, #115).
   db_size_warn_mb: 300
