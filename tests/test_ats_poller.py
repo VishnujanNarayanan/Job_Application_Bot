@@ -317,17 +317,22 @@ def _row(board_id, tier=None, fits=None, due=None):
 
 class _Rows:
     def __init__(self, rows):
-        self.rows = rows
+        self.rows, self.stmts = rows, []
 
-    def scalars(self, _stmt):
+    def execute(self, stmt):
+        self.stmts.append(stmt)
         return self.rows
 
 
 def test_hot_boards_are_polled_first_then_new_then_active_then_quiet():
     rows = [_row("quiet1", "quiet"), _row("active1", "active"), _row("new1"), _row("hot1", "hot"),
             _row("seeded", fits=2), _row("quiet2", "quiet"), _row("hot2", "hot")]
-    order = [b.board_id for b in poller.due_boards(_Rows(rows), NOW, ["lever"])]
+    session = _Rows(rows)
+    order = [b.board_id for b in poller.due_boards(session, NOW, ["lever"])]
     assert order == ["hot1", "seeded", "hot2", "new1", "active1", "quiet1", "quiet2"]
+    # #201: only the columns a Board needs, never the wide ones.
+    cols = {c.name for c in session.stmts[0].selected_columns}
+    assert "locations" not in cols and "jobs_url" not in cols and {"etag", "list_fp", "tier"} <= cols
 
 
 # --- the JobSpy side of the dedupe --------------------------------------------------------

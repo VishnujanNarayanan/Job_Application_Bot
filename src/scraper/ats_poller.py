@@ -234,8 +234,12 @@ def due_boards(session, now: datetime, atses) -> list[Board]:
 
     from src.state.models import AtsBoard
 
-    rows = session.scalars(
-        select(AtsBoard)
+    # Only the columns Board.of reads: whole rows were ~2.5 MB of transfer a
+    # run, two thirds of it locations and jobs_url, which polling never uses.
+    rows = session.execute(
+        select(AtsBoard.ats, AtsBoard.board_id, AtsBoard.board_name, AtsBoard.company, AtsBoard.company_key,
+               AtsBoard.polled_at, AtsBoard.fits_7d, AtsBoard.target_posted_7d, AtsBoard.tier,
+               AtsBoard.poll_error, AtsBoard.etag, AtsBoard.list_fp)
         .where(AtsBoard.poll.is_(True), AtsBoard.ats.in_(list(atses)))
         .where(or_(AtsBoard.next_poll_at.is_(None), AtsBoard.next_poll_at <= now))
         .order_by(AtsBoard.next_poll_at.asc().nullsfirst(), AtsBoard.polled_at.asc().nullsfirst())

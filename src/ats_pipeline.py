@@ -439,13 +439,17 @@ def _backlog(session, now, days: int, exclude: set[str]) -> list:
     of time, or a failed parse). An ATS posting is fetched once, so without
     this such a job would be lost."""
     from sqlalchemy import exists, select
+    from sqlalchemy.orm import defer
 
     from src.state.models import AllJobs, Applied, NotApplied
 
     if days <= 0:
         return []
+    # Without the stored description embedding (~4.7 KB a job, re-read by
+    # every run while the job waits): it is computed again on the runner
+    # (_needs_embedding), which costs CPU, not database transfer (#201).
     rows = session.scalars(
-        select(AllJobs)
+        select(AllJobs).options(defer(AllJobs.jd_embedding))
         .where(AllJobs.site.like("ats:%"), AllJobs.scraped_at >= now - timedelta(days=days))
         .where(AllJobs.jd_text.isnot(None), AllJobs.jd_text != "")
         .where(~exists().where(Applied.job_id == AllJobs.job_id))
@@ -453,6 +457,17 @@ def _backlog(session, now, days: int, exclude: set[str]) -> list:
         .order_by(AllJobs.scraped_at)
     ).all()
     return [r for r in rows if r.job_id not in exclude]
+
+
+def _needs_embedding(job) -> bool:
+    """No embedding yet, or one left unloaded (backlog rows skip it): asking
+    an unloaded attribute would fetch it from the database, row by row."""
+    from sqlalchemy import inspect
+
+    state = inspect(job, raiseerr=False)
+    if state is not None and "jd_embedding" in state.unloaded:
+        return True
+    return job.jd_embedding is None
 
 
 def _report_end_of_run(stats, *, new: int, backlog: int, matched: int, skipped: int,
@@ -514,23 +529,41 @@ def _sent_parents(session, clusters: list, now) -> dict:
     if not heads:
         return {}
     companies = sorted({(j.company or "").lower() for j in heads})
+    # Light columns first (#201): the description and the stored Telegram
+    # message are read only for an earlier match with the same role key, the
+    # description through the runner's cache (unchanged text is never sent
+    # twice), the message only for a parent actually found.
     rows = session.execute(text("""
-        SELECT a.job_id, a.company, a.role, a.location, a.jd_text, a.job_url, a.job_url_direct,
-               ap.user_status, ap.telegram_message, ap.built_at
+        SELECT a.job_id, a.company, a.role, a.location, md5(a.jd_text) AS jd_md5, a.job_url, a.job_url_direct,
+               ap.user_status, ap.built_at
         FROM all_jobs a JOIN applied ap ON ap.job_id = a.job_id
         WHERE a.site LIKE 'ats:%' AND ap.built_at >= :since AND lower(a.company) = ANY(CAST(:cos AS text[]))
           AND a.job_id <> ALL(CAST(:mine AS text[]))
         ORDER BY ap.built_at"""), {"since": now - timedelta(days=ats_dedupe.SIBLING_DAYS), "cos": companies,
                                    "mine": [j.job_id for c in clusters for j in [c.head, *c.siblings]]}).all()
+    wanted = {_role_key(h) for h in heads}
     by_key: dict = {}
     for r in rows:
-        by_key.setdefault(_role_key(r), []).append(SimpleNamespace(**r._mapping))
+        if _role_key(r) in wanted:
+            by_key.setdefault(_role_key(r), []).append(SimpleNamespace(**r._mapping))
+    from src.state import text_cache
+
+    texts = text_cache.jd_texts(session, {p.job_id: p.jd_md5 for ps in by_key.values() for p in ps})
+    for ps in by_key.values():
+        for p in ps:
+            p.jd_text = texts.get(p.job_id)
     out = {}
     for head in heads:
         for parent in by_key.get(_role_key(head), []):
             if ats_dedupe.are_siblings(parent.jd_text, parent.location, head.jd_text, head.location):
                 out[head.job_id] = parent
                 break
+    if out:
+        msgs = dict(session.execute(text(
+            "SELECT job_id, telegram_message FROM applied WHERE job_id = ANY(CAST(:ids AS text[]))"),
+            {"ids": sorted({p.job_id for p in out.values()})}).all())
+        for p in out.values():
+            p.telegram_message = msgs.get(p.job_id)
     return out
 
 
@@ -673,7 +706,7 @@ def run(dry_run: bool, log, *, atses=None) -> int:
                 passing.append(job)
 
         if passing:
-            to_embed = [j for j in passing if j.jd_embedding is None]
+            to_embed = [j for j in passing if _needs_embedding(j)]
             for job, emb in zip(to_embed, embed_documents([j.jd_text or "" for j in to_embed]) if to_embed else []):
                 job.jd_embedding = emb
             passing = _upsert_scraped(session, passing)

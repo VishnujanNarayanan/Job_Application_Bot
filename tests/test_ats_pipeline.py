@@ -479,3 +479,19 @@ def test_no_description_is_logged_once_per_ats_with_samples():
     assert sf["postings"] == 6 and sf["boards"] == 2 and sf["reasons"] == {"empty": 5, "http_404": 1}
     assert len(sf["samples"]["empty"]) == pipe.NO_DESCRIPTION_SAMPLES
     assert sf["samples"]["http_404"][0]["url"] == "https://hcl/job/x"
+
+
+def test_a_backlog_job_without_its_loaded_embedding_is_embedded_on_the_runner():
+    """#201: backlog rows skip jd_embedding; asking for it would read it back
+    from the database row by row, so it counts as missing instead."""
+    from sqlalchemy.orm import make_transient_to_detached
+
+    from src.state.models import AllJobs
+
+    fresh = AllJobs(job_id="j1", jd_embedding=None)
+    assert pipe._needs_embedding(fresh)
+    have = AllJobs(job_id="j2", jd_embedding=[0.1, 0.2])
+    assert not pipe._needs_embedding(have)
+    unloaded = AllJobs(job_id="j3")
+    make_transient_to_detached(unloaded)   # like a row loaded with defer(jd_embedding)
+    assert pipe._needs_embedding(unloaded)
