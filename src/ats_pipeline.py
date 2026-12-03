@@ -76,7 +76,10 @@ NONTECH = re.compile(
     r"content writer|copywriter|graphic designer|teacher|tutor|laboratory|chemist|biolog\w*|"
     r"store manager|retail|cashier|security guard|facility|customer (support|service|success)|trainer|"
     # Business roles that scored like tech ones in the dry runs (2026-10-16).
-    r"finance|fp&a|treasury|controller|bizops|business operations|program operations|"
+    # "BizOps Engineer" / "Business Operations Engineer" are searched roles
+    # (2026-11-29): with "engineer" they are unclear, so the description's
+    # skills decide; the analyst/manager kinds stay non-tech.
+    r"finance|fp&a|treasury|controller|bizops(?! engineer)|business operations(?! engineer)|program operations|"
     r"product operations|revenue operations|sales operations|people operations|"
     r"operations (specialist|manager|executive|associate|coordinator)|service desk|help ?desk)\b",
     re.I)

@@ -151,8 +151,11 @@ class KeywordPhrase(BaseModel):
     collector in Docker"): the line builder joins several and adds the entry's
     ending. ``source`` is the bullet (main or extra, any block of this entry)
     that proves the keyword, so a phrase can never claim more than the entry
-    already says. ``group`` is the kind of skill ("orchestration", "cloud"),
-    used only to read related phrases together.
+    already says. ``evidence`` replaces ``source`` for a keyword the operator
+    proved outside the profile, with no bullet for it: where the work is
+    ("downloader@8aa8bbd: Grafana dashboard over Athena and CloudWatch"). A
+    phrase has exactly one of the two. ``group`` is the kind of skill
+    ("orchestration", "cloud"), used only to read related phrases together.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -161,7 +164,8 @@ class KeywordPhrase(BaseModel):
     kw: str
     group: str
     text: str
-    source: str
+    source: str | None = None
+    evidence: str | None = None
 
 
 class KeywordFrame(BaseModel):
@@ -457,9 +461,13 @@ def _check_keyword_lines(entry: "_Entry") -> None:
         if not _PART_ID.match(i):
             raise ValueError(f"{where}: id '{i}' must be lower-case letters, digits or _")
     for ph in kl.phrases:
-        if ph.source not in texts:
+        if (ph.source is None) == (not (ph.evidence or "").strip()):
+            raise ValueError(f"{where}: phrase '{ph.id}' needs exactly one of source (a bullet) or evidence")
+        if ph.source is None:
+            pass  # proved outside the profile: the evidence names where
+        elif ph.source not in texts:
             raise ValueError(f"{where}: phrase '{ph.id}' source '{ph.source}' is not a bullet of this entry")
-        if not matches(ph.kw, norm(texts[ph.source])):
+        elif not matches(ph.kw, norm(texts[ph.source])):
             raise ValueError(f"{where}: phrase '{ph.id}': source '{ph.source}' does not say '{ph.kw}'")
         if not matches(ph.kw, norm(ph.text)):
             raise ValueError(f"{where}: phrase '{ph.id}' does not say its keyword '{ph.kw}'")

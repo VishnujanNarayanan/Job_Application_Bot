@@ -43,14 +43,14 @@ MEASURE = OUT / "measure_cc.jsonl"
 _lock = threading.Lock()
 
 
-def candidates(atses: list[str]) -> dict[str, list[str]]:
+def candidates(atses: list[str], crawl_only: bool = False) -> dict[str, list[str]]:
     from sqlalchemy import text
 
     from src.state.db import session_scope
 
     ids: dict[str, list[str]] = defaultdict(list)
     seen: set[tuple[str, str]] = set()
-    for f in (IDS, EXTRA):
+    for f in ((IDS,) if crawl_only else (IDS, EXTRA)):
         if f.exists():
             # File order is kept: candidate lists put their likeliest first.
             for r in map(json.loads, f.read_text().splitlines()):
@@ -98,10 +98,10 @@ def measure_one(lane, ats_name: str, board_id: str) -> dict:
     return row
 
 
-def measure(atses: list[str], limit: int | None, delay: float) -> None:
+def measure(atses: list[str], limit: int | None, delay: float, crawl_only: bool = False) -> None:
     from src.scraper import ats_poller
 
-    work = candidates(atses)
+    work = candidates(atses, crawl_only=crawl_only)
     if limit:
         work = {a: v[:limit] for a, v in work.items()}
     print({a: len(v) for a, v in work.items()}, flush=True)
@@ -199,6 +199,8 @@ def main() -> None:
     ap.add_argument("--report", action="store_true")
     ap.add_argument("--upload", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--crawl-only", action="store_true",
+                    help="only Common Crawl board ids, not name guesses (Workable rate-limits hard)")
     a = ap.parse_args()
     if a.delay < 1.0:
         raise SystemExit("--delay below 1.0s is not allowed")
@@ -208,7 +210,7 @@ def main() -> None:
     elif a.upload:
         upload(a.dry_run)
     else:
-        measure(a.ats, a.limit, a.delay)
+        measure(a.ats, a.limit, a.delay, crawl_only=a.crawl_only)
 
 
 if __name__ == "__main__":
