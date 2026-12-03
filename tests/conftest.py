@@ -6,7 +6,28 @@ manually outside CI.
 """
 
 import logging
+import os
 from pathlib import Path
+
+# Tests never reach the operator's real services (2026-12-03: a test that ran
+# src.main.main() sent a real "database is unreachable" alert to Telegram,
+# because src.config / src.notifications load the laptop's .env). These are set
+# before any src module runs load_dotenv(), which never overwrites a variable
+# that is already set; a test that needs a value sets its own.
+_FAKE_ENV = {
+    "TELEGRAM_BOT_TOKEN": "0:test-token-not-real",
+    "TELEGRAM_QUESTIONS_BOT_TOKEN": "0:test-token-not-real",
+    "TELEGRAM_CHAT_ID": "0",
+    "TELEGRAM_REVIEW_CHAT_ID": "0",
+    "AWS_ACCESS_KEY_ID": "test-not-real",
+    "AWS_SECRET_ACCESS_KEY": "test-not-real",
+    "NEON_API_KEY": "",
+    "MIRROR_DATABASE_URL": "",
+}
+for _k, _v in _FAKE_ENV.items():
+    os.environ[_k] = _v
+# No test talks to the real database unless the run names one itself.
+os.environ.setdefault("DATABASE_URL", "postgresql://ci:ci@localhost:1/ci")
 
 import pytest
 import structlog
