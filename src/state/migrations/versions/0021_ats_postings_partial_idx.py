@@ -4,13 +4,13 @@ Every lookup through them is for postings sent on to the pipeline
 (skipped IS NULL, ~11k of ~280k rows); covering every row cost 38 MB of
 Neon's 512 MB.
 
-Revision ID: 0021_ats_postings_partial_indexes
+Revision ID: 0021_ats_postings_partial_idx
 Revises: 0020_ats_posting_detail_tries
 """
 
 from alembic import op
 
-revision: str = "0021_ats_postings_partial_indexes"
+revision: str = "0021_ats_postings_partial_idx"
 down_revision: str = "0020_ats_posting_detail_tries"
 branch_labels = None
 depends_on = None
