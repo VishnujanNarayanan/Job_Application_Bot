@@ -283,18 +283,21 @@ def test_presigned_urls_win_over_endpoint_urls():
     assert buttons["Resume DOCX"] == "https://s3.example/signed.docx"
 
 
-def test_falls_back_to_endpoint_urls_without_prerender():
+def test_falls_back_to_endpoint_urls_without_prerender(monkeypatch):
+    """Endpoint links end in the download name, so the phone saves under it (#178)."""
+    monkeypatch.setattr("src.resume_download._candidate_name", lambda: "A B")
     buttons = _notify_capturing_buttons(None)
 
-    assert buttons["Resume PDF"] == "https://box.tail1234.ts.net/resume/job123.pdf"
-    assert buttons["Resume DOCX"] == "https://box.tail1234.ts.net/resume/job123.docx"
+    assert buttons["Resume PDF"] == "https://box.tail1234.ts.net/resume/job123/A_B_Resume.pdf"
+    assert buttons["Resume DOCX"] == "https://box.tail1234.ts.net/resume/job123/A_B_Resume.docx"
 
 
-def test_falls_back_per_format():
+def test_falls_back_per_format(monkeypatch):
+    monkeypatch.setattr("src.resume_download._candidate_name", lambda: "A B")
     """A half-successful pre-render still yields two working buttons."""
     buttons = _notify_capturing_buttons({"docx": "https://s3.example/signed.docx"})
 
-    assert buttons["Resume PDF"] == "https://box.tail1234.ts.net/resume/job123.pdf"
+    assert buttons["Resume PDF"] == "https://box.tail1234.ts.net/resume/job123/A_B_Resume.pdf"
     assert buttons["Resume DOCX"] == "https://s3.example/signed.docx"
 
 

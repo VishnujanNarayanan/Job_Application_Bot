@@ -120,7 +120,8 @@ def _read_csv(path: Path) -> list[list[str]]:
 # Row builders
 # ---------------------------------------------------------------------------
 
-def test_match_rows_uses_title_alias_and_builds_resume_links():
+def test_match_rows_uses_title_alias_and_builds_resume_links(monkeypatch):
+    monkeypatch.setattr("src.resume_download._candidate_name", lambda: "A B")
     session = _session_returning([(_make_applied(), _make_job())])
 
     rows = analytics._match_rows(session, "https://box.tail.ts.net")
@@ -135,8 +136,8 @@ def test_match_rows_uses_title_alias_and_builds_resume_links():
     assert row["Salary"] == "10 LPA"
     assert row["Source"] == "linkedin"
     assert row["Apply Link"] == "https://linkedin.com/jobs/123"
-    assert row["PDF Link"] == "https://box.tail.ts.net/resume/linkedin-123.pdf"
-    assert row["DOCX Link"] == "https://box.tail.ts.net/resume/linkedin-123.docx"
+    assert row["PDF Link"] == "https://box.tail.ts.net/resume/linkedin-123/A_B_Resume.pdf"
+    assert row["DOCX Link"] == "https://box.tail.ts.net/resume/linkedin-123/A_B_Resume.docx"
     assert row["Status"] == "pending"
     assert row["Gap Skills"] == "Kafka, Redis"
 
@@ -278,7 +279,8 @@ def test_export_index_swallows_query_errors(index_dir: Path):
     assert (index_dir / "skipped.csv").exists()
 
 
-def test_export_index_strips_trailing_slash_from_base_url(index_dir: Path):
+def test_export_index_strips_trailing_slash_from_base_url(index_dir: Path, monkeypatch):
+    monkeypatch.setattr("src.resume_download._candidate_name", lambda: "A B")
     session = _session_returning([(_make_applied(), _make_job())])
 
     with patch.object(analytics, "_skipped_rows", return_value=[]), \
@@ -286,7 +288,7 @@ def test_export_index_strips_trailing_slash_from_base_url(index_dir: Path):
         analytics.export_index(session, endpoint_base_url="http://localhost:8000/")
 
     pdf = _read_csv(index_dir / "matches.csv")[1][analytics._MATCH_HEADER.index("PDF Link")]
-    assert pdf == "http://localhost:8000/resume/linkedin-123.pdf"
+    assert pdf == "http://localhost:8000/resume/linkedin-123/A_B_Resume.pdf"
 
 
 def test_write_csv_leaves_no_temp_files(index_dir: Path):
