@@ -540,3 +540,38 @@ def test_a_lone_frameless_skill_forms_a_same_group_line():
     assert lines, "the lone skill is placed"
     ids = {i for p in lines[0][0] for i in p.phrases}
     assert ids == {"micro", "node"}, "completed from its own group only"
+
+
+def test_a_line_that_would_drop_an_extras_keyword_is_built_around_that_extra():
+    # x9 says Prefect and Docker. The best line takes Prefect (with the missing
+    # Airflow), so x9 cannot come back without repeating Prefect and Docker
+    # would leave the page. The entry keeps x9 and builds its line around it.
+    bullets = [
+        _bullet("b0", "Built a news crawler with Python.", summary=True),
+        _bullet("b1", "Moved the nightly jobs to Airflow."),
+        _bullet("x9", "Ran the Prefect tasks inside Docker.", extra=True),
+    ]
+    cand = _entry(blocks=[_block(bullets=bullets)])
+    cand.lines = _lines(phrases=[
+        {"id": "prefect", "kw": "Prefect", "group": "orchestration",
+         "text": "ran the tasks with Prefect", "source": "x9"},
+        {"id": "airflow", "kw": "Airflow", "group": "orchestration",
+         "text": "moved the nightly jobs to Airflow", "source": "b1"},
+        {"id": "docker", "kw": "Docker", "group": "devops",
+         "text": "ran the tasks inside Docker", "source": "x9"},
+        {"id": "cron", "kw": "cron", "group": "orchestration",
+         "text": "kept a cron fallback", "source": "b1"},
+    ], frames=[{"id": "orch", "text": "scheduled the crawl with {kws}", "ending": ENDING,
+                "allowed": ["prefect", "airflow", "cron"]}])
+    se = SelectedEntry(
+        id="e1", kind="work", block_id="e1::data", label="Acme", header_left="", header_right="",
+        bullets=[SelectedBullet(b.id, b.text, 0.0, b.id == "b0") for b in bullets if b.id != "b1"],
+        covered=set(), coverage=0.0, similarity=0.0, score=0.0, cap=2,
+    )
+    prof = Profile(work=[cand], projects=[], skills=[])
+    with _on(lead_entries=0):
+        gl.apply_grouped_lines([se], prof, _kw("Python", "Prefect", "Docker", "Airflow"))
+    text = " ".join(b.text for b in se.bullets)
+    assert "x9" in [b.id for b in se.bullets], "the extra holding Docker stays"
+    assert "Airflow" in text, "the missing required skill still reaches the page"
+    assert text.count("Prefect") == 1 and text.count("Docker") == 1
