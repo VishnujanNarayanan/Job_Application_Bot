@@ -1,0 +1,140 @@
+"""The questions bot: unknown questions asked once, answers saved for every later form."""
+
+import pytest
+
+from src.autoapply import questions
+
+
+@pytest.fixture
+def bot(monkeypatch, tmp_path):
+    sent, learned, updates = [], [], []
+    monkeypatch.setattr(questions, "STORE", tmp_path / "questions.json")
+    monkeypatch.setenv("TELEGRAM_QUESTIONS_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+
+    def call(method, **payload):
+        sent.append((method, payload))
+        if method == "sendMessage":
+            return {"message_id": 100 + len(sent)}
+        if method == "getUpdates":
+            out = list(updates)
+            updates.clear()
+            return out
+        return {}
+
+    monkeypatch.setattr(questions, "_call", call)
+    import src.autofill.learn as learn
+    monkeypatch.setattr(learn, "record_submission", lambda fields, url, **kw: learned.extend(fields))
+    return sent, learned, updates
+
+
+JOB = {"job_id": "linkedin-li-1", "company": "Acme", "role": "Data Engineer"}
+
+
+def test_asked_once_answered_by_button_and_kept(bot) -> None:
+    sent, learned, updates = bot
+    ask = {"question": "Did you graduate in 2021/2022/2023/2024?", "answer": "Yes", "options": ["Select an option", "Yes", "No"]}
+    ids = questions.ask([ask], JOB)
+    again = questions.ask([ask], {**JOB, "job_id": "linkedin-li-2"})   # the same question, another job
+    assert ids == again and [m for m, _ in sent].count("sendMessage") == 1
+    buttons = sent[0][1]["reply_markup"]["inline_keyboard"]
+    assert [b[0]["text"] for b in buttons] == ["Yes", "No"]          # no placeholder button
+    assert questions.unanswered(ids) == ids
+
+    updates.append({"update_id": 7, "callback_query": {"id": "c", "data": buttons[1][0]["callback_data"],
+                                                       "message": {"message_id": 101, "chat": {"id": 42}}}})
+    assert questions.poll() == 1
+    assert questions.unanswered(ids) == []
+    assert learned[0]["question"].startswith("Did you graduate") and learned[0]["value"] == "No"
+    assert questions.load()["questions"][0]["jobs"] == ["linkedin-li-1", "linkedin-li-2"]
+
+
+def test_typed_answers_come_as_replies_and_other_chats_are_ignored(bot) -> None:
+    sent, learned, updates = bot
+    ids = questions.ask([{"question": "Why do you want to join us?", "answer": "Please refer to my resume"}], JOB)
+    msg_id = questions.load()["questions"][0]["message_id"]
+    assert sent[0][1]["reply_markup"]["force_reply"] is True
+    updates += [{"update_id": 1, "message": {"message_id": 5, "chat": {"id": 999}, "text": "spam",
+                                             "reply_to_message": {"message_id": msg_id}}},
+                {"update_id": 2, "message": {"message_id": 6, "chat": {"id": 42}, "text": "  The data platform work  ",
+                                             "reply_to_message": {"message_id": msg_id}}}]
+    assert questions.poll() == 1
+    assert learned[0]["value"] == "The data platform work" and questions.unanswered(ids) == []
+    assert questions.load()["offset"] == 3
+
+
+def test_a_plain_message_is_never_matched_it_asks_for_a_reply(bot) -> None:
+    """The operator's rule: answers come as replies; a plain message gets a reminder."""
+    sent, learned, updates = bot
+    ids = questions.ask([{"question": "How many years of IT experience do you currently have?", "answer": "2"}], JOB)
+    updates.append({"update_id": 3, "message": {"message_id": 9, "chat": {"id": 42}, "text": "2"}})
+    assert questions.poll() == 0 and not learned and questions.unanswered(ids) == ids
+    assert "reply to the question" in sent[-1][1]["text"]
+
+
+def test_a_quiet_poll_does_not_rewrite_the_file(bot) -> None:
+    questions.ask([{"question": "Question one?"}], JOB)
+    before = questions.STORE.stat().st_mtime_ns
+    assert questions.poll() == 0
+    assert questions.STORE.stat().st_mtime_ns == before
+
+
+def test_a_question_comes_with_its_picture(bot, monkeypatch, tmp_path) -> None:
+    sent, learned, updates = bot
+    pic = tmp_path / "q.png"
+    pic.write_bytes(b"png")
+    photos = []
+    monkeypatch.setattr(questions, "_send_photo", lambda path, caption, markup: photos.append((path, caption)) or {"message_id": 77})
+    ids = questions.ask([{"question": "Your current location?", "shot": str(pic),
+                          "note": "LinkedIn said “Invalid input” to: Kochi, Kerala, India"}], JOB)
+    assert photos and photos[0][0] == str(pic) and "Your current location?" in photos[0][1]
+    assert "Invalid input" in photos[0][1] and not [m for m, _ in sent if m == "sendMessage"]
+    updates.append({"update_id": 5, "message": {"message_id": 8, "chat": {"id": 42}, "text": "0",
+                                                "reply_to_message": {"message_id": 77}}})
+    assert questions.poll() == 1 and questions.unanswered(ids) == []
+
+
+def test_waiting_questions_a_rule_now_answers_are_closed(bot, monkeypatch) -> None:
+    sent, learned, updates = bot
+    import src.autofill.facts as facts_mod
+    import src.autofill.matcher as matcher
+
+    ids = questions.ask([{"question": "Do you have hands-on experience with Azure Data Factory?", "options": ["Yes", "No"]},
+                         {"question": "Your favourite colour?"},
+                         {"question": "Your Email ID?", "note": "LinkedIn said “Invalid input” to: a@b.c"}], JOB)
+    monkeypatch.setattr(facts_mod, "load_facts", lambda: None)
+    monkeypatch.setattr(matcher, "match_form", lambda fields, facts, site="": [
+        {"action": "fill", "value": "Yes", "source": "fact:skill_experience"} if "Azure" in fields[0]["label"]
+        else {"action": "fill", "value": "a@b.c"} if "Email" in fields[0]["label"] else {"action": "unknown"}])
+    assert questions.resolve_known() == 1
+    assert questions.unanswered(ids) == ids[1:]     # a rejected known answer stays asked
+    assert any(m == "editMessageText" and "known now" in p["text"] for m, p in sent)
+
+
+def test_a_tap_is_acknowledged_before_it_is_saved(bot) -> None:
+    sent, learned, updates = bot
+    questions.ask([{"question": "Do you hold a valid passport?", "options": ["Yes", "No"]}], JOB)
+    data = sent[0][1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    updates.append({"update_id": 9, "callback_query": {"id": "c9", "data": data,
+                                                       "message": {"message_id": 101, "chat": {"id": 42}}}})
+    questions.poll(wait=25)
+    calls = [m for m, _ in sent]
+    assert calls.index("answerCallbackQuery") < calls.index("editMessageText")
+    assert next(p for m, p in sent if m == "getUpdates")["timeout"] == 25
+
+
+def test_a_bot_token_never_reaches_the_log() -> None:
+    err = "HTTPSConnectionPool(host='api.telegram.org'): url: /bot9032419713:AAFTq_x-Y1/sendMessage"
+    assert "AAFTq" not in questions._redact(err) and "bot<token>/sendMessage" in questions._redact(err)
+
+
+def test_a_post_forwarded_from_a_channel_connects_the_review_channel(bot, monkeypatch, tmp_path) -> None:
+    sent, learned, updates = bot
+    monkeypatch.setattr(questions, "REVIEW_CHANNEL", tmp_path / "review_channel.json")
+    monkeypatch.delenv("TELEGRAM_REVIEW_CHAT_ID", raising=False)
+    questions.ask([{"question": "Question one?"}], JOB)
+    updates.append({"update_id": 11, "message": {"message_id": 30, "chat": {"id": 42}, "text": "hi",
+                                                 "forward_origin": {"type": "channel", "chat": {"id": -1001234567890, "type": "channel", "title": "Job Bot Reviews"}}}})
+    questions.poll()
+    assert questions.review_chat() == "-1001234567890"
+    assert "Review channel connected" in sent[-1][1]["text"]

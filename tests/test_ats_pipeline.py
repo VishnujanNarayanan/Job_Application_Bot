@@ -87,6 +87,13 @@ def _p(title="Backend Engineer", location="Bengaluru", remote=None, etype=None, 
     ("Mechanical Engineer - Data Centers", "nontech"),
     ("Sales Engineer - Enterprise", "nontech"),
     ("Truck Driver", "nontech"),
+    # Operations engineer titles the operator searches for (2026-11-29): the
+    # description's skills decide, but the business kinds stay non-tech.
+    ("Business Operations Engineer", "unclear"),
+    ("BizOps Engineer", "unclear"),
+    ("Data Operations Engineer", "unclear"),
+    ("Business Operations Analyst", "nontech"),
+    ("BizOps Manager", "nontech"),
 ])
 def test_role_family(title, family):
     assert pipe.role_family(title) == family
@@ -196,9 +203,11 @@ def test_collect_runs_the_stages_in_order(monkeypatch):
     monkeypatch.setattr(poller, "portal_jobs", lambda *_a: [("linkedin-li-9", "Acme", "Data Engineer")])
     monkeypatch.setattr(poller, "fetch_details", lambda ps, lanes, **_k: {p.job_id: p.description is not None for p in ps})
     monkeypatch.setattr(poller, "mark_skipped", lambda s, p, reason: marked.__setitem__(p.posting_id, reason))
-    monkeypatch.setattr(poller, "forget", lambda s, p: forgotten.append(p.posting_id))
+    monkeypatch.setattr(poller, "detail_failed",
+                        lambda s, p, **kw: forgotten.append((p.posting_id, kw)) or False)
     monkeypatch.setattr(poller, "prune", lambda *_a, **_k: 0)
     monkeypatch.setattr(poller, "requeue_pending", lambda *_a, **_k: 0)
+    monkeypatch.setattr(poller, "retire_pending", lambda *_a, **_k: 0)
     cfg = SimpleNamespace(filters=SimpleNamespace(get=lambda k, d=None: {
         "job_type": "fulltime", "title_blocklist": [], "job_level_blocklist": [], "disallowed_regions": []}.get(k, d)),
         get=lambda k, d=None: {"ats_poll": {}}.get(k, d))
@@ -209,7 +218,8 @@ def test_collect_runs_the_stages_in_order(monkeypatch):
     assert [j.job_id for j in jobs] == ["lever-acme-ok"]
     assert jobs[0].company == "Acme" and jobs[0].site == "ats:lever"
     assert marked == {"dup": "duplicate:linkedin-li-9"}
-    assert forgotten == ["nodesc"]  # retried next poll
+    # Left PENDING for the next run; a real failure counts toward the limit.
+    assert forgotten == [("nodesc", {"counts": True, "max_tries": 3})]
     assert stats.duplicates == 1 and stats.no_description == 1 and stats.new == 1
 
 
@@ -469,3 +479,19 @@ def test_no_description_is_logged_once_per_ats_with_samples():
     assert sf["postings"] == 6 and sf["boards"] == 2 and sf["reasons"] == {"empty": 5, "http_404": 1}
     assert len(sf["samples"]["empty"]) == pipe.NO_DESCRIPTION_SAMPLES
     assert sf["samples"]["http_404"][0]["url"] == "https://hcl/job/x"
+
+
+def test_a_backlog_job_without_its_loaded_embedding_is_embedded_on_the_runner():
+    """#201: backlog rows skip jd_embedding; asking for it would read it back
+    from the database row by row, so it counts as missing instead."""
+    from sqlalchemy.orm import make_transient_to_detached
+
+    from src.state.models import AllJobs
+
+    fresh = AllJobs(job_id="j1", jd_embedding=None)
+    assert pipe._needs_embedding(fresh)
+    have = AllJobs(job_id="j2", jd_embedding=[0.1, 0.2])
+    assert not pipe._needs_embedding(have)
+    unloaded = AllJobs(job_id="j3")
+    make_transient_to_detached(unloaded)   # like a row loaded with defer(jd_embedding)
+    assert pipe._needs_embedding(unloaded)

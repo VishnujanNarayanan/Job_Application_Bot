@@ -30,7 +30,7 @@ from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import Response as FastAPIResponse
 from fastapi.staticfiles import StaticFiles
 
-from src.endpoint import dashboard
+from src.endpoint import autofill, dashboard
 from src.endpoint.cache import StaleSelectionError, get_or_build
 from src.resume_download import content_disposition
 from src.state.db import session_scope
@@ -62,6 +62,10 @@ async def _lifespan(_app: FastAPI):
             target=_poll_taps, args=(stop, every), name="telegram-taps", daemon=True
         ).start()
         log.info("telegram_tap_poller_started", every_seconds=every)
+    from src.autoapply import questions
+
+    # The Easy Apply questions bot: a listener, so a tap is picked up within a second.
+    threading.Thread(target=questions.listen, args=(stop,), name="questions-bot", daemon=True).start()
     yield
     stop.set()
 
@@ -76,6 +80,7 @@ app.mount(
     name="static",
 )
 app.include_router(dashboard.router)
+app.include_router(autofill.router)
 
 # Valid extensions
 _VALID_EXT = re.compile(r"^(pdf|docx)$")

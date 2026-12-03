@@ -41,6 +41,10 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 
+from types import SimpleNamespace
+
+from src.state.selection_compat import title_alias_sql
+
 from src.config import settings
 from src.endpoint import runner
 from src.state.db import session_scope
@@ -71,7 +75,7 @@ def _title_of(selection_json, fallback: str) -> str:
     return title_alias_of(selection_json, fallback)
 
 
-def _view(applied, job, queued: tuple | None = None) -> dict:
+def _view(applied, job, queued: tuple | None = None, *, title: str | None = None) -> dict:
     """One row, shared by every view and the JSON API.
 
     ``queued`` is a click not yet flushed to Postgres (``status_queue``); it
@@ -84,7 +88,7 @@ def _view(applied, job, queued: tuple | None = None) -> dict:
     return {
         "job_id": job.job_id,
         "company": job.company or "—",
-        "title": _title_of(applied.selection_json, job.role or "—"),
+        "title": title if title is not None else _title_of(applied.selection_json, job.role or "—"),
         "scraped_role": job.role or "",
         "score": applied.final_score,
         "fit": applied.fit_score,
@@ -105,6 +109,20 @@ def _view(applied, job, queued: tuple | None = None) -> dict:
     }
 
 
+#: The match cards' columns. ``title_alias`` follows title_alias_of: v1
+#: rows (version 1, or no numeric version and an "experiences" list) take
+#: the first experience's alias, every other object its first entry's; an
+#: empty alias counts as none.
+_MATCH_SQL = """
+    SELECT p.job_id, p.user_status, p.user_status_at, p.final_score, p.fit_score, p.success_prob,
+           p.gap_skills, p.built_at, a.company, a.role, a.location, a.location_type, a.salary_max_lpa,
+           a.site, a.job_url, a.job_url_direct, a.scraped_at, md5(a.jd_text) AS jd_md5,
+           {TITLE}
+    FROM applied p JOIN all_jobs a ON a.job_id = p.job_id
+    WHERE p.user_status = :status OR p.job_id = ANY(CAST(:queued AS text[]))
+""".replace("{TITLE}", title_alias_sql("p.selection_json") + " AS title_alias")
+
+
 def _match_views(session, status: str = "pending") -> list[dict]:
     """Matched jobs with the given operator status.
 
@@ -121,22 +139,21 @@ def _match_views(session, status: str = "pending") -> list[dict]:
     """
     from datetime import datetime, timezone
 
-    from sqlalchemy import or_, select
+    from sqlalchemy import text
 
-    from src.state.models import AllJobs, Applied
+    from src.state import text_cache
 
     queued = status_queue.pending()
-    match = Applied.user_status == status
-    if queued:
-        match = or_(match, Applied.job_id.in_(list(queued)))
-    stmt = (
-        select(Applied, AllJobs)
-        .join(AllJobs, Applied.job_id == AllJobs.job_id)
-        .where(match)
-    )
+    # Only what a card shows (#201). Whole rows were ~20 KB a match (2,693
+    # pending: 53.6 MB a page load): the title comes out of selection_json in
+    # SQL (the rule of selection_compat.title_alias_of), and the description,
+    # read only for the printed location, through the runner-side text cache.
+    rows_ = session.execute(text(_MATCH_SQL), {"status": status, "queued": list(queued)}).all()
+    texts = text_cache.jd_texts(session, {r.job_id: r.jd_md5 for r in rows_})
     oldest = datetime.min.replace(tzinfo=timezone.utc)
     rows = []
-    for applied, job in session.execute(stmt):
+    for r in rows_:
+        applied = job = SimpleNamespace(**r._mapping, jd_text=texts.get(r.job_id))
         q = queued.get(applied.job_id)
         if (q[0] if q else applied.user_status or "pending") != status:
             continue
@@ -145,7 +162,7 @@ def _match_views(session, status: str = "pending") -> list[dict]:
             key = (acted or oldest, applied.built_at or oldest)
         else:
             key = (applied.built_at or oldest, applied.final_score or 0.0)
-        rows.append((key, _view(applied, job, q)))
+        rows.append((key, _view(applied, job, q, title=r.title_alias or (r.role or "—"))))
     rows.sort(key=lambda r: r[0], reverse=True)
     return [view for _key, view in rows]
 
@@ -163,14 +180,18 @@ def _skipped_views(session, limit: int) -> list[dict]:
     from src.state.models import AllJobs, NotApplied
 
     stmt = (
-        select(NotApplied, AllJobs)
+        # The columns shown, not whole rows (#201: ~14 KB a row, 200 a load).
+        select(NotApplied.final_score, NotApplied.reason_detail, NotApplied.not_applied_at,
+               AllJobs.job_id, AllJobs.company, AllJobs.role, AllJobs.location, AllJobs.site,
+               AllJobs.job_url_direct, AllJobs.job_url)
         .join(AllJobs, NotApplied.job_id == AllJobs.job_id)
         .where(NotApplied.reason_category == LOW_SCORE)
         .order_by(NotApplied.not_applied_at.desc())
         .limit(limit)
     )
     views = []
-    for na, job in session.execute(stmt):
+    for r in session.execute(stmt):
+        na = job = r
         score = na.final_score
         if score is None and na.reason_detail:
             try:
@@ -259,7 +280,11 @@ def dashboard(request: Request):
     with session_scope() as session:
         context = _page_context(request, session)
         context["matches"] = _match_views(session, "pending")
-        export_index(session)
+        # Off by default (#201): every load re-read every match and rejection
+        # from the database, 150-300 MB of network transfer a visit. The CSVs
+        # come from `python -m src.cli.export` instead.
+        if settings.endpoint.dashboard.get("export_on_load", False):
+            export_index(session)
 
     return templates.TemplateResponse(request, "dashboard.html", context)
 

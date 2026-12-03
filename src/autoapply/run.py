@@ -1,0 +1,637 @@
+"""One auto-apply run: inside the window, under the caps, one LinkedIn match.
+
+    python -m src.cli.autoapply run           # one run now (respects hours / caps)
+    python -m src.cli.autoapply loop          # every 30 min while the laptop is on
+
+State (what was tried today, and how) is kept in data/autoapply/state.json
+(gitignored). Applied jobs are also marked ``applied`` in the database, exactly
+as the Telegram "Mark applied" button does.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import structlog
+
+from src.config import settings
+
+log = structlog.get_logger(__name__)
+
+ROOT = Path(__file__).resolve().parents[2]
+STATE = ROOT / "data" / "autoapply" / "state.json"
+DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def cfg():
+    return settings.autoapply
+
+
+def now_local() -> datetime:
+    return datetime.now(ZoneInfo(str(cfg().timezone)))
+
+
+def in_window(at: datetime | None = None) -> bool:
+    at = at or now_local()
+    start, end = (int(x) for x in cfg().hours)
+    return DAYS[at.weekday()] in [str(d).lower()[:3] for d in cfg().days] and start <= at.hour < end
+
+
+def load_state() -> dict:
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {"tried": {}, "days": {}}
+
+
+def save_state(state: dict) -> None:
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=1))
+    tmp.replace(STATE)
+
+
+def applied_today(state: dict, day: str) -> int:
+    return int(state.get("days", {}).get(day, {}).get("applied", 0))
+
+
+def notify(text: str) -> None:
+    """A Telegram message, whatever the progress-message setting. Never raises.
+
+    Sent from its own thread: Playwright's sync API keeps an event loop running
+    in this one, where asyncio.run() refuses to start another.
+    """
+    import threading
+
+    def send() -> None:
+        try:
+            from src.notifications import _send
+
+            asyncio.run(_send(text))
+        except Exception as exc:  # noqa: BLE001
+            from src.autoapply.questions import _redact
+
+            log.warning("autoapply_notify_failed", error=_redact(str(exc))[:200])
+
+    t = threading.Thread(target=send, daemon=True)
+    t.start()
+    t.join(timeout=30)
+
+
+def pause(state: dict, why: str, until: datetime) -> None:
+    """Stop all runs until ``until``: LinkedIn is limiting us. Saved, and the operator told."""
+    state["paused_until"] = until.isoformat(timespec="minutes")
+    save_state(state)
+    log.warning("autoapply_paused", why=why, until=state["paused_until"])
+    notify(f"⏸ Auto-apply paused until {until:%a %H:%M}: {why}. It resumes by itself.")
+
+
+def _retry_note(record: dict) -> str:
+    n = int(record.get("attempts") or 1)
+    return f"\nTried {n} of {MAX_ATTEMPTS}; " + ("it will try again." if n < MAX_ATTEMPTS else "it won't try again.")
+
+
+def post_review(title: str, shots: list[str], review_text: str) -> str | None:
+    """The Review page that was sent, as a post in the operator's private review channel
+    (TELEGRAM_REVIEW_CHAT_ID): the pictures as an album, then the whole text as readable
+    messages. Returns a link to the post, or None when there's no channel or it failed."""
+    import json as _json
+    import os
+
+    import requests
+
+    from src.autoapply.questions import review_chat
+
+    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), review_chat()
+    if not (token and chat):
+        return None
+    api = f"https://api.telegram.org/bot{token}"
+    first = None
+    paths = [p for p in shots if os.path.exists(p)][:10]
+    if paths:
+        files = {f"p{n}": open(p, "rb") for n, p in enumerate(paths)}
+        media = [{"type": "photo", "media": f"attach://p{n}", **({"caption": f"📄 {title}"[:1024]} if n == 0 else {})}
+                 for n in range(len(paths))]
+        r = requests.post(f"{api}/sendMediaGroup", data={"chat_id": chat, "media": _json.dumps(media)}, files=files, timeout=60)
+        for fh in files.values():
+            fh.close()
+        if r.ok and r.json().get("ok"):
+            first = r.json()["result"][0]["message_id"]
+    # The operator reads the pictures; the text goes too only if asked (autoapply.review_text: true).
+    if first is None or bool(cfg().get("review_text", False)):
+        body = f"📄 {title}\n\n" + "\n".join(line for line in (review_text or "").splitlines() if line.strip())
+        for n in range(0, min(len(body), 4000 * 6), 4000):
+            r = requests.post(f"{api}/sendMessage", json={"chat_id": chat, "text": body[n:n + 4000]}, timeout=30)
+            if first is None and r.ok and r.json().get("ok"):
+                first = r.json()["result"]["message_id"]
+    if first is None:
+        return None
+    cid = str(chat)
+    return f"https://t.me/c/{cid[4:] if cid.startswith('-100') else cid.lstrip('-')}/{first}"
+
+
+def notify_review(text: str, shots: list[str], review_text: str, job_id: str) -> None:
+    """The Applied message, with a link to its review post (what was sent). Without a review
+    channel, the pictures go with the message as before."""
+    import threading
+
+    def send() -> None:
+        try:
+            title = text.splitlines()[0].replace("✅ Applied (Easy Apply): ", "")
+            link = post_review(title, shots, review_text)
+            if link:
+                notify(text + f"\n\n🔎 See what was sent → {link}")
+            else:
+                notify_photo(text, shots[0] if shots else None)
+        except Exception as exc:  # noqa: BLE001
+            from src.autoapply.questions import _redact
+
+            log.warning("autoapply_notify_failed", error=_redact(str(exc))[:200])
+            notify(text)
+
+    threading.Thread(target=send, daemon=True).start()
+
+
+def notify_photo(text: str, path: str | None) -> None:
+    """A failure on the main bot, with the screenshot taken just before the form was closed
+    (what made it stop). Text only if there is no picture or it can't be sent."""
+    import os
+    import threading
+    from pathlib import Path as _P
+
+    def send() -> None:
+        try:
+            import requests
+
+            token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+            if token and chat and path and _P(path).exists():
+                with open(path, "rb") as fh:
+                    r = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto", timeout=30,
+                                      data={"chat_id": chat, "caption": text[:1024]}, files={"photo": fh})
+                if r.ok and r.json().get("ok"):
+                    return
+            notify(text)
+        except Exception as exc:  # noqa: BLE001
+            from src.autoapply.questions import _redact
+
+            log.warning("autoapply_notify_failed", error=_redact(str(exc))[:200])
+            notify(text)
+
+    threading.Thread(target=send, daemon=True).start()
+
+
+def done_ids(done: list[dict]) -> set[str]:
+    return {d["job_id"] for d in done}
+
+
+def next_fresh_start(now: float | None = None) -> float | None:
+    """When the next fresh (hourly) slot begins, as a timestamp; None without fresh runs."""
+    import time as _time
+
+    every = int(cfg().every_minutes) * 60
+    t = (now if now is not None else _time.time())
+    start = (int(t // every) + 1) * every
+    for k in range(len(cfg().get("schedule") or ["fresh"]) + 1):
+        if mode_now(start + k * every + 1) == "fresh":
+            return float(start + k * every)
+    return None
+
+
+def mode_now(at: float | None = None) -> str:
+    """Which run this half-hour slot is: ``autoapply.schedule`` in turn ("fresh": posted in
+    the last hour; "backlog": any age, the same search and filters). [fresh, backlog] runs
+    fresh every hour and backlog in the half-hours between."""
+    import time as _time
+
+    order = [str(m) for m in (cfg().get("schedule") or ["fresh"])] or ["fresh"]
+    slot = int((at if at is not None else _time.time()) // (int(cfg().every_minutes) * 60))
+    return order[slot % len(order)]
+
+
+def find_jobs(context, mode: str = "fresh") -> Path | None:
+    """The search term's Easy Apply postings, read in the Job Bot Edge: the last hour for a
+    fresh run, any age for a backlog run.
+
+    LinkedIn throttles the pipeline's plain-Python scrape (429) but not a real
+    browser, so the bot finds its jobs here and hands them to the pipeline.
+    """
+    from src.autoapply import edge
+    from src.autoapply.discover import discover, write
+
+    c = cfg()
+    if mode == "backlog":
+        return find_backlog(context)
+    page = edge.new_tab(context)
+    try:
+        rows = discover(page, str(c.search_term), c.get("location"), int(c.get("posted_within_minutes", 60)) * 60,
+                        max_jobs=int(c.get("max_found_per_run", 40)), log=log.info)
+    finally:
+        edge.release(page)
+    log.info("autoapply_found", jobs=len(rows))
+    return write(rows, ROOT / "data" / "autoapply" / "found.json")
+
+
+#: LinkedIn ids the pipeline has seen, held for the life of the loop process,
+#: and the newest scraped_at among them (_known_linkedin).
+_seen_memo: dict = {}
+
+
+def _known_linkedin() -> tuple[set[str], set[str]]:
+    """(every LinkedIn job id the pipeline has seen, those of them that are matches still
+    pending) as bare LinkedIn ids."""
+    from sqlalchemy import select
+
+    from src.state.db import session_scope
+    from src.state.models import AllJobs, Applied
+
+    from datetime import timedelta
+
+    with session_scope() as s:
+        # Every LinkedIn id ever seen only grows, and the loop process lives
+        # all day: keep it in memory and read only rows scraped since the
+        # newest held, less an overlap for runs still committing (#201).
+        since = _seen_memo.get("newest")
+        q = select(AllJobs.job_id, AllJobs.scraped_at).where(AllJobs.site == "linkedin")
+        if since is not None:
+            q = q.where(AllJobs.scraped_at >= since - timedelta(hours=3))
+        held = _seen_memo.setdefault("ids", set())
+        for job_id, scraped in s.execute(q):
+            held.add(linkedin_id(job_id))
+            if scraped and (_seen_memo.get("newest") is None or scraped > _seen_memo["newest"]):
+                _seen_memo["newest"] = scraped
+        seen = set(held)
+        pending = {linkedin_id(j) for (j,) in s.execute(
+            select(Applied.job_id).join(AllJobs, AllJobs.job_id == Applied.job_id)
+            .where(AllJobs.site == "linkedin", Applied.user_status == "pending"))}
+    return seen - {""}, pending - {""}
+
+
+def find_backlog(context) -> Path:
+    """The backlog run: older Easy Apply postings for the main search terms.
+
+    Jobs already seen are dropped from LinkedIn's list before any is opened; the list is
+    paged deeper until ``backlog_new_per_run`` new ones are found. A term whose list runs
+    out rests until tomorrow and the next main term (``backlog_terms``) takes over. Matches
+    the pipeline already scored but the bot never tried (pending, seen in these lists) are
+    kept too, without being scored again. Writes found.json and found_known.json.
+    """
+    from src.autoapply import edge
+    from src.autoapply.discover import discover_unseen, write
+
+    c = cfg()
+    terms = [str(t) for t in (c.get("backlog_terms") or [c.search_term])]
+    want = int(c.get("backlog_new_per_run", 20))
+    state = load_state()
+    bk = state.setdefault("backlog", {"term": 0, "rested": {}})
+    today = now_local().strftime("%Y-%m-%d")
+    seen, pending = _known_linkedin()
+    tried = {linkedin_id(j) for j in state.get("tried", {})}
+    skip = seen | tried
+    rows: list[dict] = []
+    known: set[str] = set()
+    page = edge.new_tab(context)
+    try:
+        first = int(bk.get("term", 0)) % len(terms)
+        for k in range(len(terms)):
+            i = (first + k) % len(terms)
+            term = terms[i]
+            if bk.get("rested", {}).get(term) == today:
+                continue  # ran out today: new postings tomorrow
+            got = discover_unseen(page, term, c.get("location"), skip=skip | {r["id"].removeprefix("li-") for r in rows},
+                                  want=want - len(rows), max_pages=int(c.get("backlog_max_pages", 30)), log=log.info)
+            rows += got["rows"]
+            known |= (set(got["listed"]) & pending) - tried
+            bk["term"] = i
+            if got["exhausted"]:
+                bk.setdefault("rested", {})[term] = today
+                bk["term"] = (i + 1) % len(terms)
+                log.info("autoapply_backlog_term_done", term=term)
+            if len(rows) >= want:
+                break
+    finally:
+        edge.release(page)
+        save_state({**load_state(), "backlog": bk})
+    log.info("autoapply_found", jobs=len(rows), known_matches=len(known), mode="backlog")
+    write([{"id": f"li-{j}"} for j in sorted(known)], ROOT / "data" / "autoapply" / "found_known.json")
+    return write(rows, ROOT / "data" / "autoapply" / "found.json")
+
+
+def run_pipeline(jobs_file: Path | None = None, mode: str = "fresh") -> None:
+    """Score and tailor this run's jobs, as a normal pipeline run would.
+
+    With ``jobs_file`` (found in Edge) nothing is scraped; without it the pipeline
+    scrapes the term itself (LinkedIn, Easy Apply, last hour).
+    """
+    out = ROOT / "data" / "logs" / "autoapply-pipeline.log"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("a") as fh:
+        fh.write(f"\n===== {datetime.now():%Y-%m-%d %H:%M} =====\n")
+        fh.flush()
+        hours = 24 * 30 if mode == "backlog" else max(1, -(-int(cfg().get("posted_within_minutes", 60)) // 60))
+        args = [sys.executable, "-m", "src.main", "--term", str(cfg().search_term), "--hours-old", str(hours)]
+        if bool(cfg().get("ignore_applicants", True)):
+            args.append("--ignore-applicants")  # applying costs nothing: a crowded posting still counts
+        if jobs_file is not None:
+            args += ["--jobs-file", str(jobs_file)]
+        elif bool(cfg().get("easy_apply_only", True)):
+            args.append("--easy-apply")  # LinkedIn's Easy Apply postings only: for this bot, never other runs
+        import os
+
+        # Its matches' PDFs go into the endpoint's cache: the upload reuses them, no re-render.
+        env = {**os.environ, "JOBBOT_CACHE_RENDERS": "1"}
+        subprocess.run(args, env=env,
+                       cwd=ROOT, stdout=fh, stderr=subprocess.STDOUT, timeout=40 * 60, check=False)
+
+
+RETRY_STATUSES = ("skipped", "error")
+MAX_ATTEMPTS = 3
+
+
+def retry_failed(tried: dict, now: datetime) -> list[dict]:
+    """Jobs a failure stopped, to try again: fewer than 3 tries, first tried under a day ago."""
+    out = []
+    for job_id, rec in tried.items():
+        if rec.get("status") not in RETRY_STATUSES or int(rec.get("attempts") or 1) >= MAX_ATTEMPTS:
+            continue
+        try:
+            first = datetime.fromisoformat(rec.get("at") or "")
+        except ValueError:
+            continue
+        if first.tzinfo is None:
+            first = first.replace(tzinfo=now.tzinfo)
+        if now - first > timedelta(hours=24):
+            continue
+        out.append({"job_id": job_id, "url": f"https://www.linkedin.com/jobs/view/{linkedin_id(job_id)}/",
+                    "role": rec.get("role") or "", "company": rec.get("company") or ""})
+    return out
+
+
+def prefetch_resumes(job_ids: list[str]) -> dict:
+    """Render each job's tailored PDF in the background, in order; an Event per job is set
+    when its PDF is in the endpoint's cache (or the attempt failed: the upload retries)."""
+    import threading
+
+    from src.autoapply.linkedin import ENDPOINT, _forward
+
+    ready = {j: threading.Event() for j in job_ids}
+
+    def work() -> None:
+        for j in job_ids:
+            try:
+                started = datetime.now()
+                r = _forward({"url": f"{ENDPOINT}/resume/{j}.pdf", "blob": True})
+                log.info("autoapply_resume_ready", job_id=j, status=r.get("status"),
+                         seconds=round((datetime.now() - started).total_seconds(), 1))
+            except Exception as exc:  # noqa: BLE001
+                log.warning("autoapply_resume_prefetch_failed", job_id=j, error=str(exc)[:200])
+            finally:
+                ready[j].set()
+
+    threading.Thread(target=work, daemon=True).start()
+    return ready
+
+
+def candidates(tried: dict, since: datetime | None = None, ids: set[str] | None = None) -> list[dict]:
+    """LinkedIn matches built since ``since`` (this run's scrape of the search term), or --
+    a backlog run -- the matches among ``ids`` (what its search found) whenever built;
+    not tried before, best first. Easy Apply is checked on each job's page."""
+    from sqlalchemy import select
+
+    from src.state.db import session_scope
+    from src.state.models import AllJobs, Applied
+
+    since = since or datetime.now(timezone.utc) - timedelta(hours=float(cfg().max_match_age_hours))
+    musts = [str(m).lower() for m in cfg().title_must_contain]
+    with session_scope() as s:
+        rows = s.execute(
+            select(Applied.job_id, Applied.final_score, Applied.built_at, AllJobs.role, AllJobs.company,
+                   AllJobs.job_url, AllJobs.site)
+            .join(AllJobs, AllJobs.job_id == Applied.job_id)
+            .where(AllJobs.site == "linkedin", Applied.user_status == "pending",
+                   Applied.job_id.in_(sorted(ids)) if ids is not None else Applied.built_at >= since)
+            .order_by(Applied.final_score.desc().nullslast(), Applied.built_at.desc())
+        ).all()
+    out = []
+    for r in rows:
+        if r.job_id in tried or not r.job_url:
+            continue
+        if musts and not any(m in (r.role or "").lower() for m in musts):
+            continue
+        out.append({"job_id": r.job_id, "role": r.role, "company": r.company, "url": r.job_url,
+                    "score": r.final_score})
+    return out
+
+
+def linkedin_id(job_id: str, url: str | None = "") -> str:
+    import re
+
+    m = re.search(r"(\d{8,12})", f"{job_id} {url or ''}")
+    return m.group(1) if m else ""
+
+
+def _defaults_text(defaults: list[str]) -> str:
+    if not defaults:
+        return ""
+    return ("\n\nAnswered by default (no stored answer; tell me if any is wrong):\n"
+            + "\n".join("• " + d for d in defaults[:10]))
+
+
+def mark_applied(job_id: str) -> None:
+    from src.state.db import session_scope
+    from src.state.job_status import set_job_status
+
+    with session_scope() as s:
+        set_job_status(s, job_id, "applied")
+
+
+def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool | None = None,
+             mode: str | None = None) -> dict:
+    """One run. ``force`` ignores the window and ``enabled`` (for a manual try)."""
+    from src.autoapply import edge
+    from src.autoapply.linkedin import easy_apply
+
+    c = cfg()
+    dry = bool(c.dry_run) if dry_run is None else dry_run
+    local = now_local()
+    day = local.strftime("%Y-%m-%d")
+    if not force and not (bool(c.enabled) or dry):
+        return {"ran": False, "why": "autoapply.enabled is false"}
+    if not force and not in_window(local):
+        return {"ran": False, "why": "outside working hours"}
+    state = load_state()
+    cap = int(c.get("max_per_day") or 0)  # 0: no cap
+    if not dry and cap and applied_today(state, day) >= cap:
+        return {"ran": False, "why": "daily cap reached"}
+    paused = state.get("paused_until")
+    if not force and paused and local < datetime.fromisoformat(paused):
+        return {"ran": False, "why": f"paused (LinkedIn rate limit) until {paused[11:16]}"}
+    mode = mode or mode_now()
+    # A backlog that yielded to the hourly run picks up where it stopped (no new search).
+    if mode == "backlog" and state.get("backlog_queue"):
+        mode = "resume"
+    deadline = next_fresh_start() if mode in ("backlog", "resume") else None
+
+    try:
+        # A Job Bot Edge that stopped navigating (it happens after long sessions) is restarted first.
+        with edge.attached() as context:
+            stuck = not edge.healthy(context)
+        if stuck:
+            log.warning("autoapply_edge_restart", why="a new tab did not navigate")
+            edge.restart()
+
+        since, found = None, None
+        if mode != "resume" and (bool(c.run_pipeline_first) if pipeline is None else pipeline):
+            log.info("autoapply_pipeline_start", term=str(c.search_term), mode=mode)
+            since = datetime.now(timezone.utc) - timedelta(minutes=1)
+            found = None
+            if str(c.get("find_jobs_in", "edge")) == "edge":
+                with edge.attached() as context:
+                    try:
+                        found = find_jobs(context, mode)
+                    except Exception as exc:  # noqa: BLE001
+                        from src.autoapply.discover import RateLimited
+
+                        if isinstance(exc, RateLimited):
+                            pause(state, str(exc), local + timedelta(hours=2))
+                            return {"ran": False, "why": f"paused: {exc}"}
+                        raise
+            run_pipeline(found, mode)  # this run's jobs, scored and tailored
+            state["backlog"] = load_state().get("backlog", state.get("backlog", {}))  # where the backlog got to
+
+        # Answers given on the questions bot since the last run (the endpoint polls too).
+        from src.autoapply import questions
+
+        questions.resolve_known()  # waiting questions a newer rule or answer settles
+        # Dry runs keep their own list: each one moves to a new job, and none blocks a real apply later.
+        tried = {**state.get("tried", {}), **(state.get("dry_tried", {}) if dry else {})}
+        done = []
+        with edge.attached() as context:
+            page = edge.new_tab(context)
+            try:
+                # This run's scrape of the search term (last hour), matched and tailored by the
+                # pipeline: every one with an Easy Apply button is applied to, up to the daily cap.
+                found_ids = None
+                if mode == "backlog" and found is not None:
+                    found_ids = {f"linkedin-{r['id']}" for r in json.loads(found.read_text())}
+                    known = ROOT / "data" / "autoapply" / "found_known.json"
+                    if known.exists():  # earlier matches these searches showed, never tried
+                        found_ids |= {f"linkedin-{r['id']}" for r in json.loads(known.read_text())}
+                if mode == "resume":
+                    jobs = [j for j in state.get("backlog_queue", []) if j["job_id"] not in tried]
+                    state["backlog_queue"] = []
+                    save_state(state)
+                else:
+                    jobs = candidates(tried, since=since, ids=found_ids)
+                # Jobs that waited for answers come first once every question of theirs is answered.
+                waiting = state.setdefault("waiting", {})
+                ready_again = [w["job"] for j, w in waiting.items()
+                               if not questions.unanswered(w["questions"]) and j not in tried]
+                # Jobs a bot failure stopped (since fixed, often) are tried again: 3 tries, within a day.
+                retry = [] if dry else retry_failed(state.get("tried", {}), local)
+                first = ready_again + retry
+                jobs = first + [j for j in jobs if j["job_id"] not in {r["job_id"] for r in first}
+                                and j["job_id"] not in waiting]
+                log.info("autoapply_candidates", matched=len(jobs), answered_waiting=len(ready_again),
+                         retrying=len(retry))
+                if not jobs:
+                    return {"ran": True, "applied": 0, "why": "no LinkedIn match in this run's scrape"}
+                ready = prefetch_resumes([j["job_id"] for j in jobs])
+                for n, job in enumerate(jobs):
+                    if deadline and datetime.now().timestamp() >= deadline:
+                        # The hourly (fresh) run is due: the backlog yields between applications,
+                        # never inside one, and keeps the rest for right after it.
+                        state["backlog_queue"] = [j for j in jobs[n:] if j["job_id"] not in done_ids(done)]
+                        save_state(state)
+                        log.info("autoapply_backlog_yields", left=len(state["backlog_queue"]))
+                        break
+                    # Its tailored PDF is rendered before LinkedIn is opened, never while the
+                    # resume step waits (a render takes ~30 s); the next job's renders meanwhile.
+                    ready[job["job_id"]].wait(timeout=180)
+                    filled = len([d for d in done if d["status"] in ("applied", "dry_run")])
+                    if int(c.per_run) and filled >= int(c.per_run):
+                        break
+                    if not dry and cap and applied_today(state, day) >= cap:
+                        break
+                    try:
+                        outcome = easy_apply(page, job["job_id"], job["url"], dry_run=dry, log=log)
+                    except Exception as exc:  # noqa: BLE001 - one job must not stop the run
+                        from src.autoapply.linkedin import Outcome, submitted
+                        outcome = Outcome("error", str(exc)[:200])
+                        # An error after Submit (LinkedIn redrawing the page) is still a sent application.
+                        if not dry and submitted(page):
+                            outcome = Outcome("applied", "Easy Apply submitted (confirmed on the job page)")
+                        else:
+                            from src.autoapply.linkedin import record_failure
+                            try:
+                                outcome.screenshot = record_failure(page, job["job_id"], "exception", str(exc)[:500],
+                                                                    job_url=job["url"])
+                            except Exception:  # noqa: BLE001
+                                pass
+                    log.info("autoapply_outcome", job_id=job["job_id"], status=outcome.status, detail=outcome.detail)
+                    if outcome.status == "rate_limited":
+                        tomorrow = (local + timedelta(days=1)).replace(hour=int(c.hours[0]), minute=0, second=0, microsecond=0)
+                        pause(state, outcome.detail, tomorrow)
+                        break
+                    if outcome.status == "waiting":
+                        # Unapplied until answered: not "tried", so a later run applies it.
+                        qids = questions.ask(outcome.asks, job)
+                        notify_photo(f"⏳ Not applied yet: {job['company']} — {job['role']}\nWaiting for your answer on the questions bot:\n"
+                                     + "\n".join("• " + q[:120] for q in outcome.questions[:5]) + f"\n{job['url']}",
+                                     outcome.screenshot)
+                        state.setdefault("waiting", {})[job["job_id"]] = {"job": job, "questions": qids,
+                                                                         "since": local.isoformat()}
+                        done.append({**job, "status": "waiting", "detail": outcome.detail})
+                        save_state(state)
+                        continue
+                    state.get("waiting", {}).pop(job["job_id"], None)
+                    before = state.get("dry_tried" if dry else "tried", {}).get(job["job_id"], {})
+                    record = {"status": outcome.status, "detail": outcome.detail, "at": before.get("at") or local.isoformat(),
+                              "attempts": int(before.get("attempts") or 0) + 1, "last": local.isoformat(),
+                              "role": job["role"], "company": job["company"], "screenshot": outcome.screenshot,
+                              "questions": outcome.questions}
+                    state.setdefault("dry_tried" if dry else "tried", {})[job["job_id"]] = record
+                    done.append({**job, **record})
+                    title = f"{job['company']} — {job['role']}"
+                    if outcome.status == "applied":
+                        mark_applied(job["job_id"])
+                        today = state.setdefault("days", {}).setdefault(day, {"applied": 0})
+                        today["applied"] = int(today.get("applied", 0)) + 1
+                        text = (f"✅ Applied (Easy Apply): {title}\n{job['url']}"
+                                + (f"\nPosted {outcome.posted}" if outcome.posted else "")
+                                + f"\nApplied today: {today['applied']}"
+                                + (f"/{cap}" if cap else "")
+                                + _defaults_text(outcome.defaults))
+                        if outcome.review or outcome.review_text:
+                            notify_review(text, outcome.review, outcome.review_text, job["job_id"])
+                        else:
+                            notify(text)
+                    elif outcome.status == "dry_run":
+                        notify(f"🧪 Dry run, ready to submit: {title}\n{job['url']}\nScreenshot: {outcome.screenshot}"
+                               + _defaults_text(outcome.defaults))
+                    elif outcome.status == "skipped":
+                        qs = "\n".join("• " + q for q in outcome.questions[:6])
+                        notify_photo(f"⏭ Not applied: {title}\nWhy: {outcome.detail}\n{qs}\n{job['url']}"
+                                     + _retry_note(record), outcome.screenshot)
+                    elif outcome.status == "login":
+                        notify("🔒 LinkedIn wants you to log in again in the Job Bot Edge:\n"
+                               "python -m src.cli.autoapply login")
+                        break
+                    elif outcome.status == "error":
+                        notify_photo(f"⚠ Not applied: {title}\nWhy: {outcome.detail}\n{job['url']}"
+                                     + _retry_note(record), outcome.screenshot)
+                    save_state(state)
+            finally:
+                edge.release(page)
+        return {"ran": True, "mode": mode, "dry_run": dry,
+                "results": [{k: d[k] for k in ("job_id", "status", "detail")} for d in done]}
+    finally:
+        if bool(c.get("close_edge_after_run", False)):
+            edge.close()
+        else:
+            edge.rest()  # between runs: one tab, on the LinkedIn home page

@@ -76,7 +76,10 @@ NONTECH = re.compile(
     r"content writer|copywriter|graphic designer|teacher|tutor|laboratory|chemist|biolog\w*|"
     r"store manager|retail|cashier|security guard|facility|customer (support|service|success)|trainer|"
     # Business roles that scored like tech ones in the dry runs (2026-10-16).
-    r"finance|fp&a|treasury|controller|bizops|business operations|program operations|"
+    # "BizOps Engineer" / "Business Operations Engineer" are searched roles
+    # (2026-11-29): with "engineer" they are unclear, so the description's
+    # skills decide; the analyst/manager kinds stay non-tech.
+    r"finance|fp&a|treasury|controller|bizops(?! engineer)|business operations(?! engineer)|program operations|"
     r"product operations|revenue operations|sales operations|people operations|"
     r"operations (specialist|manager|executive|associate|coordinator)|service desk|help ?desk)\b",
     re.I)
@@ -236,6 +239,10 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
 
     # Postings an earlier run sent on but never saved to all_jobs (it stopped
     # in between): make their boards due so this run sends them again.
+    # Except ones that can no longer be sent (closed, or older than the
+    # backlog window): those would make their boards read in full every run.
+    stats.retired_pending = ats_poller.retire_pending(session, now=now,
+                                                      max_age_days=float(a.get("backlog_days", 2)))
     stranded = ats_poller.requeue_pending(session)
     session.commit()
     if stranded:
@@ -250,7 +257,7 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
                                      parallel=int(a.get("parallel_hosts", 1)))
 
     candidates: list[tuple[ats.Posting, ats_poller.Board]] = []
-    ledger = ats_poller.Ledger.load(session, [r.board for r in results], now, tier_hours)
+    ledger = ats_poller.Ledger.load(session, results, now, tier_hours)
     for res in results:
         stats.boards += 1
         if res.error:
@@ -259,7 +266,8 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
         else:
             stats.postings += len(res.postings)
             sent = ledger.record(res, lambda p: classify(p, rules),
-                                 baseline_hours=float(a.get("baseline_hours", 24)), stats=stats)
+                                 baseline_hours=float(a.get("baseline_hours", 24)), stats=stats,
+                                 stale_hours=a.get("stale_board_hours"))
             candidates += [(p, res.board) for p in sent]
         ledger.schedule(res, stats)
     statements = ledger.flush(session)
@@ -315,16 +323,20 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
 
     jobs = []
     missing: dict[str, list] = {}
+    max_tries = int(a.get("detail_max_tries", 3))
     for p, board in fresh:
         if not fetched.get(p.job_id) or not (p.description or "").strip():
-            # Unrecorded, so the next poll of this board tries it again.
+            # Left PENDING, so the next run tries it again; after max_tries
+            # real failures it is skipped (#202). Deferred ones don't count.
             stats.no_description += 1
-            missing.setdefault(p.ats, []).append((p, no_description_reason(p, fetched)))
-            ats_poller.forget(session, p)
+            why = no_description_reason(p, fetched)
+            missing.setdefault(p.ats, []).append((p, why))
+            if ats_poller.detail_failed(session, p, counts=why != "deferred", max_tries=max_tries):
+                stats.gave_up += 1
             continue
         # One malformed posting must never end the run (a list where a string
         # was expected stopped every run for six hours, 2026-11-04): log it,
-        # forget it so the next poll retries, and carry on.
+        # leave it PENDING so the next run retries (up to max_tries), and carry on.
         try:
             reason = decide(p, rules)  # G
             if reason:
@@ -336,9 +348,11 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
             log.warning("ats_posting_failed", ats=p.ats, board=p.board_id, posting=p.posting_id,
                         error=f"{type(exc).__name__}: {exc}"[:200])
             stats.postings_failed += 1
-            ats_poller.forget(session, p)
+            if ats_poller.detail_failed(session, p, counts=True, max_tries=max_tries):
+                stats.gave_up += 1
     log_no_description(missing, log)
-    pruned = ats_poller.prune(session, now=now, days=int(a.get("closed_retention_days", 60)))
+    pruned = ats_poller.prune(session, now=now, days=int(a.get("closed_retention_days", 60)),
+                              skipped_days=int(a.get("closed_skipped_retention_days", 7)))
     session.commit()
     log_db_size(session, log, warn_mb=float(a.get("db_size_warn_mb", 300)))
     stats.new = len(jobs)
@@ -426,13 +440,17 @@ def _backlog(session, now, days: int, exclude: set[str]) -> list:
     of time, or a failed parse). An ATS posting is fetched once, so without
     this such a job would be lost."""
     from sqlalchemy import exists, select
+    from sqlalchemy.orm import defer
 
     from src.state.models import AllJobs, Applied, NotApplied
 
     if days <= 0:
         return []
+    # Without the stored description embedding (~4.7 KB a job, re-read by
+    # every run while the job waits): it is computed again on the runner
+    # (_needs_embedding), which costs CPU, not database transfer (#201).
     rows = session.scalars(
-        select(AllJobs)
+        select(AllJobs).options(defer(AllJobs.jd_embedding))
         .where(AllJobs.site.like("ats:%"), AllJobs.scraped_at >= now - timedelta(days=days))
         .where(AllJobs.jd_text.isnot(None), AllJobs.jd_text != "")
         .where(~exists().where(Applied.job_id == AllJobs.job_id))
@@ -440,6 +458,17 @@ def _backlog(session, now, days: int, exclude: set[str]) -> list:
         .order_by(AllJobs.scraped_at)
     ).all()
     return [r for r in rows if r.job_id not in exclude]
+
+
+def _needs_embedding(job) -> bool:
+    """No embedding yet, or one left unloaded (backlog rows skip it): asking
+    an unloaded attribute would fetch it from the database, row by row."""
+    from sqlalchemy import inspect
+
+    state = inspect(job, raiseerr=False)
+    if state is not None and "jd_embedding" in state.unloaded:
+        return True
+    return job.jd_embedding is None
 
 
 def _report_end_of_run(stats, *, new: int, backlog: int, matched: int, skipped: int,
@@ -501,23 +530,41 @@ def _sent_parents(session, clusters: list, now) -> dict:
     if not heads:
         return {}
     companies = sorted({(j.company or "").lower() for j in heads})
+    # Light columns first (#201): the description and the stored Telegram
+    # message are read only for an earlier match with the same role key, the
+    # description through the runner's cache (unchanged text is never sent
+    # twice), the message only for a parent actually found.
     rows = session.execute(text("""
-        SELECT a.job_id, a.company, a.role, a.location, a.jd_text, a.job_url, a.job_url_direct,
-               ap.user_status, ap.telegram_message, ap.built_at
+        SELECT a.job_id, a.company, a.role, a.location, md5(a.jd_text) AS jd_md5, a.job_url, a.job_url_direct,
+               ap.user_status, ap.built_at
         FROM all_jobs a JOIN applied ap ON ap.job_id = a.job_id
         WHERE a.site LIKE 'ats:%' AND ap.built_at >= :since AND lower(a.company) = ANY(CAST(:cos AS text[]))
           AND a.job_id <> ALL(CAST(:mine AS text[]))
         ORDER BY ap.built_at"""), {"since": now - timedelta(days=ats_dedupe.SIBLING_DAYS), "cos": companies,
                                    "mine": [j.job_id for c in clusters for j in [c.head, *c.siblings]]}).all()
+    wanted = {_role_key(h) for h in heads}
     by_key: dict = {}
     for r in rows:
-        by_key.setdefault(_role_key(r), []).append(SimpleNamespace(**r._mapping))
+        if _role_key(r) in wanted:
+            by_key.setdefault(_role_key(r), []).append(SimpleNamespace(**r._mapping))
+    from src.state import text_cache
+
+    texts = text_cache.jd_texts(session, {p.job_id: p.jd_md5 for ps in by_key.values() for p in ps})
+    for ps in by_key.values():
+        for p in ps:
+            p.jd_text = texts.get(p.job_id)
     out = {}
     for head in heads:
         for parent in by_key.get(_role_key(head), []):
             if ats_dedupe.are_siblings(parent.jd_text, parent.location, head.jd_text, head.location):
                 out[head.job_id] = parent
                 break
+    if out:
+        msgs = dict(session.execute(text(
+            "SELECT job_id, telegram_message FROM applied WHERE job_id = ANY(CAST(:ids AS text[]))"),
+            {"ids": sorted({p.job_id for p in out.values()})}).all())
+        for p in out.values():
+            p.telegram_message = msgs.get(p.job_id)
     return out
 
 
@@ -660,7 +707,7 @@ def run(dry_run: bool, log, *, atses=None) -> int:
                 passing.append(job)
 
         if passing:
-            to_embed = [j for j in passing if j.jd_embedding is None]
+            to_embed = [j for j in passing if _needs_embedding(j)]
             for job, emb in zip(to_embed, embed_documents([j.jd_text or "" for j in to_embed]) if to_embed else []):
                 job.jd_embedding = emb
             passing = _upsert_scraped(session, passing)
@@ -902,7 +949,22 @@ def main(argv: list[str] | None = None) -> int:
         log.info("run_skipped", reason="lock_held")
         return 0
     try:
-        return run(args.dry_run, log, atses=args.ats)
+        # Neon's monthly transfer: stop before the first query near the cap
+        # (#201). Exit 0, so cron-job.org doesn't disable a job that "fails".
+        from src.config import settings
+        from src.state import neon_budget
+
+        verdict, usage = neon_budget.check(settings, log=log)
+        if verdict == neon_budget.STOP:
+            log.info("run_skipped", reason="neon_budget")
+            return 0
+        try:
+            return run(args.dry_run, log, atses=args.ats)
+        finally:
+            from src.state import egress
+
+            egress.report(log)
+            neon_budget.log_run_transfer(usage, log=log)
     finally:
         import fcntl as _fcntl
         _fcntl.flock(lock_file, _fcntl.LOCK_UN)

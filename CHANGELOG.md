@@ -7,6 +7,94 @@ and this project loosely tracks iterations rather than semver.
 
 ## [Unreleased]
 
+### Added
+
+- **Application-form autofill (#154).** The Telegram Apply link now carries
+  `#jab=<job_id>`, which the ATS's server never sees, so it opens the posting
+  exactly as before when the laptop is off. A Violentmonkey userscript, served
+  at `/autofill/jab.user.js`, reads the tag and the form's empty fields. It asks
+  `POST /autofill/match` what goes in each field, fills the known ones,
+  attaches the tailored resume PDF, and outlines the rest; each later page
+  (Workday) is filled as it appears. Answers come from `master_profile.yaml`
+  and `config.yaml`, plus the gitignored `data/ats_answers.yaml`, which holds
+  the salary rule (expected CTC = the middle of the advert's range, never below
+  the floor) and anything else. Unanswered questions are appended there for
+  the operator to fill once, and logged (questions only) for
+  `tools/ats_catalog_sync.py` to merge into `docs/ats_questions.yaml`. It
+  never submits, never ticks a consent box unasked, and never guesses. Checked
+  on live Lever, Greenhouse and Ashby forms; see `docs/autofill.md`.
+- **Autofill learns from what you submit (#154).** On Submit (or Next), the
+  userscript reports each field to `POST /autofill/learn`. A field it couldn't
+  answer becomes a learned answer; a stored answer you corrected is replaced.
+  Facts, salary, open prompts ("why us"), long text and files are never
+  learned, and company questions ("worked here before?") stay with that
+  company. Learned answers live in the gitignored `data/ats_learned.yaml` and
+  are outlined for checking until submitted unchanged twice. Matching stays
+  rule-based and instant: no AI.
+- **Autofill answers worked out per form (#154).**
+  - Notice period, and earliest start date (today plus the notice).
+  - Date of birth, age and age range.
+  - Work authorisation and visa sponsorship, from the country the question
+    or the job names.
+  - "How did you hear", naming the job board a job came from.
+  - Address lines, PIN code and preferred name.
+  - Answers in the answers file can list `choose:` (options to pick, in order)
+    and `only_if_required:`.
+- **Autofill on Workday, from LinkedIn, and to Downloads (#154).**
+  - Workday's dropdown buttons and search boxes are now read and answered,
+    with alternatives tried in order ("B.Tech" → "Bachelor of Technology").
+  - "Work Experience N" / "Education N" fill from the profile, dates included.
+  - Pre-selected fields and open popups are left alone, and the resume drop
+    zone is found by its heading.
+  - Prefix, phone device type and "how did you hear" (from `?source=`) are
+    answered.
+  - A job opened on LinkedIn or Naukri is remembered for 30 minutes for the
+    company site its Apply button leads to.
+  - The tailored PDF is copied to Downloads, replacing the last one
+    (`autofill.save_resume_to`).
+  - A "send this form for debugging" menu item saves the form's shape locally.
+- **Autofill on any site and any design (#154, #215).**
+  - Runs on every site; acts on tagged pages, known ATSes, and pages that look
+    like job applications.
+  - Finds fields inside web components, custom ARIA radios, checkboxes and
+    switches, rich-text editors, read-only pickers, and selects hidden behind
+    Select2-style widgets.
+  - Labels with no link are paired by on-screen position.
+  - Every fill is verified, and retyped key by key if it didn't stick.
+  - Unrecognised fields are outlined grey and reported. The site's own
+    "required" messages after Next/Submit are read. A field you fill yourself
+    is learned per site (`data/ats_sites.json`).
+  - A Telegram job is remembered across frames and tabs for 30 minutes.
+- **LinkedIn Easy Apply bot (`src/autoapply`, docs/autoapply.md).**
+  - Runs every 30 min, Mon–Fri 09:00–18:00 IST, while the laptop is on.
+  - Each run: the pipeline for "data engineer", then one LinkedIn match with
+    an Easy Apply button gets applied to with its tailored PDF.
+  - Drives the real Microsoft Edge (its own profile, logged in once) over the
+    DevTools port, at a person's pace, capped at 20 a day.
+  - The form is filled by the userscript in its new auto-apply mode, and the
+    tailored PDF is confirmed as the selected resume.
+  - Unanswered questions skip the job; dry runs stop before Submit.
+  - Applied jobs are marked applied and reported on Telegram.
+- **Form zoo (#215).** `tests/e2e`: made-up copies of every form design met
+  on live sites (Workday, SuccessFactors, IBM, résumé pickers, chips, board
+  handover, slow lists, awkward designs), filled by the real userscript in
+  headless Chromium. Runs in its own CI job on every PR. Its first run caught
+  two bugs: a short label far from its box in a two-column table, and a
+  question written above Month/Day boxes.
+- **Autofill: IBM-style forms and answers in any shape (#154).**
+  - Unnumbered "Education" / "Work experience" sections are filled from the
+    profile, and date pickers get whole dates.
+  - "Do you have past work experience?", "Is current position?" and
+    "Attended university?" are answered.
+  - Server-loaded Select2 lists are searched and waited for.
+  - The upload button "From Device" is chosen, never "Without Resume" or
+    "Paste".
+  - Date of birth in Month / Day / Year boxes.
+  - Bracketed asides are ignored when matching questions.
+  - "Can you meet this requirement?" is answered for work mode only.
+  - Yes/No is picked from sentence options by polarity, and durations in any
+    unit ("15 days" picks "Less than 1 month").
+
 ## [v3.3.2] — 2026-11-07
 
 ### Changed
