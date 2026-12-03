@@ -979,6 +979,9 @@ analytics:
     matches_file: "matches.csv"
     skipped_file: "skipped.csv"
     near_duplicates_file: "near_duplicates.csv"
+    # Rewrite the CSVs after every local run. Off: each export reads every
+    # match from Neon (#201); run `python -m src.cli.export` when wanted.
+    export_after_run: false
   report:
     monthly_enabled: true
     dir: "data/reports"

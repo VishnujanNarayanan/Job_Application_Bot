@@ -43,6 +43,8 @@ from fastapi.templating import Jinja2Templates
 
 from types import SimpleNamespace
 
+from src.state.selection_compat import title_alias_sql
+
 from src.config import settings
 from src.endpoint import runner
 from src.state.db import session_scope
@@ -115,18 +117,10 @@ _MATCH_SQL = """
     SELECT p.job_id, p.user_status, p.user_status_at, p.final_score, p.fit_score, p.success_prob,
            p.gap_skills, p.built_at, a.company, a.role, a.location, a.location_type, a.salary_max_lpa,
            a.site, a.job_url, a.job_url_direct, a.scraped_at, md5(a.jd_text) AS jd_md5,
-           NULLIF(CASE
-               WHEN jsonb_typeof(p.selection_json) IS DISTINCT FROM 'object' THEN NULL
-               WHEN (jsonb_typeof(p.selection_json -> 'version') = 'number'
-                     AND (p.selection_json ->> 'version')::numeric = 1)
-                 OR (jsonb_typeof(p.selection_json -> 'version') IS DISTINCT FROM 'number'
-                     AND p.selection_json ? 'experiences')
-                 THEN p.selection_json -> 'experiences' -> 0 ->> 'title_alias'
-               ELSE p.selection_json -> 'entries' -> 0 ->> 'title_alias'
-           END, '') AS title_alias
+           {TITLE}
     FROM applied p JOIN all_jobs a ON a.job_id = p.job_id
     WHERE p.user_status = :status OR p.job_id = ANY(CAST(:queued AS text[]))
-"""
+""".replace("{TITLE}", title_alias_sql("p.selection_json") + " AS title_alias")
 
 
 def _match_views(session, status: str = "pending") -> list[dict]:

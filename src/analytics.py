@@ -112,29 +112,35 @@ def _write_csv(path: Path, header: list[str], rows: list[list[str]]) -> None:
 
 def _match_rows(session, endpoint_base_url: str) -> list[list[str]]:
     """Every matched job, oldest first."""
-    from sqlalchemy import select
+    from sqlalchemy import func, literal_column, select
 
     from src.endpoint.relocation import printed_location
+    from src.state import text_cache
     from src.state.models import AllJobs, Applied
+    from src.state.selection_compat import title_alias_sql
 
-    # The columns written, not whole rows: AllJobs carries the description's
-    # embedding and the parse, which the CSV never uses (#201).
+    # The columns written, not whole rows (#201): the title is taken out of
+    # selection_json in SQL, and the description (read only for the printed
+    # location) comes through the text cache by its md5.
     stmt = (
-        select(Applied.built_at, Applied.selection_json, Applied.final_score, Applied.user_status,
+        select(Applied.built_at, literal_column(title_alias_sql("applied.selection_json")).label("alias"),
+               Applied.final_score, Applied.user_status,
                Applied.gap_skills, AllJobs.job_id, AllJobs.company, AllJobs.role, AllJobs.salary_max_lpa,
-               AllJobs.site, AllJobs.job_url, AllJobs.location, AllJobs.jd_text)
+               AllJobs.site, AllJobs.job_url, AllJobs.location, func.md5(AllJobs.jd_text).label("jd_md5"))
         .join(AllJobs, Applied.job_id == AllJobs.job_id)
         .order_by(Applied.built_at)
     )
+    found = session.execute(stmt).all()
+    texts = text_cache.jd_texts(session, {r.job_id: r.jd_md5 for r in found})
     rows: list[list[str]] = []
-    for r in session.execute(stmt):
+    for r in found:
         applied = job = r
         # Prefer the LLM-chosen title alias from the stored selection so the
         # CSV shows the same role text the resume and Telegram message use.
         rows.append([
             _fmt_ts(applied.built_at),
             job.company or "",
-            _title_alias(applied.selection_json) or job.role or "",
+            applied.alias or job.role or "",
             _fmt_score(applied.final_score),
             f"{job.salary_max_lpa:.0f} LPA" if job.salary_max_lpa else "",
             job.site or "",
@@ -143,7 +149,7 @@ def _match_rows(session, endpoint_base_url: str) -> list[list[str]]:
             f"{endpoint_base_url}/resume/{job.job_id}.docx",
             applied.user_status or "pending",
             ", ".join(str(s) for s in (applied.gap_skills or [])),
-            printed_location(job.location, job.jd_text) or "",
+            printed_location(job.location, texts.get(job.job_id)) or "",
         ])
     return rows
 

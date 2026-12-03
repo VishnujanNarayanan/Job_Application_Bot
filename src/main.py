@@ -761,6 +761,12 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None, hours_old: i
         # this run's results included.
         if os.environ.get("GITHUB_ACTIONS"):
             log.info("index_export_skipped", reason="ephemeral_runner")
+        elif not settings.analytics.local.get("export_after_run", False):
+            # Off by default (#201): a full export read every match on every
+            # run (33.8 MB on Neon; the Easy Apply loop runs ~20 a day). The
+            # dashboard shows the same rows; `python -m src.cli.export` writes
+            # the CSVs on demand.
+            log.info("index_export_skipped", reason="export_after_run off")
         else:
             analytics.export_index(session)
 
