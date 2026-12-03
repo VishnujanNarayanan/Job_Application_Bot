@@ -324,11 +324,15 @@ def test_skill_screening_questions_are_yes_and_graduation_years_are_checked(fact
     assert _one(facts, "Are you a 2024 or 2025 pass out?", "radio", options=["Yes", "No"])["value"] == "Yes"
 
 
-def test_based_in_a_place_is_answered_from_where_the_operator_lives(facts) -> None:
+def test_based_in_any_place_is_yes(facts) -> None:
+    """A location filter: Yes for any place (operator's rule, 2026-12-03)."""
     facts.values.update(city="Kochi", state="Kerala", country="India", location="Kochi, Kerala, India")
-    ask = lambda q: _one(facts, q, "radio", options=["Yes", "No"])["value"]  # noqa: E731
-    assert ask("Are you currently based out of Bengaluru? (Interview process requires atleast 1 round in person)") == "No"
-    assert ask("Are you based in Kochi?") == "Yes" and ask("Are you currently located in Kerala?") == "Yes"
+    ask = lambda q: _one(facts, q, "radio", options=["Yes", "No"])  # noqa: E731
+    for q in ("Are you currently based out of Bengaluru? (Interview process requires atleast 1 round in person)",
+              "Are you based in Kochi?", "Are you currently located in Kerala?", "Are you currently in Chennai?"):
+        d = ask(q)
+        assert (d["key"], d["value"]) == ("based_in_place", "Yes"), q
+    assert ask("Are you currently in your notice period?")["key"] != "based_in_place"
 
 
 def test_dates_in_a_job_block_come_from_that_job(facts) -> None:
