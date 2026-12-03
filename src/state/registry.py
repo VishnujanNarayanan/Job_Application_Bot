@@ -376,6 +376,23 @@ _EQUIPMENT = re.compile(
     r"|core i[3579]|ryzen|internet (connection|speed)|broadband|webcam|headset|mbps)\b")
 
 
+def _inside_longer_name(doc, span, head) -> bool:
+    """Part of a longer capitalised name ("the Agent Control Plane") is that
+    name, not the tool: a run of three or more capitalised words, not opening
+    the sentence. Two-word names ("MS Excel", "Apache Spark") pass, and so does
+    a word that is itself an approved term."""
+    def _name_word(i: int) -> bool:
+        return (head.sent.start < i < head.sent.end and doc[i].text[:1].isupper()
+                and doc[i].text.isalpha() and not _approved_in(doc[i].text, ""))
+
+    left = right = 0
+    while _name_word(span.start - 1 - left):
+        left += 1
+    while _name_word(span.end + right):
+        right += 1
+    return left + right >= 2
+
+
 def _occurrence_is_skill(e: Entry, text: str, start: int, end: int) -> bool:
     line_start = text.rfind("\n", 0, start) + 1
     line_end = text.find("\n", end)
@@ -414,6 +431,11 @@ def _occurrence_is_skill(e: Entry, text: str, start: int, end: int) -> bool:
     # tagged Go as a verb and Airflow as an adverb there (#177). Only real list
     # punctuation or a lead-in counts; "and"/"or" alone do not ("product and
     # teams").
+    # Part of a longer name is that name, even before a comma: "Build the
+    # Agent Control Plane, enabling customers to run ... AI agents" is not
+    # the Plane tool in a list (#207).
+    if _inside_longer_name(doc, span, head):
+        return False
     in_tool_list = (_approved_in(line_text, written)
                     and (prev.casefold() in (",", "(", "/", "as", "like", "including", "e.g.", "eg")
                          or nxt in (",", ")", "/")))
@@ -441,19 +463,7 @@ def _occurrence_is_skill(e: Entry, text: str, start: int, end: int) -> bool:
     # intro and other sections do not.
     if any(cat in ("req", "nice") for _a, _b, cat in _sections(text)) and _section_at(text, start) != "duty":
         return False
-    # Part of a longer capitalised name ("the Agent Control Plane") is that
-    # name, not the tool: a run of three or more capitalised words, not
-    # opening the sentence. Two-word names ("MS Excel", "Apache Spark") pass.
-    def _name_word(i: int) -> bool:
-        return (head.sent.start < i < head.sent.end and doc[i].text[:1].isupper()
-                and doc[i].text.isalpha() and not _approved_in(doc[i].text, ""))
-
-    left = right = 0
-    while _name_word(span.start - 1 - left):
-        left += 1
-    while _name_word(span.end + right):
-        right += 1
-    if left + right >= 2:
+    if _inside_longer_name(doc, span, head):
         return False
     return text[start].isupper() and head.pos_ == "PROPN"
 

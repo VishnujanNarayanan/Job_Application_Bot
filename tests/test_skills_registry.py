@@ -376,6 +376,23 @@ def test_a_sense_word_inside_a_longer_name_in_duties_is_not_the_tool():
 
 # --- #177 reading fixes ------------------------------------------------------------------
 
+def test_a_longer_name_before_a_comma_is_not_a_tool_list_item():
+    """The Smart Working advert (#207): "Plane," sat before a comma on a line
+    naming AI agents, so the tool-list rule took it as the Plane tool."""
+    from src.state.registry import Entry, build
+
+    r = build({"plane": (Entry(term="Plane", label="sense"), False),
+               "jest": (Entry(term="Jest", label="sense"), False),
+               "ai agents": (Entry(term="AI agents", label="approve"), False),
+               "python": (Entry(term="Python", label="approve"), False),
+               "fastapi": (Entry(term="FastAPI", label="approve"), False)})
+    jd = (REQ + "Python in production.\n\n**Responsibilities**\n"
+          "- Build the Agent Control Plane, enabling customers to run and manage their own fleet of AI agents.\n"
+          "- Tools such as FastAPI, Jest, and Python.")
+    assert not r.admits("Plane", jd)
+    assert r.admits("Jest", jd), "a real list item still counts"
+
+
 def test_a_name_matches_with_or_without_its_hyphen_or_space():
     from src.state.vocabulary import scan
 
