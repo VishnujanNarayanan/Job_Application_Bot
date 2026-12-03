@@ -422,7 +422,11 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
     "Gender identity"); below that, a different question.
     """
     # "Please state your gender (this question is voluntary...)" asks what "gender" asks.
+    # Both sides alike: a stored question with brackets is the same question
+    # ("Are you an OCI (Overseas Citizenship of India) Card Holder?" scored 0.5
+    # against its own saved copy, and was asked again every time).
     question = re.sub(r"\([^)]*\)", " ", question or "") or question
+    ask = re.sub(r"\([^)]*\)", " ", ask or "") or ask
     q, a = norm(question), norm(ask)
     if not q or not a:
         return 0.0
@@ -457,7 +461,9 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             continue
         for ask in entry["asks"]:
             score = question_score(question, ask, options, entry.get("options"))
-            if score >= LIKELY and score > best[1]:
+            # Entries are oldest first: on a tie the newest answer wins (the
+            # operator answered "based in Bengaluru?" Yes, then No).
+            if score >= LIKELY and score >= best[1]:
                 best = (entry, score)
     return best
 
