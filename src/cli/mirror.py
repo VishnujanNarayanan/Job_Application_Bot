@@ -36,6 +36,11 @@ import sys
 from datetime import datetime, timezone
 
 import structlog
+from dotenv import load_dotenv
+
+# MIRROR_DATABASE_URL lives in .env; _target() reads it before anything else
+# has loaded .env (2026-12-03: every sync was skipped as "not set").
+load_dotenv()
 
 log = structlog.get_logger(__name__)
 
