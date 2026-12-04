@@ -390,12 +390,17 @@ def test_status_reports_an_empty_backup(tmp_path, capsys):
     assert "applied: no backup" in capsys.readouterr().out
 
 
-def test_workflow_is_manual_only():
+def test_workflow_runs_daily_and_a_manual_run_is_a_dry_run():
     import yaml
 
     wf = yaml.safe_load(open(os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "db-backup.yml")))
     on = wf.get("on", wf.get(True))
-    assert "schedule" not in on and "workflow_dispatch" in on
+    # Once a day (turned on 2026-12-04) ...
+    assert [s["cron"] for s in on["schedule"]] == ["30 17 * * *"]
+    # ... and by hand it still only sizes the change unless told otherwise.
+    assert on["workflow_dispatch"]["inputs"]["dry_run"]["default"] is True
+    step = next(s for s in wf["jobs"]["backup"]["steps"] if s.get("name") == "Back up")
+    assert 'github.event_name }}" != "schedule"' in step["run"]   # a scheduled run is a real backup
 
 
 # ---------------------------------------------------------------------------
