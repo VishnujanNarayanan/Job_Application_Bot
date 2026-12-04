@@ -221,7 +221,8 @@ fields:
     asks: ["current ctc", "current salary", "current compensation", "current package", "present ctc",
            "current annual ctc", "current fixed ctc", "current annual salary", "current pay", "existing ctc",
            "current cost to company", "last drawn salary", "last drawn ctc", "ctc current",
-           "current last ctc", "current or last ctc", "last ctc", "current last salary", "current or last salary"]
+           "current last ctc", "current or last ctc", "last ctc", "current last salary", "current or last salary",
+           "your ctc", "ctc in lpa", "ctc in inr"]   # a bare "CTC" is the current one
     not: ["negotiable", "variable"]
   self_rating:
     asks: ["on a scale of", "rate your", "rate yourself", "how would you rate", "scale of 1", "rating out of"]
@@ -231,7 +232,7 @@ fields:
            "salary expectations", "expected package", "compensation expectation", "compensation expectations",
            "desired compensation", "expected annual ctc", "expected annual salary", "salary requirement",
            "salary requirements", "desired pay", "expected pay", "ctc expected", "what are your salary",
-           "expected gross pay", "expected gross salary", "expected gross", "expected gross ctc", "gross pay expected",
+           "expected gross pay", "expected gross salary", "expected gross", "expected gross ctc", "gross pay expected", "ctc expectation", "ctc expectations",
            "ectc", "expected yearly", "expected yearly compensation", "expected total compensation",
            "expected annual compensation"]
     not: ["current and", "and current", "negotiable", "flexible"]

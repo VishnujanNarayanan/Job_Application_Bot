@@ -485,3 +485,100 @@ def test_the_newest_of_equal_answers_wins(facts: Facts) -> None:
 def test_salary_wordings_seen_on_linkedin_use_the_saved_amounts(facts: Facts, label: str, key: str) -> None:
     d = _one(facts, label)
     assert d["key"] == key and d["action"] in ("fill", "review") and d.get("value")
+
+
+@pytest.mark.parametrize("label, key", [
+    ("What is your CTC?", "current_ctc"),            # a bare CTC is the current one (a 0 was sent once)
+    ("What is your CTC expectation?", "expected_ctc"),
+])
+def test_bare_ctc_wordings_use_the_saved_amounts(facts: Facts, label: str, key: str) -> None:
+    d = _one(facts, label)
+    assert d["key"] == key and d["action"] in ("fill", "review") and d.get("value")
+
+
+# ---------------------------------------------------------------------------
+# Wrong answers found by reading every submitted form (2026-12-04)
+# ---------------------------------------------------------------------------
+
+def test_no_preference_is_never_a_no() -> None:
+    # The work-mode answer's choices list "No preference" before "Yes": "5 days from office in
+    # Pune, will you be comfortable?" (Yes / No) was sent as No.
+    assert pick_option(["Yes", "No"], ["Any", "Flexible", "No preference", "Yes"]) == "Yes"
+    assert pick_option(["Yes", "No"], ["No restrictions"]) is None
+    assert pick_option(["Remote", "Hybrid", "No preference"], ["No preference"]) == "No preference"
+    assert pick_option(["Yes", "No"], ["No"]) == "No"
+    assert pick_option(["Yes", "No"], ["No, I do not"]) == "No"
+
+
+@pytest.mark.parametrize("label, ftype, options, want", [
+    ("Rate yourself in Python on a scale of 1-10", "text", [], "9"),
+    ("On a scale of 1 to 5, how would you rate your SQL skills?", "radio", ["1", "2", "3", "4", "5"], "4"),
+    ("Rate your SQL skills out of 10", "text", [], "9"),
+    ("How would you rate your proficiency in Spark?", "select",
+     ["Select an option", "Beginner", "Intermediate", "Advanced", "Expert"], "Advanced"),
+    ("Expertise in Kafka", "select", ["Expert", "Advanced", "Intermediate", "Beginner"], "Advanced"),
+    ("What is your proficiency level in Python?", "select", ["1", "2", "3", "4", "5"], "4"),
+    ("How comfortable are you with Airflow? (1 = not at all, 5 = very)", "radio",
+     ["1 - Not at all", "2", "3", "4", "5 - Very"], "4"),
+    ("Rate your English communication", "radio", ["Poor", "Average", "Good", "Excellent"], "Good"),
+])
+def test_ratings_are_one_below_the_top(facts: Facts, label: str, ftype: str, options: list, want: str) -> None:
+    d = _one(facts, label, ftype, options=options)
+    assert d["key"] == "self_rating" and d["action"] == "fill" and str(d["value"]) == want
+
+
+def test_a_count_with_numbered_options_is_no_rating(facts: Facts) -> None:
+    d = _one(facts, "How many cloud platforms have you used in production?", "select",
+             options=["1", "2", "3", "4", "5"])
+    assert d["key"] != "self_rating"
+
+
+@pytest.mark.parametrize("label, key", [
+    ("CTC expected", "expected_ctc"), ("CTC - Expected", "expected_ctc"), ("ECTC", "expected_ctc"),
+    ("What's your expected fixed CTC?", "expected_ctc"), ("Your CTC expectation?", "expected_ctc"),
+    ("Desired salary", "expected_ctc"), ("Expected Salary in INR", "expected_ctc"),
+    ("Current CTC", "current_ctc"), ("CTC current", "current_ctc"), ("CTC (current)", "current_ctc"),
+    ("What's your current fixed CTC?", "current_ctc"), ("Last drawn salary", "current_ctc"),
+])
+def test_expected_and_current_ctc_are_never_swapped(facts: Facts, label: str, key: str) -> None:
+    d = _one(facts, label)
+    assert d["key"] == key
+    other = {"expected_ctc": "current_ctc", "current_ctc": "expected_ctc"}[key]
+    assert d["value"] != _one(facts, other.replace("_ctc", " CTC").replace("expected", "Expected")
+                               .replace("current", "Current"))["value"]
+
+
+def test_a_saved_salary_answer_never_fills_the_other_side(facts: Facts) -> None:
+    facts.answers.append({"key": None, "asks": ["What's your expected fixed CTC?"], "answer": "9 LPA",
+                          "choose": [], "source": "learned:l1", "asked": True})
+    facts.answers.append({"key": None, "asks": ["Is your salary negotiable?"], "answer": "Yes",
+                          "choose": [], "source": "learned:l2", "asked": True})
+    assert _one(facts, "What's your current fixed CTC?").get("value") != "9 LPA"
+    assert _one(facts, "Salary").get("value") != "Yes"
+
+
+def test_both_salaries_in_one_digits_box_are_asked(facts: Facts) -> None:
+    d = match_form([_field("What is your current CTC and expected CTC?", "number")], facts)[0]
+    assert d["action"] == "unknown"
+
+
+@pytest.mark.parametrize("label, want", [
+    ("Our budget is 8-12 LPA. What is your expected CTC?", (8, 12)),
+    ("Expected CTC? (range 10 to 14 lakhs)", (10, 14)),
+    ("Offering 800000 - 1200000 INR, expected CTC?", (8, 12)),
+    ("Budget up to 12 LPA, expected CTC?", (None, 12)),
+    ("12+ LPA expected?", (12, None)),
+    ("What is your expected CTC for this 2-3 years role?", None),   # years, not money
+    ("Expected CTC (in LPA)", None),
+])
+def test_a_salary_range_in_the_question_is_read(label: str, want) -> None:
+    from src.autofill.matcher import ctc_range
+
+    assert ctc_range(label) == want
+
+
+def test_a_range_in_the_question_beats_the_advert(facts: Facts) -> None:
+    # The middle of the question's own range, never below the floor (7 in the fixture).
+    job = {"salary_min_lpa": 20, "salary_max_lpa": 30}
+    assert _one(facts, "Our budget is 8-12 LPA. What is your expected CTC (in LPA)?", job=job)["value"] == "10"
+    assert _one(facts, "Budget 4-6 LPA, expected CTC (in LPA)?", job=job)["value"] == "7"

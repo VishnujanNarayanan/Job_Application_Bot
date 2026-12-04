@@ -20,6 +20,8 @@ def bot(monkeypatch, tmp_path):
             out = list(updates)
             updates.clear()
             return out
+        if method.startswith("edit"):  # Telegram returns the edited message
+            return {"message_id": payload.get("message_id")}
         return {}
 
     monkeypatch.setattr(questions, "_call", call)
@@ -61,6 +63,12 @@ def test_typed_answers_come_as_replies_and_other_chats_are_ignored(bot) -> None:
     assert questions.poll() == 1
     assert learned[0]["value"] == "The data platform work" and questions.unanswered(ids) == []
     assert questions.load()["offset"] == 3
+    # The question message itself turns to ✅; no new "Saved" message is sent.
+    after = sent[1:]
+    edit = next(p for m, p in after if m == "editMessageText")
+    assert edit["message_id"] == msg_id and edit["text"].startswith("✅ Why do you want to join us?")
+    assert "The data platform work" in edit["text"]
+    assert not any(m == "sendMessage" for m, _ in after)
 
 
 def test_a_plain_message_is_never_matched_it_asks_for_a_reply(bot) -> None:

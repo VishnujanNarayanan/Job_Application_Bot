@@ -307,8 +307,12 @@ def poll(wait: int = 0) -> int:
                 continue
             _keep(q, text)
             saved += 1
-            _call("sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"],
-                  text="✅ Saved; the waiting job is applied on the next run.")
+            # The question itself turns to ✅ (as a button tap does), not a new message.
+            done = f"✅ {q['question']}\n→ {text}\n\nSaved; the waiting job is applied on the next run."
+            if not _call("editMessageText", chat_id=chat, message_id=reply, text=done):
+                if not _call("editMessageCaption", chat_id=chat, message_id=reply, caption=done[:1024]):
+                    _call("sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"],
+                          text="✅ Saved; the waiting job is applied on the next run.")
         save(state)
     return saved
 
