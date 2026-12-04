@@ -2,7 +2,7 @@
 
     python -m src.cli.autoapply login            # open the Job Bot Edge on LinkedIn's login page (once)
     python -m src.cli.autoapply run [--live] [--force] [--no-pipeline]   # one run now
-    python -m src.cli.autoapply loop             # every 30 min in working hours, while the laptop is on
+    python -m src.cli.autoapply loop             # on a daily rhythm in working hours (#252), while the laptop is on
     python -m src.cli.autoapply status           # today's count and the last outcomes
 
 ``run`` is a dry run unless --live (or autoapply.dry_run: false): it fills the
@@ -17,7 +17,7 @@ import random
 import sys
 import time
 
-from src.autoapply import edge, run as runner
+from src.autoapply import edge, rhythm, run as runner
 
 
 def _login() -> int:
@@ -30,6 +30,8 @@ def _login() -> int:
 def _status() -> int:
     state = runner.load_state()
     day = runner.now_local().strftime("%Y-%m-%d")
+    if rhythm.enabled(runner.cfg()):
+        print(rhythm.describe(rhythm.todays_plan(state, runner.now_local(), runner.cfg())))
     print(f"applied today: {runner.applied_today(state, day)}"
           f" | in window now: {runner.in_window()} | enabled: {bool(runner.cfg().enabled)}"
           f" | dry_run: {bool(runner.cfg().dry_run)} | Edge up: {edge.is_running()}")
@@ -42,8 +44,13 @@ def _status() -> int:
 
 def _loop() -> int:
     every = int(runner.cfg().every_minutes) * 60
-    print(f"auto-apply loop: every {every // 60} min, runs {runner.cfg().get('schedule') or ['fresh']} in turn, "
-          f"{runner.cfg().days} {runner.cfg().hours} {runner.cfg().timezone}; Ctrl+C to stop")
+    if rhythm.enabled(runner.cfg()):
+        gap = rhythm._get(runner.cfg(), "gap_minutes", [20, 45])
+        print(f"auto-apply loop: a daily rhythm (#252), runs {gap[0]}-{gap[1]} min apart, within "
+              f"{runner.cfg().days} {runner.cfg().hours} {runner.cfg().timezone}; Ctrl+C to stop")
+    else:
+        print(f"auto-apply loop: every {every // 60} min, runs {runner.cfg().get('schedule') or ['fresh']} in turn, "
+              f"{runner.cfg().days} {runner.cfg().hours} {runner.cfg().timezone}; Ctrl+C to stop")
     while True:
         try:
             result = runner.run_once()
@@ -54,8 +61,12 @@ def _loop() -> int:
                 print(time.strftime("%H:%M"), "(backlog resumed)", json.dumps(result)[:300], flush=True)
         except Exception as exc:  # noqa: BLE001 - the loop outlives one bad run
             print(time.strftime("%H:%M"), "run failed:", exc, flush=True)
-        # Next slot on the half hour, plus up to 3 min of jitter so it isn't clockwork.
-        time.sleep(every - (time.time() % every) + random.uniform(0, 180))
+        if rhythm.enabled(runner.cfg()):
+            # A random gap (#252): no half-hour grid, different every time.
+            time.sleep(rhythm.next_gap_seconds(runner.cfg()))
+        else:
+            # Next slot on the half hour, plus up to 3 min of jitter so it isn't clockwork.
+            time.sleep(every - (time.time() % every) + random.uniform(0, 180))
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1084,7 +1084,25 @@ autoapply:
   per_run: 0               # 0: every Easy Apply match of the run, up to max_per_day
   never_skip: true          # a required question with no answer gets a default (reported), not a skip
   max_per_day: 30            # the operator's cap (LinkedIn's own Easy Apply limit hit at ~33 on 2026-11-29); 0 = none
-  every_minutes: 30
+  every_minutes: 30         # only with rhythm.enabled: false (a fixed half-hour grid)
+  rhythm:                   # #252: no two days alike (src/autoapply/rhythm.py); a plan drawn each morning
+    enabled: true
+    start: ["09:00", "10:30"]        # the day's first run, somewhere in this span
+    end: ["16:30", "18:00"]          # and its last
+    lunch: ["12:30", "14:00"]        # a lunch break starts in this span ...
+    lunch_minutes: [40, 75]          # ... and lasts this long
+    extra_breaks: [1, 2]             # short breaks besides lunch
+    extra_break_minutes: [25, 45]
+    daily_cap: [22, 30]              # the day's cap, drawn each morning; never above max_per_day
+    light_day_chance: 0.1            # now and then a light day: 40-60% of the cap
+    day_off_chance: 0.0              # a day with no runs (0: never; the operator applies every day)
+    gap_minutes: [20, 45]            # between runs (no half-hour grid)
+    fresh_every_minutes: [50, 70]    # the newest-postings search, about hourly
+    fresh_margin_minutes: 10         # it looks back to the last one plus this, so a break misses nothing
+    first_fresh_window_minutes: 240  # the day's first looks back this far
+    max_fresh_window_minutes: 240
+    pause_between_seconds: [60, 300] # between two applications in a run
+    score_band: 0.05                 # matches this close in score are taken in random order
   days: [mon, tue, wed, thu, fri, sat, sun]   # every day the laptop is on (the operator's call)
   hours: [9, 18]            # from 09:00 to before 18:00
   timezone: Asia/Kolkata
