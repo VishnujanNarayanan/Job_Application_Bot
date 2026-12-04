@@ -1,7 +1,7 @@
 """One auto-apply run: inside the window, under the caps, one LinkedIn match.
 
     python -m src.cli.autoapply run           # one run now (respects hours / caps)
-    python -m src.cli.autoapply loop          # every 30 min while the laptop is on
+    python -m src.cli.autoapply loop          # on the day's rhythm (#252) while the laptop is on
 
 State (what was tried today, and how) is kept in data/autoapply/state.json
 (gitignored). Applied jobs are also marked ``applied`` in the database, exactly
@@ -15,12 +15,14 @@ import json
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import structlog
 
+from src.autoapply import rhythm
 from src.config import settings
 
 log = structlog.get_logger(__name__)
@@ -215,7 +217,7 @@ def mode_now(at: float | None = None) -> str:
     return order[slot % len(order)]
 
 
-def find_jobs(context, mode: str = "fresh") -> Path | None:
+def find_jobs(context, mode: str = "fresh", seconds: int | None = None) -> Path | None:
     """The search term's Easy Apply postings, read in the Job Bot Edge: the last hour for a
     fresh run, any age for a backlog run.
 
@@ -230,7 +232,8 @@ def find_jobs(context, mode: str = "fresh") -> Path | None:
         return find_backlog(context)
     page = edge.new_tab(context)
     try:
-        rows = discover(page, str(c.search_term), c.get("location"), int(c.get("posted_within_minutes", 60)) * 60,
+        rows = discover(page, str(c.search_term), c.get("location"),
+                        seconds or int(c.get("posted_within_minutes", 60)) * 60,
                         max_jobs=int(c.get("max_found_per_run", 40)), log=log.info)
     finally:
         edge.release(page)
@@ -476,16 +479,37 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
         return {"ran": False, "why": "outside working hours"}
     state = load_state()
     cap = int(c.get("max_per_day") or 0)  # 0: no cap
+    if rhythm.enabled(c):
+        # Today's plan (#252): its own hours, breaks and cap, different every day.
+        known = bool(state.get("plans", {}).get(day))
+        plan = rhythm.todays_plan(state, local, c)
+        if not known:
+            save_state(state)
+            log.info("autoapply_plan", **plan)
+        if not force:
+            ok, why = rhythm.allowed(plan, local)
+            if not ok:
+                return {"ran": False, "why": why}
+        if plan.get("cap"):
+            cap = min(cap, int(plan["cap"])) if cap else int(plan["cap"])
     if not dry and cap and applied_today(state, day) >= cap:
         return {"ran": False, "why": "daily cap reached"}
     paused = state.get("paused_until")
     if not force and paused and local < datetime.fromisoformat(paused):
         return {"ran": False, "why": f"paused (LinkedIn rate limit) until {paused[11:16]}"}
-    mode = mode or mode_now()
+    if mode is None:
+        if rhythm.enabled(c):
+            # The newest-postings search when it is due (about hourly, varied), else the backlog.
+            order = [str(m) for m in (c.get("schedule") or ["fresh"])]
+            mode = "fresh" if "backlog" not in order or rhythm.fresh_due(state, local, c) else "backlog"
+        else:
+            mode = mode_now()
     # A backlog that yielded to the hourly run picks up where it stopped (no new search).
     if mode == "backlog" and state.get("backlog_queue"):
         mode = "resume"
-    deadline = next_fresh_start() if mode in ("backlog", "resume") else None
+    deadline = None
+    if mode in ("backlog", "resume"):
+        deadline = rhythm.next_fresh_at(state, c) if rhythm.enabled(c) else next_fresh_start()
 
     try:
         # A Job Bot Edge that stopped navigating (it happens after long sessions) is restarted first.
@@ -503,7 +527,14 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
             if str(c.get("find_jobs_in", "edge")) == "edge":
                 with edge.attached() as context:
                     try:
-                        found = find_jobs(context, mode)
+                        window = None
+                        if mode == "fresh" and rhythm.enabled(c):
+                            # Back to the last fresh search: a break or a long gap misses no posting.
+                            window = rhythm.fresh_window_seconds(state, local, c)
+                        found = find_jobs(context, mode, window)
+                        if mode == "fresh" and rhythm.enabled(c):
+                            rhythm.fresh_started(state, local, c)
+                            save_state(state)
                     except Exception as exc:  # noqa: BLE001
                         from src.autoapply.discover import RateLimited
 
@@ -547,12 +578,22 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                 first = ready_again + retry
                 jobs = first + [j for j in jobs if j["job_id"] not in {r["job_id"] for r in first}
                                 and j["job_id"] not in waiting]
+                if rhythm.enabled(c) and mode != "resume":
+                    # Best first, but close scores in random order: not the same order every time.
+                    jobs = first + rhythm.shuffle_close_scores(jobs[len(first):], c)
                 log.info("autoapply_candidates", matched=len(jobs), answered_waiting=len(ready_again),
                          retrying=len(retry))
                 if not jobs:
                     return {"ran": True, "applied": 0, "why": "no LinkedIn match in this run's scrape"}
                 ready = prefetch_resumes([j["job_id"] for j in jobs])
                 for n, job in enumerate(jobs):
+                    if n and rhythm.enabled(c) and not dry:
+                        # A pause between applications, not back to back; cut short when the
+                        # fresh search is due (the backlog then yields just below).
+                        wait = rhythm.pause_between_seconds(c)
+                        if deadline:
+                            wait = min(wait, max(0.0, deadline - datetime.now().timestamp()))
+                        time.sleep(wait)
                     if deadline and datetime.now().timestamp() >= deadline:
                         # The hourly (fresh) run is due: the backlog yields between applications,
                         # never inside one, and keeps the rest for right after it.
