@@ -242,6 +242,43 @@ def _duration_option(real: list[str], days: float) -> str | None:
     return None
 
 
+_NOT_A_NO = re.compile(r"no (particular |specific )?(preference|preferences|restriction|restrictions|constraint|constraints|issue|issues|problem|problems)\b")
+
+# A rating scale in words, low to high: "Beginner / Intermediate / Advanced / Expert".
+_SCALE_RANK = {
+    "none": 0, "no experience": 0, "no knowledge": 0, "no exposure": 0, "not familiar": 0, "never used": 0,
+    "poor": 1, "beginner": 1, "novice": 1, "basic": 1, "elementary": 1, "limited": 1, "low": 1,
+    "basic knowledge": 1, "fundamental awareness": 1, "awareness": 1,
+    "fair": 2, "average": 2, "intermediate": 2, "moderate": 2, "medium": 2, "working knowledge": 2,
+    "conversational": 2, "familiar": 2, "satisfactory": 2,
+    "good": 3, "proficient": 3, "competent": 3, "advanced": 3, "high": 3, "professional": 3, "strong": 3,
+    "hands on experience": 3, "hands on": 3, "skilled": 3,
+    "very good": 3.5, "very strong": 3.5,
+    "excellent": 4, "expert": 4, "master": 4, "very high": 4, "outstanding": 4, "fluent": 4,
+    "native": 4, "native or bilingual": 4,
+}
+
+
+def scale_pick(options: list[str]) -> str | None:
+    """One below the top of a rating scale (the operator's rule: 4 of 1-5, 9 of 1-10,
+    Advanced of Beginner-Expert), or None when the options are no scale."""
+    placeholders = _table()[2]
+    real = [o for o in options if norm(o) and norm(o) not in placeholders]
+    if len(real) < 3:
+        return None
+    nums = [re.fullmatch(r"\s*(\d+)\s*(?:[-–:.]\s*\D.*)?", str(o)) for o in real]
+    if all(nums):
+        vals = [int(m.group(1)) for m in nums]
+        if len(set(vals)) == len(vals) and max(vals) - min(vals) == len(vals) - 1:
+            ranked = sorted(zip(vals, real))
+            return ranked[-2][1]
+        return None
+    ranks = [_SCALE_RANK.get(norm(o)) for o in real]
+    if None in ranks or len(set(ranks)) != len(ranks):
+        return None
+    return sorted(zip(ranks, real))[-2][1]
+
+
 def pick_option(options: list[str], candidates: list[Any]) -> str | None:
     """The form's own option for an answer, or None. Never the nearest guess."""
     placeholders = _table()[2]
@@ -259,6 +296,9 @@ def pick_option(options: list[str], candidates: list[Any]) -> str | None:
                 return o
         for o in real:
             n = norm(o)
+            # "No preference" / "No restrictions" are not a No: they never pick a bare "No".
+            if n == "no" and _NOT_A_NO.match(c):
+                continue
             if n.startswith(c + " ") or c.startswith(n + " "):
                 return o
         if len(c) >= 3:
@@ -344,6 +384,10 @@ _FOLLOW_UP = re.compile(r"^(if (yes|so|applicable|any|other)|if you (have|are|an
                         r"|if there|please (provide|specify|explain|give|share) (the )?details)\b")
 
 
+_RATING_ASK = re.compile(r"\b(rate|rating|scale|proficien\w*|level|expertise|expert|comfort\w*|confiden\w*|"
+                         r"familiar\w*|knowledge|skill\w*|strength|how good|how well|competen\w*)\b")
+
+
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
         return None
@@ -378,9 +422,26 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         texts = [f.get("context") or ""]
     for t in texts:
         key, _ = _match_spec(norm(t), extra)
+        if key in ("current_ctc", "expected_ctc"):
+            # The words decide, not the longest phrase: "CTC expected", "your CTC (expected)",
+            # "current CTC" -- expected and current are never swapped.
+            side = pay_side(t)
+            if side == "both":
+                return "ctc_both"
+            if side in ("expected", "current"):
+                return f"{side}_ctc"
         if key:
             return key
     t = norm(texts[0])
+    # "What's your expected fixed CTC?", "Salary you are asking for": an amount whose words name
+    # one side get that side's figure, however the phrases are split.
+    if (side := pay_side(t)) and not _PAY_NOT_AMOUNT.search(t):
+        return "ctc_both" if side == "both" else f"{side}_ctc"
+    # A rating however it is worded ("Your proficiency level in Python", "How comfortable are you
+    # with Airflow?") when its options are a scale: one below the top (the operator's rule).
+    if f.get("options") and _RATING_ASK.search(t) and not re.search(r"\bhow (many|much|long)\b", t) \
+            and scale_pick([str(o) for o in f["options"]]):
+        return "self_rating"
     # "Do you have hands-on experience with Azure ...?", "Have you implemented Medallion
     # Architecture ...?": a skill screening question, answered Yes (the operator's call: these
     # are filters). Not visas, relocation, records, relatives or dates.
@@ -450,6 +511,58 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
     return score
 
 
+_PAY = re.compile(r"\b(e?ctc|salary|compensation|package|pay|lpa|remuneration|stipend)\b")
+_EXPECTED_SIDE = re.compile(r"\b(expect\w*|desired|ectc|requirement|requirements|asking)\b")
+_CURRENT_SIDE = re.compile(r"\b(current\w*|present|existing|last drawn|last|previous|drawing)\b")
+# Salary questions that are not an amount: Yes/No about it, a range, a split, a percentage.
+_PAY_NOT_AMOUNT = re.compile(r"\b(negotiab\w*|flexib\w*|budget|range|within|upto|up to|currency|variable|bonus|"
+                             r"break ?up|hike|percent\w*|increment|okay|ok|fine|comfortable|acceptable)\b")
+
+
+_UNIT = r"(lpa|lakhs?|lacs?|l)?\b"
+_AMT = r"(\d+(?:\.\d+)?)\s*"
+
+
+def _lpa(x: str, unit: str | None) -> float | None:
+    """An amount in LPA: "12" with a lakh unit, or a rupee figure (1200000 -> 12); else None."""
+    v = float(x)
+    if unit:
+        return v
+    return v / 100000 if v >= 100000 else None
+
+
+def ctc_range(text: str) -> tuple[float | None, float | None] | None:
+    """A salary range stated in the question, in LPA: (low, high), (low, None) for "8+ LPA",
+    (None, high) for "up to 12 LPA"; None when it names no amount (bare "2-3 years" is no amount)."""
+    t = re.sub(r"[–—]", "-", (text or "").lower().replace(",", ""))
+    m = re.search(_AMT + _UNIT + r"\s*(?:-|to)\s*" + _AMT + _UNIT, t)
+    if m:
+        unit = m.group(2) or m.group(4)
+        lo, hi = _lpa(m.group(1), unit), _lpa(m.group(3), unit)
+        if lo and hi and lo <= hi:
+            return lo, hi
+    m = re.search(r"\b(?:up ?to|max(?:imum)?|not more than|at most|below|under)\s*" + _AMT + _UNIT, t)
+    if m and (hi := _lpa(m.group(1), m.group(2))):
+        return None, hi
+    m = re.search(_AMT + _UNIT + r"\s*(?:\+|plus\b|and above|or more)\s*" + _UNIT, t)
+    if m and (lo := _lpa(m.group(1), m.group(2) or m.group(3))):
+        return lo, None
+    m = re.search(r"\b(?:min(?:imum)?|at least|starting|from)\s*" + _AMT + _UNIT, t)
+    if m and (lo := _lpa(m.group(1), m.group(2))):
+        return lo, None
+    return None
+
+
+def pay_side(text: str) -> str | None:
+    """Which salary a question asks for: "expected", "current", "both", or None (no salary).
+    Expected and current are never swapped: a question naming one never gets the other."""
+    t = norm(text)
+    if not _PAY.search(t) and "ectc" not in t:
+        return None
+    exp, cur = bool(_EXPECTED_SIDE.search(t)), bool(_CURRENT_SIDE.search(t))
+    return "both" if exp and cur else "expected" if exp else "current" if cur else None
+
+
 def _operator_answer(question: str, options: Any, facts: Facts,
                      site: str = "", asked_only: bool = False) -> tuple[dict[str, Any] | None, float]:
     """The operator's entry for the most alike stored question, and how alike."""
@@ -462,6 +575,12 @@ def _operator_answer(question: str, options: Any, facts: Facts,
         if entry.get("company") and entry["company"] != site:
             continue
         for ask in entry["asks"]:
+            side, ask_side = pay_side(question), pay_side(ask)
+            if side and ask_side and side != ask_side:
+                continue  # an expected-CTC answer never fills a current-CTC question, nor the reverse
+            if _PAY_NOT_AMOUNT.search(norm(ask)) and _PAY.search(norm(ask)) \
+                    and not _PAY_NOT_AMOUNT.search(norm(question)):
+                continue  # "Is your salary negotiable?" Yes never fills a box asking for the salary
             score = question_score(question, ask, options, entry.get("options"))
             # Entries are oldest first: on a tie the newest answer wins (the
             # operator answered "based in Bengaluru?" Yes, then No).
@@ -886,14 +1005,15 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
     if key == "skill_experience":
         return Answer("Yes", ["Yes", "Y", "True"]), "fill"
     if key == "self_rating":
-        # "Rate your DSA skills on a scale of 1-10": the operator's rating, out of the scale's top.
+        # Always one below the top (the operator's rule): 9 of 1-10, 4 of 1-5, Advanced of
+        # Beginner-Expert. Options that are a scale say where the top is; else the question does.
+        if f.get("options"):
+            pick = scale_pick([str(o) for o in f["options"]])
+            return (Answer(pick, [pick]), "fill") if pick else (None, "unknown")
         m = re.search(r"(\d+)\s*(?:-|–|—|to)\s*(\d+)", question) or re.search(r"out of\s*(\d+)", question)
         top = int(m.group(m.lastindex)) if m else 10
         low = int(m.group(1)) if m and m.lastindex == 2 else 1
-        mark = v.get("self_rating")
-        if mark is None:
-            return None, "unknown"
-        n = max(low, min(top, round(float(mark) / 10 * top)))
+        n = max(low, top - 1)
         return Answer(str(n), [n]), "fill"
     if key == "years_experience" and v.get("years_experience") is not None:
         # Whole years, rounded up, from whatever source (the operator's call: 2, never 1.5).
@@ -949,9 +1069,12 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
         if key in v:  # an operator override wins
             return v[key], "review"
         cur = facts.salary.current
-        exp = facts.salary.expected(job.get("salary_min_lpa"), job.get("salary_max_lpa"))
+        # A range the question itself states ("Our budget is 8-12 LPA") beats the advert's.
+        lo, hi = ctc_range(label) or (job.get("salary_min_lpa"), job.get("salary_max_lpa"))
+        exp = facts.salary.expected(lo, hi)
         if key == "ctc_both":
-            if cur is None or exp is None or _OTHER_CURRENCY.search(label):
+            # One number can't hold both (LinkedIn's digits-only boxes): ask, never put one of them.
+            if ftype == "number" or cur is None or exp is None or _OTHER_CURRENCY.search(label):
                 return None, "unknown"
             return f"Current CTC: {_num(cur)} LPA; Expected CTC: {_num(exp)} LPA", "review"
         lpa = cur if key == "current_ctc" else exp

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.9.4
+// @version      1.9.5
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -61,6 +61,48 @@
   const PRIVATE = /disab|veteran|ethnic|race|religio|sexual orientation|gender identity|pronoun/i;
   const PREFER_NOT = /prefer not|decline|don.?t wish|do not wish|rather not|not to (say|disclose|answer)/i;
 
+  // Kept in step with matcher._SCALE_RANK / scale_pick.
+  const SCALE_RANK = {
+    'none': 0, 'no experience': 0, 'no knowledge': 0, 'no exposure': 0, 'not familiar': 0, 'never used': 0,
+    'poor': 1, 'beginner': 1, 'novice': 1, 'basic': 1, 'elementary': 1, 'limited': 1, 'low': 1,
+    'basic knowledge': 1, 'fundamental awareness': 1, 'awareness': 1,
+    'fair': 2, 'average': 2, 'intermediate': 2, 'moderate': 2, 'medium': 2, 'working knowledge': 2,
+    'conversational': 2, 'familiar': 2, 'satisfactory': 2,
+    'good': 3, 'proficient': 3, 'competent': 3, 'advanced': 3, 'high': 3, 'professional': 3, 'strong': 3,
+    'hands on experience': 3, 'hands on': 3, 'skilled': 3,
+    'very good': 3.5, 'very strong': 3.5,
+    'excellent': 4, 'expert': 4, 'master': 4, 'very high': 4, 'outstanding': 4, 'fluent': 4,
+    'native': 4, 'native or bilingual': 4,
+  };
+  const MONEY = /\b(e?ctc|salary|compensation|package|pay|stipend|lpa|inr)\b/i;
+  function scalePick(real) {
+    if (real.length < 3) return null;
+    const nums = real.map((o) => String(o).match(/^\s*(\d+)\s*(?:[-–:.]\s*\D.*)?$/));
+    let ranked;
+    if (nums.every(Boolean)) {
+      const vals = nums.map((m) => parseInt(m[1], 10));
+      if (new Set(vals).size !== vals.length || Math.max(...vals) - Math.min(...vals) !== vals.length - 1) return null;
+      ranked = vals.map((v, i) => [v, real[i]]);
+    } else {
+      const key = (o) => String(o).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const ranks = real.map((o) => SCALE_RANK[key(o)]);
+      if (ranks.some((r) => r === undefined) || new Set(ranks).size !== ranks.length) return null;
+      ranked = ranks.map((r, i) => [r, real[i]]);
+    }
+    ranked.sort((a, b) => a[0] - b[0]);
+    return ranked[ranked.length - 2][1];
+  }
+  function yearsIn(option, years) {
+    const o = String(option).toLowerCase();
+    if (!/\b(years?|yrs?)\b|\d\s*\+/.test(o)) return false;
+    let m;
+    if ((m = o.match(/(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)/))) return years >= +m[1] && years <= +m[2];
+    if ((m = o.match(/(?:less than|under|below|fewer than)\s*(\d+(?:\.\d+)?)/))) return years < +m[1];
+    if ((m = o.match(/(\d+(?:\.\d+)?)\s*\+|(?:more than|over|above|at least)\s*(\d+(?:\.\d+)?)/))) {
+      return years >= +(m[1] || m[2]);
+    }
+    return false;
+  }
   function fallbackValue(question, kind, options, years) {
     const q = question || '';
     const real = (options || []).filter((o) => o && !PLACEHOLDER.test(o));
@@ -74,9 +116,18 @@
     if (real.length) {
       if (PRIVATE.test(q)) return find(PREFER_NOT) || find(/^\s*no\b/i) || null;
       if (RISKY.test(q)) return find(/^\s*no\b/i) || null;
+      // Year ranges ("Less than 1 yr / 1-3 yrs / 3-5 yrs"): the one holding the years, never the first.
+      if (/\b(years?|yrs?|experience|experiece)\b/i.test(q)) {
+        const span = real.find((o) => yearsIn(o, years));
+        if (span) return span;
+      }
+      // A scale (1-5, Beginner-Expert): one below the top, never the first (lowest) option.
+      const scale = scalePick(real);
+      if (scale) return scale;
       return find(/^\s*yes\b/i) || find(/^(i )?(agree|accept|confirm)/i) || real[0];
     }
     if (kind === 'checkbox') return RISKY.test(q) ? null : true;
+    if (MONEY.test(q)) return null;  // a salary is never guessed (a 0 CTC was once sent)
     if (/\b(years?|experience)\b/i.test(q)) return String(years);
     if (kind === 'number') return '0';
     if (kind === 'combobox' || kind === 'prompt') return RISKY.test(q) ? 'No' : 'Yes';
