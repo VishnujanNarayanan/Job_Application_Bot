@@ -150,7 +150,10 @@ def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any
         rows = [[{"text": o[:60], "callback_data": f"qa:{q['id']}:{i}"}] for i, o in enumerate(opts)]
         q["options"] = opts
         return text, {"inline_keyboard": rows}
-    return text + "\n\n↩ Reply to this message with your answer.", {"force_reply": True, "input_field_placeholder": "Your answer"}
+    # An inline button, never force_reply: Telegram cannot edit a message sent with a forced-reply
+    # prompt ("message can't be edited"), and the answered question must turn to a ✅ in place.
+    return (text + "\n\n↩ Reply to this message with your answer (swipe left on it, or long-press → Reply).",
+            {"inline_keyboard": [[{"text": "↩ Answer by replying to this message", "callback_data": f"qr:{q['id']}"}]]})
 
 
 def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
@@ -251,7 +254,11 @@ def poll(wait: int = 0) -> int:
     for u in updates:  # feedback first, before any saving
         cq = u.get("callback_query")
         if cq and str(cq.get("message", {}).get("chat", {}).get("id")) == chat:
-            _call("answerCallbackQuery", callback_query_id=cq["id"], text="Got it, saving…")
+            if (cq.get("data") or "").startswith("qr:"):  # the "answer by replying" button: only a hint
+                _call("answerCallbackQuery", callback_query_id=cq["id"], show_alert=True,
+                      text="Swipe left on the question (or long-press → Reply) and type your answer.")
+            else:
+                _call("answerCallbackQuery", callback_query_id=cq["id"], text="Got it, saving…")
     saved = 0
     with _locked():
         state = load()
@@ -309,10 +316,12 @@ def poll(wait: int = 0) -> int:
             saved += 1
             # The question itself turns to ✅ (as a button tap does), not a new message.
             done = f"✅ {q['question']}\n→ {text}\n\nSaved; the waiting job is applied on the next run."
-            if not _call("editMessageText", chat_id=chat, message_id=reply, text=done):
-                if not _call("editMessageCaption", chat_id=chat, message_id=reply, caption=done[:1024]):
-                    _call("sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"],
-                          text="✅ Saved; the waiting job is applied on the next run.")
+            photo = bool((msg.get("reply_to_message") or {}).get("photo"))  # a question sent with its picture
+            edited = _call("editMessageCaption", chat_id=chat, message_id=reply, caption=done[:1024]) if photo \
+                else _call("editMessageText", chat_id=chat, message_id=reply, text=done)
+            if not edited:  # a question sent before this (with a forced-reply prompt) cannot be edited
+                _call("sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"],
+                      text="✅ Saved; the waiting job is applied on the next run.")
         save(state)
     return saved
 

@@ -55,7 +55,9 @@ def test_typed_answers_come_as_replies_and_other_chats_are_ignored(bot) -> None:
     sent, learned, updates = bot
     ids = questions.ask([{"question": "Why do you want to join us?", "answer": "Please refer to my resume"}], JOB)
     msg_id = questions.load()["questions"][0]["message_id"]
-    assert sent[0][1]["reply_markup"]["force_reply"] is True
+    # An inline button, not force_reply: Telegram cannot edit a message sent with a forced-reply prompt.
+    markup = sent[0][1]["reply_markup"]
+    assert "force_reply" not in markup and markup["inline_keyboard"][0][0]["callback_data"] == "qr:q1"
     updates += [{"update_id": 1, "message": {"message_id": 5, "chat": {"id": 999}, "text": "spam",
                                              "reply_to_message": {"message_id": msg_id}}},
                 {"update_id": 2, "message": {"message_id": 6, "chat": {"id": 42}, "text": "  The data platform work  ",
@@ -146,3 +148,47 @@ def test_a_post_forwarded_from_a_channel_connects_the_review_channel(bot, monkey
     questions.poll()
     assert questions.review_chat() == "-1001234567890"
     assert "Review channel connected" in sent[-1][1]["text"]
+
+
+def test_a_typed_answer_to_a_question_with_its_picture_edits_the_caption(bot) -> None:
+    sent, learned, updates = bot
+    ids = questions.ask([{"question": "What is your NP?", "answer": None, "shot": "x.png"}], JOB)
+    sent.clear()
+    msg_id = questions.load()["questions"][0]["message_id"] or 7
+    q = questions.load()
+    q["questions"][0]["message_id"] = msg_id
+    questions.save(q)
+    updates.append({"update_id": 3, "message": {"message_id": 9, "chat": {"id": 42}, "text": "15",
+                                                "reply_to_message": {"message_id": msg_id, "photo": [{}]}}})
+    assert questions.poll() == 1 and questions.unanswered(ids) == []
+    calls = [(m, p) for m, p in sent if m != "getUpdates"]
+    assert [m for m, _ in calls] == ["editMessageCaption"] and calls[0][1]["caption"].startswith("✅ What is your NP?")
+
+
+def test_the_answer_by_replying_button_only_shows_a_hint(bot) -> None:
+    sent, learned, updates = bot
+    ids = questions.ask([{"question": "Why us?", "answer": None}], JOB)
+    msg_id = questions.load()["questions"][0]["message_id"]
+    sent.clear()
+    updates.append({"update_id": 4, "callback_query": {"id": "c9", "data": "qr:q1",
+                                                       "message": {"message_id": msg_id, "chat": {"id": 42}}}})
+    assert questions.poll() == 0 and questions.unanswered(ids) == ids
+    toast = [p for m, p in sent if m == "answerCallbackQuery"]
+    assert toast and "swipe" in toast[0]["text"].lower()
+    assert not any(m.startswith("edit") for m, _ in sent)
+
+
+def test_a_question_sent_the_old_way_still_gets_a_saved_message(bot, monkeypatch) -> None:
+    sent, learned, updates = bot
+    ids = questions.ask([{"question": "Old question?", "answer": None}], JOB)
+    msg_id = questions.load()["questions"][0]["message_id"]
+    base = questions._call
+
+    def refuse_edits(method, **payload):  # Telegram: "message can't be edited"
+        return None if method.startswith("edit") else base(method, **payload)
+
+    monkeypatch.setattr(questions, "_call", refuse_edits)
+    updates.append({"update_id": 5, "message": {"message_id": 11, "chat": {"id": 42}, "text": "No",
+                                                "reply_to_message": {"message_id": msg_id}}})
+    assert questions.poll() == 1
+    assert sent[-1][0] == "sendMessage" and sent[-1][1]["text"].startswith("✅ Saved")
