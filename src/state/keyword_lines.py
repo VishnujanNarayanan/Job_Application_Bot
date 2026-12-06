@@ -64,7 +64,12 @@ class Report:
 def skill_terms(raw: dict) -> set[str]:
     from src.state import registry
 
-    return set(raw.get("skills_pool") or []) | set(registry.skill_terms())
+    # A field or industry (domain) is read only to claim its words; it never
+    # becomes a keyword, so no grouped line needs a phrase for it.
+    reg = registry.load()
+    terms = {t for t in registry.skill_terms()
+             if (e := reg.entry(t)) is None or e.label != registry.DOMAIN}
+    return set(raw.get("skills_pool") or []) | terms
 
 
 def check(profile: Any, terms: set[str], only: set[str] | None = None) -> Report:

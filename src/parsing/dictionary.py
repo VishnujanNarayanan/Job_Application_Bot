@@ -83,7 +83,7 @@ class Dictionary:
         from src.state import registry
 
         return cls(vocabulary=_vocabulary(), pool=_pool_terms(), families=_family_terms(),
-                   registry=registry.skill_terms())
+                   registry=registry.reader_terms())
 
     def terms(self) -> tuple[tuple[str, str], ...]:
         """All three merged and de-duplicated by key, longest first, in the

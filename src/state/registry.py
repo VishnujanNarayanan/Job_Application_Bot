@@ -197,6 +197,23 @@ def skill_terms() -> tuple[str, ...]:
                  and (not e.means or [m.casefold() for m in e.means] == [e.term.casefold()]))
 
 
+def reader_terms() -> tuple[str, ...]:
+    """What the skills reader searches adverts for (#281): ``skill_terms`` plus
+    every approved or sense term that names another skill (``means``), so
+    "Snowpipe", "AKS" or "TorchScript" in an advert is found, and
+    ``skills_of`` turns it into the skill it means (Snowflake, Azure
+    Kubernetes Service, PyTorch). Since #279 those terms are other names of a
+    skill, not phrases, so they are read like any skill name. A sense variant
+    still counts only where the advert shows its sense."""
+    base = skill_terms()
+    if not base:
+        return ()
+    variants = tuple(e.term for e in load().exact.values()
+                     if e.label in (APPROVE, SENSE) and e.means
+                     and [m.casefold() for m in e.means] != [e.term.casefold()])
+    return base + variants
+
+
 def named_keys(terms) -> set[str]:
     """Lower-cased ``terms`` plus the skills each is mapped to by hand: a
     longer name the advert uses ("on AWS", "AWS Glue") also names the skills

@@ -128,7 +128,7 @@ def with_pool_skills(
     from src.state import registry as _registry
 
     others = tuple((t, t.casefold()) for t in (*(v for v, _ in _vocabulary()), *_family_terms(),
-                                               *_registry.skill_terms())
+                                               *_registry.reader_terms())
                    if t.casefold() not in pool_keys)
     from src.parsing.dictionary import skill_text
 
@@ -198,7 +198,7 @@ def with_vocabulary_skills(skills: list[str], jd_text: str) -> list[str]:
     from src.parsing.dictionary import _family_terms
 
     known = {k for _t, k in terms}
-    extra = tuple((t, t.casefold()) for t in (*_pool_terms(), *_family_terms(), *registry.skill_terms())
+    extra = tuple((t, t.casefold()) for t in (*_pool_terms(), *_family_terms(), *registry.reader_terms())
                   if t.casefold() not in known)
     spelled = {k: t for t, k in terms}
     order: list[str] = []
