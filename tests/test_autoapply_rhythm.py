@@ -142,3 +142,55 @@ def test_the_days_cap_comes_from_the_plan(state_file, monkeypatch) -> None:
                     "plans": {day: {"day": day, "kind": "normal", "start": "00:00", "end": "23:59",
                                     "breaks": [], "cap": 23}}})
     assert run.run_once()["why"] == "daily cap reached"           # 23 of today's 23, under max_per_day 30
+
+
+# --- waking when a break or the day's start ends (2026-12-07) ---
+
+PLAN = {"day": "2026-12-07", "kind": "light", "start": "09:47", "end": "17:08",
+        "breaks": [["11:14", "11:49"], ["13:55", "15:10"]], "cap": 13}
+
+
+def at(hm: str) -> datetime:
+    h, m = map(int, hm.split(":"))
+    return datetime(2026, 12, 7, h, m, tzinfo=IST)
+
+
+def test_seconds_until_allowed_on_a_break_is_until_its_end():
+    assert rhythm.seconds_until_allowed(PLAN, at("15:00")) == 10 * 60
+
+
+def test_seconds_until_allowed_before_the_start():
+    assert rhythm.seconds_until_allowed(PLAN, at("09:30")) == 17 * 60
+
+
+def test_seconds_until_allowed_none_while_open_after_end_or_on_a_day_off():
+    assert rhythm.seconds_until_allowed(PLAN, at("12:00")) is None
+    assert rhythm.seconds_until_allowed(PLAN, at("17:30")) is None
+    assert rhythm.seconds_until_allowed({**PLAN, "kind": "off"}, at("10:00")) is None
+
+
+def test_loop_wakes_a_few_minutes_after_the_break_not_a_full_gap(monkeypatch):
+    from src.cli import autoapply as cli
+    monkeypatch.setattr(cli.runner, "cfg", lambda: cfg())
+    monkeypatch.setattr(cli.runner, "load_state", lambda: {"plans": {"2026-12-07": PLAN}})
+    for seed in range(20):
+        wait = cli._wait_seconds(at("15:00"), random.Random(seed))
+        assert 11 * 60 <= wait <= 15 * 60  # 10 min to 15:10, then 1-5 random minutes
+    # Open now: the ordinary 20-45 min gap.
+    assert 20 * 60 <= cli._wait_seconds(at("12:00"), random.Random(1)) <= 45 * 60
+
+
+def test_status_survives_old_records_without_a_time(monkeypatch, capsys):
+    from src.cli import autoapply as cli
+    monkeypatch.setattr(cli.runner, "cfg", lambda: C({**cfg(), "enabled": True, "dry_run": False}))
+    monkeypatch.setattr(cli.runner, "load_state", lambda: {
+        "plans": {"2026-12-07": PLAN},
+        "tried": {"a": {"status": "applied", "company": "X", "role": "R"},
+                  "b": {"status": "skipped", "at": "2026-12-07T10:00:00", "company": "Y", "role": "S"}}})
+    monkeypatch.setattr(cli.runner, "now_local", lambda: at("15:00"))
+    monkeypatch.setattr(cli.runner, "applied_today", lambda s, d: 0)
+    monkeypatch.setattr(cli.runner, "in_window", lambda: True)
+    monkeypatch.setattr(cli.edge, "is_running", lambda: False)
+    assert cli._status() == 0
+    out = capsys.readouterr().out
+    assert "Y" in out and "X" in out
