@@ -124,6 +124,7 @@ data/ats_questions_seen.jsonl
 data/ats_answers.yaml.tmp
 data/ats_learned.yaml
 data/ats_learned.yaml.tmp
+data/default_resume.pdf
 data/ats_sites.json
 data/ats_sites.json.tmp
 # Easy Apply bot: screenshots of filled forms (personal data) and its run state.

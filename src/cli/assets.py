@@ -68,7 +68,7 @@ _REGISTRY_LOCAL = Path("config/skills_registry.local.yaml")
 _OPTIONAL = {_REGISTRY_LOCAL.name}
 
 #: Personal files kept only for safe keeping: pushed when present, pulled only on request.
-_BACKUPS = (Path("data/ats_answers.yaml"), Path("data/ats_learned.yaml"))
+_BACKUPS = (Path("data/ats_answers.yaml"), Path("data/ats_learned.yaml"), Path("data/default_resume.pdf"))
 
 
 def _backup_paths() -> list[tuple[Path, str]]:

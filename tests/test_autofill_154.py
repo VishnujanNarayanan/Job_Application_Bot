@@ -582,3 +582,24 @@ def test_a_range_in_the_question_beats_the_advert(facts: Facts) -> None:
     job = {"salary_min_lpa": 20, "salary_max_lpa": 30}
     assert _one(facts, "Our budget is 8-12 LPA. What is your expected CTC (in LPA)?", job=job)["value"] == "10"
     assert _one(facts, "Budget 4-6 LPA, expected CTC (in LPA)?", job=job)["value"] == "7"
+
+
+def test_match_with_no_job_tag_offers_the_default_resume(client, monkeypatch, tmp_path: Path) -> None:
+    from src.endpoint import autofill
+    pdf = tmp_path / "default_resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 general")
+    monkeypatch.setattr(autofill, "DEFAULT_RESUME", pdf)
+    body = {"url": "https://jobs.lever.co/acme/1/apply", "fields": [_field("Resume/CV", "file", ref="c")]}
+    out = client.post("/autofill/match", json=body, headers={"X-JAB": "1"}).json()
+    assert out["resume"]["url"].endswith("/autofill/default-resume.pdf")
+    r = client.get("/autofill/default-resume.pdf")
+    assert r.status_code == 200 and r.content == b"%PDF-1.4 general"
+    assert r.headers["content-type"] == "application/pdf"
+
+
+def test_match_with_no_job_tag_and_no_default_resume_asks_you_to_attach(client, monkeypatch, tmp_path) -> None:
+    from src.endpoint import autofill
+    monkeypatch.setattr(autofill, "DEFAULT_RESUME", tmp_path / "missing.pdf")
+    body = {"url": "https://jobs.lever.co/acme/1/apply", "fields": [_field("Resume/CV", "file", ref="c")]}
+    assert client.post("/autofill/match", json=body, headers={"X-JAB": "1"}).json()["resume"] is None
+    assert client.get("/autofill/default-resume.pdf").status_code == 404
