@@ -7,6 +7,7 @@
                                  resume copied to the Downloads folder
     POST /autofill/debug         what a form looks like to the script, saved under data/logs
     GET  /autofill/site          how to find this site's fields the generic scan misses
+    GET  /autofill/default-resume.pdf  the general resume, for a form with no job tag
 
 The Telegram Apply button opens the posting itself with ``#jab=<job_id>``
 appended (:func:`src.notifications.tag_apply_url`), so Apply works with the
@@ -168,6 +169,9 @@ def _job_facts(job_id: str | None) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 _ROOT = Path(__file__).resolve().parents[2]
+#: The general resume for a form with no job tag (#215 A2). Gitignored; backed up to S3
+#: by `python -m src.cli.assets push`.
+DEFAULT_RESUME = _ROOT / "data" / "default_resume.pdf"
 _SKIP_USERS = {"Default", "Default User", "Public", "All Users"}
 _SAVED: dict[str, float] = {}
 _SAVE_EVERY = 600.0
@@ -337,9 +341,14 @@ def match(req: MatchRequest, request: Request,
         added = 0
 
     resume = None
-    if req.job_id and any(d["action"] == "resume" for d in decisions):
-        resume = {"url": f"{_base_url(request)}/resume/{req.job_id}.pdf",
-                  "filename": settings.resume_filename}
+    if any(d["action"] == "resume" for d in decisions):
+        if req.job_id:
+            resume = {"url": f"{_base_url(request)}/resume/{req.job_id}.pdf",
+                      "filename": settings.resume_filename}
+        elif DEFAULT_RESUME.is_file():
+            # No job tag (a form opened by hand): the operator's general resume (#215 A2).
+            resume = {"url": f"{_base_url(request)}/autofill/default-resume.pdf",
+                      "filename": settings.resume_filename}
     counts: dict[str, int] = {}
     for d in decisions:
         counts[d["action"]] = counts.get(d["action"], 0) + 1
@@ -353,6 +362,15 @@ def match(req: MatchRequest, request: Request,
                                  if job.get("salary_min_lpa") or job.get("salary_max_lpa") else None)},
         "new_questions": added,
     }
+
+
+@router.get("/autofill/default-resume.pdf")
+def default_resume() -> Response:
+    """The operator's general resume, uploaded when a form has no job tag (#215 A2)."""
+    if not DEFAULT_RESUME.is_file():
+        raise HTTPException(status_code=404, detail="no default resume (data/default_resume.pdf)")
+    return Response(DEFAULT_RESUME.read_bytes(), media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{settings.resume_filename}"'})
 
 
 @router.post("/autofill/learn")
