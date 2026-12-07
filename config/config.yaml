@@ -245,7 +245,13 @@ scraper:
 # (tools/ats_discover.py --upload). Separate from the JobSpy run.
 # ---------------------------------------------------------------------------
 ats_poll:
-  atses: [greenhouse, lever, ashby, smartrecruiters, workday, recruitee, rippling, workable, bamboohr, eightfold, oracle, amazon, keka, successfactors, avature, phenom, xmlfeed, goldman]
+  # workday is left out (2026-12-07): since 2026-12-03 Workday answers 429 to
+  # our poller, even to a single request from the laptop, and its canary failed
+  # 22 of 25 runs. The block is not about volume, so it is respected rather than
+  # worked around; those employers' jobs still arrive via LinkedIn/Naukri.
+  # Re-check once a month with one request (`python -m src.ats_pipeline --dry-run
+  # --ats workday`) and put it back here only if the canary passes.
+  atses: [greenhouse, lever, ashby, smartrecruiters, recruitee, rippling, workable, bamboohr, eightfold, oracle, amazon, keka, successfactors, avature, phenom, xmlfeed, goldman]
   # One request per ATS this far apart; ATSes run in parallel. 0.5 s = two
   # a second (#111: no 429 in 50,000+ requests at 1 s). A 429 slows that
   # ATS back to 1 s for the rest of the run.
