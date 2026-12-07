@@ -31,12 +31,14 @@ UNKNOWN = "Unknown"
 # ---------------------------------------------------------------------------
 
 
-def compute_gap_skills(required: list[str], pool: list[str], bullets: tuple[str, ...] = (),
-                       jd_text: str | None = None) -> list[str]:
-    """Required skills the operator shows NOWHERE: not in the skills pool, not in
-    any bullet, in any spelling or family form (``keywords.matches``, #23).
+def split_required_skills(required: list[str], pool: list[str], bullets: tuple[str, ...] = (),
+                          jd_text: str | None = None) -> tuple[list[str], list[str]]:
+    """(matched, gaps): the job's required skills the operator shows (in the skills
+    pool or any bullet, in any spelling or family form, ``keywords.matches``, #23)
+    and those shown nowhere. One computation, so the two never disagree (#174);
+    both keep the advert's order.
 
-    It used to be a one-way substring test against the pool alone, which called
+    Gaps used to be a one-way substring test against the pool alone, which called
     "CI/CD pipelines" a gap in 32 matched jobs although the profile states CI/CD
     throughout, and disagreed with coverage, which reads the bullets.
     """
@@ -55,7 +57,27 @@ def compute_gap_skills(required: list[str], pool: list[str], bullets: tuple[str,
     # "operations" were listed as gaps in most matches.
     tokens = registry.skills_of(tokens, jd_text)
     evidence = [norm(s) for s in pool] + list(bullets)
-    return [t for t in tokens if not any(matches(t, e) for e in evidence)]
+    matched, gaps = [], []
+    for t in tokens:
+        (matched if any(matches(t, e) for e in evidence) else gaps).append(t)
+    return matched, gaps
+
+
+def compute_gap_skills(required: list[str], pool: list[str], bullets: tuple[str, ...] = (),
+                       jd_text: str | None = None) -> list[str]:
+    """Required skills the operator shows NOWHERE (:func:`split_required_skills`)."""
+    return split_required_skills(required, pool, bullets, jd_text)[1]
+
+
+def resume_skills(selection, jd_text: str | None = None) -> list[str]:
+    """The skills the tailored resume puts forward (#174): the advert's checklist
+    keywords that the selected entries' bullets cover, skills only, in the
+    checklist's order."""
+    from src.state import registry
+
+    covered = {k.casefold() for e in selection.entries for k in (e.covered or [])}
+    hit = [k for k in dict.fromkeys(selection.jd_keywords or []) if k.casefold() in covered]
+    return registry.skills_of(hit, jd_text)
 
 
 def bullet_texts(profile) -> tuple[str, ...]:
@@ -114,6 +136,8 @@ class Built:
     applied: object
     gap_skills: list[str]
     title_alias: str
+    matched_skills: list[str] = field(default_factory=list)
+    resume_skills: list[str] = field(default_factory=list)
 
 
 def build_applied(profile, job, parsed, result) -> Built | None:
@@ -125,9 +149,9 @@ def build_applied(profile, job, parsed, result) -> Built | None:
     from src.builder.llm_call import build as build_selection
     from src.state.models import Applied
 
-    # Gap skills: JD required skills not in operator's pool
+    # Matched and gap skills: the JD's required skills the profile shows, and doesn't.
     skills_pool = [sc.skill for sc in profile.skills]
-    gap_skills = compute_gap_skills(
+    matched_skills, gap_skills = split_required_skills(
         list(parsed.required_skills or []), skills_pool, bullet_texts(profile),
         jd_text=job.jd_text,
     )
@@ -150,6 +174,7 @@ def build_applied(profile, job, parsed, result) -> Built | None:
         (e.title_alias for e in selection.entries if e.kind != "project"),
         job.role,
     )
+    on_resume = resume_skills(selection, job.jd_text)
     expected_salary = parsed.salary_max_lpa or float(settings.salary.default_expected_lpa)
     applied = Applied(
         job_id=job.job_id,
@@ -162,9 +187,11 @@ def build_applied(profile, job, parsed, result) -> Built | None:
         recency_score=result.recency,
         final_score=result.final_score,
         gap_skills=gap_skills,
+        matched_skills=matched_skills,
+        resume_skills=on_resume,
         user_status="pending",
     )
-    return Built(selection, applied, gap_skills, title_alias)
+    return Built(selection, applied, gap_skills, title_alias, matched_skills, on_resume)
 
 
 # ---------------------------------------------------------------------------

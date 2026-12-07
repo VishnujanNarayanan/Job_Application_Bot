@@ -905,7 +905,8 @@ def run(dry_run: bool, log, *, atses=None) -> int:
                     sent = send_match_notification(
                         job=job, parsed=parsed, result=result, gap_skills=built.gap_skills,
                         endpoint_base_url=resolve_endpoint_base_url(str(cfg.endpoint.base_url)),
-                        title_alias=built.title_alias, siblings=[_opening(j) for j in group], **resume)
+                        title_alias=built.title_alias, siblings=[_opening(j) for j in group],
+                        matched_skills=built.matched_skills, resume_skills=built.resume_skills, **resume)
                     if sent:
                         built.applied.telegram_message = sent
                         _safe_commit(session, log)

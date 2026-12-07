@@ -260,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
                 gap_skills=t.built.gap_skills,
                 endpoint_base_url=resolve_endpoint_base_url(str(settings.endpoint.base_url)),
                 title_alias=t.built.title_alias, resume_urls=t.links,
+                matched_skills=t.built.matched_skills, resume_skills=t.built.resume_skills,
                 resume_pdf=None if s3 or "pdf" not in t.files else t.files["pdf"].read_bytes(),
             )
 
