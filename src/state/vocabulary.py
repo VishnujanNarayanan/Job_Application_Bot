@@ -147,6 +147,11 @@ def load_terms(session: Session) -> tuple[tuple[str, str], ...]:
 _SEP = re.compile(r"[\s-]+")
 
 
+#: An acronym ending in S, and the way another acronym's plural is written.
+_PLURAL_OF = re.compile(r"[A-Z]{2,}S")
+_PLURAL_WRITTEN = re.compile(r"[A-Z]{2,}s")
+
+
 def scan(jd_text: str, terms: tuple[tuple[str, str], ...], admit=None) -> list[str]:
     """Vocabulary terms the JD names literally, in the order they appear.
 
@@ -170,7 +175,10 @@ def scan(jd_text: str, terms: tuple[tuple[str, str], ...], admit=None) -> list[s
         def admit(term: str) -> bool:
             return registry.claims(term, jd_text)
     # Markdown escapes ("C\+\+") and typographic hyphens hid known terms (#73).
-    haystack = clean_ad_text(jd_text).casefold()
+    original = clean_ad_text(jd_text)
+    haystack = original.casefold()
+    # The original spelling at a span, when case folding kept the length.
+    written = (lambda a, b: original[a:b]) if len(original) == len(haystack) else (lambda a, b: "")
     # Spelling variants (#177): "Material-UI", "Material UI" and "MaterialUI"
     # are one name. The registry folds them to one entry, so the scan must
     # match them too: a space or hyphen inside a term matches a space, a
@@ -186,6 +194,10 @@ def scan(jd_text: str, terms: tuple[tuple[str, str], ...], admit=None) -> list[s
             continue
         body = r"[\s-]?".join(re.escape(part) for part in _SEP.split(key) if part)
         spans = [m.span() for m in re.finditer(rf"(?<![\w+#.]){body}(?![\w+#]|\.\w)", haystack)]
+        if _PLURAL_OF.fullmatch(term):
+            # Capitals then a small "s" is another acronym's plural: "SLDs" (single
+            # line diagrams) is not SLDS, "RTOs" not RTOS (#278).
+            spans = [(a, b) for a, b in spans if not _PLURAL_WRITTEN.fullmatch(written(a, b))]
         # Only a name fully inside a claimed one is hidden ("Spark" in "Spark
         # SQL"). Names that merely overlap are both real: "Microsoft Azure
         # DevOps" names Microsoft Azure and Azure DevOps (#177).
