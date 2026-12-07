@@ -110,6 +110,22 @@ def allowed(plan: dict, now: datetime) -> tuple[bool, str]:
     return True, ""
 
 
+def seconds_until_allowed(plan: dict, now: datetime) -> float | None:
+    """Seconds until a break or today's start ends, when the loop is waiting for one;
+    None when it may run now, or nothing opens again today (after the end, a day off)."""
+    if plan.get("kind") == "off":
+        return None
+    m = now.hour * 60 + now.minute + now.second / 60
+    opens = None
+    if m < _hm(plan["start"]):
+        opens = _hm(plan["start"])
+    else:
+        opens = next((_hm(b) for a, b in plan.get("breaks", []) if _hm(a) <= m < _hm(b)), None)
+    if opens is None or opens >= _hm(plan["end"]):
+        return None
+    return (opens - m) * 60
+
+
 def next_gap_seconds(c: Any, rng: random.Random | None = None) -> float:
     """How long the loop waits before its next look: a random gap, never a grid."""
     return (rng or random).uniform(*(float(x) * 60 for x in _get(c, "gap_minutes", [20, 45])))
@@ -171,6 +187,6 @@ def describe(plan: dict) -> str:
     return f"today{light}: {plan['start']}-{plan['end']}, breaks {breaks}, up to {plan['cap']} applications"
 
 
-__all__ = ["make_plan", "todays_plan", "allowed", "next_gap_seconds", "fresh_due", "next_fresh_at",
+__all__ = ["make_plan", "todays_plan", "allowed", "seconds_until_allowed", "next_gap_seconds", "fresh_due", "next_fresh_at",
            "fresh_window_seconds", "fresh_started", "shuffle_close_scores", "pause_between_seconds",
            "describe", "enabled"]

@@ -35,11 +35,23 @@ def _status() -> int:
     print(f"applied today: {runner.applied_today(state, day)}"
           f" | in window now: {runner.in_window()} | enabled: {bool(runner.cfg().enabled)}"
           f" | dry_run: {bool(runner.cfg().dry_run)} | Edge up: {edge.is_running()}")
-    rows = sorted(((v["at"], k, v) for key in ("tried", "dry_tried") for k, v in state.get(key, {}).items()),
+    rows = sorted(((v.get("at", ""), k, v) for key in ("tried", "dry_tried") for k, v in state.get(key, {}).items()),
                   reverse=True)[:10]
     for at, job_id, v in rows:
-        print(f"  {at[:16]}  {v['status']:15} {v.get('company', '')[:24]:24} {v.get('role', '')[:40]}  {v.get('detail', '')[:60]}")
+        print(f"  {at[:16] or '?':16}  {v['status']:15} {v.get('company', '')[:24]:24} {v.get('role', '')[:40]}  {v.get('detail', '')[:60]}")
     return 0
+
+
+def _wait_seconds(now=None, rng=random) -> float:
+    """The rhythm loop's sleep: a random gap, cut short to just after a break or the
+    day's start when that comes sooner."""
+    c = runner.cfg()
+    wait = rhythm.next_gap_seconds(c, rng)
+    now = now or runner.now_local()
+    until = rhythm.seconds_until_allowed(rhythm.todays_plan(runner.load_state(), now, c), now)
+    if until is not None:
+        wait = min(wait, until + rng.uniform(60, 300))
+    return wait
 
 
 def _loop() -> int:
@@ -62,8 +74,10 @@ def _loop() -> int:
         except Exception as exc:  # noqa: BLE001 - the loop outlives one bad run
             print(time.strftime("%H:%M"), "run failed:", exc, flush=True)
         if rhythm.enabled(runner.cfg()):
-            # A random gap (#252): no half-hour grid, different every time.
-            time.sleep(rhythm.next_gap_seconds(runner.cfg()))
+            # A random gap (#252): no half-hour grid, different every time. A break or the
+            # day's start ending sooner wakes it then, plus a few random minutes, so a
+            # check made during a break does not sleep up to 45 min past its end.
+            time.sleep(_wait_seconds())
         else:
             # Next slot on the half hour, plus up to 3 min of jitter so it isn't clockwork.
             time.sleep(every - (time.time() % every) + random.uniform(0, 180))
