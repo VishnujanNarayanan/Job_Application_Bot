@@ -384,7 +384,10 @@ def build_parsed(job: AllJobs, dictionary: Dictionary,
 
     text = clean_ad_text(job.jd_text or "")
     sections = split_sections(text)
-    skills = scan_skills(text, dictionary, skill_text(text, sections, rules))
+    from src.parsing.employer import drop_employer
+
+    skills = drop_employer(scan_skills(text, dictionary, skill_text(text, sections, rules)),
+                           getattr(job, "company", None), text)
     required, nice = split_required_nice(skills, text, sections, dictionary, rules)
     responsibilities, summary = extract_responsibilities(text, sections, rules)
     job_type = extract_job_type(job.role, text)

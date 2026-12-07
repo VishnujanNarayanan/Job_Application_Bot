@@ -168,7 +168,7 @@ terms:
   "accure medical": {label: reject, term: Accure Medical}
   "ach": {label: domain, term: ACH}
   "aci": {label: sense, means: [Cisco ACI], term: ACI}
-  "acid": {label: approve, term: ACID}
+  "acid": {label: sense, term: ACID, note: "ACID transactions, in capitals; never 'acid'"}
   "acid compliance": {label: approve, means: [ACID], term: ACID compliance}
   "acid-compliant tables": {label: approve, means: [ACID], term: ACID-compliant tables}
   "acknowledgement handling": {label: reject, term: acknowledgement handling}
@@ -1217,7 +1217,7 @@ terms:
   "architecture standards": {label: reject, term: architecture standards}
   "architecture/design": {label: reject, term: architecture/design}
   "architectures": {label: reject, term: architectures}
-  "arcs": {label: approve, means: [Oracle ARCS], term: ARCS}
+  "arcs": {label: sense, means: [Oracle ARCS], term: ARCS, note: "Oracle ARCS, in capitals; never 'story arcs'"}
   "arctic wolf": {label: reject, term: Arctic Wolf}
   "arctool": {label: approve, term: ARCtool}
   "argo": {label: approve, term: Argo}
@@ -4686,7 +4686,7 @@ terms:
   "donehai": {label: reject, term: DoneHai}
   "donorcentrics": {label: approve, term: donorCentrics}
   "doordash": {label: reject, term: DoorDash}
-  "doors": {label: approve, term: DOORS}
+  "doors": {label: sense, term: DOORS, note: "IBM DOORS, in capitals; never 'doors'"}
   "dora metrics": {label: approve, term: DORA metrics}
   "dot net core": {label: approve, means: [.NET Core], term: Dot Net Core}
   "dotnet": {label: approve, means: [.NET], term: dotnet}
@@ -7809,7 +7809,7 @@ terms:
   "lightweight web interfaces": {label: reject, term: lightweight web interfaces}
   "lightweightmmm": {label: approve, means: [Marketing Mix Modeling], term: LightweightMMM}
   "lilly": {label: reject, term: Lilly}
-  "lime": {label: approve, means: [explainable AI], term: LIME}
+  "lime": {label: sense, means: [explainable AI], term: LIME, note: "LIME explanations, in capitals; never 'lime'"}
   "lims": {label: domain, term: LIMS}
   "lineage": {label: approve, means: [data lineage], term: lineage}
   "lineage documentation": {label: approve, means: [data lineage], term: lineage documentation}
@@ -8243,7 +8243,7 @@ terms:
   "matlab embedded coder": {label: approve, term: MATLAB Embedded Coder}
   "matlab/simulink": {label: approve, means: [MATLAB, Simulink], term: MATLAB/Simulink}
   "matplotlib": {label: approve, term: Matplotlib}
-  "maui": {label: approve, means: [.NET MAUI], term: MAUI}
+  "maui": {label: sense, means: [.NET MAUI], term: MAUI, note: ".NET MAUI, in capitals; never the island"}
   "maven": {label: approve, note: 'Apache Maven, not ''a maven''', term: Maven}
   "maven/gradle": {label: approve, means: [Maven, Gradle], term: Maven/Gradle}
   "maximum likelihood estimation": {label: approve, term: maximum likelihood estimation}
@@ -9406,7 +9406,7 @@ terms:
   "o9 solutions": {label: approve, term: o9 Solutions}
   "oak": {label: sense, means: [Adobe Experience Manager], note: Apache Jackrabbit Oak (AEM), term: Oak}
   "oat testing": {label: approve, term: OAT testing}
-  "oats": {label: approve, means: [Oracle Application Testing Suite], term: OATS}
+  "oats": {label: sense, means: [Oracle Application Testing Suite], term: OATS, note: "Oracle OATS, in capitals; never 'oats'"}
   "oauth": {label: approve, term: OAuth}
   "oauth 2.0": {label: approve, means: [OAuth], term: OAuth 2.0}
   "oauth/oidc": {label: approve, means: [OAuth, OIDC], term: OAuth/OIDC}
@@ -12527,7 +12527,7 @@ terms:
   "sip trunking": {label: approve, means: [VoIP], term: SIP trunking}
   "sip/voip": {label: approve, means: [VoIP], term: SIP/VoIP}
   "siro clinpharm": {label: reject, term: Siro Clinpharm}
-  "sit": {label: approve, term: SIT}
+  "sit": {label: sense, term: SIT, note: "system integration testing, in capitals; never 'sit'"}
   "site reliability": {label: approve, means: [SRE], note: Field of work, term: site reliability}
   "site reliability engineer": {label: reject, term: Site Reliability Engineer}
   "site reliability engineering": {label: approve, means: [SRE], note: Field of work, term: Site Reliability Engineering}
@@ -12640,11 +12640,11 @@ terms:
   "soa": {label: approve, term: SOA}
   "soa/mvc": {label: approve, means: [SOA, MVC], term: SOA/MVC}
   "soa/web": {label: approve, means: [SOA], term: SOA/Web}
-  "soap": {label: approve, term: SOAP}
+  "soap": {label: sense, term: SOAP, note: "SOAP web services, in capitals; never 'soap'"}
   "soap apis": {label: approve, means: [SOAP], term: SOAP APIs}
   "soap web": {label: approve, means: [SOAP], term: SOAP Web}
   "soapui": {label: approve, term: SoapUI}
-  "soar": {label: approve, term: SOAR}
+  "soar": {label: sense, term: SOAR, note: "SOAR security automation, in capitals; never the verb 'soar'"}
   "soar tooling": {label: approve, means: [SOAR], term: SOAR tooling}
   "soc": {label: sense, term: SOC}
   "soc 2": {label: domain, term: SOC 2}
@@ -12776,7 +12776,7 @@ terms:
   "sovereign clouds": {label: reject, term: sovereign clouds}
   "sox": {label: domain, note: Industry, term: SOX}
   "sox controls": {label: domain, term: SOX controls}
-  "spa": {label: approve, means: [single-page applications], term: SPA}
+  "spa": {label: sense, means: [single-page applications], term: SPA, note: "single-page applications, in capitals; never 'spa'"}
   "space framework": {label: reject, term: SPACE framework}
   "space utilization analytics": {label: domain, term: space utilization analytics}
   "spacexsi": {label: reject, term: SpaceXSI}
@@ -13685,7 +13685,7 @@ terms:
   "tmf apis": {label: domain, term: TMF APIs}
   "tms": {label: sense, term: TMS}
   "tns": {label: reject, term: TNS}
-  "toad": {label: approve, term: TOAD}
+  "toad": {label: sense, term: TOAD, note: "Toad for Oracle, in capitals; never 'toad'"}
   "toast": {label: reject, term: Toast}
   "togaf": {label: credential, term: TOGAF}
   "toil reduction": {label: approve, means: [SRE], term: toil reduction}
@@ -14169,7 +14169,7 @@ terms:
   "video processing": {label: approve, term: video processing}
   "vietnamese": {label: reject, term: Vietnamese}
   "views": {label: approve, means: [SQL], term: views}
-  "viper": {label: approve, means: [iOS], term: VIPER}
+  "viper": {label: sense, means: [iOS], term: VIPER, note: "VIPER iOS architecture, in capitals; never 'viper'"}
   "vips": {label: approve, means: [load balancing], term: VIPs}
   "virallens": {label: reject, term: Virallens}
   "virta health": {label: reject, term: Virta Health}
@@ -14588,7 +14588,7 @@ terms:
   "yaml configuration": {label: approve, means: [YAML], term: YAML configuration}
   "yang": {label: approve, term: YANG}
   "yang modelling": {label: approve, means: [YANG], term: YANG modelling}
-  "yarn": {label: approve, term: YARN}
+  "yarn": {label: sense, term: YARN, note: "Yarn the package manager or Hadoop YARN; never 'yarn'"}
   "yc w21": {label: reject, term: YC W21}
   "yellowstone grpc": {label: approve, means: [Solana], term: Yellowstone gRPC}
   "yield metrics": {label: domain, term: yield metrics}
@@ -14606,7 +14606,7 @@ terms:
   "zachman": {label: domain, term: Zachman}
   "zally": {label: reject, term: Zally}
   "zanzibar-style authorization systems": {label: approve, means: [authorization], term: Zanzibar-style authorization systems}
-  "zap": {label: approve, means: [OWASP ZAP], term: ZAP}
+  "zap": {label: sense, means: [OWASP ZAP], term: ZAP, note: "OWASP ZAP, in capitals; never 'zap'"}
   "zapier": {label: approve, term: Zapier}
   "zdlra": {label: approve, means: [Oracle Database], term: ZDLRA}
   "zebra technologies": {label: reject, term: Zebra Technologies}

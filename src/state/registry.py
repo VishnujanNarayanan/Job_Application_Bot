@@ -306,6 +306,8 @@ def aliases(skill: str) -> tuple[str, ...]:
 #      proper noun                                                -> skill sense
 #   3. never from company-intro, benefits or EEO sections unless listed (1).
 
+#: A name written in capitals, letters first: SOLID, REST, CAN, S3 is not one.
+_ACRONYM = re.compile(r"[A-Z]{2}[A-Z0-9]*")
 _VERBISH = frozenset({"VERB", "AUX", "ADV", "ADP", "PART", "SCONJ", "CCONJ", "DET", "PRON"})
 _WORD = re.compile(r"[A-Za-z0-9][\w+#./-]*")
 _ITEM_SPLIT = re.compile(r"\s*(?:[,;|&]|\band\b|\bor\b|\s/\s|(?<=\w)/(?=\w))\s*", re.IGNORECASE)
@@ -458,6 +460,12 @@ def _occurrence_is_skill(e: Entry, text: str, start: int, end: int) -> bool:
                          or nxt in (",", ")", "/")))
     if in_tool_list:
         return True
+    # A name the registry writes in capitals (an acronym: SOLID, REST, DOORS,
+    # SOAR) written otherwise is the everyday word: "Solid understanding of
+    # Java", "Rest assured", "open doors". Only an item in a tool list ("npm,
+    # Yarn") counts, checked above; a known skill nearby is not enough (#278).
+    if _ACRONYM.fullmatch(e.term) and not written.isupper():
+        return False
     # A word directly followed by ":" or "(" is a label or a named item
     # ("Go: 3+ years", "Excel (pivot tables)"), whatever its tagged part of speech.
     if head.pos_ in _VERBISH and nxt not in (":", "("):

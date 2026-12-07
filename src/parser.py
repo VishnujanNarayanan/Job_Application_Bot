@@ -59,6 +59,11 @@ def parse(job: AllJobs, *, complete: CompleteFn | None = None) -> JDParsed:
     parsed._llm_skills = list(dict.fromkeys([*parsed.required_skills, *parsed.nice_to_have]))
     parsed.required_skills = with_pool_skills(parsed.required_skills, jd_text)
     parsed.required_skills = with_vocabulary_skills(parsed.required_skills, jd_text)
+    # The employer's own name is not an ask (#278).
+    from src.parsing.employer import drop_employer
+
+    parsed.required_skills = drop_employer(parsed.required_skills, getattr(job, "company", None), jd_text)
+    parsed.nice_to_have = drop_employer(parsed.nice_to_have, getattr(job, "company", None), jd_text)
     return parsed
 
 
