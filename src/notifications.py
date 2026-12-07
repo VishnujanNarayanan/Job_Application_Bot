@@ -130,6 +130,29 @@ def _usable_apply_url(candidate: str | None) -> str:
     return url if url.lower().startswith(("http://", "https://")) else ""
 
 
+#: Most skills listed per line; the rest are counted ("+3 more").
+SKILLS_SHOWN = 12
+
+
+def _capped(skills: list[str]) -> str:
+    shown = ", ".join(skills[:SKILLS_SHOWN])
+    more = len(skills) - SKILLS_SHOWN
+    return f"{shown}, +{more} more" if more > 0 else shown
+
+
+def skill_lines(matched: list[str], on_resume: list[str], gaps: list[str]) -> list[str]:
+    """The match message's skills block (#174): matched (x of the required),
+    on the resume, then gaps; an empty list leaves its line out."""
+    lines = []
+    if matched:
+        lines.append(f"Matched skills ({len(matched)}/{len(matched) + len(gaps)}): {_capped(matched)}")
+    if on_resume:
+        lines.append(f"On the resume: {_capped(on_resume)}")
+    if gaps:
+        lines.append(f"Gap skills: {_capped(gaps)}")
+    return ["", *lines] if lines else []
+
+
 def send_match_notification(
     job: AllJobs,
     parsed: JDParsed,
@@ -141,8 +164,14 @@ def send_match_notification(
     resume_urls: dict[str, str] | None = None,
     resume_pdf: bytes | None = None,
     siblings: list[tuple[str | None, str | None]] | None = None,
+    matched_skills: list[str] | None = None,
+    resume_skills: list[str] | None = None,
 ) -> dict | None:
     """Send a per-match Telegram message with apply + resume links.
+
+    ``matched_skills`` / ``resume_skills`` (#174): the advert's required skills
+    the profile shows, and those the tailored resume puts forward, listed above
+    the gap skills so it is clear at a glance why the job matched.
 
     ``siblings``: (location, apply url) of the role's other openings (#186),
     listed under the match instead of each sent on its own. Returns the
@@ -192,8 +221,7 @@ def send_match_notification(
         _posted_line(job, result),
         f"Resume header: {header}" if header else "",
     ]
-    if gap_skills:
-        text_lines += ["", f"Gap skills: {', '.join(gap_skills)}"]
+    text_lines += skill_lines(matched_skills or [], resume_skills or [], gap_skills or [])
 
     base_text = "\n".join(line for line in text_lines if line is not None)
     text = with_sibling_lines(base_text, job.location, siblings)

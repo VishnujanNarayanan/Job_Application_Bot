@@ -154,6 +154,10 @@ class Applied(Base):
     recency_score: Mapped[float | None] = mapped_column(Float)
     final_score: Mapped[float | None] = mapped_column(Float)
     gap_skills: Mapped[Any | None] = mapped_column(JSONB)
+    # The job's required skills the profile does show, and those the tailored
+    # resume puts forward (#174). Matched + gap = the required skills.
+    matched_skills: Mapped[Any | None] = mapped_column(JSONB)
+    resume_skills: Mapped[Any | None] = mapped_column(JSONB)
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The Telegram message it was sent as: {"id", "text", "markup"} (#186), so
     # a late sibling (same role, another city or opening) can edit it.
