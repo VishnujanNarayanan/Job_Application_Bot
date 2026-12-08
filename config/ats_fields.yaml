@@ -133,7 +133,9 @@ fields:
   portfolio:
     asks: ["portfolio", "portfolio url", "website", "personal website", "personal site", "web site", "blog",
            "other website", "other links", "other link", "website url", "link to your work", "links"]
-    not: ["company website", "our website", "linkedin", "github", "twitter", "how did you hear", "where did you hear"]
+    # "Are you employed by a Vista portfolio company?" (Yes/No) is no link to your work (#290).
+    not: ["company website", "our website", "linkedin", "github", "twitter", "how did you hear", "where did you hear",
+          "portfolio company", "portfolio companies", "are you", "have you", "were you"]
     attrs: ["portfolio", "website", "urls other", "urls portfolio"]
   certificates:
     asks: ["certificates", "certifications link", "certification link", "link to certificates"]

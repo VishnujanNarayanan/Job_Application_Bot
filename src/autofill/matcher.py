@@ -660,6 +660,20 @@ def country_in(text: str) -> str | None:
 _BOARDS = {"linkedin": "LinkedIn", "naukri": "Naukri", "indeed": "Indeed", "glassdoor": "Glassdoor",
            "instahyre": "Instahyre", "wellfound": "Wellfound", "hirist": "Hirist", "cutshort": "Cutshort",
            "foundit": "Foundit", "iimjobs": "IIMJobs"}
+_LEGAL = re.compile(r"[,.]?\s+(inc|llc|ltd|limited|corp|corporation|co|plc|gmbh|pvt|private|software|technologies|"
+                    r"technology|solutions|services|india|group|holdings)\.?$", re.I)
+
+
+def _company_names(company: str) -> list[str]:
+    """The company as written, and without its legal or descriptive endings
+    ("Razorpay Software Private Limited" -> "Razorpay")."""
+    names, name = [], company.strip()
+    while name and name not in names:
+        names.append(name)
+        name = re.sub(r"(\s*[,&]|\s+and)+$", "", _LEGAL.sub("", name)).strip()
+    return names
+
+
 _HEARD_DEFAULTS = ["Company website", "Company careers page", "Careers page", "Career site", "Careers website",
                    "Company site", "Website", "Job board", "Online", "Internet", "Other"]
 
@@ -952,6 +966,11 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         prefs = [name for k, name in _BOARDS.items() if k in site]
         if v.get("how_heard"):
             prefs.append(v["how_heard"])
+        # The employer's own careers page by name, before the generic "Careers page", which
+        # also sits inside other options ("College Careers Page / Event" on MongoDB's form, #290).
+        for company in _company_names(str(job.get("company") or "")):
+            prefs += [f"{company} careers page", f"{company} careers website", f"{company} career site",
+                      f"{company} careers", f"{company} website"]
         prefs += [h for h in _HEARD_DEFAULTS if h not in prefs]
         return Answer(prefs[0], prefs), "fill"
     if key == "phone_country_code" and v.get("phone_country_code"):

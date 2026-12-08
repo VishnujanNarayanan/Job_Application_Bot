@@ -27,8 +27,19 @@ from typing import Iterator
 from src.config import settings
 
 
+_OVERRIDE = None
+
+
+def use(conf, home: str) -> None:
+    """Drive another bot Edge: its own profile, ports and resting page (the ATS runner,
+    #290, uses this once at start-up, in its own process). The LinkedIn bot never calls it."""
+    global _OVERRIDE, HOME
+    _OVERRIDE = conf
+    HOME = home
+
+
 def _cfg():
-    return settings.autoapply
+    return _OVERRIDE if _OVERRIDE is not None else settings.autoapply
 
 
 def wsl_path(windows_path: str) -> str:
@@ -99,9 +110,10 @@ def is_running(port: int | None = None) -> bool:
         return False
 
 
-def ensure_edge(start_url: str = "https://www.linkedin.com/feed/", wait_s: float = 25.0) -> None:
+def ensure_edge(start_url: str | None = None, wait_s: float = 25.0) -> None:
     """Start the Job Bot Edge if its DevTools port isn't answering yet."""
     cfg = _cfg()
+    start_url = start_url or HOME
     ensure_relay()
     if is_running():
         return

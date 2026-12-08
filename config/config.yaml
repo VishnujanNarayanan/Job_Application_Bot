@@ -1119,6 +1119,29 @@ autoapply:
   cdp_relay_port: 9224   # the bot connects here; a hidden relay on Windows passes it on to cdp_port
 
 # ---------------------------------------------------------------------------
+# ATS auto-apply (#290): company career sites, in a SECOND Job Bot Edge
+#
+# Its own loop (src/atsapply), browser profile, ports and state, never the
+# LinkedIn Edge: both apply at once. The same userscript fills the forms.
+# Sites with no login only; no gaps, no cap: it applies while the laptop is on
+# and waits only when no recent match is left (the operator's rules).
+# ---------------------------------------------------------------------------
+atsapply:
+  enabled: false            # the loop applies only when true
+  dry_run: true             # true: fill everything, stop before Submit, screenshot it
+  sites: [greenhouse]       # ATS kinds (all_jobs.site without "ats:") it applies on; each added once its zoo page and live dry runs pass
+  max_match_age_hours: 48   # only matches built this recently (older ones are taken as closed)
+  idle_minutes: 5           # nothing to apply to: look again after this long
+  ask_unknown: true         # a question with no saved answer: the job waits; asked on the questions bot
+  never_skip: true          # the userscript records each unknown question instead of leaving it
+  fill_wait_seconds: 45     # longest wait for the userscript to fill a page (uploads included)
+  start_minimized: true
+  edge_exe: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
+  edge_profile: "C:\\Users\\ASUS\\AppData\\Local\\JobBot\\AtsProfile"
+  cdp_port: 9225
+  cdp_relay_port: 9226
+
+# ---------------------------------------------------------------------------
 # Resume endpoint + dashboard — FastAPI (Layer 6)
 #
 # base_url is the machine's Tailscale name, reachable only from the

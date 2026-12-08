@@ -1,0 +1,157 @@
+"""The ATS bot (src/atsapply/apply.py) on a Greenhouse-shaped zoo page (#290).
+
+The userscript fills the whole page in auto mode and uploads the tailored PDF
+itself; the bot checks, presses Submit and reads the confirmation. Made-up
+data; the endpoint is answered in-process, nothing touches a real site.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+
+import structlog  # noqa: E402
+
+from src.atsapply import apply as ats  # noqa: E402
+from src.atsapply import sites  # noqa: E402
+from src.autofill.matcher import ats_of, match_form  # noqa: E402
+from tests.e2e.harness import FAKE_PDF, ZOO, Zoo  # noqa: E402
+from tests.e2e.test_form_zoo import browser  # noqa: E402,F401 - the shared browser fixture
+
+JOB_ID = "greenhouse-exampleco-1234567"
+FORM = sites.apply_url("ats:greenhouse", JOB_ID, "https://example.com/careers/?gh_jid=1234567")
+
+
+def _job(url: str = FORM) -> dict:
+    return {"job_id": JOB_ID, "site": "ats:greenhouse", "url": "https://example.com/careers/?gh_jid=1234567",
+            "apply_url": url, "role": "Data Engineer", "company": "Example Co"}
+
+
+@pytest.fixture
+def board(browser, tmp_path, monkeypatch):  # noqa: F811
+    context = browser.new_context(bypass_csp=True, viewport={"width": 1280, "height": 1000})
+    zoo = Zoo(context, tmp_path)
+    html = (ZOO / "greenhouse.html").read_text()
+    context.route("https://job-boards.greenhouse.io/**", lambda r, q: r.fulfill(status=200, content_type="text/html", body=html))
+    context.route("https://www.google.com/recaptcha/**", lambda r, q: r.fulfill(status=200, content_type="text/html",
+                                                                               body="<p>Select all images with buses</p>"))
+
+    def forward(req: dict) -> dict:
+        """The bot's request path, answered by the real matcher over fake facts."""
+        url = req["url"]
+        if "/resume/" in url:
+            return {"status": 200, "text": "", "b64": base64.b64encode(FAKE_PDF).decode(), "type": "application/pdf"}
+        body = json.loads(req.get("data") or "{}")
+        out: dict = {}
+        if url.endswith("/autofill/match"):
+            out = {"decisions": match_form(body["fields"], zoo.facts(), {"company": "Example Co"}, site=ats_of(body["url"]),
+                                           prefilled=body.get("prefilled"), auto=bool(body.get("auto"))),
+                   "resume": {"url": "http://localhost:8000/resume/j.pdf", "filename": ats.settings.resume_filename},
+                   "job": {}}
+        elif "/autofill/site" in url:
+            out = {"selectors": []}
+        return {"status": 200, "text": json.dumps(out), "b64": None, "type": "application/json"}
+
+    monkeypatch.setattr(ats, "_forward", forward)
+    for name in ("SHOTS", "FAILURES", "APPLIED"):
+        monkeypatch.setattr(ats, name, tmp_path / name.lower())
+    yield context
+    context.close()
+
+
+def _apply(board, url: str = FORM, dry_run: bool = False):
+    page = board.new_page()
+    out = ats.apply(page, _job(url), dry_run=dry_run, log=structlog.get_logger())
+    return page, out
+
+
+def test_apply_url_opens_greenhouses_own_form() -> None:
+    assert FORM == "https://job-boards.greenhouse.io/embed/job_app?for=exampleco&token=1234567"
+    # A board name with dashes keeps them; the job number is the last part.
+    assert sites.apply_url("ats:greenhouse", "greenhouse-acme-labs-42", "x").endswith("for=acme-labs&token=42")
+    assert sites.apply_url("ats:lever", "lever-x-1", "https://jobs.lever.co/x/1", "https://jobs.lever.co/x/1/apply") \
+        == "https://jobs.lever.co/x/1/apply"
+
+
+def test_dry_run_fills_and_uploads_but_does_not_submit(board) -> None:
+    page, out = _apply(board, dry_run=True)
+    assert out.status == "dry_run", out
+    assert page.evaluate("() => window.__submitted") is None
+    assert ats.Path(out.screenshot).exists()
+    assert out.review and "Test" in out.review_text
+    assert page.evaluate("() => document.getElementById('resume').files.length") == 1
+
+
+def test_live_run_submits_and_reads_the_confirmation(board) -> None:
+    page, out = _apply(board)
+    assert out.status == "applied", out
+    sent = page.evaluate("() => window.__submitted")
+    assert sent["first"] == "Test" and sent["email"] == "test@example.com"
+    assert sent["sponsor"] == "No"            # citizen of the job's country: no sponsorship
+    assert sent["resume"].endswith(".pdf")    # the tailored PDF, uploaded by the userscript
+    # "Careers page" is in two options: the company's own, not the college one listed first.
+    assert sent["heard"] == "Example Co Careers Page"
+
+
+def test_custom_dropdown_answers_are_read_back(board) -> None:
+    """Greenhouse's dropdowns keep the choice beside an empty input: the bot must still see it
+    as answered (no false "Empty"), and the review shows what was chosen."""
+    page, out = _apply(board, dry_run=True)
+    assert out.status == "dry_run", out
+    assert ats.empty_required(page) == []
+    # The hidden box each dropdown keeps for the browser's own "required" check is no question.
+    assert not any(f["question"].startswith("Select") for f in page.evaluate("() => window.__jabFieldsNow()"))
+    assert "sponsorship to work in India? *: No" in out.review_text, out.review_text
+
+
+def test_advert_saying_thank_you_is_not_a_confirmation() -> None:
+    """The form page says "Thank you for your interest" before anything is sent: that alone
+    is not success. Only new words, a new address or the form gone count."""
+    assert sites.GENERIC_SUCCESS.search("Thank you for your interest in Example Co")
+
+
+def test_closed_job(board) -> None:
+    _, out = _apply(board, FORM + "&closed=1")
+    assert out.status == "closed", out
+
+
+def test_captcha_stops_the_job(board) -> None:
+    page, out = _apply(board, FORM + "&captcha=1")
+    assert out.status == "captcha", out
+    assert page.evaluate("() => window.__submitted") is None
+
+
+def test_emailed_code_stops_after_submit(board) -> None:
+    _, out = _apply(board, FORM + "&code=1")
+    assert out.status == "email_code", out
+
+
+def test_no_confirmation_after_submit_is_never_retried(board, monkeypatch) -> None:
+    """Submit pressed, nothing shown: it may have gone through, so "unconfirmed" (final), not an error."""
+    monkeypatch.setattr(ats, "CONFIRM_WAIT_S", 3.0)
+    page, out = _apply(board, FORM + "&silent=1")
+    assert out.status == "unconfirmed", out
+    assert page.evaluate("() => window.__submitted") is not None
+    from src.atsapply.run import RETRY_STATUSES
+    assert out.status not in RETRY_STATUSES
+
+
+def test_an_unknown_question_holds_the_job(board, monkeypatch) -> None:
+    """The operator's rule: no guesses. A required question with no saved answer: nothing is sent."""
+    import src.autofill.facts as facts_mod
+    real = facts_mod.load_facts
+
+    def without(*a, **kw):
+        f = real(*a, **kw)
+        f.values.pop("citizenship", None)
+        return f
+
+    monkeypatch.setattr("tests.e2e.harness.load_facts", without)
+    page, out = _apply(board)
+    assert out.status == "waiting", out
+    assert any("sponsorship" in q.lower() for q in out.questions), out.questions
+    assert page.evaluate("() => window.__submitted") is None

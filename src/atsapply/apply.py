@@ -1,0 +1,388 @@
+"""One application on a company career site, in the ATS bot's Edge (#290).
+
+The form is filled by the same userscript the operator uses by hand
+(src/endpoint/static/jab.user.js), injected in its auto-apply mode as the
+LinkedIn bot does, over the whole page, and this time it uploads the job's
+tailored PDF itself. This module opens the form, waits until it is filled,
+refuses to send it while anything is unanswered, checks that the resume went
+up, presses Submit and reads the site's confirmation.
+
+Nothing is guessed: a question with no saved answer makes the job wait for the
+operator (questions bot). A CAPTCHA, an emailed code or a login wall stops the
+job and tells the operator.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import time
+from datetime import datetime
+from pathlib import Path
+
+from src.atsapply import sites
+from src.autoapply.linkedin import ENDPOINT, GM_SHIM, SCRIPT, Outcome, _forward
+from src.config import settings
+
+ROOT = Path(__file__).resolve().parents[2]
+BASE = ROOT / "data" / "atsapply"
+SHOTS = BASE / "screens"
+FAILURES = BASE / "failures"
+APPLIED = BASE / "applied"
+
+#: The fields a person fills: enough of them on the page means the form is open.
+_FIELDS_JS = """() => [...document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea')]
+    .filter(e => e.type === 'file' || e.offsetWidth || e.offsetHeight).length"""
+
+
+def cfg():
+    return settings.atsapply
+
+
+def _safe(job_id: str) -> str:
+    return re.sub(r"[^a-z0-9-]+", "-", job_id.lower())
+
+
+def _text(page, limit: int = 20000) -> str:
+    try:
+        return page.evaluate(f"() => (document.body && document.body.innerText || '').slice(0, {limit})")
+    except Exception:  # noqa: BLE001 - mid-navigation
+        return ""
+
+
+def _inject(page, job_id: str) -> None:
+    """The userscript, over the whole page, uploading the tailored resume itself."""
+    script = (SCRIPT.read_text(encoding="utf-8").replace("__JAB_ENDPOINT__", ENDPOINT)
+              .replace("__JAB_HOST__", "localhost"))
+    page.evaluate("(a) => { window.__jabAutoApply = a; window.__jabPasses = 0; }",
+                  {"jobId": job_id, "scope": None, "overwrite": False, "noFiles": False,
+                   "neverSkip": bool(cfg().get("never_skip", True)),
+                   "years": math.ceil(float(settings.operator.get("years_experience") or 1))})
+    page.evaluate(GM_SHIM)
+    page.evaluate(script)
+
+
+def wait_filled(page, limit_s: float | None = None, quiet_s: float = 2.5) -> None:
+    """Until the userscript has filled the page: at least one pass, then no new pass for
+    ``quiet_s`` (a filled field can reveal another; an upload takes a moment)."""
+    limit_s = float(limit_s if limit_s is not None else cfg().get("fill_wait_seconds", 45))
+    start = time.monotonic()
+    last, since = -1, time.monotonic()
+    while time.monotonic() - start < limit_s:
+        busy, passes = page.evaluate("() => [!!window.__jabBusy, window.__jabPasses || 0]")
+        if busy or passes != last:
+            last, since = passes, time.monotonic()
+        elif passes >= 1 and time.monotonic() - since >= quiet_s:
+            return
+        time.sleep(0.25)
+
+
+def problems(page) -> list[str]:
+    """Questions the userscript left unanswered (red) and the site's own error messages."""
+    return page.evaluate("""() => {
+        const out = [];
+        const shown = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+        const answered = (e) => {
+            const box = e.matches('input, select, textarea') ? e : null;
+            if (box && box.type === 'file') return box.files && box.files.length > 0;
+            if (box && box.type !== 'radio' && box.type !== 'checkbox') return !!(box.value || '').trim()
+                && !/^(select|select an option|select\\.\\.\\.|choose|please select|--)/i.test(box.value.trim());
+            const scope = e.closest('fieldset, [role=radiogroup], [role=group]') || e;
+            return !!scope.querySelector('input:checked, [aria-checked=true], [aria-selected=true]');
+        };
+        for (const e of document.querySelectorAll('.jab-missing')) if (!answered(e)) out.push(
+            (e.title || '').replace(/^Job Bot:\\s*/, '') + ' | ' +
+            ((e.closest('fieldset, label, div') || e).innerText || '').trim().slice(0, 140));
+        const errs = new Set();
+        for (const e of document.querySelectorAll('[role=alert], [aria-live=assertive], .error, .error-message, .field-error, .helper-text--error, [id$="-error"], [class*="error" i]')) errs.add(e);
+        for (const f of document.querySelectorAll('[aria-invalid=true][aria-describedby]'))
+            for (const id of f.getAttribute('aria-describedby').split(/\\s+/)) { const e = id && document.getElementById(id); if (e) errs.add(e); }
+        for (const e of errs) {
+            if (!shown(e) || e.closest('#jab-panel')) continue;
+            const t = (e.innerText || '').trim();
+            if (!t || t.length > 200 || /success|uploaded|saved|added/i.test(t)) continue;
+            if (/required|can.?t be (blank|empty)|cannot be (blank|empty)|invalid|please (enter|select|choose|provide|fill|complete|upload|attach)|must (be|have|contain)|is not valid|too (long|short)|error/i.test(t))
+                out.push('Site: ' + t.slice(0, 140));
+        }
+        return [...new Set(out)]; }""")
+
+
+def empty_required(page) -> list[str]:
+    """Required fields still empty, as the userscript reads them (custom dropdowns included).
+    File fields are checked by ``resume_attached``."""
+    fields = page.evaluate("() => window.__jabFieldsNow ? window.__jabFieldsNow() : []") or []
+    return [f"Empty: {(f.get('question') or '?')[:120]}" for f in fields
+            if f.get("required") and f.get("kind") != "file" and not f.get("value")]
+
+
+def resume_attached(page, filename: str) -> bool | None:
+    """Did the tailored PDF go up? True / False, or None when the page asks for no file at all."""
+    stem = filename.rsplit(".", 1)[0]
+    return page.evaluate("""(stem) => {
+        const files = [...document.querySelectorAll('input[type=file]')];
+        if (files.some(f => f.files && [...f.files].some(x => /\\.pdf$/i.test(x.name)))) return true;
+        const text = document.body.innerText || '';
+        if (stem && text.includes(stem)) return true;
+        const asks = files.length > 0 || /\\b(resume|résumé|cv)\\b/i.test(text) && /upload|attach|drop/i.test(text);
+        return asks ? false : null; }""", stem)
+
+
+def captcha(page) -> bool:
+    """A challenge a person must solve is on screen (not the invisible reCAPTCHA badge)."""
+    for frame in page.frames:
+        url = frame.url or ""
+        if not any(k in url for k in sites.CAPTCHA_FRAMES):
+            continue
+        try:
+            el = frame.frame_element()
+            box = el.bounding_box()
+            if box and box["width"] > 120 and box["height"] > 120 and el.is_visible():
+                return True
+        except Exception:  # noqa: BLE001 - the frame went away
+            continue
+    return False
+
+
+def find_button(page, pattern: re.Pattern):
+    """The visible, enabled control whose text, label or value matches (the last one: Submit sits at the end)."""
+    found = None
+    for b in page.query_selector_all("button, input[type=submit], input[type=button], a[role=button], [role=button], a"):
+        try:
+            if not b.is_visible() or not b.is_enabled() or b.evaluate("e => !!e.closest('#jab-panel')"):
+                continue
+            words = [(b.inner_text() or "").strip(), (b.get_attribute("aria-label") or "").strip(),
+                     (b.get_attribute("value") or "").strip()]
+            if any(w and pattern.match(w) for w in words):
+                found = b
+        except Exception:  # noqa: BLE001 - detached while looking
+            continue
+    return found
+
+
+def _shot(page, job_id: str, tag: str) -> str:
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    path = SHOTS / f"{datetime.now():%Y%m%d-%H%M%S}-{_safe(job_id)}-{tag}.png"
+    try:
+        page.screenshot(path=str(path), full_page=False)
+        return str(path)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def question_shot(page, job_id: str, question: str) -> str:
+    """The page with one question scrolled to the middle."""
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    path = SHOTS / f"{datetime.now():%Y%m%d-%H%M%S%f}-{_safe(job_id)}-q.png"
+    try:
+        q = (question or "").strip()
+        if q:
+            hit = page.get_by_text(q[:80], exact=False).first
+            if hit.count():
+                hit.evaluate("e => e.scrollIntoView({block: 'center'})")
+                time.sleep(0.3)
+        page.screenshot(path=str(path), full_page=False)
+        return str(path)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def review_lines(page) -> str:
+    """Every field and what it holds now, as the userscript reads it (custom dropdowns included)."""
+    fields = page.evaluate("() => window.__jabFieldsNow ? window.__jabFieldsNow() : []") or []
+    lines = []
+    for f in fields:
+        value = f.get("value")
+        if isinstance(value, list):
+            value = ", ".join(str(v) for v in value)
+        lines.append(f"{(f.get('question') or '?')[:120]}{' *' if f.get('required') else ''}: {str(value or '')[:300]}")
+    return "\n".join(lines)
+
+
+def record_review(page, job_id: str, max_shots: int = 8) -> tuple[list[str], str]:
+    """The filled form as sent: pictures top to bottom and its text, in data/atsapply/applied/<job>/."""
+    folder = APPLIED / f"{datetime.now():%Y%m%d-%H%M}-{_safe(job_id)}"
+    shots: list[str] = []
+    text = ""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        text = review_lines(page)
+        (folder / "review.txt").write_text(text)
+        # The Job Bot's own panel would cover the form in the pictures.
+        page.evaluate("() => { const p = document.getElementById('jab-panel'); if (p) p.style.display = 'none'; window.scrollTo(0, 0); }")
+        for n in range(max_shots):
+            time.sleep(0.3)
+            path = folder / f"review-{n + 1}.png"
+            page.screenshot(path=str(path), full_page=False)
+            shots.append(str(path))
+            moved = page.evaluate("() => { const y = window.scrollY; window.scrollBy(0, window.innerHeight * 0.85); return window.scrollY > y; }")
+            if not moved:
+                break
+    except Exception:  # noqa: BLE001 - a missing record never stops an application
+        pass
+    return shots, text
+
+
+def record_failure(page, job_id: str, tag: str, detail: str, questions: list[str] | None = None,
+                   job_url: str = "") -> str:
+    """Keep what is needed to fix a failure later: data/atsapply/failures/<time>-<job>-<tag>/
+    (screenshot, page HTML with the Job Bot's marks, its report) and a line in index.jsonl."""
+    when = datetime.now()
+    name = f"{when:%Y%m%d-%H%M%S}-{_safe(job_id)}-{tag}"
+    folder = FAILURES / name
+    folder.mkdir(parents=True, exist_ok=True)
+    info: dict = {"at": when.isoformat(timespec="seconds"), "job_id": job_id, "url": job_url or page.url,
+                  "page": page.url, "tag": tag, "detail": detail, "questions": list(questions or []), "status": "open"}
+    try:
+        page.screenshot(path=str(folder / "screen.png"), full_page=True)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        (folder / "page.html").write_text(page.content())
+        info["marked"] = page.evaluate("""() => [...document.querySelectorAll('.jab-missing, .jab-optional, .jab-unknown, .jab-unseen, [title^="Job Bot"]')]
+            .map((e) => ({title: e.title || '', text: (e.closest('fieldset, div') || e).innerText.trim().slice(0, 200),
+                          html: e.outerHTML.slice(0, 600)})).slice(0, 30)""")
+        info["defaults"] = page.evaluate("() => window.__jabFallbacks || []")
+    except Exception as exc:  # noqa: BLE001 - keep what we have
+        info["capture_error"] = str(exc)[:200]
+    (folder / "failure.json").write_text(json.dumps(info, indent=1, ensure_ascii=False, default=str))
+    with (FAILURES / "index.jsonl").open("a") as fh:
+        fh.write(json.dumps({k: info[k] for k in ("at", "job_id", "tag", "detail", "questions")}
+                            | {"folder": name, "status": "open"}, ensure_ascii=False) + "\n")
+    return str(folder / "screen.png")
+
+
+def _fail(page, job: dict, tag: str, status: str, detail: str, questions: list[str] | None = None) -> Outcome:
+    shot = record_failure(page, job["job_id"], tag, detail, questions, job.get("url", ""))
+    return Outcome(status, detail, shot, list(questions or []))
+
+
+VIEWPORT = {"width": 1280, "height": 900}
+#: How long after Submit the site has to say it received the application.
+CONFIRM_WAIT_S = 40.0
+
+
+def _open_form(page, site: sites.Site, url: str) -> str:
+    """Open the job's form. Returns "form", "closed", "login" or "none".
+
+    The bot's Edge stays minimised, which leaves a page a viewport of a few pixels:
+    forms then lay out wrongly and screenshots come out empty. The tab gets a desktop
+    viewport by emulation, so no window ever appears."""
+    try:
+        page.set_viewport_size(VIEWPORT)
+    except Exception:  # noqa: BLE001 - the form is still tried
+        pass
+    resp = page.goto(url, wait_until="domcontentloaded", timeout=60000)
+    try:
+        page.wait_for_load_state("networkidle", timeout=10000)
+    except Exception:  # noqa: BLE001 - busy pages never go idle; the form is usually there anyway
+        pass
+    if resp is not None and resp.status in (404, 410):
+        return "closed"
+    for attempt in range(2):
+        fields = page.evaluate(_FIELDS_JS)
+        text = _text(page, 6000)
+        if page.query_selector("input[type=password]") and fields < 6 or sites.LOGIN.search(text):
+            return "login"
+        # A closed job: Greenhouse sends us to the list of openings, whose search filters look like a
+        # form; an application form always has its upload box.
+        if sites.CLOSED.search(text) and (fields < 3 or not page.query_selector("input[type=file]")):
+            return "closed"
+        if fields >= 3:
+            return "form"
+        if attempt == 0:
+            opener = find_button(page, site.opener)
+            if opener is None:
+                break
+            opener.click()
+            try:
+                page.wait_for_load_state("networkidle", timeout=10000)
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(1.0)
+    return "none"
+
+
+def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
+    """Apply to one job (``job``: job_id, site, url, apply_url). Never guesses."""
+    job_id = job["job_id"]
+    site = sites.SITES.get(sites.kind(job["site"]))
+    if site is None:
+        return Outcome("skipped", f"{job['site']} is not a site the ATS bot knows")
+    state = _open_form(page, site, job["apply_url"])
+    if state == "closed":
+        return Outcome("closed", "the site says the job is closed", _shot(page, job_id, "closed"))
+    if state == "login":
+        return Outcome("login", "the site wants an account before applying", _shot(page, job_id, "login"))
+    if state == "none":
+        return _fail(page, job, "no-form", "error", "no application form found on the page")
+    try:
+        page.expose_function("__jabRequest", _forward)
+    except Exception:  # noqa: BLE001 - already exposed on this page
+        pass
+    _inject(page, job_id)
+    wait_filled(page)
+    fallbacks = page.evaluate("() => window.__jabFallbacks || []")
+    if captcha(page):
+        return Outcome("captcha", "the site shows a CAPTCHA", record_failure(page, job_id, "captcha", "CAPTCHA before Submit",
+                                                                             job_url=job.get("url", "")))
+    if fallbacks and bool(cfg().get("ask_unknown", True)):
+        # Unknown questions: never sent with guesses. The job waits for the operator's answers.
+        for d in fallbacks:
+            d["shot"] = question_shot(page, job_id, d.get("question") or "")
+        return Outcome("waiting", f"{len(fallbacks)} question(s) need your answer on Telegram",
+                       _shot(page, job_id, "waiting"), [d.get("question") or "" for d in fallbacks],
+                       [f"{(d.get('question') or '')[:90]} → {d.get('answer')}" for d in fallbacks], asks=fallbacks)
+    left = problems(page) + empty_required(page)
+    if left:
+        return _fail(page, job, "unanswered", "skipped", "a question has no stored answer", left)
+    if resume_attached(page, settings.resume_filename) is False:
+        return _fail(page, job, "resume", "skipped", "the tailored resume did not upload")
+    submit = find_button(page, site.submit)
+    if submit is None:
+        return _fail(page, job, "no-submit", "error", "no Submit button found")
+    review, review_text = record_review(page, job_id)
+    if dry_run:
+        submit.scroll_into_view_if_needed()
+        return Outcome("dry_run", "filled; stopped before Submit", _shot(page, job_id, "ready-to-submit"),
+                       review=review, review_text=review_text)
+    first = _text(page)
+    before, said_before, code_before = page.url, bool(site.success.search(first)), bool(sites.EMAIL_CODE.search(first))
+    submit.click()
+    log.info("atsapply_submitted", job_id=job_id)
+    try:
+        return _after_submit(page, job, site, before, said_before, code_before, review, review_text)
+    except Exception as exc:  # noqa: BLE001 - it may have gone through: never retried (no double application)
+        return Outcome("unconfirmed", f"pressed Submit, then: {str(exc)[:150]}", _shot(page, job_id, "unconfirmed"),
+                       review=review, review_text=review_text)
+
+
+def _after_submit(page, job: dict, site: sites.Site, before: str, said_before: bool, code_before: bool,
+                  review: list[str], review_text: str) -> Outcome:
+    """What the site did with the application. Once Submit is pressed, any doubt is "unconfirmed"
+    (the operator checks; never retried), so no job is applied to twice."""
+    job_id = job["job_id"]
+    deadline = time.monotonic() + CONFIRM_WAIT_S
+    while time.monotonic() < deadline:
+        time.sleep(0.8)
+        text = _text(page)
+        # The site's words count only if they are new, or the form has gone (an advert can say
+        # "thank you for your interest" before anything is sent).
+        if site.success.search(page.url) or (site.success.search(text) and (
+                not said_before or page.url != before or page.evaluate(_FIELDS_JS) < 3)):
+            return Outcome("applied", "submitted; the site confirmed it", _shot(page, job_id, "sent"),
+                           review=review, review_text=review_text)
+        if not code_before and sites.EMAIL_CODE.search(text):
+            return Outcome("email_code", "the site emailed a code to confirm the application",
+                           record_failure(page, job_id, "email-code", "a code was emailed", job_url=job.get("url", "")),
+                           review=review, review_text=review_text)
+        if captcha(page):
+            return Outcome("captcha", "the site showed a CAPTCHA after Submit",
+                           record_failure(page, job_id, "captcha", "CAPTCHA after Submit", job_url=job.get("url", "")))
+    left = problems(page)
+    if left and page.url == before:
+        # Still on the form, with the site's errors: it was not sent. Tried again later.
+        return _fail(page, job, "rejected", "skipped", "the site refused the form", left)
+    return Outcome("unconfirmed", "pressed Submit but saw no confirmation",
+                   record_failure(page, job_id, "no-confirm", "pressed Submit but saw no confirmation",
+                                  job_url=job.get("url", "")), review=review, review_text=review_text)

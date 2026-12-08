@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.9.5
+// @version      1.9.6
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -571,6 +571,9 @@
       if (/captcha/i.test((el.name || '') + (el.id || '') + (el.className || ''))) continue;
       const isFile = type === 'file';
       if (isFile && NO_FILES) continue;
+      // A hidden box a custom dropdown keeps for the browser's "required" check (react-select's
+      // requiredInput on Greenhouse): not a question of its own; the dropdown is (#290).
+      if (!isFile && el.tagName === 'INPUT' && el.getAttribute('aria-hidden') === 'true' && el.tabIndex < 0) continue;
       const isTick = el.tagName === 'INPUT' && (type === 'radio' || type === 'checkbox');
       const widget = el.tagName === 'SELECT' && !visible(el) ? backingWidget(el) : null;
       if (widget && (widget.matches('[role="combobox"]') || widget.querySelector('[role="combobox"]'))) { handled.add(el); continue; }
@@ -971,9 +974,14 @@
     for (const w of wants) {
       const want = n(w);
       if (!want) continue;
-      const hit = opts.find((o) => n(o.textContent) === want)
-        || opts.find((o) => n(o.textContent).startsWith(want + ' '))
-        || (want.length >= 4 ? opts.find((o) => (' ' + n(o.textContent) + ' ').includes(' ' + want + ' ')) : null);
+      const exact = opts.find((o) => n(o.textContent) === want);
+      if (exact) return exact;
+      // Several options holding the answer: the one with the fewest other words. "Careers page"
+      // is "MongoDB Careers Page", not "College Careers Page / Event" listed before it (#290).
+      const words = (o) => n(o.textContent).split(' ').length;
+      const fewest = (list) => list.reduce((best, o) => (best === null || words(o) < words(best) ? o : best), null);
+      const hit = fewest(opts.filter((o) => n(o.textContent).startsWith(want + ' ')))
+        || (want.length >= 4 ? fewest(opts.filter((o) => (' ' + n(o.textContent) + ' ').includes(' ' + want + ' '))) : null);
       if (hit) return hit;
     }
     return null;
@@ -1250,7 +1258,14 @@
       }
       case 'combobox': {
         if (el.tagName === 'BUTTON' || !NATIVE.test(el.tagName)) { const t = shownText(el); return PLACEHOLDER.test(t) ? '' : t; }
-        const box = el.closest('[class*="control" i], [class*="container" i]');
+        // react-select shows the choice beside its input, not in it: the nearest box holding it
+        // (Greenhouse nests the input in its own "input-container", #290).
+        const VALUE = '[class*="single-value" i], [class*="singleValue" i], [class*="multi-value__label" i], [class*="multiValueLabel" i]';
+        // Never so far up that the box holds another field (its value is not this one's).
+        const alone = (b) => b.querySelectorAll('input:not([type=hidden]), select, textarea').length <= 1;
+        let box = el.parentElement;
+        for (let d = 0; box && d < 5 && alone(box) && !box.querySelector(VALUE); d++) box = box.parentElement;
+        if (!box || !alone(box) || !box.querySelector(VALUE)) box = el.closest('[class*="control" i], [class*="container" i]');
         const one = box && box.querySelector('[class*="single-value" i], [class*="singleValue" i]');
         if (one) return clean(one.textContent);
         const many = box ? [...box.querySelectorAll('[class*="multi-value__label" i], [class*="multiValueLabel" i]')]
