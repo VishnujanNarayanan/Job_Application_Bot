@@ -146,7 +146,7 @@ def notify_review(text: str, shots: list[str], review_text: str, job_id: str) ->
 
     def send() -> None:
         try:
-            title = text.splitlines()[0].replace("✅ Applied (Easy Apply): ", "")
+            title = re.sub(r"^✅ Applied \([^)]*\): ", "", text.splitlines()[0])  # Easy Apply or an ATS (#290)
             link = post_review(title, shots, review_text)
             if link:
                 notify(text + f"\n\n🔎 See what was sent → {link}")

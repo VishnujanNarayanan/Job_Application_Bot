@@ -9,6 +9,22 @@ and this project loosely tracks iterations rather than semver.
 
 ### Added
 
+- **ATS auto-apply (#290).** `python -m src.cli.atsapply` applies to matches on
+  company career sites in a second Job Bot Edge, with its own profile, ports and
+  state, beside the LinkedIn bot. The userscript fills each form in auto mode and
+  uploads the tailored PDF. The bot refuses to send a form while a required
+  field is empty, checks that the resume went up, presses Submit and reads the
+  site's confirmation. Unknown questions make the job wait on the questions bot.
+  A CAPTCHA, an emailed code or a login wall stops the job and you get a
+  screenshot. It applies non-stop to matches from the last 48 hours, on
+  Greenhouse first, and ships disabled, in dry-run mode. See `docs/atsapply.md`.
+- **Autofill fixes found on live Greenhouse forms (#290).** "How did you hear"
+  now prefers the employer's own careers page by name ("MongoDB Careers Page",
+  not "College Careers Page / Event"). Custom dropdowns are read back from the
+  choice they show. React-select's hidden "required" boxes are no longer taken
+  as questions. "Employed by a Vista portfolio company?" is no longer the
+  portfolio link.
+
 - **Application-form autofill (#154).** The Telegram Apply link now carries
   `#jab=<job_id>`, which the ATS's server never sees, so it opens the posting
   exactly as before when the laptop is off. A Violentmonkey userscript, served

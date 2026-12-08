@@ -1,0 +1,122 @@
+<!doctype html><html><head><title>Job Application for Data Engineer at Example Co</title></head><body>
+<!-- Made-up, shaped like Greenhouse's hosted application form (job-boards.greenhouse.io):
+     labelled inputs with "*" for required, a resume field whose file input is hidden
+     behind an "Attach" button, custom questions as selects, voluntary self-ID selects,
+     and "Submit application". Query switches: ?closed=1, ?captcha=1, ?code=1. -->
+<main id="app">
+<h1>Data Engineer</h1>
+<p>Example Co · Pune, India</p>
+<p>Thank you for your interest in Example Co. We build data platforms.</p>
+<form id="application-form" novalidate>
+  <h2>Apply for this job</h2>
+  <div class="field"><label for="first_name">First Name<span>*</span></label><input id="first_name" name="first_name" type="text" aria-required="true"></div>
+  <div class="field"><label for="last_name">Last Name<span>*</span></label><input id="last_name" name="last_name" type="text" aria-required="true"></div>
+  <div class="field"><label for="email">Email<span>*</span></label><input id="email" name="email" type="email" aria-required="true"></div>
+  <div class="field"><label for="phone">Phone</label><input id="phone" name="phone" type="tel"></div>
+  <div class="field"><label for="city">Location (City)</label><input id="city" name="city" type="text"></div>
+  <div class="field" id="resume-field">
+    <div class="label" id="resume-label">Resume/CV<span>*</span></div>
+    <div class="file-upload">
+      <button type="button" id="attach" onclick="document.getElementById('resume').click()">Attach</button>
+      <button type="button">Dropbox</button><button type="button">Enter manually</button>
+      <input type="file" id="resume" name="resume" aria-labelledby="resume-label" accept=".pdf,.doc,.docx,.txt,.rtf" style="position:absolute;left:-9999px">
+      <span id="resume-name"></span>
+    </div>
+    <p class="hint">Accepted file types: pdf, doc, docx, txt, rtf</p>
+  </div>
+  <!-- react-select, as Greenhouse draws it: the choice shows in a "single-value" div beside
+       the input (which stays empty), inside its own "input-container". -->
+  <div class="field"><label id="q_sponsor-label" for="q_sponsor">Will you now or in the future require sponsorship to work in India?<span>*</span></label>
+    <div class="rs" data-options='["Yes","No"]' data-id="q_sponsor" data-required="true"></div></div>
+  <div class="field"><label id="q_heard-label" for="q_heard">How did you learn about this job?<span>*</span></label>
+    <div class="rs" data-options='["Glassdoor","College Careers Page / Event","Example Co Careers Page","Example Co Event","LinkedIn","Other"]' data-id="q_heard" data-required="true"></div></div>
+  <h3>Voluntary Self-Identification</h3>
+  <div class="field"><label for="gender">Gender</label>
+    <select id="gender"><option value="">Select...</option><option>Male</option><option>Female</option><option>Decline To Self Identify</option></select></div>
+  <div id="errors" role="alert"></div>
+  <button type="submit" id="submit">Submit application</button>
+</form>
+</main>
+<script>
+// A small react-select: control > value-container > (placeholder | single-value) + input-container > input.
+const picked = {};
+for (const host of document.querySelectorAll('.rs')) {
+  const id = host.dataset.id, opts = JSON.parse(host.dataset.options);
+  host.innerHTML = `<div class="select__control"><div class="select__value-container">
+      <div class="select__placeholder">Select...</div>
+      <div class="select__input-container" data-value=""><input class="select__input" id="${id}" type="text" role="combobox"
+        aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-labelledby="${id}-label"
+        aria-required="${host.dataset.required}" autocomplete="off" value=""></div></div>
+      <div class="select__indicators"><button type="button" aria-label="Toggle flyout" tabindex="-1">v</button></div></div>
+      <input required tabindex="-1" aria-hidden="true" class="requiredInput" value=""
+        style="opacity:0;width:100%;height:1px;position:relative;display:block;pointer-events:none">`;
+  const input = host.querySelector('input'), value = host.querySelector('.select__value-container');
+  let menu = null;
+  const close = () => { if (menu) { menu.remove(); menu = null; } input.setAttribute('aria-expanded', 'false'); };
+  const open = () => {
+    close();
+    menu = document.createElement('div');
+    menu.className = 'select__menu'; menu.setAttribute('role', 'listbox'); menu.id = id + '-listbox';
+    input.setAttribute('aria-controls', menu.id); input.setAttribute('aria-expanded', 'true');
+    const f = input.value.trim().toLowerCase();
+    for (const o of opts.filter((x) => !f || x.toLowerCase().includes(f))) {
+      const d = document.createElement('div');
+      d.className = 'select__option'; d.setAttribute('role', 'option'); d.textContent = o;
+      d.addEventListener('mousedown', (e) => { e.preventDefault(); choose(o); });
+      d.addEventListener('click', () => choose(o));
+      menu.appendChild(d);
+    }
+    host.appendChild(menu);
+  };
+  const choose = (o) => {
+    picked[id] = o;
+    value.querySelectorAll('.select__placeholder, .select__single-value').forEach((x) => x.remove());
+    const v = document.createElement('div'); v.className = 'select__single-value'; v.textContent = o;
+    value.insertBefore(v, value.firstChild);
+    input.value = ''; close();
+  };
+  input.addEventListener('mousedown', open); input.addEventListener('click', open); input.addEventListener('focus', open);
+  input.addEventListener('input', open);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  host.querySelector('button').addEventListener('click', open);
+}
+const q = new URLSearchParams(location.search);
+if (q.get('closed')) {
+  // As Greenhouse does: the list of openings, with its search filters, and a notice.
+  document.getElementById('app').innerHTML = '<div role="alert">The job you are looking for is no longer open.</div>'
+    + '<h1>Current openings at Example Co</h1><label>Search <input type="text"></label>'
+    + '<label>Department <input type="text" role="combobox"></label><label>Office <input type="text" role="combobox"></label><p>0 jobs</p>';
+}
+if (q.get('captcha')) {
+  const f = document.createElement('iframe');
+  f.src = 'https://www.google.com/recaptcha/api2/bframe?k=test';
+  f.style.cssText = 'width:400px;height:580px;border:0;display:block';
+  document.body.appendChild(f);
+}
+const resume = document.getElementById('resume');
+if (resume) resume.addEventListener('change', (e) => {
+  document.getElementById('resume-name').textContent = e.target.files[0] ? e.target.files[0].name : '';
+});
+const form = document.getElementById('application-form');
+if (form) form.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const v = (id) => (id in picked ? picked[id] : document.getElementById(id).value.trim());
+  const missing = [];
+  for (const id of ['first_name', 'last_name', 'email', 'q_sponsor', 'q_heard']) if (!v(id)) missing.push(id);
+  if (!resume.files.length) missing.push('resume');
+  if (missing.length) {
+    document.getElementById('errors').textContent = 'Please complete the required fields: ' + missing.join(', ');
+    return;
+  }
+  window.__submitted = {first: v('first_name'), email: v('email'), sponsor: v('q_sponsor'), heard: v('q_heard'),
+                        resume: resume.files[0].name};
+  if (q.get('silent')) return;  // sent, but the page shows nothing
+  if (q.get('code')) {
+    document.getElementById('app').innerHTML = '<h2>Verify your email</h2><p>Enter the 8-character code sent to your email to finish your application.</p><input id="code">';
+    return;
+  }
+  history.pushState({}, '', location.pathname.replace(/\/?$/, '') + '/confirmation');
+  document.getElementById('app').innerHTML = '<h1>Thank you for applying.</h1><p>Your application has been received.</p>';
+});
+</script>
+</body></html>

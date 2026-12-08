@@ -154,6 +154,27 @@ def test_how_heard(facts) -> None:
     assert linked["value"] == "LinkedIn"
 
 
+def test_portfolio_company_question_is_not_the_portfolio_link(facts) -> None:
+    """#290: "employed by a Vista portfolio company?" (Yes/No) is no link to the operator's work."""
+    q = ("Are you currently employed by a Vista portfolio company? Or have you ever taken a pre-employment "
+         "assessment with a Vista portfolio company?")
+    assert _one(facts, q, "select", options=["Yes", "No"])["key"] != "portfolio"
+    assert _one(facts, "Portfolio URL")["key"] == "portfolio"
+    assert _one(facts, "Website")["key"] == "portfolio"
+
+
+def test_how_heard_names_the_employers_own_careers_page(facts) -> None:
+    """#290: on MongoDB's form "Careers page" also sits inside "College Careers Page / Event",
+    listed first. The employer's page by name comes before the generic words."""
+    opts = ["College Careers Page / Event", "MongoDB Careers Page", "LinkedIn", "Other"]
+    got = _one(facts, "How did you learn about this job?", "select", options=opts,
+               job={"company": "MongoDB", "site": "ats:greenhouse"})
+    assert got["value"] == "MongoDB Careers Page"
+    got = _one(facts, "How did you hear about us?", "select", options=["Razorpay Website", "Careers page event"],
+               job={"company": "Razorpay Software Private Limited"})
+    assert got["value"] == "Razorpay Website"
+
+
 def test_address_fields(facts) -> None:
     assert _one(facts, "Address")["value"].startswith("1 Example Road, Pune")
     assert _one(facts, "Address line 1")["value"] == "1 Example Road"

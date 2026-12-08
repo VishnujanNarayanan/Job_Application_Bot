@@ -129,6 +129,7 @@ data/ats_sites.json
 data/ats_sites.json.tmp
 # Easy Apply bot: screenshots of filled forms (personal data) and its run state.
 data/autoapply/
+data/atsapply/
 
 # Local caches: the profile embeddings cache holds profile text (#201)
 data/cache/
