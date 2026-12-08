@@ -192,3 +192,43 @@ def test_a_question_sent_the_old_way_still_gets_a_saved_message(bot, monkeypatch
                                                 "reply_to_message": {"message_id": msg_id}}})
     assert questions.poll() == 1
     assert sent[-1][0] == "sendMessage" and sent[-1][1]["text"].startswith("✅ Saved")
+
+
+def test_a_dropped_connection_is_tried_again(monkeypatch) -> None:
+    """"Connection reset by peer" lost questions and outcomes (#290): a send is tried again."""
+    import requests
+
+    calls = []
+
+    class Reply:
+        def json(self):
+            return {"ok": True, "result": {"message_id": 5}}
+
+    def flaky(url, **kw):
+        calls.append(url)
+        if len(calls) < 3:
+            raise requests.ConnectionError("Connection aborted.")
+        return Reply()
+
+    monkeypatch.setattr(requests, "post", flaky)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    assert questions.post("t", "sendMessage", json_body={"text": "hi"})["ok"]
+    assert len(calls) == 3
+
+
+def test_a_message_telegram_cant_read_as_markdown_goes_as_plain_text(monkeypatch) -> None:
+    """A "_" in a company or link made Telegram refuse the Markdown, and the outcome was lost."""
+    from src.autoapply import run
+
+    sent = []
+
+    def fake(method, **kw):
+        sent.append(kw["json_body"])
+        if kw["json_body"].get("parse_mode"):
+            return {"ok": False, "description": "Bad Request: can't parse entities: can't find end of the entity"}
+        return {"ok": True}
+
+    monkeypatch.setattr(run, "_main_bot", fake)
+    run.notify("🧪 Dry run (Greenhouse): third_bridge — Data Engineer")
+    assert [m.get("parse_mode") for m in sent] == ["Markdown", None]
+    assert sent[-1]["text"].endswith("Data Engineer")

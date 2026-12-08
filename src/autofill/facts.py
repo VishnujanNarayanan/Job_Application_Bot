@@ -36,6 +36,25 @@ _ROOT = Path(__file__).resolve().parents[2]
 PROFILE_JSON = _ROOT / "master_profile.json"
 ANSWERS_PATH = _ROOT / "data" / "ats_answers.yaml"
 LEARNED_PATH = _ROOT / "data" / "ats_learned.yaml"
+#: Rules the operator confirmed once on Telegram ("keep" its guess, #290): the bots fill them
+#: without asking again (salary from the CTC rule, work rights with no country named, ...).
+CONFIRMED_PATH = _ROOT / "data" / "ats_confirmed.yaml"
+
+
+def confirmed_rules() -> set[str]:
+    try:
+        data = yaml.safe_load(CONFIRMED_PATH.read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        return set()
+    return {str(k) for k in data.get("rules") or []}
+
+
+def confirm_rule(key: str) -> None:
+    rules = sorted(confirmed_rules() | {key})
+    CONFIRMED_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIRMED_PATH.with_suffix(".part")
+    tmp.write_text(yaml.safe_dump({"rules": rules}, sort_keys=False))
+    tmp.replace(CONFIRMED_PATH)
 #: Submitted unchanged this many times, a learned answer is filled without an outline.
 TRUSTED_AFTER = 2
 

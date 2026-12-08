@@ -1138,6 +1138,7 @@ atsapply:
   never_skip: true          # the userscript records each unknown question instead of leaving it
   fill_wait_seconds: 45     # longest wait for the userscript to fill a page (uploads included)
   start_minimized: true
+  offscreen: true          # and off-screen: a window that comes back up never covers the operator's work
   edge_exe: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
   edge_profile: "C:\\Users\\ASUS\\AppData\\Local\\JobBot\\AtsProfile"
   cdp_port: 9225

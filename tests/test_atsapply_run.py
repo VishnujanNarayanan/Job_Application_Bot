@@ -124,9 +124,15 @@ def test_a_site_worker_takes_only_its_own_jobs_one_at_a_time(sent, monkeypatch) 
         def goto(self, *_a, **_k) -> None:
             pass
 
+    class Context:
+        pages: list = []
+
+        def on(self, *_a) -> None:
+            pass
+
     @contextmanager
     def attached():
-        yield object()
+        yield Context()
 
     def apply(page, job, *, dry_run, log):
         opened.append(job["job_id"])
@@ -144,6 +150,7 @@ def test_a_site_worker_takes_only_its_own_jobs_one_at_a_time(sent, monkeypatch) 
     monkeypatch.setattr(edge, "attached", attached)
     monkeypatch.setattr(edge, "healthy", lambda context: True)
     monkeypatch.setattr(edge, "new_tab", lambda context: Tab())
+    monkeypatch.setattr(edge, "minimize", lambda page: None)
     monkeypatch.setattr(ats_apply, "apply", apply)
     monkeypatch.setattr(li, "prefetch_resumes", ready)
     monkeypatch.setattr(runner, "candidates", lambda tried, waiting, now=None:

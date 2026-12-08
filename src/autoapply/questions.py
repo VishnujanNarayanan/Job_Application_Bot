@@ -95,16 +95,38 @@ def _redact(text: str) -> str:
     return re.sub(r"bot\d+:[A-Za-z0-9_-]+", "bot<token>", text)
 
 
-def _call(method: str, _timeout: float = 15, **payload: Any) -> dict[str, Any] | None:
+def post(token: str, method: str, *, timeout: float = 15, json_body: dict[str, Any] | None = None,
+         data: dict[str, Any] | None = None, photo: str | None = None) -> dict[str, Any]:
+    """One Bot API call; its reply body. A dropped connection ("Connection reset by peer", seen
+    with several bots sending at once) is tried again, up to 3 times: a lost message is a
+    question or an outcome the operator never sees. Other errors raise at once."""
+    import time
+
     import requests
 
+    url = API.format(token=token, method=method)
+    for attempt in range(3):
+        try:
+            if photo:
+                with open(photo, "rb") as fh:
+                    r = requests.post(url, data=data, files={"photo": fh}, timeout=timeout)
+            else:
+                r = requests.post(url, json=json_body, timeout=timeout)
+            return r.json()
+        except requests.ConnectionError:
+            if attempt == 2:
+                raise
+            time.sleep(2 + 3 * attempt)
+    return {}
+
+
+def _call(method: str, _timeout: float = 15, **payload: Any) -> dict[str, Any] | None:
     token = _token()
     if not token:
         log.warning("questions_bot_missing", why="no TELEGRAM_QUESTIONS_BOT_TOKEN or TELEGRAM_BOT_TOKEN")
         return None
     try:
-        r = requests.post(API.format(token=token, method=method), json=payload, timeout=_timeout)
-        body = r.json()
+        body = post(token, method, timeout=_timeout, json_body=payload)
         if not body.get("ok"):
             log.warning("questions_bot_call_failed", method=method, error=str(body.get("description"))[:200])
             return None
@@ -116,18 +138,13 @@ def _call(method: str, _timeout: float = 15, **payload: Any) -> dict[str, Any] |
 
 def _send_photo(path: str | None, caption: str, markup: dict[str, Any] | None) -> dict[str, Any] | None:
     """The question as a photo of its box, captioned; None if it can't be sent."""
-    import requests
-
     token = _token()
     if not token or not path or not Path(path).exists():
         return None
     try:
-        with open(path, "rb") as fh:
-            r = requests.post(API.format(token=token, method="sendPhoto"), timeout=30,
-                              data={"chat_id": _chat(), "caption": caption[:1024],
-                                    **({"reply_markup": json.dumps(markup)} if markup else {})},
-                              files={"photo": fh})
-        body = r.json()
+        body = post(token, "sendPhoto", timeout=30, photo=path,
+                    data={"chat_id": _chat(), "caption": caption[:1024],
+                          **({"reply_markup": json.dumps(markup)} if markup else {})})
         if not body.get("ok"):
             log.warning("questions_bot_call_failed", method="sendPhoto", error=str(body.get("description"))[:200])
             return None

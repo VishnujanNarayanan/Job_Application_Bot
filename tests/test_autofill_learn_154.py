@@ -377,3 +377,11 @@ def test_more_ats_wordings_290(facts) -> None:
     """Questions met on live Ashby and Keka forms (#290)."""
     assert _one(facts, "Where have you most recently worked?")["key"] == "current_company"
     assert _one(facts, "Available To Join (in days)")["key"] == "notice_period"
+
+
+def test_relatives_in_the_first_degree_is_not_an_education_question_290(facts) -> None:
+    """NICE's "Do you have any first degree/blood relatives working at NICE?" was answered
+    "B.Tech": the word "degree" read it as the education question."""
+    d = _one(facts, "Do you have any first degree/blood relatives working at NICE?")
+    assert d.get("key") != "degree" and d.get("value") != "B.Tech"
+    assert _one(facts, "Highest degree")["key"] == "degree"

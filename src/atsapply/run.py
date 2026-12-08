@@ -301,6 +301,9 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
     with edge.attached() as context:
         page = edge.new_tab(context)
         page.on("dialog", _answer_dialog)
+        # A page a site opens (a pop-up, a link in a new window) comes up in front of the
+        # operator: minimised at once, closed after the job.
+        context.on("page", edge.minimize)
         while not limit or len(done) < limit:
             jobs = jobs_next()
             if not jobs:
@@ -310,7 +313,13 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
                     ready.update(prefetch_resumes([j["job_id"]]))
             job = jobs[0]
             ready[job["job_id"]].wait(timeout=180)
+            edge.minimize(page)  # down again before each job, whatever brought it up
             outcome = _apply_one(page, job, dry=dry)
+            for extra in [p for p in context.pages if p != page and not p.is_closed()]:
+                try:
+                    extra.close()  # a pop-up the job opened (the bot works in Edge's one tab)
+                except Exception:  # noqa: BLE001
+                    pass
             log.info("atsapply_outcome", worker=who, job_id=job["job_id"], status=outcome.status, detail=outcome.detail)
             if outcome.status == "error" and not_the_jobs_fault(outcome.detail):
                 # Offline, or Edge gone: every next job would fail the same way. Stop without using a try.

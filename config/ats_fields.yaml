@@ -183,7 +183,9 @@ fields:
   degree:
     asks: ["degree", "highest degree", "highest qualification", "qualification", "highest level of education",
            "education level", "level of education", "highest education"]
-    not: ["institution", "university", "college", "school", "year", "major", "field", "gpa", "grade", "percentage"]
+    not: ["institution", "university", "college", "school", "year", "major", "field", "gpa", "grade", "percentage",
+          # "first degree/blood relatives working at NICE?" is about family, not education (#290)
+          "first degree", "second degree", "relative", "relatives", "related to", "family", "blood"]
   field_of_study:
     asks: ["field of study", "major", "discipline", "specialisation", "specialization", "branch", "stream"]
   university:

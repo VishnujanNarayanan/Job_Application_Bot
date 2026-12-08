@@ -27,7 +27,7 @@ from urllib.parse import urlparse
 
 import yaml
 
-from src.autofill.facts import Facts
+from src.autofill.facts import Facts, confirmed_rules
 
 _FIELDS_PATH = Path(__file__).resolve().parents[2] / "config" / "ats_fields.yaml"
 
@@ -1254,6 +1254,15 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                 source = own.get("source") if own else f"fact:{key}"
                 if own and not own.get("trusted", True) and action == "fill":
                     action = "review"
+                if action == "review":
+                    # A doubt the operator settled once on Telegram is never a doubt again (#290):
+                    # their own answer to this question, else the rule they confirmed.
+                    mine, score = _operator_answer(question, f.get("options"), facts, site) if question else (None, 0)
+                    if mine is not None and score >= SAME and mine.get("trusted", True) and mine.get("asked"):
+                        value = Answer(mine["answer"], mine.get("choose") or [], mine.get("only_if_required", False))
+                        action, source = "fill", mine.get("source")
+                    elif key in confirmed_rules():
+                        action = "fill"
         if value is None and action == "unknown" and question and ftype in ("text", "textarea", "") \
                 and (m := _SAYS_NA.search(question)):
             # Nothing better known, and the question says what to enter when it doesn't apply.
