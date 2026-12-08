@@ -1,11 +1,14 @@
-"""The ATS runner (#290): apply to recent company-site matches, one after another.
+"""The ATS runner (#290): apply to recent company-site matches, one job per ATS at a time.
 
     python -m src.cli.atsapply run --force        # apply to the next jobs now (respects dry_run)
     python -m src.cli.atsapply run --job <job_id> # just this job
     python -m src.cli.atsapply loop               # non-stop while the laptop is on
 
-Its own process, Edge (profile, ports) and state, apart from the LinkedIn bot:
-both apply at once. The operator's rules: no gaps, no cap, no daily plan. It
+Apart from the LinkedIn bot, both apply at once. Each ATS (Greenhouse, Lever, ...) has
+its own process and its own Edge (profile and ports from ``site_conf``), so a Greenhouse,
+a Lever and an Ashby job are filled at the same time; a site's own jobs go one after
+another. One Edge per site, not one Edge shared: two Playwright connections to one Edge
+left its pages frozen ("Paused in debugger"). The operator's rules: no gaps, no cap, no daily plan. It
 applies while there is a recent match (``max_match_age_hours``) on a site it
 knows (``sites``) and waits ``idle_minutes`` when there is none.
 
@@ -17,7 +20,12 @@ Telegram: the same bots as the LinkedIn runner for now (#289 splits them).
 from __future__ import annotations
 
 import json
+import os
+import signal
+import subprocess
+import sys
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -42,6 +50,12 @@ LABELS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "worka
           "rippling": "Rippling"}
 
 
+#: Each site's port pair is cdp_port / cdp_relay_port + 2 x its place here (fixed: a site
+#: keeps its ports and profile whatever ``sites`` lists). New sites go at the end.
+SITE_ORDER = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters", "keka", "bamboohr", "recruitee",
+              "rippling")
+
+
 def cfg():
     return settings.atsapply
 
@@ -60,11 +74,35 @@ def save_state(state: dict) -> None:
     tmp.replace(STATE)
 
 
-def use_ats_edge() -> None:
-    """Point the Edge driver at the ATS bot's own Edge (profile, ports), never LinkedIn's."""
+def site_conf(kind: str):
+    """``kind``'s own Edge: profile <edge_profile>-<kind>, ports moved up by 2 per place in SITE_ORDER."""
+    from src.config import Section
+
+    c = cfg()
+    n = SITE_ORDER.index(kind) if kind in SITE_ORDER else len(SITE_ORDER) + sorted(LABELS).index(kind)
+    return Section({**c._data, "edge_profile": f"{c.edge_profile}-{kind}",
+                    "cdp_port": int(c.cdp_port) + 2 * n, "cdp_relay_port": int(c.cdp_relay_port) + 2 * n})
+
+
+def use_ats_edge(kind: str) -> None:
+    """Point the Edge driver at this site's own Edge (profile, ports), never LinkedIn's or another site's."""
     from src.autoapply import edge
 
-    edge.use(cfg(), HOME)
+    edge.use(site_conf(kind), HOME)
+
+
+@contextmanager
+def _state_locked():
+    """The site processes share one state file: each change is read, made and saved under this lock."""
+    import fcntl
+
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    with open(STATE.with_suffix(".lock"), "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 def candidates(tried: dict, waiting: dict, *, now: datetime | None = None) -> list[dict]:
@@ -213,70 +251,169 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     save_state(state)
 
 
-def run_once(*, dry_run: bool | None = None, force: bool = False, job_id: str | None = None,
-             limit: int = 0) -> dict:
-    """Apply to every job in the queue now (or just ``job_id``), one after another.
-    ``force`` ignores ``enabled``; ``limit`` stops after that many jobs (0: all)."""
+def _site_queue(kind: str, dry: bool) -> list[dict]:
+    with _state_locked():
+        return [j for j in queue(load_state(), dry) if sites.kind(j["site"]) == kind]
+
+
+def _report(job: dict, outcome, *, dry: bool) -> None:
+    with _state_locked():
+        report(load_state(), job, outcome, dry=dry)
+
+
+def _apply_one(page, job: dict, *, dry: bool):
     from src.atsapply.apply import apply, record_failure
-    from src.autoapply import edge, questions
     from src.autoapply.linkedin import Outcome
+    from src.autoapply.run import not_the_jobs_fault
+
+    try:
+        return apply(page, job, dry_run=dry, log=log)
+    except Exception as exc:  # noqa: BLE001 - one job must not stop the run
+        outcome = Outcome("error", str(exc)[:200])
+        if not not_the_jobs_fault(outcome.detail):
+            try:
+                outcome.screenshot = record_failure(page, job["job_id"], "exception", str(exc)[:500], job_url=job["url"])
+            except Exception:  # noqa: BLE001
+                pass
+        return outcome
+
+
+def _answer_dialog(dialog) -> None:
+    """Leave when a page asks "Leave site?"; close any other alert or question unanswered."""
+    try:
+        dialog.accept() if dialog.type == "beforeunload" else dialog.dismiss()
+    except Exception:  # noqa: BLE001 - already gone
+        pass
+
+
+def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
+    """Apply to ``jobs_next()``'s first job, again and again, in this Edge's tab, until it
+    returns none (or ``limit`` jobs). Stops early when offline or Edge is gone."""
+    from src.autoapply import edge
     from src.autoapply.run import not_the_jobs_fault, prefetch_resumes
 
-    c = cfg()
-    dry = bool(c.dry_run) if dry_run is None else dry_run
-    if not force and not bool(c.enabled):
-        return {"ran": False, "why": "atsapply.enabled is false"}
-    use_ats_edge()
-    state = load_state()
-    questions.resolve_known()  # waiting questions a newer rule or answer settles
-    if job_id:
-        one = one_job(job_id)
-        jobs = [one] if one else []
-    else:
-        jobs = queue(state, dry)
-    if limit:
-        jobs = jobs[:limit]
-    log.info("atsapply_queue", jobs=len(jobs), dry_run=dry)
-    if not jobs:
-        return {"ran": True, "applied": 0, "why": "no recent match on a known site"}
-    done = []
+    done: list[dict] = []
+    ready: dict = {}
     with edge.attached() as context:
         if not edge.healthy(context):
-            log.warning("atsapply_edge_restart", why="the tab did not navigate")
+            log.warning("atsapply_edge_restart", worker=who, why="the tab did not navigate")
             edge.restart()
-    ready = prefetch_resumes([j["job_id"] for j in jobs])
     with edge.attached() as context:
         page = edge.new_tab(context)
-        for job in jobs:
-            ready[job["job_id"]].wait(timeout=180)  # its tailored PDF, rendered before the form opens
-            try:
-                outcome = apply(page, job, dry_run=dry, log=log)
-            except Exception as exc:  # noqa: BLE001 - one job must not stop the run
-                outcome = Outcome("error", str(exc)[:200])
-                if not not_the_jobs_fault(outcome.detail):
-                    try:
-                        outcome.screenshot = record_failure(page, job["job_id"], "exception", str(exc)[:500], job_url=job["url"])
-                    except Exception:  # noqa: BLE001
-                        pass
-            log.info("atsapply_outcome", job_id=job["job_id"], status=outcome.status, detail=outcome.detail)
+        page.on("dialog", _answer_dialog)
+        while not limit or len(done) < limit:
+            jobs = jobs_next()
+            if not jobs:
+                break
+            for j in jobs[:2]:  # this one's PDF, and the next's while this form is filled
+                if j["job_id"] not in ready:
+                    ready.update(prefetch_resumes([j["job_id"]]))
+            job = jobs[0]
+            ready[job["job_id"]].wait(timeout=180)
+            outcome = _apply_one(page, job, dry=dry)
+            log.info("atsapply_outcome", worker=who, job_id=job["job_id"], status=outcome.status, detail=outcome.detail)
             if outcome.status == "error" and not_the_jobs_fault(outcome.detail):
                 # Offline, or Edge gone: every next job would fail the same way. Stop without using a try.
-                log.warning("atsapply_stopped_offline", job_id=job["job_id"], detail=outcome.detail[:120])
+                log.warning("atsapply_stopped_offline", worker=who, job_id=job["job_id"], detail=outcome.detail[:120])
                 done.append({**job, "status": "offline", "detail": outcome.detail})
                 break
-            report(state, job, outcome, dry=dry)
+            _report(job, outcome, dry=dry)
             done.append({**job, "status": outcome.status, "detail": outcome.detail})
         try:
             page.goto(HOME, timeout=10000)
         except Exception:  # noqa: BLE001
             pass
-    return {"ran": True, "dry_run": dry,
-            "results": [{k: d[k] for k in ("job_id", "status", "detail")} for d in done]}
+    return done
+
+
+def _results(done: list[dict]) -> list[dict]:
+    return [{k: d[k] for k in ("job_id", "status", "detail")} for d in done]
+
+
+def run_site(kind: str, *, dry: bool, limit: int = 0) -> list[dict]:
+    """One ATS's recent matches, in its own Edge, one after another until none is left. Each
+    pick is made afresh, so matches that arrive meanwhile and answered questions join the line."""
+    use_ats_edge(kind)
+    return _work(lambda: _site_queue(kind, dry), dry=dry, limit=limit, who=kind)
+
+
+def _cli(*args: str) -> list[str]:
+    return [sys.executable, "-m", "src.cli.atsapply", *args]
+
+
+def run_once(*, dry_run: bool | None = None, force: bool = False, job_id: str | None = None,
+             limit: int = 0, site: str | None = None) -> dict:
+    """Apply to the queue now: every ATS at once, each in its own process and Edge, a site's
+    jobs one after another (or just ``site``, or just ``job_id``). ``force`` ignores
+    ``enabled``; ``limit`` stops each site after that many jobs (0: all)."""
+    from src.autoapply import questions
+
+    c = cfg()
+    dry = bool(c.dry_run) if dry_run is None else dry_run
+    if not force and not bool(c.enabled):
+        return {"ran": False, "why": "atsapply.enabled is false"}
+    questions.resolve_known()  # waiting questions a newer rule or answer settles
+    if job_id:
+        one = one_job(job_id)
+        if not one:
+            return {"ran": True, "applied": 0, "why": f"no such job: {job_id}"}
+        use_ats_edge(sites.kind(one["site"]))
+        pending = [one]
+        return {"ran": True, "dry_run": dry,
+                "results": _results(_work(lambda: [pending.pop()] if pending else [], dry=dry, who="one"))}
+    if site:
+        return {"ran": True, "dry_run": dry, "results": _results(run_site(site, dry=dry, limit=limit))}
+    with _state_locked():
+        kinds = sorted({sites.kind(j["site"]) for j in queue(load_state(), dry)})
+    log.info("atsapply_queue", sites=kinds, dry_run=dry)
+    if not kinds:
+        return {"ran": True, "applied": 0, "why": "no recent match on a known site"}
+    flags = (["--live"] if not dry else ["--dry"]) + (["--limit", str(limit)] if limit else [])
+    procs = {k: subprocess.Popen(_cli("run", "--site", k, "--json-last", *flags), stdout=subprocess.PIPE, text=True)
+             for k in kinds}
+    results: list[dict] = []
+    for k, pr in procs.items():
+        out, _ = pr.communicate()
+        try:
+            results += json.loads(out.strip().splitlines()[-1]).get("results") or []
+        except (ValueError, IndexError):
+            log.warning("atsapply_site_failed", site=k, code=pr.returncode)
+    return {"ran": True, "dry_run": dry, "results": results}
+
+
+def site_loop(kind: str) -> None:
+    """One ATS, non-stop, in its own Edge: its queue until empty, then a look again every
+    ``idle_minutes``. One copy per site (a lock file)."""
+    import fcntl
+
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    lock = LOCK.with_name(f"loop-{kind}.lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        log.warning("atsapply_site_loop_already_running", site=kind)
+        return
+    from src.autoapply import questions
+
+    while True:
+        idle = float(cfg().get("idle_minutes", 5)) * 60
+        try:
+            c = cfg()
+            if bool(c.enabled) and kind in (c.get("sites") or []):
+                questions.resolve_known()  # waiting questions a newer rule or answer settles
+                done = run_site(kind, dry=bool(c.dry_run))
+                log.info("atsapply_run", site=kind, jobs=len(done), dry_run=bool(c.dry_run))
+                if done and not any(d["status"] == "offline" for d in done):
+                    continue  # straight on: new matches may have come in meanwhile
+        except Exception as exc:  # noqa: BLE001 - the loop never dies on one bad run
+            log.warning("atsapply_run_failed", site=kind, error=str(exc)[:300])
+        time.sleep(idle)
 
 
 def loop() -> None:
-    """Non-stop while the laptop is on: apply to the queue, then look again after ``idle_minutes``
-    once it is empty. One copy at a time (a lock file)."""
+    """Non-stop while the laptop is on: one process (and Edge) per ATS in ``sites``, each
+    started again if it stops. A site with many matches never holds up another. One copy at
+    a time (a lock file); stopping this stops them all."""
     import fcntl
 
     LOCK.parent.mkdir(parents=True, exist_ok=True)
@@ -286,16 +423,27 @@ def loop() -> None:
     except OSError:
         log.warning("atsapply_loop_already_running")
         return
-    log.info("atsapply_loop_start", sites=list(cfg().get("sites") or []))
-    while True:
-        idle = float(cfg().get("idle_minutes", 5)) * 60
-        try:
-            result = run_once()
-            log.info("atsapply_run", **{k: v for k, v in result.items() if k != "results"},
-                     jobs=len(result.get("results") or []))
-            offline = any(r["status"] == "offline" for r in result.get("results") or [])
-            if result.get("results") and not offline:
-                continue  # straight on: new matches may have come in meanwhile
-        except Exception as exc:  # noqa: BLE001 - the loop never dies on one bad run
-            log.warning("atsapply_run_failed", error=str(exc)[:300])
-        time.sleep(idle)
+    kinds = list(cfg().get("sites") or [])
+    log.info("atsapply_loop_start", sites=kinds)
+    procs: dict[str, subprocess.Popen] = {}
+
+    def stop(*_a) -> None:
+        for pr in procs.values():
+            pr.terminate()
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+    try:
+        while True:
+            for k in kinds:
+                pr = procs.get(k)
+                if pr is None or pr.poll() is not None:
+                    if pr is not None:
+                        log.warning("atsapply_site_restart", site=k, code=pr.returncode)
+                    procs[k] = subprocess.Popen(_cli("loop", "--site", k), env={**os.environ, "PYTHONUNBUFFERED": "1"})
+            time.sleep(30)
+    finally:
+        for pr in procs.values():
+            if pr.poll() is None:
+                pr.terminate()

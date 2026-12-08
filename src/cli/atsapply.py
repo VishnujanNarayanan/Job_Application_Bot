@@ -1,8 +1,8 @@
 """ATS auto-apply bot (src/atsapply, #290): company career sites, in its own Edge.
 
     python -m src.cli.atsapply open                   # start the ATS bot's Edge (its own profile, minimised)
-    python -m src.cli.atsapply run [--live] [--job ID] [--limit N]   # apply to the queue now
-    python -m src.cli.atsapply loop                   # non-stop while the laptop is on
+    python -m src.cli.atsapply run [--live] [--job ID] [--site S] [--limit N]   # apply to the queue now
+    python -m src.cli.atsapply loop [--site S]        # non-stop while the laptop is on (one process per site)
     python -m src.cli.atsapply queue                  # what it would apply to next
     python -m src.cli.atsapply status                 # the last outcomes
 
@@ -36,25 +36,34 @@ def _status() -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m src.cli.atsapply")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("open")
+    o = sub.add_parser("open")
+    o.add_argument("--site", default="greenhouse", help="whose Edge (each ATS has its own)")
     r = sub.add_parser("run")
     r.add_argument("--live", action="store_true", help="really submit (otherwise atsapply.dry_run decides)")
     r.add_argument("--job", help="apply to this job id only")
-    r.add_argument("--limit", type=int, default=0, help="stop after this many jobs")
-    sub.add_parser("loop")
+    r.add_argument("--dry", action="store_true", help="never submit, whatever atsapply.dry_run says")
+    r.add_argument("--site", help="this ATS only (greenhouse, lever, ...)")
+    r.add_argument("--limit", type=int, default=0, help="stop each site after this many jobs")
+    r.add_argument("--json-last", action="store_true", help=argparse.SUPPRESS)  # one line of JSON (site processes)
+    lp = sub.add_parser("loop")
+    lp.add_argument("--site", help="this ATS only (the loop starts one of these per site)")
     sub.add_parser("queue")
     sub.add_parser("status")
     a = ap.parse_args(argv)
     if a.cmd == "open":
         from src.autoapply import edge
 
-        runner.use_ats_edge()
+        runner.use_ats_edge(a.site)
         edge.ensure_edge()
-        print("The ATS bot's Edge is running (its own profile and port, minimised).")
+        print(f"The ATS bot's {a.site} Edge is running (its own profile and port, minimised).")
         return 0
     if a.cmd == "run":
-        result = runner.run_once(dry_run=False if a.live else None, force=True, job_id=a.job, limit=a.limit)
-        print(json.dumps(result, indent=1))
+        dry = True if a.dry else (False if a.live else None)
+        result = runner.run_once(dry_run=dry, force=True, job_id=a.job, limit=a.limit, site=a.site)
+        print(json.dumps(result) if a.json_last else json.dumps(result, indent=1))
+        return 0
+    if a.cmd == "loop" and a.site:
+        runner.site_loop(a.site)
         return 0
     if a.cmd == "loop":
         print(f"ATS auto-apply loop: sites {list(runner.cfg().get('sites') or [])}, non-stop; Ctrl+C to stop", flush=True)

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.9.8
+// @version      1.9.9
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -1103,23 +1103,29 @@
       }
       return false;
     };
+    // A pick counts once it has stayed: a late answer to an earlier search can undo it (Lever's
+    // location emptied itself 2 s after the pick, #290). Then it is typed and picked again.
+    const kept = async () => { const v = el.value; await sleep(2500); return !!v && el.value === v; };
     el.focus();
     setNative(el, search);
     fire(el, 'input');
     el.dispatchEvent(new KeyboardEvent('keyup', { key: search.slice(-1), bubbles: true }));
-    if (await pick(6)) return true;
+    if (await pick(6) && await kept()) return true;
     // Some lists answer only to keys pressed one by one (Lever's location, #290): type it that way,
     // without leaving the box (that would close the list).
-    setNative(el, '');
-    fire(el, 'input');
-    for (const ch of String(search)) {
-      el.dispatchEvent(new KeyboardEvent('keydown', { key: ch, bubbles: true }));
-      el.dispatchEvent(new KeyboardEvent('keypress', { key: ch, bubbles: true }));
-      setNative(el, el.value + ch);
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: ch, inputType: 'insertText' }));
-      el.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true }));
+    for (let tries = 0; tries < 2; tries++) {
+      el.focus();
+      setNative(el, '');
+      fire(el, 'input');
+      for (const ch of String(search)) {
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: ch, bubbles: true }));
+        el.dispatchEvent(new KeyboardEvent('keypress', { key: ch, bubbles: true }));
+        setNative(el, el.value + ch);
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, data: ch, inputType: 'insertText' }));
+        el.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true }));
+      }
+      if (await pick(16) && await kept()) return true;
     }
-    if (await pick(16)) return true;
     // No list came: keep the full answer typed, for a person to confirm.
     setNative(el, full);
     fire(el, 'input');
