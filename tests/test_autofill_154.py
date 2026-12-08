@@ -603,3 +603,19 @@ def test_match_with_no_job_tag_and_no_default_resume_asks_you_to_attach(client, 
     body = {"url": "https://jobs.lever.co/acme/1/apply", "fields": [_field("Resume/CV", "file", ref="c")]}
     assert client.post("/autofill/match", json=body, headers={"X-JAB": "1"}).json()["resume"] is None
     assert client.get("/autofill/default-resume.pdf").status_code == 404
+
+
+def test_bots_never_overwrite_the_downloads_resume(client, monkeypatch) -> None:
+    """The copy in Downloads is for the operator's own applications (#290). A bot's form (auto)
+    uploads straight from /resume/<job_id>.pdf and leaves that copy alone, so it can never hold
+    another job's resume for a hand application."""
+    from src.endpoint import autofill
+
+    copied: list[str] = []
+    monkeypatch.setattr(autofill, "_copy_resume_soon", lambda job_id: copied.append(job_id) or True)
+    base = {"url": "https://jobs.lever.co/acme/1/apply", "first": True, "fields": [_field("Resume/CV", "file", ref="c")]}
+    out = client.post("/autofill/match", json={**base, "job_id": "lever-acme-1", "auto": True}, headers={"X-JAB": "1"}).json()
+    assert copied == []
+    assert out["resume"]["url"].endswith("/resume/lever-acme-1.pdf")   # the bot's own job, by id
+    client.post("/autofill/match", json={**base, "job_id": "lever-acme-2"}, headers={"X-JAB": "1"})
+    assert copied == ["lever-acme-2"]                                 # a form the operator opened

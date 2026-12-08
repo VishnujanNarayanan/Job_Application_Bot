@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.9.6
+// @version      1.9.8
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -379,7 +379,8 @@
 
   // Workday's search-and-pick boxes ("How did you hear", School, Skills).
   const promptBox = (el) => el.closest('[data-automation-id="multiselectInputContainer"]');
-  const PLACEHOLDER = /^\s*(?:(?:select( one| an option)?|choose( one| an option)?|please (select|choose)|none selected|no selection|search)\b|-+\s*(select|choose)?\s*-*\s*$|--)/i;
+  // Also a box's own prompt ("Type your response" on Lever's questions, #290): the question is the text beside it.
+  const PLACEHOLDER = /^\s*(?:(?:select( one| an option)?|choose( one| an option)?|please (select|choose)|none selected|no selection|search)\b|-+\s*(select|choose)?\s*-*\s*$|--|(?:type|write|enter) (?:your |an? )?(?:response|answer)(?: here)?\.*\s*$|your (?:response|answer)\.*\s*$)/i;
 
   // What a button-like widget shows, minus its own label ("Country Select an option" -> "Select an option").
   function shownText(el) {
@@ -1086,17 +1087,39 @@
   }
 
   async function typeahead(el, search, full) {
+    const want = n(search);
+    // The rest of the answer ("Kerala", "India") tells "Kochi, Ernakulam, Keralam, IND" from "Kochi, JPN":
+    // each of its words whose first three letters begin a word of the suggestion counts.
+    const rest = n(full).split(' ').filter((w) => w.length >= 3 && !want.split(' ').includes(w));
+    const score = (o) => { const ws = n(o.textContent).split(' '); return rest.filter((w) => ws.some((x) => x.startsWith(w.slice(0, 3)))).length; };
+    const pick = async (rounds) => {
+      for (let i = 0; i < rounds; i++) {
+        await sleep(250);
+        const opts = suggestionsNear(el);
+        const exact = opts.find((o) => n(o.textContent) === n(full));
+        const starts = opts.filter((o) => n(o.textContent).startsWith(want));
+        const hit = exact || starts.reduce((b, o) => (b === null || score(o) > score(b) ? o : b), null);
+        if (hit) { pressOn(hit); await sleep(200); return true; }
+      }
+      return false;
+    };
     el.focus();
     setNative(el, search);
     fire(el, 'input');
     el.dispatchEvent(new KeyboardEvent('keyup', { key: search.slice(-1), bubbles: true }));
-    const want = n(search);
-    for (let i = 0; i < 16; i++) {
-      await sleep(250);
-      const opts = suggestionsNear(el);
-      const hit = opts.find((o) => n(o.textContent) === n(full)) || opts.find((o) => n(o.textContent).startsWith(want));
-      if (hit) { pressOn(hit); await sleep(200); return true; }
+    if (await pick(6)) return true;
+    // Some lists answer only to keys pressed one by one (Lever's location, #290): type it that way,
+    // without leaving the box (that would close the list).
+    setNative(el, '');
+    fire(el, 'input');
+    for (const ch of String(search)) {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: ch, bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent('keypress', { key: ch, bubbles: true }));
+      setNative(el, el.value + ch);
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: ch, inputType: 'insertText' }));
+      el.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true }));
     }
+    if (await pick(16)) return true;
     // No list came: keep the full answer typed, for a person to confirm.
     setNative(el, full);
     fire(el, 'input');

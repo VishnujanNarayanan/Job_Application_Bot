@@ -371,3 +371,9 @@ def test_userscript_reports_submits(client) -> None:
     js = client.get("/autofill/jab.user.js").text
     assert "/autofill/learn" in js
     assert "// @grant        GM_setValue" in js
+
+
+def test_more_ats_wordings_290(facts) -> None:
+    """Questions met on live Ashby and Keka forms (#290)."""
+    assert _one(facts, "Where have you most recently worked?")["key"] == "current_company"
+    assert _one(facts, "Available To Join (in days)")["key"] == "notice_period"

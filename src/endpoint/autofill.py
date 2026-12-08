@@ -324,7 +324,10 @@ def match(req: MatchRequest, request: Request,
     job = _with_source(_job_facts(req.job_id), req.url)
     facts = load_facts()
     decisions = match_form(fields, facts, job, site=seen_at, prefilled=req.prefilled, auto=req.auto)
-    if req.first:
+    if req.first and not req.auto:
+        # The copy in Downloads is for the operator's own applications. The bots upload each job's
+        # PDF straight from /resume/<job_id>.pdf: letting them overwrite it could leave another
+        # job's resume there for the operator to upload by mistake (#290).
         _copy_resume_soon(req.job_id)
 
     by_ref = {f["ref"]: f for f in fields}

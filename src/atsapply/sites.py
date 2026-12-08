@@ -23,20 +23,29 @@ class Site:
     #: The site's own words (or address) once the application is received.
     success: re.Pattern
     #: A button that opens the form when the job page shows only the advert.
-    opener: re.Pattern = re.compile(r"^\s*(apply( now| for this (job|position|role))?|i.?m interested)\s*$", re.I)
+    opener: re.Pattern = re.compile(r"^\s*(apply( now| for this (job|position|role)| to this job)?|i.?m interested"
+                                    r"|apply with (your )?(resume|cv))\s*$", re.I)
 
 
 GENERIC_SUCCESS = re.compile(
     r"thank(s| you) for (your )?(applying|application|your interest)|application (has been |was )?(received|submitted|sent)"
     r"|we.ve received your application|successfully (applied|submitted)|your application is (in|complete)", re.I)
 
+#: "Submit", "Submit application", "Send application", "Submit my application".
+SUBMIT = re.compile(r"^\s*(submit|send)( (my |your )?application)?\s*$", re.I)
+
 SITES: dict[str, Site] = {
-    "greenhouse": Site("greenhouse", re.compile(r"^\s*submit( application)?\s*$", re.I),
-                       re.compile(GENERIC_SUCCESS.pattern + r"|/confirmation\b", re.I)),
-    "lever": Site("lever", re.compile(r"^\s*submit( application)?\s*$", re.I),
-                  re.compile(GENERIC_SUCCESS.pattern + r"|/thanks\b", re.I)),
-    "ashby": Site("ashby", re.compile(r"^\s*submit( application)?\s*$", re.I), GENERIC_SUCCESS),
-    "workable": Site("workable", re.compile(r"^\s*submit( application)?\s*$", re.I), GENERIC_SUCCESS),
+    "greenhouse": Site("greenhouse", SUBMIT, re.compile(GENERIC_SUCCESS.pattern + r"|/confirmation\b", re.I)),
+    "lever": Site("lever", SUBMIT, re.compile(GENERIC_SUCCESS.pattern + r"|/thanks\b", re.I)),
+    "ashby": Site("ashby", SUBMIT, GENERIC_SUCCESS),
+    "workable": Site("workable", SUBMIT, GENERIC_SUCCESS),
+    # The job page first; "I'm interested" opens the form (oneclick-ui).
+    "smartrecruiters": Site("smartrecruiters", SUBMIT, re.compile(GENERIC_SUCCESS.pattern + r"|/confirmation\b|/success\b", re.I)),
+    # The job page first; "Apply" (or "Apply for this job") opens the form.
+    "keka": Site("keka", re.compile(SUBMIT.pattern + r"|^\s*apply\s*$", re.I), GENERIC_SUCCESS),
+    "bamboohr": Site("bamboohr", SUBMIT, GENERIC_SUCCESS),
+    "recruitee": Site("recruitee", re.compile(SUBMIT.pattern + r"|^\s*apply( now)?\s*$", re.I), GENERIC_SUCCESS),
+    "rippling": Site("rippling", SUBMIT, GENERIC_SUCCESS),
 }
 
 #: The job is gone: the site says so, or sends us to its list of openings.
@@ -50,6 +59,8 @@ LOGIN = re.compile(r"sign in to (apply|continue)|log ?in to (apply|continue)|cre
 
 #: A challenge a person must solve: the job waits for the operator.
 CAPTCHA_FRAMES = ("recaptcha/api2/bframe", "recaptcha/enterprise/bframe", "hcaptcha.com", "challenges.cloudflare.com")
+#: An "I'm not a robot" box (shown on the form; BambooHR). The invisible kind (size=invisible) is not one.
+CAPTCHA_BOXES = ("recaptcha/api2/anchor", "recaptcha/enterprise/anchor")
 
 #: A code sent to the operator's email before the application is accepted (some Greenhouse boards).
 EMAIL_CODE = re.compile(r"(security|verification|confirmation) code|code (was |has been )?sent to (your )?e-?mail"
@@ -73,6 +84,6 @@ def apply_url(site: str, job_id: str, job_url: str, job_url_direct: str | None =
         m = re.match(r"^greenhouse-(.+)-(\d+)$", job_id or "")
         if m:
             return f"https://job-boards.greenhouse.io/embed/job_app?for={quote(m.group(1))}&token={m.group(2)}"
-    if k in ("lever", "ashby", "workable") and job_url_direct:
-        return job_url_direct
+    if k in ("lever", "ashby", "workable", "recruitee") and job_url_direct:
+        return job_url_direct  # the form itself (/apply, /application, /c/new)
     return job_url_direct or job_url

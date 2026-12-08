@@ -1,0 +1,73 @@
+<!doctype html><html><head><title>Example Co - Data Engineer</title></head><body>
+<!-- Made-up, shaped like Lever's hosted form (jobs.lever.co/<co>/<id>/apply): questions in
+     li.application-question, a location box whose suggestions answer ONLY to keys pressed one
+     by one (a value set at once shows nothing, as on live Lever, #290), and "Submit application".
+     On submit the page moves to .../thanks. -->
+<form id="application-form" novalidate>
+<ul>
+  <li class="application-question"><label><div class="application-label">Resume/CV <span class="required">✱</span></div>
+    <div class="application-field"><a class="postings-btn">ATTACH RESUME/CV</a>
+      <input type="file" id="resume-upload-input" name="resume" style="opacity:0;position:absolute;width:1px"></div></label>
+    <span id="resume-name"></span></li>
+  <li class="application-question"><label><div class="application-label">Full name <span class="required">✱</span></div>
+    <div class="application-field"><input type="text" name="name" required></div></label></li>
+  <li class="application-question"><label><div class="application-label">Email <span class="required">✱</span></div>
+    <div class="application-field"><input type="email" name="email" required></div></label></li>
+  <li class="application-question"><label><div class="application-label">Current location <span class="required">✱</span></div>
+    <div class="application-field"><input class="location-input" id="location-input" type="text" name="location" required>
+      <input id="selected-location" type="hidden" name="selectedLocation" value='{"name":""}'>
+      <div class="dropdown-container" style="display:none"><div class="dropdown-results"></div>
+        <div class="dropdown-no-results" style="display:none">No location found. Try entering a different location</div></div>
+    </div></label></li>
+  <!-- A custom question: no <label>, only the text above and the box's own prompt. -->
+  <li class="application-question custom-question"><div class="application-label"><div class="text">How did you hear about this job? <span class="required">✱</span></div></div>
+    <div class="application-field"><textarea name="cards[heard]" placeholder="Type your response" required></textarea></div></li>
+</ul>
+<button type="submit" id="btn-submit">Submit application</button>
+</form>
+<!-- A cookie banner over the whole page (as on Workable): Submit can't be clicked until it goes. -->
+<div id="cookies" style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10">
+  <div style="position:absolute;bottom:0;left:0;right:0;background:#fff;padding:20px">This website uses cookies to improve
+    your experience. <button type="button" id="cookie-accept">Accept all</button>
+    <button type="button" id="cookie-decline">Decline all</button></div></div>
+<script>
+document.getElementById('cookie-decline').addEventListener('click', () => { window.__cookies = 'declined'; document.getElementById('cookies').remove(); });
+document.getElementById('cookie-accept').addEventListener('click', () => { window.__cookies = 'accepted'; document.getElementById('cookies').remove(); });
+const places = ['Pune, Ontario, CAN', 'Pune, Maharashtra, IND', 'Kochi, Ernakulam, Keralam, IND'];
+const box = document.getElementById('location-input');
+const wrap = document.querySelector('.dropdown-container'), results = document.querySelector('.dropdown-results');
+let keys = 0;
+box.addEventListener('keydown', () => { keys++; });
+box.addEventListener('input', () => {
+  // Like Lever: only typing (keys) starts a search; a value set at once does not.
+  if (!keys) return;
+  const q = box.value.trim().toLowerCase();
+  results.innerHTML = '';
+  const hits = q.length >= 2 ? places.filter((p) => p.toLowerCase().startsWith(q)) : [];
+  setTimeout(() => {
+    for (const p of hits) {
+      const d = document.createElement('div'); d.className = 'dropdown-location'; d.textContent = p;
+      d.addEventListener('click', () => {
+        box.value = p; document.getElementById('selected-location').value = JSON.stringify({ name: p });
+        wrap.style.display = 'none';
+      });
+      results.appendChild(d);
+    }
+    wrap.style.display = hits.length ? 'block' : 'none';
+  }, 300);
+});
+box.addEventListener('focus', () => { keys = 0; });
+document.getElementById('resume-upload-input').addEventListener('change', (e) => {
+  document.getElementById('resume-name').textContent = e.target.files[0] ? e.target.files[0].name : '';
+});
+document.getElementById('application-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const loc = JSON.parse(document.getElementById('selected-location').value).name;
+  window.__submitted = { name: document.querySelector('[name=name]').value, location: loc,
+                         heard: document.querySelector('[name="cards[heard]"]').value,
+                         resume: (document.getElementById('resume-upload-input').files[0] || {}).name };
+  history.pushState({}, '', location.pathname.replace(/\/apply$/, '') + '/thanks');
+  document.body.innerHTML = '<h2>Application submitted!</h2><p>Thanks for applying to Example Co.</p>';
+});
+</script>
+</body></html>

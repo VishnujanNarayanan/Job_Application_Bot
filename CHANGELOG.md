@@ -18,6 +18,15 @@ and this project loosely tracks iterations rather than semver.
   A CAPTCHA, an emailed code or a login wall stops the job and you get a
   screenshot. It applies non-stop to matches from the last 48 hours, on
   Greenhouse first, and ships disabled, in dry-run mode. See `docs/atsapply.md`.
+- **ATS auto-apply on Lever, Ashby and Workable (#290).** Cookie banners are
+  declined (or accepted) before filling. Text CAPTCHAs and "I'm not a robot"
+  boxes stop the job (Keka and BambooHR stay manual). Forms drawn in web
+  components are found. Lever's location box is typed key by key, and the
+  suggestion matching the rest of the answer is picked. A box's "Type your
+  response" prompt is never taken as its question. New wordings: "Where have
+  you most recently worked?" and "Available to join (in days)". The bots no
+  longer overwrite the resume copy in Downloads, so a hand application can't
+  pick up the job a bot last opened.
 - **Autofill fixes found on live Greenhouse forms (#290).** "How did you hear"
   now prefers the employer's own careers page by name ("MongoDB Careers Page",
   not "College Careers Page / Event"). Custom dropdowns are read back from the

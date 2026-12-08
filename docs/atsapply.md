@@ -15,7 +15,18 @@ in `config/config.yaml`.
   nothing is left.
 - **Recent matches only:** built in the last `max_match_age_hours` (48). Older ones are taken as closed.
 - **Sites with no login only.** A site is added to `sites` once its zoo page (`tests/e2e/zoo`) and live dry runs
-  pass. Greenhouse is first.
+  pass.
+
+| Site | Status |
+|---|---|
+| Greenhouse, Lever, Ashby, Workable | on: live dry runs filled correctly |
+| Keka | off: every form has a text CAPTCHA |
+| BambooHR | off: every form has an "I'm not a robot" box |
+| SmartRecruiters | to do: the form is drawn in web components, and Experience/Education open in dialogs |
+
+- **The resume is always that job's.** Each bot uploads `/resume/<job_id>.pdf` for the job it is applying to,
+  straight from the endpoint, never from a folder. The Downloads copy is only for applications made by hand, and the
+  bots never write it.
 - **Telegram:** the same bots as LinkedIn for now (#289 splits them).
 
 ## Commands
