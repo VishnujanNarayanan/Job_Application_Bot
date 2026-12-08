@@ -62,12 +62,14 @@ def _content(text: str) -> frozenset[str]:
 
 
 def _has_phrase(label: str, phrase: str) -> bool:
-    """Whole-word phrase in a normalised label; a trailing ``*`` matches a word prefix."""
-    p = norm(phrase.rstrip("*"))
+    """Whole-word phrase in a normalised label; a trailing ``*`` matches a word prefix, a
+    leading ``^`` only the label's start ("^have you": a yes/no question, not "where have you")."""
+    start = phrase.startswith("^")
+    p = norm(phrase.lstrip("^").rstrip("*"))
     if not p:
         return False
     tail = r"\w*" if phrase.endswith("*") else r"\b"
-    return re.search(rf"\b{re.escape(p)}{tail}", label) is not None
+    return re.search(rf"{'^' if start else ''}\b{re.escape(p)}{tail}", label) is not None
 
 
 # ---------------------------------------------------------------------------

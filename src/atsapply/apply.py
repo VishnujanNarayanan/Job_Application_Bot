@@ -31,9 +31,27 @@ SHOTS = BASE / "screens"
 FAILURES = BASE / "failures"
 APPLIED = BASE / "applied"
 
-#: The fields a person fills: enough of them on the page means the form is open.
-_FIELDS_JS = """() => [...document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea')]
-    .filter(e => e.type === 'file' || e.offsetWidth || e.offsetHeight).length"""
+#: The fields a person fills: enough of them on the page means the form is open. Inside open
+#: web components too (SmartRecruiters draws its form in shadow DOM).
+_FIELDS_JS = """() => { const out = [];
+    const visit = (r) => { out.push(...r.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea'));
+        for (const h of r.querySelectorAll('*')) if (h.shadowRoot) visit(h.shadowRoot); };
+    visit(document);
+    return out.filter(e => e.type === 'file' || e.offsetWidth || e.offsetHeight).length; }"""
+
+#: A cookie banner: declined where it offers that, else accepted, so it covers nothing.
+_COOKIES_JS = """() => {
+    const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+    const buttons = [...document.querySelectorAll('button, [role=button], a')].filter(shown);
+    const inBanner = b => { for (let e = b, d = 0; e && d < 8; e = e.parentElement, d++)
+        if (/cookie/i.test(e.innerText || '') && (e.innerText || '').length < 3000) return true; return false; };
+    const words = b => ((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')).trim();
+    for (const re of [/^(decline|reject)( all)?( cookies)?$|^(only|use) (necessary|essential)|^necessary only|^deny/i,
+                      /^(accept|allow)( all)?( cookies)?$|^i (agree|accept)$|^got it$|^ok(ay)?$/i]) {
+        const b = buttons.find(x => re.test(words(x)) && inBanner(x));
+        if (b) { b.click(); return words(b); }
+    }
+    return ''; }"""
 
 
 def cfg():
@@ -129,10 +147,28 @@ def resume_attached(page, filename: str) -> bool | None:
 
 
 def captcha(page) -> bool:
-    """A challenge a person must solve is on screen (not the invisible reCAPTCHA badge)."""
+    """A challenge a person must solve is on screen: a challenge window, an "I'm not a robot"
+    box, or a box asking for the letters of a picture (Keka). Not the invisible reCAPTCHA badge."""
+    try:
+        if page.evaluate("""() => [...document.querySelectorAll('input')].some(e =>
+                /captcha/i.test([e.name, e.id, e.placeholder, e.getAttribute('aria-label')].join(' '))
+                && (e.offsetWidth || e.offsetHeight) && e.type !== 'hidden')"""):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
     for frame in page.frames:
         url = frame.url or ""
-        if not any(k in url for k in sites.CAPTCHA_FRAMES):
+        checkbox = any(k in url for k in sites.CAPTCHA_BOXES) and "size=invisible" not in url
+        if not checkbox and not any(k in url for k in sites.CAPTCHA_FRAMES):
+            continue
+        if checkbox:
+            try:
+                el = frame.frame_element()
+                box = el.bounding_box()
+                if box and box["width"] > 60 and box["height"] > 40 and el.is_visible():
+                    return True
+            except Exception:  # noqa: BLE001
+                pass
             continue
         try:
             el = frame.frame_element()
@@ -299,7 +335,10 @@ def _open_form(page, site: sites.Site, url: str) -> str:
                 page.wait_for_load_state("networkidle", timeout=10000)
             except Exception:  # noqa: BLE001
                 pass
-            time.sleep(1.0)
+            # A form drawn by script after the click (SmartRecruiters): up to 15 s for its fields.
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and page.evaluate(_FIELDS_JS) < 3:
+                time.sleep(0.5)
     return "none"
 
 
@@ -316,6 +355,13 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         return Outcome("login", "the site wants an account before applying", _shot(page, job_id, "login"))
     if state == "none":
         return _fail(page, job, "no-form", "error", "no application form found on the page")
+    try:
+        closed = page.evaluate(_COOKIES_JS)
+        if closed:
+            log.info("atsapply_cookie_banner", job_id=job_id, button=closed)
+            time.sleep(0.6)
+    except Exception:  # noqa: BLE001 - a banner left open is only in the way of pictures and clicks
+        pass
     try:
         page.expose_function("__jabRequest", _forward)
     except Exception:  # noqa: BLE001 - already exposed on this page

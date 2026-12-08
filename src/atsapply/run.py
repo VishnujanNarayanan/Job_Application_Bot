@@ -37,7 +37,9 @@ MAX_ATTEMPTS = 3
 #: account, a CAPTCHA or an emailed code (a person must step in), applied, and
 #: "unconfirmed" (Submit was pressed: never sent twice).
 RETRY_STATUSES = ("skipped", "error")
-LABELS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "workable": "Workable"}
+LABELS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "workable": "Workable",
+          "smartrecruiters": "SmartRecruiters", "keka": "Keka", "bamboohr": "BambooHR", "recruitee": "Recruitee",
+          "rippling": "Rippling"}
 
 
 def cfg():

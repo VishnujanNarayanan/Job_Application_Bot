@@ -144,9 +144,12 @@ fields:
   current_company:
     asks: ["current company", "current employer", "current organisation", "current organization", "company name",
            "employer", "present employer", "most recent employer", "current or most recent company",
-           "current or previous employer", "organization", "organisation", "company"]
+           "current or previous employer", "organization", "organisation", "company",
+           # Ashby (#290)
+           "where have you most recently worked", "where do you currently work", "where are you currently working",
+           "most recently worked", "current workplace"]
     not: ["why", "previous companies", "would you", "our company", "this company", "join", "referr*", "how did",
-          "worked at", "worked for", "ever been employed", "have you", "related to", "relative*", "website",
+          "worked at", "worked for", "ever been employed", "^have you", "related to", "relative*", "website",
           "school", "university", "size", "type of"]
     attrs: ["org", "company", "current company", "employer"]
   current_title:
@@ -197,7 +200,9 @@ fields:
            "days notice", "official notice period", "how soon can you start", "how early can you join",
            "how many days can you join", "in how many days can you join", "how many days to join",
            "how many days you can join", "in how many days you can join", "within how many days",
-           "days to join", "join us in how many days", "how many days will you take to join"]
+           "days to join", "join us in how many days", "how many days will you take to join",
+           # Keka: "Available To Join (in days)" (#290)
+           "available to join in days", "availability to join in days", "joining in days"]
     not: ["are you serving", "currently serving", "buyout", "buy out", "negotiable", "last working", "privacy notice", "notice of",
           "notice at collection", "read the", "acknowledge", "agree"]
   start_date:
