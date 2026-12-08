@@ -118,7 +118,7 @@ def test_waiting_questions_a_rule_now_answers_are_closed(bot, monkeypatch) -> No
         else {"action": "fill", "value": "a@b.c"} if "Email" in fields[0]["label"] else {"action": "unknown"}])
     assert questions.resolve_known() == 1
     assert questions.unanswered(ids) == ids[1:]     # a rejected known answer stays asked
-    assert any(m == "editMessageText" and "known now" in p["text"] for m, p in sent)
+    assert any(m == "editMessageText" and "Answered by itself, no reply needed" in p["text"] for m, p in sent)
 
 
 def test_a_tap_is_acknowledged_before_it_is_saved(bot) -> None:

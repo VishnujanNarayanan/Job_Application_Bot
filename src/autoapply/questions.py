@@ -243,7 +243,7 @@ def resolve_known() -> int:
             q["answer"], q["answered_at"], q["by"] = str(d["value"]), datetime.now().isoformat(timespec="seconds"), d.get("source")
             done += 1
             if q.get("message_id"):
-                text = f"✅ {q['question']}\n→ {q['answer']} (known now; no need to answer)"
+                text = f"✅ Answered by itself, no reply needed\n{q['question']}\n→ {q['answer']}"
                 if not _call("editMessageText", chat_id=_chat(), message_id=q["message_id"], text=text):
                     _call("editMessageCaption", chat_id=_chat(), message_id=q["message_id"], caption=text)
         if done:
