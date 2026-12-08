@@ -18,6 +18,14 @@ and this project loosely tracks iterations rather than semver.
   A CAPTCHA, an emailed code or a login wall stops the job and you get a
   screenshot. It applies non-stop to matches from the last 48 hours, on
   Greenhouse first, and ships disabled, in dry-run mode. See `docs/atsapply.md`.
+- **ATS auto-apply in parallel, one application per ATS at a time (#290).**
+  Each site runs in its own process and its own Edge (profile
+  `AtsProfile-<site>`, ports 9225 + 2n). A Greenhouse, a Lever, an Ashby and
+  a Workable job are filled at the same time. Sharing one Edge between workers
+  froze its pages ("Paused in debugger"), so every site gets its own. Lever's
+  location is picked again when the site undoes the pick (a late search
+  answer emptied it 2 s later): a typeahead pick counts once it has stayed.
+  Userscript 1.9.9.
 - **ATS auto-apply on Lever, Ashby and Workable (#290).** Cookie banners are
   declined (or accepted) before filling. Text CAPTCHAs and "I'm not a robot"
   boxes stop the job (Keka and BambooHR stay manual). Forms drawn in web

@@ -82,13 +82,75 @@ def test_failures_say_how_many_tries_are_left(sent) -> None:
     assert "Tried 1 of 3; it will try again." in sent[-1][1]
 
 
-def test_the_ats_edge_is_its_own(monkeypatch) -> None:
-    """Its profile and ports, never the LinkedIn Edge's; LinkedIn's settings are untouched."""
+def test_each_ats_has_its_own_edge(monkeypatch) -> None:
+    """One Edge per ATS (#290): its own profile and ports, never LinkedIn's or another site's
+    (two Playwright connections to one Edge froze its pages). LinkedIn's settings are untouched."""
     monkeypatch.setattr(edge, "_OVERRIDE", None)
     monkeypatch.setattr(edge, "HOME", edge.HOME)
-    linkedin_port = int(edge._cfg().cdp_port)
-    runner.use_ats_edge()
-    assert int(edge._cfg().cdp_port) == int(runner.cfg().cdp_port) != linkedin_port
-    assert edge._cfg().edge_profile != runner.settings.autoapply.edge_profile
-    assert int(edge._cfg().cdp_relay_port) != int(runner.settings.autoapply.cdp_relay_port)
-    assert edge.HOME == "about:blank"
+    li = runner.settings.autoapply
+    seen_ports, seen_profiles = {int(li.cdp_port), int(li.cdp_relay_port)}, {li.edge_profile}
+    for kind in runner.LABELS:
+        runner.use_ats_edge(kind)
+        c = edge._cfg()
+        ports = {int(c.cdp_port), int(c.cdp_relay_port)}
+        assert not ports & seen_ports, kind
+        assert c.edge_profile not in seen_profiles and c.edge_profile.endswith("-" + kind)
+        # Edge.restart() stops the processes whose command line holds the profile's name:
+        # no site's name may hold another's.
+        assert not any(c.edge_profile.rsplit("\\", 1)[-1] in p for p in seen_profiles)
+        seen_ports |= ports
+        seen_profiles.add(c.edge_profile)
+    assert int(edge._cfg().cdp_port) != int(li.cdp_port) and edge.HOME == "about:blank"
+    assert int(runner.site_conf("greenhouse").cdp_port) == int(runner.cfg().cdp_port)   # first site keeps the base ports
+
+
+def test_a_site_worker_takes_only_its_own_jobs_one_at_a_time(sent, monkeypatch) -> None:
+    """A Lever worker never opens a Greenhouse job; its jobs go one after another, picked
+    afresh each time, and each record is kept in the shared state."""
+    import threading
+    from contextlib import contextmanager
+
+    import src.atsapply.apply as ats_apply
+    import src.autoapply.run as li
+
+    jobs = [dict(JOB, job_id=f"greenhouse-acme-{i}") for i in (1, 2)] + \
+           [dict(JOB, job_id=f"lever-acme-{i}", site="ats:lever") for i in (1, 2)]
+    opened: list[str] = []
+
+    class Tab:
+        def on(self, *_a) -> None:
+            pass
+
+        def goto(self, *_a, **_k) -> None:
+            pass
+
+    @contextmanager
+    def attached():
+        yield object()
+
+    def apply(page, job, *, dry_run, log):
+        opened.append(job["job_id"])
+        return Outcome("applied", "ok")
+
+    def ready(ids):
+        out = {}
+        for i in ids:
+            out[i] = threading.Event()
+            out[i].set()
+        return out
+
+    monkeypatch.setattr(edge, "_OVERRIDE", None)
+    monkeypatch.setattr(edge, "HOME", edge.HOME)
+    monkeypatch.setattr(edge, "attached", attached)
+    monkeypatch.setattr(edge, "healthy", lambda context: True)
+    monkeypatch.setattr(edge, "new_tab", lambda context: Tab())
+    monkeypatch.setattr(ats_apply, "apply", apply)
+    monkeypatch.setattr(li, "prefetch_resumes", ready)
+    monkeypatch.setattr(runner, "candidates", lambda tried, waiting, now=None:
+                        [j for j in jobs if j["job_id"] not in tried and j["job_id"] not in waiting])
+
+    done = runner.run_site("lever", dry=False)
+    assert opened == ["lever-acme-1", "lever-acme-2"]
+    assert [d["status"] for d in done] == ["applied", "applied"]
+    assert int(edge._cfg().cdp_port) == int(runner.site_conf("lever").cdp_port)   # Lever's own Edge
+    assert set(runner.load_state()["tried"]) == {"lever-acme-1", "lever-acme-2"}

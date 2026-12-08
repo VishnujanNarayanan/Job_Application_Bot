@@ -50,6 +50,9 @@ box.addEventListener('input', () => {
       d.addEventListener('click', () => {
         box.value = p; document.getElementById('selected-location').value = JSON.stringify({ name: p });
         wrap.style.display = 'none';
+        // Like live Lever: the first time, a late answer to an earlier search undoes the pick 1.5 s on.
+        if (!window.__undone) setTimeout(() => { window.__undone = true; box.value = '';
+          document.getElementById('selected-location').value = JSON.stringify({ name: '' }); }, 1500);
       });
       results.appendChild(d);
     }

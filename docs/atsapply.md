@@ -6,8 +6,13 @@ in `config/config.yaml`.
 
 ## Rules (operator)
 
-- **A separate runner.** It has its own process, Edge profile (`JobBot\AtsProfile`), ports (9225, relay 9226) and
-  state (`data/atsapply/state.json`), so it never uses the LinkedIn Edge. Both apply at once.
+- **A separate runner.** It has its own processes and state (`data/atsapply/state.json`), and never uses the
+  LinkedIn Edge. Both apply at once.
+- **One application per ATS at a time, every ATS at once.** Each site in `sites` gets its own process and its own
+  Edge: profile `JobBot\AtsProfile-<site>`, ports 9225 + 2n (relay 9226 + 2n), n being the site's place in
+  `SITE_ORDER` (Greenhouse 9225/9226, Lever 9227/9228, Ashby 9229/9230, Workable 9231/9232). A site's own jobs go one
+  after another. One Edge per site, not a shared one: with several Playwright connections to one Edge, its pages froze
+  ("Paused in debugger", grey window) and the run hung.
 - **The userscript fills every form**, in auto mode over the whole page, and uploads the job's tailored PDF.
 - **No guesses.** An unknown question makes the job wait and is asked on the questions bot. A CAPTCHA, an emailed code
   or a login wall stops the job, and you get a screenshot.
@@ -33,14 +38,16 @@ in `config/config.yaml`.
 
 ```bash
 python -m src.cli.atsapply queue                 # what it would apply to next
-python -m src.cli.atsapply run --limit 3         # dry run (atsapply.dry_run: true): fill, screenshot, no Submit
+python -m src.cli.atsapply run --limit 3         # every site at once, 3 jobs each; dry run (atsapply.dry_run: true)
+python -m src.cli.atsapply run --site lever      # one site only
 python -m src.cli.atsapply run --job <job_id>    # one job
 python -m src.cli.atsapply run --live --limit 1  # really submit one
-python -m src.cli.atsapply loop                  # non-stop (tmux window bot:atsapply)
+python -m src.cli.atsapply loop                  # non-stop, a process per site (tmux window bot:atsapply)
+python -m src.cli.atsapply open --site lever     # show one site's Edge (to look at what it does)
 python -m src.cli.atsapply status
 ```
 
-The first `run` creates the ATS Edge profile. It needs no login.
+The first `run` on a site creates that site's Edge profile. It needs no login.
 
 ## Outcomes
 
@@ -60,6 +67,5 @@ fix, as with LinkedIn.
 
 ## Later
 
-- Parallel (phase 2): one application at a time *per ATS*, so a batch finishes before the next poll.
-- More sites: Lever, Ashby, Workable, SmartRecruiters, Keka, … each with its own zoo page.
+- More sites: SmartRecruiters, … each with its own zoo page.
 - Laptop off: options are in #290.

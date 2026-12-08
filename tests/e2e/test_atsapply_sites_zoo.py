@@ -34,6 +34,7 @@ def test_lever_location_typed_key_by_key_and_the_right_place_picked(lever) -> No
     assert out.status == "applied", out
     sent = page.evaluate("() => window.__submitted")
     assert sent["location"] == "Pune, Maharashtra, IND"   # not "Pune, Ontario, CAN", listed first
+    assert page.evaluate("() => window.__undone")         # its first pick was undone by the site, and picked again
     assert sent["resume"].endswith(".pdf")
     assert page.evaluate("() => window.__cookies") == "declined"   # the banner went first; declined, not accepted
     assert sent["heard"] == "Company website"   # the question beside the box, not its "Type your response"
