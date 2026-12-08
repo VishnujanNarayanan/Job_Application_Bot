@@ -1127,7 +1127,7 @@ autoapply:
 # and waits only when no recent match is left (the operator's rules).
 # ---------------------------------------------------------------------------
 atsapply:
-  enabled: false            # the loop applies only when true
+  enabled: true            # the loop applies only when true
   dry_run: true             # true: fill everything, stop before Submit, screenshot it
   sites: [greenhouse, lever, ashby, workable]   # ATS kinds (all_jobs.site without "ats:") it applies on; each added once
                             # its zoo page and live dry runs pass. Not: keka (text CAPTCHA), bamboohr ("I'm not a robot"),
