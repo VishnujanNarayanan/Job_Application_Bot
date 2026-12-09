@@ -67,6 +67,7 @@ data/tailored/*
 # Saved role_category/role_level classifier models (local, regenerable)
 data/models/
 data/ats_probe
+data/ats_survey/
 data/pending_writes.jsonl
 data/run.lock
 # Dashboard status clicks waiting for the next run (src/state/status_queue.py)
