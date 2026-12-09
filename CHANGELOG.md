@@ -9,6 +9,17 @@ and this project loosely tracks iterations rather than semver.
 
 ### Added
 
+- **ATS forms read the way each site draws them, and guesses only where safe (#290).**
+  In bot mode the userscript opens every dropdown and reads its options before
+  anything is chosen; the question comes from the field's own block on
+  Greenhouse, Lever and Ashby. Greenhouse names its job and education boxes
+  (`start-date-month-0`, `school--0`), which now say which entry they belong to.
+  A school the site's list lacks gets its "Other". Guessing: Yes only for
+  willingness, ability and consent; factual questions, essays and work rights go
+  to the operator with no guess, and the job waits. Answers the bot is unsure of
+  are asked once ("✅ Keep" or your own) and remembered. Sponsorship is Yes for
+  a question naming only foreign countries. Jobs needing a US security clearance
+  are skipped. LinkedIn errors name their question. Userscript 1.10.0.
 - **ATS auto-apply (#290).** `python -m src.cli.atsapply` applies to matches on
   company career sites in a second Job Bot Edge, with its own profile, ports and
   state, beside the LinkedIn bot. The userscript fills each form in auto mode and

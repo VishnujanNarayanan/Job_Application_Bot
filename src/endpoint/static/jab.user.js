@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.9.9
+// @version      1.10.0
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -57,8 +57,11 @@
   // a "how many years" number -> total experience.
   const NEVER_SKIP = !!(AUTO && AUTO.neverSkip);
   window.__jabFallbacks = window.__jabFallbacks || [];
-  const RISKY = /convict|criminal|felony|offen[cs]e|arrest|security clearance|clearance|terminat|dismiss|fired|debar|sanction|blacklist|conflict of interest|relative|related to|family member|disciplinary|lawsuit|litigation|bankrupt/i;
-  const PRIVATE = /disab|veteran|ethnic|race|religio|sexual orientation|gender identity|pronoun/i;
+  window.__jabDoubts = window.__jabDoubts || [];
+  // Embargoed countries ("Are you located in / a citizen of Cuba, Iran, North Korea...?"): No.
+  // A non-compete or a past job at this company: No (a guessed Yes would be a false declaration).
+  const RISKY = /\b(cuba|iran|north korea|dprk|syria|crimea|belarus)\b|embargo|export control|non.?compete|non.?solicit|agreement or obligation|previously (been )?(employed|worked)|(worked|employed) (here|for us|with us) before|former employee|ex.?employee|convict|criminal|felony|offen[cs]e|arrest|security clearance|clearance|terminat|dismiss|fired|debar|sanction|blacklist|conflict of interest|relative|related to|family member|disciplinary|lawsuit|litigation|bankrupt/i;
+  const PRIVATE = /disab|veteran|ethnic|race|hispanic|latin[oax]|religio|sexual orientation|gender identity|pronoun/i;
   const PREFER_NOT = /prefer not|decline|don.?t wish|do not wish|rather not|not to (say|disclose|answer)/i;
 
   // Kept in step with matcher._SCALE_RANK / scale_pick.
@@ -103,36 +106,45 @@
     }
     return false;
   }
+  // No guess: the question goes to the operator as it is (its options as buttons), and the job
+  // waits for the answer. Operator's rule (#290): guess only what is safe to guess.
+  const ASK = { ask: true };
+  // Yes is guessed only for willingness, ability and consent: a "Yes" to a question about a fact
+  // ("Are you a current employee?", "Do you hold a certification?") would be a made-up claim.
+  const WILLING = /^\s*(are you |would you be |will you be |would you |will you |do you |can you |could you )?(willing|open to|comfortable|ready to|able to|available to|happy to|okay with|ok with|agree|consent|acknowledge|accept|relocate|commute|join)\b|^\s*(can|could) you (join|start|work|relocate|commute)\b|^\s*(i )?(agree|consent|acknowledge|accept|confirm|declare)\b/i;
   function fallbackValue(question, kind, options, years) {
     const q = question || '';
     const real = (options || []).filter((o) => o && !PLACEHOLDER.test(o));
     const find = (re) => real.find((o) => re.test(o));
-    // Visas: needing sponsorship is No, being allowed to work is Yes (India; a
-    // question naming another country is answered by the matcher's own rule).
-    const sponsor = /sponsor/i.test(q);
-    const authorised = !sponsor && /authori[sz]|eligib|right to work|legally (able|permitted)|work permit/i.test(q);
-    if (sponsor) return real.length ? (find(/^\s*no\b/i) || null) : 'No';
-    if (authorised) return real.length ? (find(/^\s*yes\b/i) || null) : 'Yes';
+    // A follow-up ("If yes, which visa?", "If you answered yes above, explain"): its No-side
+    // answer (N/A), never a Yes of its own.
+    if (/^\s*if (yes|so|applicable)\b|^\s*if you (answered|selected|said|chose) ["']?yes/i.test(q)) {
+      if (real.length) return find(/^(n\/?a|not applicable|none|no)\b/i) || ASK;
+      return kind === 'textarea' || kind === 'text' || !kind ? 'N/A' : ASK;
+    }
+    // Visas and work rights depend on the country: the matcher's rule answers them; here, ask.
+    if (/sponsor|authori[sz]|eligib|right to work|legally (able|permitted)|work permit|visa/i.test(q)) return ASK;
+    // Private questions: "prefer not to say" (else No). Declarations that a guessed Yes would make
+    // false (convictions, a non-compete, a past job here, embargoed countries...): No.
+    if (PRIVATE.test(q)) return real.length ? (find(PREFER_NOT) || find(/^\s*no\b/i) || ASK) : ASK;
+    if (RISKY.test(q)) return real.length ? (find(/^\s*no\b/i) || ASK) : (kind === 'checkbox' ? ASK : 'No');
+    if (MONEY.test(q)) return ASK;  // a salary is never guessed (a 0 CTC was once sent)
     if (real.length) {
-      if (PRIVATE.test(q)) return find(PREFER_NOT) || find(/^\s*no\b/i) || null;
-      if (RISKY.test(q)) return find(/^\s*no\b/i) || null;
-      // Year ranges ("Less than 1 yr / 1-3 yrs / 3-5 yrs"): the one holding the years, never the first.
+      // Year ranges ("Less than 1 yr / 1-3 yrs / 3-5 yrs"): the one holding the years.
       if (/\b(years?|yrs?|experience|experiece)\b/i.test(q)) {
         const span = real.find((o) => yearsIn(o, years));
         if (span) return span;
       }
-      // A scale (1-5, Beginner-Expert): one below the top, never the first (lowest) option.
+      // A scale (1-5, Beginner-Expert): one below the top.
       const scale = scalePick(real);
       if (scale) return scale;
-      return find(/^\s*yes\b/i) || find(/^(i )?(agree|accept|confirm)/i) || real[0];
+      if (WILLING.test(q)) return find(/^\s*yes\b/i) || find(/^(i )?(agree|accept|confirm|acknowledge)/i) || ASK;
+      return ASK;
     }
-    if (kind === 'checkbox') return RISKY.test(q) ? null : true;
-    if (MONEY.test(q)) return null;  // a salary is never guessed (a 0 CTC was once sent)
-    if (/\b(years?|experience)\b/i.test(q)) return String(years);
-    if (kind === 'number') return '0';
-    if (kind === 'combobox' || kind === 'prompt') return RISKY.test(q) ? 'No' : 'Yes';
-    if (/\b(yes|no)\b|^(are|do|did|have|has|can|will|would|is)\b/i.test(q.trim())) return RISKY.test(q) ? 'No' : 'Yes';
-    return 'Please refer to my resume';
+    if (kind === 'checkbox') return WILLING.test(q) || /\b(agree|consent|acknowledg|accept|confirm|declare|privacy|terms)\b/i.test(q) ? true : ASK;
+    if (/\b(how many|number of) years\b|\byears of (experience|exp)\b/i.test(q)) return String(years);
+    if (WILLING.test(q)) return 'Yes';
+    return ASK;  // a fact about you, or an essay: yours to answer
   }
   const scopeRoot = () => (AUTO && AUTO.scope && document.querySelector(AUTO.scope)) || document;
   const SESSION_KEY = 'jab-session';
@@ -281,7 +293,8 @@
       for (const t of node.querySelectorAll('label, legend, span, p, div, td, th, h1, h2, h3, h4, h5, h6, strong, b')) {
         if (t.contains(el) || t.closest('#' + PANEL_ID)) continue;
         const own = clean([...t.childNodes].filter((c) => c.nodeType === 3).map((c) => c.nodeValue).join(' '));
-        if (!own || own.length > 160) continue;
+        // A lone required mark ("✱", "*") is not a question.
+        if (!own || own.length > 160 || /^[*✱\s]+$/.test(own)) continue;
         const r = t.getBoundingClientRect();
         const sameRow = Math.abs((r.top + r.bottom) / 2 - (box.top + box.bottom) / 2) < Math.max(box.height, 24);
         if (sameRow && r.right <= box.left + 4 && box.left - r.right < 800) {
@@ -296,7 +309,31 @@
     return (left || above || { text: '' }).text;
   }
 
+  // The question as each ATS draws it: the title of the field's own block (#290 survey,
+  // docs/ats_field_patterns.md). These forms do not always tie the title to the box
+  // (Lever's custom cards, Ashby's comboboxes), so the generic reading below could fall
+  // back to a placeholder or to the "✱" beside it. Ticks keep their own label (an option,
+  // or a consent line); their group's question is read with the group.
+  const ATS_BLOCKS = [
+    [/(^|\.)lever\.co$/, 'li.application-question, .application-additional', '.application-label .text, .application-label'],
+    [/(^|\.)ashbyhq\.com$/, '.ashby-application-form-field-entry, fieldset', ':scope > .ashby-application-form-question-title'],
+    [/(^|\.)greenhouse\.io$/, '.input-wrapper, .select__container', ':scope > label'],
+  ];
+  function atsQuestion(el) {
+    if (el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio')) return '';
+    for (const [host, block, title] of ATS_BLOCKS) {
+      if (!host.test(location.hostname)) continue;
+      const b = el.closest(block);
+      const t = b && b.querySelector(title);
+      const q = t ? textOf(t).replace(/\s*[*✱]+\s*$/, '').trim() : '';
+      if (q) return q;
+    }
+    return '';
+  }
+
   function labelOf(el) {
+    const ats = atsQuestion(el);
+    if (ats) return ats;
     const root = rootOf(el);
     const lb = el.getAttribute('aria-labelledby');
     if (lb) { const t = byIds(lb, root); if (t) return t; }
@@ -458,7 +495,18 @@
   // A heading without a number ("Education", "Work experience"): its blocks are
   // numbered in the order they appear (an "Add another" repeats the block).
   const SECTION_BARE = /^(work experience|professional experience|experience|employment( history)?|work history|education|academic( details| qualifications?)?|qualifications?)\b/i;
+  // Greenhouse names an entry's boxes by kind and number: employment "company-name-0",
+  // "start-date-month-0", "current-role-0"; education "school--0", "degree--0", "end-year--0".
+  // No heading says which section dates belong to, so the name does (#290).
+  const GH_WORK = /^(company-name|title|start-date-month|start-date-year|end-date-month|end-date-year|current-role)-(\d+)$/;
+  const GH_EDU = /^(school|degree|discipline|start-month|start-year|end-month|end-year|start-date-month|start-date-year|end-date-month|end-date-year)--(\d+)$/;
   function groupOf(el) {
+    if (/(^|\.)greenhouse\.io$/.test(location.hostname) && el.id) {
+      let m = el.id.match(GH_EDU);
+      if (m) return 'Education ' + (+m[2] + 1);
+      m = el.id.match(GH_WORK);
+      if (m) return 'Work Experience ' + (+m[2] + 1);
+    }
     let node = el.parentElement;
     for (let depth = 0; node && depth < 14; depth++, node = node.parentElement) {
       const lb = node.getAttribute && node.getAttribute('aria-labelledby');
@@ -984,6 +1032,10 @@
       const hit = fewest(opts.filter((o) => n(o.textContent).startsWith(want + ' ')))
         || (want.length >= 4 ? fewest(opts.filter((o) => (' ' + n(o.textContent) + ' ').includes(' ' + want + ' '))) : null);
       if (hit) return hit;
+      // The site's shorter name inside the answer ("University of Petroleum and Energy Studies"
+      // for "University of Petroleum and Energy Studies (UPES), Dehradun"): the longest such.
+      const inside = opts.filter((o) => { const t = n(o.textContent); return t.length >= 8 && t.split(' ').length >= 2 && (' ' + want + ' ').includes(' ' + t + ' '); });
+      if (inside.length) return inside.reduce((a, b) => (n(b.textContent).length > n(a.textContent).length ? b : a));
     }
     return null;
   }
@@ -1025,13 +1077,66 @@
     return bestOption(comboOptions(el), wants);
   }
 
+  // A dropdown drawn by script shows its options only once opened, so the scan saw none and
+  // the answer was chosen blind (a "Yes" to "Is your citizenship Cuba, Iran...?", #290). Open
+  // it the ways the survey found (press it; ArrowDown for Ashby; the toggle beside it), read
+  // the options that appear, close it with Escape. None appear: it is a type-to-search box.
+  async function peekOptions(el) {
+    const input = el.tagName === 'INPUT' ? el : (el.querySelector('input') || el);
+    const box = input.closest('[class*="control" i]') || input.parentElement;
+    const now = () => deepAll('[role="option"]').filter((o) => visible(o) && !o.closest('#' + PANEL_ID));
+    const before = new Set(now());
+    const tries = [
+      () => pressOn(box || input),
+      () => { input.focus(); input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, bubbles: true })); },
+      () => { const b = input.parentElement && input.parentElement.querySelector('button'); if (b) pressOn(b); },
+    ];
+    let got = [];
+    for (const go of tries) {
+      go();
+      for (let i = 0; i < 8 && !got.length; i++) {
+        await sleep(100);
+        got = now().filter((o) => !before.has(o) && !LOADING.test(o.textContent || ''));
+      }
+      if (got.length) break;
+    }
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+    if (input.blur) input.blur();
+    await sleep(80);
+    return [...new Set(got.map((o) => clean(o.textContent)).filter(Boolean))].slice(0, 300);
+  }
+
+  // Each dropdown of this pass with no options read yet: its options (or that it is a typeahead).
+  // Within a time budget, so a page of many lists still fills.
+  async function readDropdowns(fields) {
+    const until = Date.now() + 15000;
+    for (const f of fields) {
+      if (Date.now() > until) break;
+      if (f.type !== 'combobox' || (f.options && f.options.length)) continue;
+      const r = refs.get(f.ref);
+      const el = r && r.els[0];
+      if (!el || el.tagName === 'BUTTON' || !visible(el)) continue;
+      // A location / city box only ever offers what is typed.
+      // So does a school or employer box: its list is a few hundred of thousands, read by typing.
+      // Only a box NAMED so: "How did you hear about our company?" is an ordinary list.
+      if ((f.label || '').length < 50 && /^(your |current |previous |most recent )?(location|city|address|town|school|university|college|institut\w*|employer|company)( name)?\b/i.test(f.label || '')) { f.typeahead = true; continue; }
+      try {
+        const opts = await peekOptions(el);
+        if (opts.length) { f.options = opts; r.options = opts; } else f.typeahead = true;
+      } catch (e) { /* left as it was */ }
+    }
+  }
+
   async function chooseCombo(el, text, alts) {
     const wants = [text].concat(alts || []);
     const deadline = Date.now() + FIELD_BUDGET_MS;
     const input = el.tagName === 'INPUT' ? el : el.querySelector('input');
     const side = input && input.parentElement && input.parentElement.querySelector('button');
     // 1. Open it: a click shows the whole list on most pick-lists (SuccessFactors, Workday).
-    pressOn(input || el);
+    // react-select opens from its control box, not from the input inside it (Greenhouse's School).
+    const control = input && input.closest('[class*="select__control"], [class*="-control"]');
+    // Already open (a search before this one left it so): a press would close it.
+    if ((input || el).getAttribute('aria-expanded') !== 'true') pressOn(control && control.contains(input) ? control : (input || el));
     let hit = await waitOption(input || el, wants, 800, deadline);
     // 2a. A search box the widget opened (Select2, Chosen): search there.
     if (!hit) {
@@ -1045,13 +1150,17 @@
         hit = await waitOption(input || el, wants, 2500, deadline);  // results may come from the server
       }
     }
-    // 2. Type to filter (long lists, react-select).
-    if (!hit && input) {
+    // 2. Type to filter (long lists, react-select). A long answer the list never spells out
+    // whole ("... (UPES), Dehradun") is searched again by its first words.
+    const words = String(text).replace(/[(),].*$/, '').trim().split(/\s+/);
+    for (const q of [text, words.slice(0, 4).join(' ')]) {
+      if (hit || !input || !q || Date.now() >= deadline) break;
       input.focus();
-      setNative(input, text);
+      setNative(input, q);
       fire(input, 'input');
-      input.dispatchEvent(new KeyboardEvent('keyup', { key: text.slice(-1), bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keyup', { key: q.slice(-1), bubbles: true }));
       hit = await waitOption(input, wants, 1500, deadline);
+      if (words.length <= 4 && q === text) break;
     }
     // 3. The arrow button beside it.
     if (!hit && side && Date.now() < deadline) {
@@ -1065,9 +1174,12 @@
       await sleep(200);
       return true;
     }
-    // Close the list without choosing. Escape never submits.
-    (input || el).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    // Close the list without choosing. Escape never submits. Emptied first: clearing the search
+    // afterwards would open the list again.
     if (input) { setNative(input, ''); fire(input, 'input'); }
+    (input || el).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+    if (input && input.blur) input.blur();
+    await sleep(100);
     return false;
   }
 
@@ -1633,6 +1745,13 @@
     if (a === 'unknown' && NEVER_SKIP && !r.had && (decision.required || r.required)) {
       const fb = fallbackValue(decision.question || '', r.kind === 'checkbox' ? 'checkbox' : (r.ftype || r.kind),
         r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : []), (AUTO && AUTO.years) || 1);
+      if (fb === ASK) {
+        // Nothing guessed: asked as it is; the box stays empty and the job waits.
+        window.__jabFallbacks.push({ question: decision.question || '', answer: null,
+          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : [])).slice(0, 20) });
+        totals.missing++;
+        return mark(decision.ref, 'jab-missing', 'asked on Telegram');
+      }
       if (fb !== null && fb !== undefined) {
         window.__jabFallbacks.push({ question: decision.question || '', answer: String(fb),
           type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : [])).slice(0, 20) });
@@ -1672,6 +1791,10 @@
       if (b) { b.click(); ok = true; }
     } else if (r.kind === 'combobox') {
       ok = await chooseCombo(el, String(v), decision.alts);
+      // A school the site's list doesn't have (Greenhouse lists no UPES): its "Other" entry.
+      if (!ok && /^(school|university|college|institut\w*)( name)?\b/i.test(decision.question || labelOf(el) || '')) {
+        ok = await chooseCombo(el, 'Other', ['Other (not listed)', 'Not listed', 'Others']);
+      }
       if (!ok) { totals.review++; return mark(decision.ref, 'jab-review', 'choose: ' + v); }
     } else if (r.kind === 'prompt') {
       ok = await choosePrompt(el, [String(v)].concat(decision.alts || []));
@@ -1702,7 +1825,17 @@
       totals.optional++;
       return mark(decision.ref, 'jab-optional', 'could not choose: ' + v);
     }
-    if (a === 'review') { totals.review++; mark(decision.ref, 'jab-review', 'filled; please check'); }
+    if (a === 'review') {
+      totals.review++;
+      mark(decision.ref, 'jab-review', 'filled; please check');
+      // The bots: an answer it is unsure of is asked once on Telegram ("keep" or your own),
+      // then remembered (#290). Its own never-skip guesses are asked through __jabFallbacks.
+      if (AUTO && !decision.fallback) {
+        window.__jabDoubts.push({ question: decision.question || clean(labelOf(el) || ''), answer: String(readValue(r) || v),
+          key: decision.key || '', source: decision.source || '', type: r.ftype || r.kind || '',
+          options: (r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : [])).slice(0, 20) });
+      }
+    }
     else { totals.filled++; r.outcome = 'filled: ' + String(readValue(r)).slice(0, 60); }
   }
 
@@ -1727,6 +1860,9 @@
       await loadRecipe();
       const fields = scan();
       if (!fields.length) { coverage(); if (totals.unseen) say(summary()); return; }
+      // The bots only: they answer unattended, so a list is read before anything is chosen.
+      // By hand, the operator sees the list, and filling stays as quick as it was.
+      if (AUTO) await readDropdowns(fields);
       fields.forEach((f) => {
         const r = refs.get(f.ref);
         Object.assign(r, { required: f.required, ftype: f.type, options: f.options });

@@ -27,7 +27,7 @@ from urllib.parse import urlparse
 
 import yaml
 
-from src.autofill.facts import Facts
+from src.autofill.facts import Facts, confirmed_rules
 
 _FIELDS_PATH = Path(__file__).resolve().parents[2] / "config" / "ats_fields.yaml"
 
@@ -326,23 +326,35 @@ def _num(x: float) -> str:
     return f"{x:.2f}".rstrip("0").rstrip(".")
 
 
-def salary_text(lpa: float, label: str, ftype: str) -> tuple[str | None, str]:
+def salary_text(lpa: float, label: str, ftype: str, hint: str = "") -> tuple[str | None, str]:
     """The figure as this field wants it, and why: (None, reason) when unsure.
 
     Units follow the label: "(in LPA)" gets "6", "per month" a monthly rupee
-    figure, "INR" annual rupees. A number box with no unit gets annual rupees; a
-    text box gets "6 LPA", which reads right whatever the form meant.
+    figure, "INR" or "exact amount" annual rupees. With no unit in the label, the
+    box's own example (``hint``: its placeholder, "e.g. 12.5" or "e.g. 1500000")
+    says which. A number box with no unit gets annual rupees; a text box gets
+    "6 LPA", which reads right whatever the form meant.
     """
     raw = label or ""
     n = norm(raw)
     if _OTHER_CURRENCY.search(raw):
         return None, "asks in another currency"
-    if re.search(r"\b(lpa|lakh|lakhs|lac|lacs|lakh per annum)\b", n):
+    if re.search(r"\b(lpa|l p a|lakh|lakhs|lac|lacs|lakh per annum|in l)\b", n):
         return _num(lpa), "in LPA, as the label asks"
     if re.search(r"\b(per month|monthly|month)\b", n):
         return str(round(lpa * 100000 / 12)), "monthly rupees, as the label asks"
-    if re.search(r"\b(inr|rupees|rs)\b", n) or "₹" in raw:
+    if re.search(r"\b(inr|rupees|rs)\b", n) or "₹" in raw \
+            or re.search(r"\b(exact|full|absolute|actual) (amount|figure|number|value)\b|\bin (numbers|digits|figures)\b", n):
         return str(round(lpa * 100000)), "annual rupees, as the label asks"
+    h = norm(hint)
+    if re.search(r"\b(lpa|l p a|lakh|lakhs|lac|lacs)\b", h):
+        return _num(lpa), "in LPA, as the box's example shows"
+    if (ex := re.search(r"\d[\d,]*(?:\.\d+)?", hint or "")):
+        x = float(ex.group(0).replace(",", ""))
+        if x >= 10000:
+            return str(round(lpa * 100000)), "annual rupees, as the box's example shows"
+        if 0 < x < 200:
+            return _num(lpa), "in LPA, as the box's example shows"
     if ftype == "number":
         return str(round(lpa * 100000)), "no unit given: annual rupees"
     return f"{_num(lpa)} LPA", "no unit given"
@@ -370,6 +382,11 @@ def ats_of(url: str) -> str:
         if host.endswith(marker):
             return f"{name}/{host.split('.')[0]}"
     return host
+
+
+def digits_only(f: dict[str, Any]) -> bool:
+    """A box that takes only a number: type=number, or LinkedIn's "...-numeric" text boxes."""
+    return (f.get("type") or "") == "number" or "numeric" in f"{f.get('id') or ''} {f.get('name') or ''}".lower()
 
 
 def question_text(f: dict[str, Any]) -> str:
@@ -650,12 +667,18 @@ _COUNTRIES = {
 _US = re.compile(r"\bU\.?S\.?A?\b")
 
 
-def country_in(text: str) -> str | None:
-    """The one country a text names, or None (none, or several)."""
+def countries_in(text: str) -> set[str]:
+    """Every country a text names."""
     n = norm(text)
     found = {c for c, names in _COUNTRIES.items() if any(_has_phrase(n, x) for x in names)}
     if _US.search(text or ""):
         found.add("united states")
+    return found
+
+
+def country_in(text: str) -> str | None:
+    """The one country a text names, or None (none, or several)."""
+    found = countries_in(text)
     return found.pop() if len(found) == 1 else None
 
 
@@ -954,9 +977,11 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         home = norm(str(v.get("citizenship") or ""))
         if not home:
             return None, "unknown"
-        where = country_in(question) or country_in(str(job.get("location") or ""))
-        sure = where is not None
-        abroad = sure and where != home
+        # The countries the question names ("the United States or Canada": abroad when none of
+        # them is home), else the job's.
+        named = countries_in(question) or countries_in(str(job.get("location") or ""))
+        sure = bool(named) and (home not in named or len(named) == 1)
+        abroad = sure and home not in named
         if key == "work_authorization":
             value = "No" if abroad else "Yes"
         else:
@@ -1077,6 +1102,10 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
     worked = _computed(key, f, v, job, today or date.today())
     if worked is not None:
         return worked
+    # "Current Location?" in a box that takes only digits (LinkedIn: "numeric" in its id):
+    # the PIN code is the location a number can say.
+    if key in ("location", "city") and digits_only(f):
+        return (str(v["postal_code"]), "fill") if v.get("postal_code") else (None, "unknown")
     if key == "phone":
         if "phone" not in v:
             return None, "unknown"
@@ -1103,7 +1132,7 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
             return None, "unknown"
         if ftype in _CHOICE_TYPES:
             return lpa, "review"
-        text, _why = salary_text(lpa, label, ftype)
+        text, _why = salary_text(lpa, label, ftype, str(f.get("placeholder") or ""))
         if not text:
             return None, "unknown"
         # The same figure in the other forms forms ask for; a form that rejects the first
@@ -1254,6 +1283,15 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                 source = own.get("source") if own else f"fact:{key}"
                 if own and not own.get("trusted", True) and action == "fill":
                     action = "review"
+                if action == "review":
+                    # A doubt the operator settled once on Telegram is never a doubt again (#290):
+                    # their own answer to this question, else the rule they confirmed.
+                    mine, score = _operator_answer(question, f.get("options"), facts, site) if question else (None, 0)
+                    if mine is not None and score >= SAME and mine.get("trusted", True) and mine.get("asked"):
+                        value = Answer(mine["answer"], mine.get("choose") or [], mine.get("only_if_required", False))
+                        action, source = "fill", mine.get("source")
+                    elif key in confirmed_rules():
+                        action = "fill"
         if value is None and action == "unknown" and question and ftype in ("text", "textarea", "") \
                 and (m := _SAYS_NA.search(question)):
             # Nothing better known, and the question says what to enter when it doesn't apply.

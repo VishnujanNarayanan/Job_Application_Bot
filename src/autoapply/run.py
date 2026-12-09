@@ -10,7 +10,6 @@ as the Telegram "Mark applied" button does.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 import subprocess
@@ -64,27 +63,32 @@ def applied_today(state: dict, day: str) -> int:
     return int(state.get("days", {}).get(day, {}).get("applied", 0))
 
 
+def _main_bot(method: str, **kw):
+    """A call to the main bot (outcomes), tried again when the connection drops."""
+    import os
+
+    from src.autoapply.questions import post
+
+    return post(os.environ.get("TELEGRAM_BOT_TOKEN", ""), method, **kw)
+
+
 def notify(text: str) -> None:
-    """A Telegram message, whatever the progress-message setting. Never raises.
+    """A Telegram message, whatever the progress-message setting. Never raises, and never
+    dropped for its formatting: a text Telegram can't read as Markdown (a "_" or "*" in a
+    company name or link) is sent again as plain text."""
+    import os
 
-    Sent from its own thread: Playwright's sync API keeps an event loop running
-    in this one, where asyncio.run() refuses to start another.
-    """
-    import threading
+    from src.autoapply.questions import _redact
 
-    def send() -> None:
-        try:
-            from src.notifications import _send
-
-            asyncio.run(_send(text))
-        except Exception as exc:  # noqa: BLE001
-            from src.autoapply.questions import _redact
-
-            log.warning("autoapply_notify_failed", error=_redact(str(exc))[:200])
-
-    t = threading.Thread(target=send, daemon=True)
-    t.start()
-    t.join(timeout=30)
+    chat = os.environ.get("TELEGRAM_CHAT_ID")
+    try:
+        body = _main_bot("sendMessage", json_body={"chat_id": chat, "text": text, "parse_mode": "Markdown"})
+        if not body.get("ok") and "parse entities" in str(body.get("description", "")):
+            body = _main_bot("sendMessage", json_body={"chat_id": chat, "text": text})
+        if not body.get("ok"):
+            log.warning("autoapply_notify_failed", error=str(body.get("description"))[:200])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("autoapply_notify_failed", error=_redact(str(exc))[:200])
 
 
 def pause(state: dict, why: str, until: datetime) -> None:
@@ -116,12 +120,25 @@ def post_review(title: str, shots: list[str], review_text: str) -> str | None:
         return None
     api = f"https://api.telegram.org/bot{token}"
     first = None
+
+    def send(url: str, **kw):
+        """requests.post, tried again when the connection drops (up to 3 times)."""
+        for attempt in range(3):
+            try:
+                for fh in (kw.get("files") or {}).values():
+                    fh.seek(0)
+                return requests.post(url, **kw)
+            except requests.ConnectionError:
+                if attempt == 2:
+                    raise
+                time.sleep(2 + 3 * attempt)
+
     paths = [p for p in shots if os.path.exists(p)][:10]
     if paths:
         files = {f"p{n}": open(p, "rb") for n, p in enumerate(paths)}
         media = [{"type": "photo", "media": f"attach://p{n}", **({"caption": f"📄 {title}"[:1024]} if n == 0 else {})}
                  for n in range(len(paths))]
-        r = requests.post(f"{api}/sendMediaGroup", data={"chat_id": chat, "media": _json.dumps(media)}, files=files, timeout=60)
+        r = send(f"{api}/sendMediaGroup", data={"chat_id": chat, "media": _json.dumps(media)}, files=files, timeout=60)
         for fh in files.values():
             fh.close()
         if r.ok and r.json().get("ok"):
@@ -130,7 +147,7 @@ def post_review(title: str, shots: list[str], review_text: str) -> str | None:
     if first is None or bool(cfg().get("review_text", False)):
         body = f"📄 {title}\n\n" + "\n".join(line for line in (review_text or "").splitlines() if line.strip())
         for n in range(0, min(len(body), 4000 * 6), 4000):
-            r = requests.post(f"{api}/sendMessage", json={"chat_id": chat, "text": body[n:n + 4000]}, timeout=30)
+            r = send(f"{api}/sendMessage", json={"chat_id": chat, "text": body[n:n + 4000]}, timeout=30)
             if first is None and r.ok and r.json().get("ok"):
                 first = r.json()["result"]["message_id"]
     if first is None:
@@ -170,15 +187,12 @@ def notify_photo(text: str, path: str | None) -> None:
 
     def send() -> None:
         try:
-            import requests
-
             token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
             if token and chat and path and _P(path).exists():
-                with open(path, "rb") as fh:
-                    r = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto", timeout=30,
-                                      data={"chat_id": chat, "caption": text[:1024]}, files={"photo": fh})
-                if r.ok and r.json().get("ok"):
+                body = _main_bot("sendPhoto", timeout=30, photo=path, data={"chat_id": chat, "caption": text[:1024]})
+                if body.get("ok"):
                     return
+                log.warning("autoapply_photo_refused", error=str(body.get("description"))[:200])
             notify(text)
         except Exception as exc:  # noqa: BLE001
             from src.autoapply.questions import _redact

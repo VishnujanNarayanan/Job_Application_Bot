@@ -243,13 +243,29 @@ def _problems(modal) -> list[str]:
             if (/^(this field is required|invalid input|please enter a valid [^.]{0,40}|please (select|choose) an option|please make a selection|enter a (valid|whole|decimal) (number|value)[^.]{0,40})\.?$/i
                 .test((e.innerText || '').trim())) errs.push(e);
         }
+        // Which question an error is about (#290: "This field is required" alone named none): the
+        // label of the one box in the smallest block holding both the error and that box.
+        const owner = (e) => {
+            for (let b = e.parentElement, d = 0; b && b !== m && d < 6; b = b.parentElement, d++) {
+                const boxes = [...b.querySelectorAll('input:not([type=hidden]), select, textarea, [role=combobox], fieldset')];
+                if (!boxes.length) continue;
+                if (boxes.length > 1 && !boxes.every((x) => x.closest('fieldset') === boxes[0].closest('fieldset'))) return '';
+                const x = boxes[0];
+                const lab = (x.labels && x.labels[0]) || b.querySelector('label, legend');
+                const t = ((lab && lab.innerText) || x.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').replace(/[*✱]\\s*$/, '').trim();
+                return t.slice(0, 100);
+            }
+            return '';
+        };
         for (const e of [...new Set(errs)]) {
-            const t = (e.innerText || '').trim();
+            const t = (e.innerText || '').trim().split('\\n')[0].trim();
             if (!(e.offsetWidth || e.offsetHeight) || !t || /success|uploaded|saved|added/i.test(t)) continue;
-            if (/please|required|invalid|enter a|select a|must|error|can.?t be|cannot be|too (long|short)|larger than|smaller than|between/i.test(t))
-                out.push('LinkedIn: ' + t.slice(0, 140));
+            if (/please|required|invalid|enter a|select a|must|error|can.?t be|cannot be|too (long|short)|larger than|smaller than|between/i.test(t)) {
+                const q = owner(e);
+                out.push('LinkedIn: ' + (q ? q + ' — ' : '') + t.slice(0, 140));
+            }
         }
-        return out; }""")
+        return [...new Set(out)]; }""")
 
 
 def _today_us() -> str:
@@ -690,6 +706,19 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
                                         "note": f"LinkedIn said “{s['said']}” to: {', '.join(s['tried'])}",
                                         "shot": s.get("shot", "")}
                                        for s in stuck])
+        if problems and ask_unknown():
+            # A question it must not guess (#290) holds this step: the job waits now and the questions
+            # met so far go to the operator; any on later steps are asked once these are answered.
+            fallbacks = page.evaluate("() => window.__jabFallbacks || []")
+            if any(d.get("answer") is None for d in fallbacks):
+                shot = _shot(page, job_id, "waiting")
+                _discard(page)
+                for d, pic in zip(fallbacks, pictured):
+                    d["shot"] = pic
+                return Outcome("waiting", f"{len(fallbacks)} question(s) need your answer on Telegram", shot,
+                               [d["question"] for d in fallbacks],
+                               [f"{d['question'][:90]} → {d['answer'] if d['answer'] is not None else '(no guess)'}"
+                                for d in fallbacks], asks=fallbacks)
         if problems:
             return _fail(page, job_id, "unanswered", "skipped", "a question has no stored answer", problems, job_url)
         btn, label = _primary(modal)
@@ -697,7 +726,7 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
             return _fail(page, job_id, "stuck", "error", "no Next / Review / Submit button found", job_url=job_url)
         if re.match(r"submit application", label, re.I):
             fallbacks = page.evaluate("() => window.__jabFallbacks || []")
-            defaults = [f"{d['question'][:90]} → {d['answer']}" for d in fallbacks]
+            defaults = [f"{d['question'][:90]} → {d['answer'] if d['answer'] is not None else '(no guess)'}" for d in fallbacks]
             if fallbacks and ask_unknown():
                 # Questions with no saved answer: not sent with guesses. The job waits, unapplied,
                 # and the questions go to the operator on Telegram (src/autoapply/questions.py).

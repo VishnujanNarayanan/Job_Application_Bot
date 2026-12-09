@@ -18,7 +18,9 @@ Not everything is worth keeping. Never learned:
   dates, age, visas: their source is ``fact:...``): the profile stays the
   source of truth, and a per-job figure is not a standing answer;
 * salary questions, and open prompts ("why us", "tell us about", cover
-  letters, anything longer than a short answer): they belong to one job;
+  letters, anything longer than a short answer): they belong to one job.
+  A long answer the operator gave on the questions bot is kept (they were asked
+  so it would not be asked again);
 * files, lone checkboxes (consent), empty fields.
 
 Questions about one company ("have you worked here before", "who referred
@@ -65,6 +67,7 @@ _PER_JOB = re.compile(
     r"\b(ctc|salary|salaries|compensation|stipend|package|lpa|remuneration|pay|wage|wages)\b"
     r"|\bwhy\b|\btell us\b|\bdescribe\b|\bcover letter\b|\bmotivat\w*|\banything else\b"
     r"|\badditional information\b|\bcomments?\b|\babout yourself\b|\bsummary\b|\bexplain\b")
+_STANDING = re.compile(r"^(professional |profile )?summary$|^(tell us )?about yourself$|^profile summary$")
 _COMPANY = re.compile(
     r"\b(previously|ever|before|formerly|past)\b.*\b(work\w*|employ\w*|appl\w*|intern\w*|interview\w*)\b"
     r"|\breferr\w*|\brefer(red|ral)?\b|\b(this|our) (company|role|position|team|organisation|organization|job)\b"
@@ -104,9 +107,14 @@ def worth_keeping(field: dict[str, Any]) -> bool:
         return False
     if str(field.get("source") or "").startswith("fact:"):
         return False
-    if _PER_JOB.search(norm(q)):
+    # A profile "Summary" / "about yourself" box (Workable asks it on every job) answered on the
+    # questions bot is a standing self-description, not a per-job letter: kept (#290).
+    standing = bool(field.get("asked")) and bool(_STANDING.search(norm(q)))
+    if _PER_JOB.search(norm(q)) and not standing:
         return False
-    if isinstance(value, str):
+    # The operator's own answer on the questions bot is kept whatever its length (a "Summary" box,
+    # #290): asked so it need not be asked again. Per-job prompts were excluded just above.
+    if isinstance(value, str) and not field.get("asked"):
         if len(value) > _MAX_TEXT or ((field.get("type") == "textarea") and len(value.split()) > _MAX_WORDS):
             return False
     return True

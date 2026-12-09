@@ -124,9 +124,15 @@ def test_a_site_worker_takes_only_its_own_jobs_one_at_a_time(sent, monkeypatch) 
         def goto(self, *_a, **_k) -> None:
             pass
 
+    class Context:
+        pages: list = []
+
+        def on(self, *_a) -> None:
+            pass
+
     @contextmanager
     def attached():
-        yield object()
+        yield Context()
 
     def apply(page, job, *, dry_run, log):
         opened.append(job["job_id"])
@@ -144,6 +150,7 @@ def test_a_site_worker_takes_only_its_own_jobs_one_at_a_time(sent, monkeypatch) 
     monkeypatch.setattr(edge, "attached", attached)
     monkeypatch.setattr(edge, "healthy", lambda context: True)
     monkeypatch.setattr(edge, "new_tab", lambda context: Tab())
+    monkeypatch.setattr(edge, "minimize", lambda page: None)
     monkeypatch.setattr(ats_apply, "apply", apply)
     monkeypatch.setattr(li, "prefetch_resumes", ready)
     monkeypatch.setattr(runner, "candidates", lambda tried, waiting, now=None:
@@ -154,3 +161,14 @@ def test_a_site_worker_takes_only_its_own_jobs_one_at_a_time(sent, monkeypatch) 
     assert [d["status"] for d in done] == ["applied", "applied"]
     assert int(edge._cfg().cdp_port) == int(runner.site_conf("lever").cdp_port)   # Lever's own Edge
     assert set(runner.load_state()["tried"]) == {"lever-acme-1", "lever-acme-2"}
+
+
+def test_a_us_clearance_job_is_recognised_and_plain_us_work_rights_are_not() -> None:
+    """#290: a role needing a US clearance is skipped; ordinary work-rights questions are asked."""
+    from src.atsapply.apply import US_CLEARANCE
+
+    assert US_CLEARANCE.search("Applicants may be subject to a U.S. Government security investigation")
+    assert US_CLEARANCE.search("Do you have a Department of Defense (DOD) Recognized Security Clearance?")
+    assert US_CLEARANCE.search("Must be a U.S. citizen with an active Secret clearance")
+    assert not US_CLEARANCE.search("Are you legally authorized to work in the United States?")
+    assert not US_CLEARANCE.search("Will you require visa sponsorship?")

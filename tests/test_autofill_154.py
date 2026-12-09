@@ -118,9 +118,35 @@ def test_expected_ctc(lo, hi, want) -> None:
     ("Expected CTC", "text", "7 LPA"),
     ("Desired salary (USD)", "text", None),
     ("Desired salary in $", "text", None),
+    ("Current CTC in L.P.A", "text", "7"),
+    ("Expected CTC (exact amount)", "text", "700000"),
+    ("Expected CTC in numbers", "text", "700000"),
 ])
 def test_salary_units_follow_the_label(label, ftype, want) -> None:
     assert salary_text(7, label, ftype)[0] == want
+
+
+@pytest.mark.parametrize("hint,ftype,want", [
+    ("e.g. 12.5", "text", "7"),
+    ("e.g. 6 LPA", "text", "7"),
+    ("e.g. 1500000", "text", "700000"),
+    ("e.g. 15,00,000", "number", "700000"),
+    ("", "text", "7 LPA"),
+])
+def test_with_no_unit_the_boxs_example_says_which(hint, ftype, want) -> None:
+    """ "Expected CTC" with no unit: the box's placeholder shows LPA or rupees (#290)."""
+    assert salary_text(7, "Expected CTC", ftype, hint)[0] == want
+
+
+def test_a_numbers_only_location_box_gets_the_pin_code(files) -> None:
+    """LinkedIn's "Current Location?" box that takes only digits: the PIN code, not a city (#290)."""
+    profile, answers = files
+    answers.write_text(ANSWERS.replace("answers:\n", 'answers:\n  postal_code: "411001"\n'))
+    facts = load_facts(profile, answers)
+    box = _one(facts, "Current Location?", id="single-line-text-form-component-abc-numeric")
+    assert (box["action"], box["value"]) == ("fill", "411001")
+    assert _one(facts, "Current Location?", "number")["value"] == "411001"
+    assert _one(facts, "Current Location?")["value"] == "Pune, Maharashtra, India"
 
 
 def test_salary_fields_are_filled_for_review(facts: Facts) -> None:
@@ -619,3 +645,21 @@ def test_bots_never_overwrite_the_downloads_resume(client, monkeypatch) -> None:
     assert out["resume"]["url"].endswith("/resume/lever-acme-1.pdf")   # the bot's own job, by id
     client.post("/autofill/match", json={**base, "job_id": "lever-acme-2"}, headers={"X-JAB": "1"})
     assert copied == ["lever-acme-2"]                                 # a form the operator opened
+
+
+def test_a_rule_the_operator_confirmed_fills_without_a_doubt(files, monkeypatch, tmp_path) -> None:
+    """#290: "keep" on Telegram confirms a rule; its answers are then filled, not outlined."""
+    import src.autofill.facts as facts_mod
+    import src.autofill.matcher as matcher_mod
+
+    profile, answers = files
+    answers.write_text(answers.read_text().replace("answers:\n", "answers:\n  citizenship: India\n", 1))
+    f = load_facts(profile, answers)
+    ask = "Are you legally authorized to work?"   # no country named: home assumed, outlined
+    d = _one(f, ask, "radio", options=["Yes", "No"])
+    assert (d["action"], d["value"], d["key"]) == ("review", "Yes", "work_authorization")
+    monkeypatch.setattr(facts_mod, "CONFIRMED_PATH", tmp_path / "confirmed.yaml")
+    facts_mod.confirm_rule("work_authorization")
+    monkeypatch.setattr(matcher_mod, "confirmed_rules", facts_mod.confirmed_rules)
+    d = _one(f, ask, "radio", options=["Yes", "No"])
+    assert (d["action"], d["value"]) == ("fill", "Yes")

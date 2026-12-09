@@ -123,7 +123,11 @@ def ensure_edge(start_url: str | None = None, wait_s: float = 25.0) -> None:
             "--hide-crash-restore-bubble", "--disable-session-crashed-bubble",
             # Minimised windows are throttled by default: keep them working at full speed.
             "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
-            "--disable-background-timer-throttling", start_url]
+            "--disable-background-timer-throttling",
+            # Off-screen too (the ATS bot's Edges, #290): a window that comes back up (a new
+            # profile's first window, a pop-up) lands where the operator never sees it.
+            *(["--window-position=-32000,-32000"] if bool(cfg.get("offscreen", False)) else []),
+            start_url]
     if bool(cfg.get("start_minimized", True)):
         # Minimised, so a run never puts a window in front of the operator.
         quoted = ",".join("'" + a.replace("'", "''") + "'" for a in args)

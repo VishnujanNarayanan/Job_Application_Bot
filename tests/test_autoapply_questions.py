@@ -118,7 +118,7 @@ def test_waiting_questions_a_rule_now_answers_are_closed(bot, monkeypatch) -> No
         else {"action": "fill", "value": "a@b.c"} if "Email" in fields[0]["label"] else {"action": "unknown"}])
     assert questions.resolve_known() == 1
     assert questions.unanswered(ids) == ids[1:]     # a rejected known answer stays asked
-    assert any(m == "editMessageText" and "known now" in p["text"] for m, p in sent)
+    assert any(m == "editMessageText" and "Answered by itself, no reply needed" in p["text"] for m, p in sent)
 
 
 def test_a_tap_is_acknowledged_before_it_is_saved(bot) -> None:
@@ -192,3 +192,79 @@ def test_a_question_sent_the_old_way_still_gets_a_saved_message(bot, monkeypatch
                                                 "reply_to_message": {"message_id": msg_id}}})
     assert questions.poll() == 1
     assert sent[-1][0] == "sendMessage" and sent[-1][1]["text"].startswith("✅ Saved")
+
+
+def test_a_dropped_connection_is_tried_again(monkeypatch) -> None:
+    """"Connection reset by peer" lost questions and outcomes (#290): a send is tried again."""
+    import requests
+
+    calls = []
+
+    class Reply:
+        def json(self):
+            return {"ok": True, "result": {"message_id": 5}}
+
+    def flaky(url, **kw):
+        calls.append(url)
+        if len(calls) < 3:
+            raise requests.ConnectionError("Connection aborted.")
+        return Reply()
+
+    monkeypatch.setattr(requests, "post", flaky)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    assert questions.post("t", "sendMessage", json_body={"text": "hi"})["ok"]
+    assert len(calls) == 3
+
+
+def test_a_message_telegram_cant_read_as_markdown_goes_as_plain_text(monkeypatch) -> None:
+    """A "_" in a company or link made Telegram refuse the Markdown, and the outcome was lost."""
+    from src.autoapply import run
+
+    sent = []
+
+    def fake(method, **kw):
+        sent.append(kw["json_body"])
+        if kw["json_body"].get("parse_mode"):
+            return {"ok": False, "description": "Bad Request: can't parse entities: can't find end of the entity"}
+        return {"ok": True}
+
+    monkeypatch.setattr(run, "_main_bot", fake)
+    run.notify("🧪 Dry run (Greenhouse): third_bridge — Data Engineer")
+    assert [m.get("parse_mode") for m in sent] == ["Markdown", None]
+    assert sent[-1]["text"].endswith("Data Engineer")
+
+
+def test_a_rule_doubt_is_asked_once_and_keep_confirms_the_rule(bot, monkeypatch, tmp_path) -> None:
+    import src.autofill.facts as facts
+    monkeypatch.setattr(facts, "CONFIRMED_PATH", tmp_path / "confirmed.yaml")
+    sent, learned, updates = bot
+    a = {"question": "What is your expected CTC?", "answer": "6 LPA", "key": "expected_salary", "doubt": True}
+    b = {**a, "question": "Expected annual compensation (INR)?"}       # another wording, same rule
+    ids = questions.ask([a], JOB) + questions.ask([b], {**JOB, "job_id": "linkedin-li-2"})
+    assert ids == ["q1", "q1"] and [m for m, _ in sent].count("sendMessage") == 1
+    text, markup = sent[0][1]["text"], sent[0][1]["reply_markup"]["inline_keyboard"]
+    assert text.startswith("🟡") and "It would answer: 6 LPA" in text
+    assert markup[0][0] == {"text": "✅ Keep: 6 LPA", "callback_data": "qk:q1"}
+
+    updates.append({"update_id": 9, "callback_query": {"id": "c", "data": "qk:q1",
+                                                       "message": {"message_id": 101, "chat": {"id": 42}}}})
+    assert questions.poll() == 1
+    assert questions.unanswered(ids) == []
+    assert facts.confirmed_rules() == {"expected_salary"}
+    assert learned == []                                  # a rule is confirmed, not frozen to one value
+    assert "(kept)" in sent[-1][1]["text"]
+
+
+def test_a_doubt_without_a_rule_kept_is_saved_as_the_operators_answer(bot, monkeypatch, tmp_path) -> None:
+    import src.autofill.facts as facts
+    monkeypatch.setattr(facts, "CONFIRMED_PATH", tmp_path / "confirmed.yaml")
+    sent, learned, updates = bot
+    ids = questions.ask([{"question": "Gender pronouns", "answer": "He/Him", "doubt": True,
+                          "options": ["He/Him", "She/Her", "They/Them"]}], JOB)
+    markup = sent[0][1]["reply_markup"]["inline_keyboard"]
+    assert [r[0]["text"] for r in markup] == ["✅ Keep: He/Him", "She/Her", "They/Them"]  # or pick another
+    updates.append({"update_id": 3, "callback_query": {"id": "c", "data": "qk:q1",
+                                                       "message": {"message_id": 101, "chat": {"id": 42}}}})
+    assert questions.poll() == 1 and questions.unanswered(ids) == []
+    assert learned[0]["value"] == "He/Him" and learned[0]["asked"] is True
+    assert facts.confirmed_rules() == set()

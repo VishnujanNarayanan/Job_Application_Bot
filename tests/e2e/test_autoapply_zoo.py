@@ -112,19 +112,20 @@ def test_an_unknown_question_holds_the_job_and_is_asked(board, monkeypatch) -> N
     out = linkedin.easy_apply(page, "linkedin-li-1234567890", JOB_URL, dry_run=False, log=structlog.get_logger())
     assert out.status == "waiting", out
     ask = next(a for a in out.asks if "sponsorship" in a["question"].lower())
-    assert ask["options"] == ["Yes", "No"] and ask["answer"] == "No"   # the guess, shown, never sent
+    assert ask["options"] == ["Yes", "No"] and ask["answer"] is None   # work rights are never guessed (#290)
     assert page.evaluate("() => window.__submitted") is None
     assert page.evaluate("() => window.__discarded") is True
 
 
-def test_never_skip_answers_by_default_and_reports_it(board, monkeypatch) -> None:
+def test_without_asking_a_question_it_must_not_guess_is_never_sent(board, monkeypatch) -> None:
+    """#290: sponsorship depends on the country, so it is never guessed. With asking switched
+    off (the old way), the job is not applied rather than sent with a made-up answer."""
     _without_citizenship(monkeypatch)  # the sponsorship question now has no stored answer
-    monkeypatch.setattr(linkedin, "ask_unknown", lambda: False)  # the old way: apply with the guess
+    monkeypatch.setattr(linkedin, "ask_unknown", lambda: False)
     page = board.new_page()
     out = linkedin.easy_apply(page, "linkedin-li-1234567890", JOB_URL, dry_run=False, log=structlog.get_logger())
-    assert out.status == "applied", out
-    assert page.evaluate("() => window.__sponsor") == "No"          # needing sponsorship: never a guessed Yes
-    assert any("sponsorship" in d.lower() and d.endswith("No") for d in out.defaults), out.defaults
+    assert out.status != "applied", out
+    assert page.evaluate("() => window.__submitted") is None
 
 
 def test_with_never_skip_off_an_unanswered_question_skips_the_job(board, monkeypatch) -> None:
