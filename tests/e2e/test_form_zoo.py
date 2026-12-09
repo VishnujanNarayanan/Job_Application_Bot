@@ -232,3 +232,10 @@ def test_dropdown_timing(zoo, delay_ms, expect_pick) -> None:
     else:
         assert elapsed < 12, elapsed                      # gave up within the 8 s budget
         assert zoo.mark(page, ".select2-selection") == "review"
+
+
+def test_greenhouse_phone_with_its_own_country_box(zoo) -> None:
+    """A "Country" box inside the phone block is the code box: the number goes without +91."""
+    page = zoo.open("https://job-boards.greenhouse.io/acme/jobs/1", "greenhouse_phone.html")
+    assert zoo.value(page, "#country") == "+91"
+    assert zoo.value(page, "#phone") == "9000000000" or zoo.value(page, "#phone").replace("-", "").replace(" ", "") == "9000000000"

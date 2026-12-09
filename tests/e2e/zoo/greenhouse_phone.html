@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html><head><title>Apply - Acme (Greenhouse, phone with its own Country box)</title></head>
+<body>
+<form id="application-form">
+  <div class="input-wrapper"><label for="first_name">First Name<span>*</span></label><input id="first_name" type="text" aria-required="true"></div>
+  <div class="input-wrapper"><label for="last_name">Last Name<span>*</span></label><input id="last_name" type="text" aria-required="true"></div>
+  <!-- 2026 Greenhouse: the phone is a fieldset; its code box is labelled only "Country". -->
+  <fieldset class="phone-input"><legend class="visually-hidden">Phone</legend>
+    <div class="phone-input__country"><label id="country-label" for="country">Country<span aria-hidden="true">*</span></label>
+      <select id="country" aria-required="true"><option value=""></option><option>+1</option><option>+44</option><option>+91</option></select></div>
+    <div class="phone-input__phone"><label for="phone">Phone<span>*</span></label><input id="phone" type="tel" aria-required="true"></div>
+  </fieldset>
+</form>
+</body></html>

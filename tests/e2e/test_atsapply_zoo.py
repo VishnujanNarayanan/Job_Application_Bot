@@ -155,3 +155,24 @@ def test_an_unknown_question_holds_the_job(board, monkeypatch) -> None:
     assert out.status == "waiting", out
     assert any("sponsorship" in q.lower() for q in out.questions), out.questions
     assert page.evaluate("() => window.__submitted") is None
+
+
+def test_no_site_opens_a_tab_and_an_apply_link_opens_here(browser) -> None:  # noqa: F811
+    """#290: a new window came up on the operator's screen before it could be minimised."""
+    from src.atsapply.run import NO_POPUPS
+
+    context = browser.new_context()
+    context.add_init_script(NO_POPUPS)
+    context.route("https://acme.example/**", lambda r, q: r.fulfill(status=200, content_type="text/html", body=(
+        '<a id="pp" href="https://acme.example/privacy" target="_blank">Privacy policy</a>'
+        '<a id="ap" href="https://acme.example/form" target="_blank">Apply for this job</a>')))
+    page = context.new_page()
+    page.goto("https://acme.example/job")
+    assert page.evaluate("() => window.open('https://acme.example/x')") is None
+    page.click("#pp")
+    page.wait_for_timeout(500)
+    assert len(context.pages) == 1 and page.url.endswith("/job")
+    page.click("#ap")
+    page.wait_for_url("**/form")
+    assert len(context.pages) == 1
+    context.close()

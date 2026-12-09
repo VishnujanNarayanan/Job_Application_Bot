@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.10.0
+// @version      1.10.1
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -500,6 +500,15 @@
   // No heading says which section dates belong to, so the name does (#290).
   const GH_WORK = /^(company-name|title|start-date-month|start-date-year|end-date-month|end-date-year|current-role)-(\d+)$/;
   const GH_EDU = /^(school|degree|discipline|start-month|start-year|end-month|end-year|start-date-month|start-date-year|end-date-month|end-date-year)--(\d+)$/;
+  // The code box of a phone number ("Country" beside the number on Greenhouse, intl-tel-input's
+  // flag list): the code, and the number then goes without it (#290).
+  function phoneCodeBox(el, label) {
+    if (el.type === 'tel') return false;
+    const block = el.closest('.phone-input, .iti, [class*="phone-input"], [class*="phoneInput"], [class*="PhoneInput"]')
+      || ((fs) => fs && /\b(phone|mobile)\b/i.test(clean((fs.querySelector('legend') || {}).textContent || '')) ? fs : null)(el.closest('fieldset'));
+    return !!block && /\b(country|code|dial\w*|isd)\b/i.test(label + ' ' + (el.id || '') + ' ' + (el.name || ''));
+  }
+
   function groupOf(el) {
     if (/(^|\.)greenhouse\.io$/.test(location.hostname) && el.id) {
       let m = el.id.match(GH_EDU);
@@ -749,7 +758,7 @@
       const f = {
         ref: remember(ftype, [el], Object.assign(widget ? { markEl: widget } : {}, had ? { had: true } : {})), label, context,
         name: el.name || '', id: el.id || '', automation_id: el.getAttribute('data-automation-id') || '',
-        autocomplete: el.getAttribute('autocomplete') || '', type: ftype, options,
+        autocomplete: el.getAttribute('autocomplete') || (phoneCodeBox(el, label) ? 'tel-country-code' : ''), type: ftype, options,
         placeholder: el.getAttribute('placeholder') || '', group: groupOf(el),
         field_id: (fieldBox && fieldBox.getAttribute('data-automation-id')) || '',
         // A drop zone's own label says nothing; the "*" sits on the heading above it.

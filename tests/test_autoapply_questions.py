@@ -55,7 +55,7 @@ def test_typed_answers_come_as_replies_and_other_chats_are_ignored(bot) -> None:
     sent, learned, updates = bot
     ids = questions.ask([{"question": "Why do you want to join us?", "answer": "Please refer to my resume"}], JOB)
     msg_id = questions.load()["questions"][0]["message_id"]
-    # An inline button, not force_reply: Telegram cannot edit a message sent with a forced-reply prompt.
+    # An inline button on the question, not force_reply: Telegram cannot edit a forced-reply message.
     markup = sent[0][1]["reply_markup"]
     assert "force_reply" not in markup and markup["inline_keyboard"][0][0]["callback_data"] == "qr:q1"
     updates += [{"update_id": 1, "message": {"message_id": 5, "chat": {"id": 999}, "text": "spam",
@@ -165,7 +165,9 @@ def test_a_typed_answer_to_a_question_with_its_picture_edits_the_caption(bot) ->
     assert [m for m, _ in calls] == ["editMessageCaption"] and calls[0][1]["caption"].startswith("✅ What is your NP?")
 
 
-def test_the_answer_by_replying_button_only_shows_a_hint(bot) -> None:
+def test_type_my_own_answer_opens_the_reply_box_and_the_answer_lands_on_the_question(bot) -> None:
+    """The button sends a prompt with Telegram's reply box already open: the operator just types.
+    The prompt goes once answered, and the question itself turns to ✅."""
     sent, learned, updates = bot
     ids = questions.ask([{"question": "Why us?", "answer": None}], JOB)
     msg_id = questions.load()["questions"][0]["message_id"]
@@ -174,8 +176,25 @@ def test_the_answer_by_replying_button_only_shows_a_hint(bot) -> None:
                                                        "message": {"message_id": msg_id, "chat": {"id": 42}}}})
     assert questions.poll() == 0 and questions.unanswered(ids) == ids
     toast = [p for m, p in sent if m == "answerCallbackQuery"]
-    assert toast and "swipe" in toast[0]["text"].lower()
-    assert not any(m.startswith("edit") for m, _ in sent)
+    assert toast and not toast[0].get("show_alert")                       # no dialog box
+    prompt = next(p for m, p in sent if m == "sendMessage")
+    assert prompt["reply_markup"]["force_reply"] is True and prompt["reply_to_message_id"] == msg_id
+    prompt_id = questions.load()["questions"][0]["prompt_id"]
+    sent.clear()
+    updates.append({"update_id": 5, "message": {"message_id": 9, "chat": {"id": 42}, "text": "Your data platform",
+                                                "reply_to_message": {"message_id": prompt_id}}})
+    assert questions.poll() == 1 and questions.unanswered(ids) == []
+    assert learned[0]["value"] == "Your data platform"
+    assert ("deleteMessage", {"chat_id": "42", "message_id": prompt_id}) in sent
+    edit = next(p for m, p in sent if m == "editMessageText")
+    assert edit["message_id"] == msg_id and edit["text"].startswith("✅ Why us?")
+
+
+def test_a_doubt_also_offers_type_my_own_answer(bot) -> None:
+    sent, learned, updates = bot
+    questions.ask([{"question": "Current CTC", "answer": "3.6 LPA", "doubt": True, "key": "current_ctc"}], JOB)
+    rows = sent[0][1]["reply_markup"]["inline_keyboard"]
+    assert rows[0][0]["callback_data"] == "qk:q1" and rows[-1][0]["callback_data"] == "qr:q1"
 
 
 def test_a_question_sent_the_old_way_still_gets_a_saved_message(bot, monkeypatch) -> None:
