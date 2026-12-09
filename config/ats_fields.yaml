@@ -51,7 +51,8 @@ fields:
 
   # --- where ----------------------------------------------------------------
   location:
-    asks: ["location", "current location", "where are you located", "where are you based",
+    asks: ["location", "current location", "where are you located", "where are you based", "where are you currently based",
+           "where are you currently located", "where do you live", "where do you currently live",
            "city and country", "location city"]
     not: ["preferred", "willing", "relocate", "relocation", "work location", "job location", "office", "postal",
           "pin", "zip", "line 2", "street", "permanent", "remote", "hybrid", "which of our", "time zone"]

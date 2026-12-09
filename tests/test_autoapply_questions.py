@@ -232,3 +232,39 @@ def test_a_message_telegram_cant_read_as_markdown_goes_as_plain_text(monkeypatch
     run.notify("🧪 Dry run (Greenhouse): third_bridge — Data Engineer")
     assert [m.get("parse_mode") for m in sent] == ["Markdown", None]
     assert sent[-1]["text"].endswith("Data Engineer")
+
+
+def test_a_rule_doubt_is_asked_once_and_keep_confirms_the_rule(bot, monkeypatch, tmp_path) -> None:
+    import src.autofill.facts as facts
+    monkeypatch.setattr(facts, "CONFIRMED_PATH", tmp_path / "confirmed.yaml")
+    sent, learned, updates = bot
+    a = {"question": "What is your expected CTC?", "answer": "6 LPA", "key": "expected_salary", "doubt": True}
+    b = {**a, "question": "Expected annual compensation (INR)?"}       # another wording, same rule
+    ids = questions.ask([a], JOB) + questions.ask([b], {**JOB, "job_id": "linkedin-li-2"})
+    assert ids == ["q1", "q1"] and [m for m, _ in sent].count("sendMessage") == 1
+    text, markup = sent[0][1]["text"], sent[0][1]["reply_markup"]["inline_keyboard"]
+    assert text.startswith("🟡") and "It would answer: 6 LPA" in text
+    assert markup[0][0] == {"text": "✅ Keep: 6 LPA", "callback_data": "qk:q1"}
+
+    updates.append({"update_id": 9, "callback_query": {"id": "c", "data": "qk:q1",
+                                                       "message": {"message_id": 101, "chat": {"id": 42}}}})
+    assert questions.poll() == 1
+    assert questions.unanswered(ids) == []
+    assert facts.confirmed_rules() == {"expected_salary"}
+    assert learned == []                                  # a rule is confirmed, not frozen to one value
+    assert "(kept)" in sent[-1][1]["text"]
+
+
+def test_a_doubt_without_a_rule_kept_is_saved_as_the_operators_answer(bot, monkeypatch, tmp_path) -> None:
+    import src.autofill.facts as facts
+    monkeypatch.setattr(facts, "CONFIRMED_PATH", tmp_path / "confirmed.yaml")
+    sent, learned, updates = bot
+    ids = questions.ask([{"question": "Gender pronouns", "answer": "He/Him", "doubt": True,
+                          "options": ["He/Him", "She/Her", "They/Them"]}], JOB)
+    markup = sent[0][1]["reply_markup"]["inline_keyboard"]
+    assert [r[0]["text"] for r in markup] == ["✅ Keep: He/Him", "She/Her", "They/Them"]  # or pick another
+    updates.append({"update_id": 3, "callback_query": {"id": "c", "data": "qk:q1",
+                                                       "message": {"message_id": 101, "chat": {"id": 42}}}})
+    assert questions.poll() == 1 and questions.unanswered(ids) == []
+    assert learned[0]["value"] == "He/Him" and learned[0]["asked"] is True
+    assert facts.confirmed_rules() == set()

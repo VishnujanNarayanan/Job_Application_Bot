@@ -667,12 +667,18 @@ _COUNTRIES = {
 _US = re.compile(r"\bU\.?S\.?A?\b")
 
 
-def country_in(text: str) -> str | None:
-    """The one country a text names, or None (none, or several)."""
+def countries_in(text: str) -> set[str]:
+    """Every country a text names."""
     n = norm(text)
     found = {c for c, names in _COUNTRIES.items() if any(_has_phrase(n, x) for x in names)}
     if _US.search(text or ""):
         found.add("united states")
+    return found
+
+
+def country_in(text: str) -> str | None:
+    """The one country a text names, or None (none, or several)."""
+    found = countries_in(text)
     return found.pop() if len(found) == 1 else None
 
 
@@ -971,9 +977,11 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         home = norm(str(v.get("citizenship") or ""))
         if not home:
             return None, "unknown"
-        where = country_in(question) or country_in(str(job.get("location") or ""))
-        sure = where is not None
-        abroad = sure and where != home
+        # The countries the question names ("the United States or Canada": abroad when none of
+        # them is home), else the job's.
+        named = countries_in(question) or countries_in(str(job.get("location") or ""))
+        sure = bool(named) and (home not in named or len(named) == 1)
+        abroad = sure and home not in named
         if key == "work_authorization":
             value = "No" if abroad else "Yes"
         else:

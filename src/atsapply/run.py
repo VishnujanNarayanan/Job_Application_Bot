@@ -229,6 +229,8 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
             notify(text)
     elif outcome.status == "dry_run":
         notify_photo(f"🧪 Dry run ({label}), ready to submit: {title}\n{job['url']}", outcome.screenshot)
+    elif outcome.status == "ineligible":
+        notify_photo(f"🚫 Not applied ({label}): {title}\nWhy: {outcome.detail}.\n{job['url']}", outcome.screenshot)
     elif outcome.status == "closed":
         log.info("atsapply_closed", job_id=job["job_id"])  # nothing to tell: the job is gone
     elif outcome.status == "login":

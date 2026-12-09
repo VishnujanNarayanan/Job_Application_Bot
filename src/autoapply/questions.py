@@ -154,7 +154,24 @@ def _send_photo(path: str | None, caption: str, markup: dict[str, Any] | None) -
         return None
 
 
+def _doubt_message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    """An answer it filled but is unsure of: keep it (for every later form) or give your own."""
+    text = (f"🟡 {q['question']}\n\nIt would answer: {q['guess']}\n"
+            f"Asked by {job.get('company', '?')} — {job.get('role', '?')}. That job waits, unapplied, until "
+            f"you keep this answer or give your own; either is used on every later form without asking.")
+    rows = [[{"text": f"✅ Keep: {str(q['guess'])[:50]}", "callback_data": f"qk:{q['id']}"}]]
+    opts = [o for o in q.get("options") or [] if o and not o.lower().startswith("select") and o != q["guess"]][:10]
+    if opts:
+        q["options"] = opts
+        rows += [[{"text": o[:60], "callback_data": f"qa:{q['id']}:{i}"}] for i, o in enumerate(opts)]
+    else:
+        text += "\n\n↩ Or reply to this message with your own answer."
+    return text, {"inline_keyboard": rows}
+
+
 def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    if q.get("doubt"):
+        return _doubt_message(q, job)
     text = (f"❓ {q['question']}\n\n"
             f"Asked by {job.get('company', '?')} — {job.get('role', '?')}. That job waits, unapplied, "
             f"until you answer; the answer is kept for every later form.")
@@ -183,12 +200,17 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
             if not question:
                 continue
             key = _norm(question)
-            q = next((x for x in state["questions"] if x["key"] == key and x.get("answer") is None), None)
+            # A doubt from a rule (the CTC rule, work rights...) is one question, whatever the wording.
+            rule = (a.get("key") or "") if a.get("doubt") else ""
+            q = next((x for x in state["questions"] if x.get("answer") is None
+                      and (x["key"] == key or (rule and x.get("rule") == rule))), None)
             if q is None:
                 q = {"id": f"q{state['next']}", "key": key, "question": question,
                      "options": [str(o) for o in a.get("options") or []], "type": a.get("type") or "",
                      "guess": a.get("answer"), "note": a.get("note"), "jobs": [], "asked_at": datetime.now().isoformat(timespec="seconds"),
                      "answer": None, "message_id": None}
+                if a.get("doubt"):
+                    q.update(doubt=True, rule=rule)
                 state["next"] += 1
                 state["questions"].append(q)
                 text, markup = _message(q, job)
@@ -220,6 +242,20 @@ def _keep(q: dict[str, Any], answer: str) -> None:
                         "type": q.get("type") or ("radio" if q.get("options") else "text"),
                         "source": "", "filled": None, "asked": True}], "https://www.linkedin.com/jobs/")
     log.info("questions_answered", id=q["id"], question=q["question"][:120], answer=answer[:120])
+
+
+def keep_doubt(q: dict[str, Any]) -> None:
+    """The operator kept the bot's own answer: a rule's answer is trusted from now on for every
+    question the rule answers; any other is saved as their answer to this question."""
+    from src.autofill.facts import confirm_rule
+
+    if q.get("rule"):
+        confirm_rule(q["rule"])
+        q["answer"] = str(q.get("guess") or "")
+        q["answered_at"] = datetime.now().isoformat(timespec="seconds")
+        log.info("questions_rule_kept", id=q["id"], rule=q["rule"], answer=q["answer"][:120])
+    else:
+        _keep(q, str(q.get("guess") or ""))
 
 
 def resolve_known() -> int:
@@ -290,6 +326,17 @@ def poll(wait: int = 0) -> int:
                 if str(cq.get("message", {}).get("chat", {}).get("id")) != chat:
                     continue
                 parts = (cq.get("data") or "").split(":")
+                if len(parts) == 2 and parts[0] == "qk" and by_id.get(parts[1]) is not None \
+                        and by_id[parts[1]].get("answer") is None:
+                    q = by_id[parts[1]]
+                    keep_doubt(q)
+                    saved += 1
+                    done = f"✅ {q['question']}\n→ {q['guess']} (kept)\n\nSaved; not asked again, and the waiting job is applied on the next run."
+                    if cq["message"].get("photo"):
+                        _call("editMessageCaption", chat_id=chat, message_id=cq["message"]["message_id"], caption=done[:1024])
+                    else:
+                        _call("editMessageText", chat_id=chat, message_id=cq["message"]["message_id"], text=done)
+                    continue
                 q = by_id.get(parts[1]) if len(parts) == 3 and parts[0] == "qa" else None
                 if q is None or not parts[2].isdigit() or int(parts[2]) >= len(q.get("options") or []):
                     continue

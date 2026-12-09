@@ -645,3 +645,21 @@ def test_bots_never_overwrite_the_downloads_resume(client, monkeypatch) -> None:
     assert out["resume"]["url"].endswith("/resume/lever-acme-1.pdf")   # the bot's own job, by id
     client.post("/autofill/match", json={**base, "job_id": "lever-acme-2"}, headers={"X-JAB": "1"})
     assert copied == ["lever-acme-2"]                                 # a form the operator opened
+
+
+def test_a_rule_the_operator_confirmed_fills_without_a_doubt(files, monkeypatch, tmp_path) -> None:
+    """#290: "keep" on Telegram confirms a rule; its answers are then filled, not outlined."""
+    import src.autofill.facts as facts_mod
+    import src.autofill.matcher as matcher_mod
+
+    profile, answers = files
+    answers.write_text(answers.read_text().replace("answers:\n", "answers:\n  citizenship: India\n", 1))
+    f = load_facts(profile, answers)
+    ask = "Are you legally authorized to work?"   # no country named: home assumed, outlined
+    d = _one(f, ask, "radio", options=["Yes", "No"])
+    assert (d["action"], d["value"], d["key"]) == ("review", "Yes", "work_authorization")
+    monkeypatch.setattr(facts_mod, "CONFIRMED_PATH", tmp_path / "confirmed.yaml")
+    facts_mod.confirm_rule("work_authorization")
+    monkeypatch.setattr(matcher_mod, "confirmed_rules", facts_mod.confirmed_rules)
+    d = _one(f, ask, "radio", options=["Yes", "No"])
+    assert (d["action"], d["value"]) == ("fill", "Yes")

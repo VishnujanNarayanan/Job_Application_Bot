@@ -385,3 +385,12 @@ def test_relatives_in_the_first_degree_is_not_an_education_question_290(facts) -
     d = _one(facts, "Do you have any first degree/blood relatives working at NICE?")
     assert d.get("key") != "degree" and d.get("value") != "B.Tech"
     assert _one(facts, "Highest degree")["key"] == "degree"
+
+
+def test_a_long_answer_given_on_the_questions_bot_is_kept() -> None:
+    """#290: Workable's required "Summary" box: answered once on Telegram, never asked again."""
+    from src.autofill.learn import worth_keeping
+
+    long = "Data engineer building Python and SQL pipelines on AWS, with Spark, Airflow and dbt, " * 3
+    assert not worth_keeping({"question": "Summary", "value": long, "type": "textarea"})
+    assert worth_keeping({"question": "Summary", "value": long, "type": "textarea", "asked": True})

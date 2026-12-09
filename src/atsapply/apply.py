@@ -54,6 +54,13 @@ _COOKIES_JS = """() => {
     return ''; }"""
 
 
+#: A job only a US citizen with a clearance can take.
+US_CLEARANCE = re.compile(
+    r"security clearance|government security (investigation|clearance)|\b(dod|department of defense)\b.{0,40}clearance"
+    r"|\b(must|required to) (be|hold) (a )?u\.?s\.? citizen|u\.?s\.? citizenship (is )?required|public trust clearance"
+    r"|\b(secret|top secret|ts/sci) clearance", re.I)
+
+
 def cfg():
     return settings.atsapply
 
@@ -308,7 +315,15 @@ def _open_form(page, site: sites.Site, url: str) -> str:
         page.set_viewport_size(VIEWPORT)
     except Exception:  # noqa: BLE001 - the form is still tried
         pass
-    resp = page.goto(url, wait_until="domcontentloaded", timeout=60000)
+    try:
+        resp = page.goto(url, wait_until="domcontentloaded", timeout=60000)
+    except Exception as exc:  # noqa: BLE001
+        # The last job's page held on to the tab ("Leave site?", a late redirect): the
+        # navigation is aborted, not failed. Once more, after it has let go.
+        if "ERR_ABORTED" not in str(exc):
+            raise
+        time.sleep(1.5)
+        resp = page.goto(url, wait_until="domcontentloaded", timeout=60000)
     try:
         page.wait_for_load_state("networkidle", timeout=10000)
     except Exception:  # noqa: BLE001 - busy pages never go idle; the form is usually there anyway
@@ -369,17 +384,35 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
     _inject(page, job_id)
     wait_filled(page)
     fallbacks = page.evaluate("() => window.__jabFallbacks || []")
+    # Answers it filled but is unsure of (a rule's answer, an answer not yet trusted): asked once
+    # on Telegram, "keep" or the operator's own, then remembered; never sent unconfirmed (#290).
+    doubts = [dict(d, doubt=True) for d in page.evaluate("() => window.__jabDoubts || []")
+              if (d.get("question") or "").strip()] if bool(cfg().get("ask_doubts", True)) else []
     if captcha(page):
         return Outcome("captcha", "the site shows a CAPTCHA", record_failure(page, job_id, "captcha", "CAPTCHA before Submit",
                                                                              job_url=job.get("url", "")))
-    if fallbacks and bool(cfg().get("ask_unknown", True)):
-        # Unknown questions: never sent with guesses. The job waits for the operator's answers.
-        for d in fallbacks:
+    # A role that needs a US security clearance or US citizenship (DoD, government contractors):
+    # the operator can't honestly get through it, so it is skipped, not asked (#290).
+    clearance = next((q for q in [d.get("question") or "" for d in fallbacks + doubts] + [_text(page, 30000)]
+                      if US_CLEARANCE.search(q)), None)
+    if clearance is not None:
+        return Outcome("ineligible", "needs a US security clearance or US citizenship",
+                       _shot(page, job_id, "ineligible"), [clearance[:200]])
+    asks = (fallbacks if bool(cfg().get("ask_unknown", True)) else []) + doubts
+    if asks:
+        # Unknown questions and unconfirmed answers: never sent. The job waits for the operator.
+        for d in asks:
             d["shot"] = question_shot(page, job_id, d.get("question") or "")
-        return Outcome("waiting", f"{len(fallbacks)} question(s) need your answer on Telegram",
-                       _shot(page, job_id, "waiting"), [d.get("question") or "" for d in fallbacks],
-                       [f"{(d.get('question') or '')[:90]} → {d.get('answer')}" for d in fallbacks], asks=fallbacks)
+        return Outcome("waiting", f"{len(asks)} question(s) need your answer on Telegram",
+                       _shot(page, job_id, "waiting"), [d.get("question") or "" for d in asks],
+                       [f"{(d.get('question') or '')[:90]} → {d.get('answer') if d.get('answer') is not None else '(no guess)'}" for d in asks], asks=asks)
     left = problems(page) + empty_required(page)
+    if left:
+        # A form that redraws itself after the upload (Workable reads the resume) can be
+        # caught mid-change: let the userscript's next pass settle, then look once more.
+        time.sleep(3)
+        wait_filled(page, limit_s=20, quiet_s=4)
+        left = problems(page) + empty_required(page)
     if left:
         return _fail(page, job, "unanswered", "skipped", "a question has no stored answer", left)
     if resume_attached(page, settings.resume_filename) is False:
