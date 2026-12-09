@@ -1128,7 +1128,7 @@ autoapply:
 # ---------------------------------------------------------------------------
 atsapply:
   enabled: true            # the loop applies only when true
-  dry_run: true             # true: fill everything, stop before Submit, screenshot it
+  dry_run: false            # true: fill everything, stop before Submit, screenshot it (live since 2026-12-09)
   sites: [greenhouse, lever, ashby, workable]   # ATS kinds (all_jobs.site without "ats:") it applies on; each added once
                             # its zoo page and live dry runs pass. Not: keka (text CAPTCHA), bamboohr ("I'm not a robot"),
                             # smartrecruiters (form in web components, entry dialogs: to do)
