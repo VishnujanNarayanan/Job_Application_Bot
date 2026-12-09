@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.10.2
+// @version      1.10.3
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -658,11 +658,12 @@
         const radios = [...el.querySelectorAll('[role="radio"]')].filter((x) => !NATIVE.test(x.tagName));
         if (!radios.length) continue;  // native radios inside: read as a group below
         if (radios.some(ariaChecked)) { radios.concat(el).forEach((x) => handled.add(x)); continue; }
-        const question = labelOf(el) || contextOf(el, radios.map((x) => clean(x.textContent)));
+        const question = labelOf(el) || contextOf(el, radios.map(radioText));
         fields.push({
           ref: remember('ariaradio', [el], { radios }), label: question, context: question, name: '', id: el.id || '',
-          automation_id: '', autocomplete: '', type: 'radio', options: radios.map((x) => clean(x.textContent)),
-          group: groupOf(el), required: requiredOf(el, question) || isRequiredBox(el),
+          automation_id: '', autocomplete: '', type: 'radio', options: radios.map(radioText),
+          group: groupOf(el), required: requiredOf(el, question) || isRequiredBox(el)
+            || radios.some((x) => x.getAttribute('aria-required') === 'true'),
         });
         radios.forEach((x) => handled.add(x));
         continue;
@@ -1040,23 +1041,40 @@
   }
 
   // The option among ``opts`` for the first answer in ``wants`` that one matches.
+  // A custom radio's option text. Workable (2026): <div role="radio"> holds no text; it is named by
+  // aria-labelledby="<question id> <option id>" and its <label> holds the option beside it (#290:
+  // DataMark's required "relatives" question read as ["", ""] and stayed empty).
+  function radioText(x) {
+    const own = clean(x.textContent || '');
+    if (own) return own;
+    const root = rootOf(x);
+    const grp = x.closest('[role="radiogroup"], fieldset');
+    const q = (grp && grp.getAttribute('aria-labelledby') || '').split(/\s+/);
+    const ids = (x.getAttribute('aria-labelledby') || '').split(/\s+/).filter((i) => i && !q.includes(i));
+    const t = ids.length ? clean(byIds(ids.join(' '), root) || '') : '';
+    if (t) return t;
+    const lab = x.closest('label');
+    return lab ? clean(lab.textContent || '') : clean(x.getAttribute('aria-label') || '');
+  }
+  const optText = (o) => (o.getAttribute && o.getAttribute('role') === 'radio' && !NATIVE.test(o.tagName) ? radioText(o) : o.textContent);
+
   function bestOption(opts, wants) {
     for (const w of wants) {
       const want = n(w);
       if (!want) continue;
-      const exact = opts.find((o) => n(o.textContent) === want);
+      const exact = opts.find((o) => n(optText(o)) === want);
       if (exact) return exact;
       // Several options holding the answer: the one with the fewest other words. "Careers page"
       // is "MongoDB Careers Page", not "College Careers Page / Event" listed before it (#290).
-      const words = (o) => n(o.textContent).split(' ').length;
+      const words = (o) => n(optText(o)).split(' ').length;
       const fewest = (list) => list.reduce((best, o) => (best === null || words(o) < words(best) ? o : best), null);
-      const hit = fewest(opts.filter((o) => n(o.textContent).startsWith(want + ' ')))
-        || (want.length >= 4 ? fewest(opts.filter((o) => (' ' + n(o.textContent) + ' ').includes(' ' + want + ' '))) : null);
+      const hit = fewest(opts.filter((o) => n(optText(o)).startsWith(want + ' ')))
+        || (want.length >= 4 ? fewest(opts.filter((o) => (' ' + n(optText(o)) + ' ').includes(' ' + want + ' '))) : null);
       if (hit) return hit;
       // The site's shorter name inside the answer ("University of Petroleum and Energy Studies"
       // for "University of Petroleum and Energy Studies (UPES), Dehradun"): the longest such.
-      const inside = opts.filter((o) => { const t = n(o.textContent); return t.length >= 8 && t.split(' ').length >= 2 && (' ' + want + ' ').includes(' ' + t + ' '); });
-      if (inside.length) return inside.reduce((a, b) => (n(b.textContent).length > n(a.textContent).length ? b : a));
+      const inside = opts.filter((o) => { const t = n(optText(o)); return t.length >= 8 && t.split(' ').length >= 2 && (' ' + want + ' ').includes(' ' + t + ' '); });
+      if (inside.length) return inside.reduce((a, b) => (n(optText(b)).length > n(optText(a)).length ? b : a));
     }
     return null;
   }
@@ -1403,7 +1421,7 @@
       case 'checkbox_group': return r.els.filter((e) => e.checked).map(optionLabel);
       case 'checkbox': return el.checked ? 'Yes' : '';
       case 'ariacheck': return ariaChecked(el) ? 'Yes' : '';
-      case 'ariaradio': { const c = r.radios.find(ariaChecked); return c ? clean(c.textContent) : ''; }
+      case 'ariaradio': { const c = r.radios.find(ariaChecked); return c ? radioText(c) : ''; }
       case 'ariachecks': return r.chips.filter(ariaChecked).map((c) => clean(c.textContent));
       case 'richtext': return clean(el.textContent);
       case 'file': return '';
@@ -1765,17 +1783,17 @@
     }
     if (a === 'unknown' && NEVER_SKIP && !r.had && (decision.required || r.required)) {
       const fb = fallbackValue(decision.question || '', r.kind === 'checkbox' ? 'checkbox' : (r.ftype || r.kind),
-        r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : []), (AUTO && AUTO.years) || 1);
+        r.options || (r.radios ? r.radios.map(radioText) : []), (AUTO && AUTO.years) || 1);
       if (fb === ASK) {
         // Nothing guessed: asked as it is; the box stays empty and the job waits.
         window.__jabFallbacks.push({ question: decision.question || '', answer: null,
-          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : [])).slice(0, 20) });
+          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map(radioText) : [])).slice(0, 20) });
         totals.missing++;
         return mark(decision.ref, 'jab-missing', 'asked on Telegram');
       }
       if (fb !== null && fb !== undefined) {
         window.__jabFallbacks.push({ question: decision.question || '', answer: String(fb),
-          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : [])).slice(0, 20) });
+          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map(radioText) : [])).slice(0, 20) });
         return apply(Object.assign({}, decision, { action: 'review', value: fb, fallback: true }), resume);
       }
     }
@@ -1854,7 +1872,7 @@
       if (AUTO && !decision.fallback) {
         window.__jabDoubts.push({ question: decision.question || clean(labelOf(el) || ''), answer: String(readValue(r) || v),
           key: decision.key || '', source: decision.source || '', type: r.ftype || r.kind || '',
-          options: (r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : [])).slice(0, 20) });
+          options: (r.options || (r.radios ? r.radios.map(radioText) : [])).slice(0, 20) });
       }
     }
     else { totals.filled++; r.outcome = 'filled: ' + String(readValue(r)).slice(0, 60); }

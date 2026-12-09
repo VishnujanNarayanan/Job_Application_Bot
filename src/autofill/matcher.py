@@ -458,6 +458,9 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     # one side get that side's figure, however the phrases are split.
     if (side := pay_side(t)) and not _PAY_NOT_AMOUNT.search(t):
         return "ctc_both" if side == "both" else f"{side}_ctc"
+    # "Which of the following best describes your 'U.S. person' status?" (export control, #290 Snowflake).
+    if re.search(r"\bu ?s person\b", t) and f.get("options"):
+        return "us_person"
     # A rating however it is worded ("Your proficiency level in Python", "How comfortable are you
     # with Airflow?") when its options are a scale: one below the top (the operator's rule).
     if f.get("options") and _RATING_ASK.search(t) and not re.search(r"\bhow (many|much|long)\b", t) \
@@ -977,6 +980,20 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         if key == "adult":
             return ("Yes" if age >= 18 else "No"), "fill"
         return Answer(str(age), [age]), "fill"
+    if key == "us_person":
+        # From the citizenship: a US citizen is a U.S. person; anyone else is "none of the above"
+        # -- never the sanctioned-countries option.
+        home = norm(str(v.get("citizenship") or ""))
+        if not home:
+            return None, "unknown"
+        opts = [str(o) for o in f.get("options") or []]
+        if home in ("united states", "usa", "us", "united states of america", "america"):
+            pick = next((o for o in opts if re.search(r"\bi am an? u\.? ?s\.? person\b", o, re.I)
+                         and not re.search(r"\bnot\b", o, re.I)), None)
+        else:
+            pick = next((o for o in opts if re.search(r"none of the above|different country|other country|not an? u\.? ?s\.? person", o, re.I)
+                         and not re.search(r"cuba|iran|north korea|syria|crimea", o, re.I)), None)
+        return (Answer(pick, [pick]), "fill") if pick else (None, "unknown")
     if key in ("work_authorization", "sponsorship"):
         home = norm(str(v.get("citizenship") or ""))
         if not home:

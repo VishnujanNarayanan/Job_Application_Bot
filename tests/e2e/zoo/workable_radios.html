@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html><head><title>Apply - Acme (Workable radios named "question + option")</title></head>
+<body>
+<form>
+  <div><label for="fn">First name</label><input id="fn" type="text" required></div>
+  <!-- 2026 Workable: each radio's name is "<question> <option>" via aria-labelledby. -->
+  <div><span><strong>*</strong></span><span id="q_label"><strong>Do you have any relatives who are currently working at Acme?</strong></span>
+  <fieldset role="radiogroup" aria-labelledby="q_label">
+    <label role="presentation" data-checked="false"><div aria-labelledby="q_label radio_label_a" role="radio" aria-checked="false" aria-required="true" tabindex="0">
+      <input aria-required="true" required id="a" tabindex="-1" aria-hidden="true" type="radio" name="CA_1" value="1"></div>
+      <span id="radio_label_a">Yes</span></label>
+    <label role="presentation" data-checked="false"><div aria-labelledby="q_label radio_label_b" role="radio" aria-checked="false" aria-required="true" tabindex="-1">
+      <input aria-required="true" required id="b" tabindex="-1" aria-hidden="true" type="radio" name="CA_1" value="2"></div>
+      <span id="radio_label_b">No</span></label>
+  </fieldset></div>
+</form>
+<script>
+  // As Workable's React does: a click on a radio (or its label) checks it.
+  document.querySelectorAll('fieldset label').forEach((lab) => lab.addEventListener('click', (e) => {
+    e.preventDefault();
+    const div = lab.querySelector('[role=radio]');
+    document.querySelectorAll('[role=radio]').forEach((d) => { d.setAttribute('aria-checked', 'false'); d.querySelector('input').checked = false; });
+    div.setAttribute('aria-checked', 'true'); div.querySelector('input').checked = true;
+  }));
+</script>
+</body></html>

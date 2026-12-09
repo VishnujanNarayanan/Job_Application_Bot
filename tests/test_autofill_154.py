@@ -696,3 +696,14 @@ def test_a_past_job_somewhere_is_not_a_skill_yes(facts: Facts) -> None:
              "radio", options=["Yes", "No"])
     assert d["action"] == "unknown"
     assert _one(facts, "Have you worked with Airflow?", "radio", options=["Yes", "No"])["value"] == "Yes"
+
+
+def test_us_person_status_comes_from_citizenship_never_the_sanctions_option(files) -> None:
+    """#290, Snowflake: the required "U.S. person" question was left empty and the form failed."""
+    path, answers = files
+    answers.write_text(answers.read_text() + "\nanswers:\n  citizenship: India\n")
+    q = "A U.S. person is a citizen ... of the United States. Which of the following best describes your U.S. person status?"
+    opts = ["I am a U.S. person", "I am a citizen of Cuba, Iran, North Korea, or Syria AND I am NOT a U.S. person",
+            "None of the above; I am a citizen of a different country"]
+    d = match_form([_field(q, "radio", options=opts)], load_facts(path, answers), {})[0]
+    assert d["action"] == "fill" and d["value"] == opts[2]

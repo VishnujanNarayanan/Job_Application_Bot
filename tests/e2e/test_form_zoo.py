@@ -262,3 +262,11 @@ def test_a_past_job_at_this_company_is_known_by_its_name(browser, company, quest
                         [fn, company, question])
     page.close()
     assert got is past_job_here
+
+
+def test_workable_radios_named_question_plus_option(zoo) -> None:
+    """#290, DataMark: each radio is named "<question> <option>"; "No" was "not among the options"
+    and the required question stayed empty."""
+    page = zoo.open("https://apply.workable.com/acme/j/ABC123/apply/", "workable_radios.html")
+    assert page.evaluate("() => document.getElementById('b').checked") is True
+    assert page.evaluate("() => document.getElementById('a').checked") is False
