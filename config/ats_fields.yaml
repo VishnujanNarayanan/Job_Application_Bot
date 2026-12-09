@@ -92,7 +92,13 @@ fields:
     asks: ["authorized to work", "authorised to work", "legally authorized", "legally authorised", "eligible to work",
            "right to work", "work authorization", "work authorisation", "legally eligible", "legal right to work",
            "permitted to work", "work permit", "authorization to work", "authorisation to work"]
-    not: ["relocat*"]
+    # "Will you require company sponsorship ... to maintain your work authorization?" asks about
+    # sponsorship (#290: Snowflake got "Yes" as if it asked "are you authorized"). "Without
+    # requiring sponsorship" stays here.
+    not: ["relocat*", "require sponsorship", "require company sponsorship", "require visa sponsorship",
+          "require employer sponsorship", "require immigration sponsorship", "require any sponsorship",
+          "need sponsorship", "need visa sponsorship", "need company sponsorship", "require sponsor*",
+          "need sponsor*", "require a visa", "need a visa"]
   sponsorship:
     asks: ["sponsorship", "visa sponsorship", "require sponsorship", "need sponsorship", "sponsor", "require a visa",
            "need a visa", "work visa", "employment visa", "visa support", "h 1b", "h1b"]

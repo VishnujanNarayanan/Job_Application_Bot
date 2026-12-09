@@ -670,3 +670,29 @@ def test_a_rule_the_operator_confirmed_fills_without_a_doubt(files, monkeypatch,
 def test_a_salary_in_another_currency_is_asked_not_given_in_lpa(facts: Facts, label: str) -> None:
     """#290: Remote People asked "in RMB" and was given "6 LPA"."""
     assert _one(facts, label)["action"] == "unknown"
+
+
+_SNOWFLAKE_SPONSOR = ("Will you require company sponsorship now or in the future to maintain or extend your current work "
+                      "authorization status? This includes, but is not limited to, initial work permits (e.g., H-1B in the "
+                      "US, Highly Skilled Migrant in the Netherlands, or Blue Card in Poland/Germany, etc.)")
+
+
+def test_require_sponsorship_to_keep_work_authorization_is_a_sponsorship_question(files) -> None:
+    """#290, Snowflake (Bangalore): it was read as "are you authorized" and answered Yes, and its
+    examples (US, Netherlands, Poland/Germany) were taken as the job's country."""
+    path, answers = files
+    answers.write_text(answers.read_text() + "\nanswers:\n  citizenship: India\n")
+    f = load_facts(path, answers)
+    d = match_form([_field(_SNOWFLAKE_SPONSOR, "radio", options=["Yes", "No"])], f, {"location": "Bengaluru, India"})[0]
+    assert d["key"] == "sponsorship" and d["value"] == "No"
+    d = match_form([_field("Are you legally authorized to work in the United States without requiring sponsorship?",
+                           "radio", options=["Yes", "No"])], f, {})[0]
+    assert d["key"] == "work_authorization" and d["value"] == "No"
+
+
+def test_a_past_job_somewhere_is_not_a_skill_yes(facts: Facts) -> None:
+    """#290: "Have you worked at Snowflake in the past ...?" was answered Yes as a skill."""
+    d = _one(facts, "Have you worked at Snowflake in the past in a Full-time, Part-time, contractor or Intern capacity?",
+             "radio", options=["Yes", "No"])
+    assert d["action"] == "unknown"
+    assert _one(facts, "Have you worked with Airflow?", "radio", options=["Yes", "No"])["value"] == "Yes"

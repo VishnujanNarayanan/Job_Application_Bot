@@ -917,7 +917,9 @@ _NOT_SKILL = re.compile(
     r"\b(sponsor\w*|visa|relocat\w*|criminal|convicted|felony|relative\w*|related to|disabilit\w*|veteran|"
     r"notice period|serving (your |the )?notice|relieved|graduat\w*|degree|backlog\w*|bond|night shift|shift|travel|age|gender|"
     r"currently employed|worked (for|at|with) (us|this company)|previously (worked|employed)|employee of|"
-    r"non compete|offer|interviewed|applied)\b")
+    r"non compete|offer|interviewed|applied)\b"
+    # A past job somewhere ("Have you worked at Snowflake in the past?"): never a skill's Yes (#290).
+    r"|\b(worked|employed) (at|for|by) .{0,60}\b(in the past|before|previously)\b|\bever (worked|been employed) (at|for|by)\b")
 
 
 def _experience_unit(question: str) -> str:
@@ -981,7 +983,11 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             return None, "unknown"
         # The countries the question names ("the United States or Canada": abroad when none of
         # them is home), else the job's.
-        named = countries_in(question) or countries_in(str(job.get("location") or ""))
+        # Examples in the help text ("e.g. H-1B in the US, ... the Netherlands") name no country
+        # the question is about (#290: a Bangalore job answered "needs sponsorship").
+        asked = re.split(r"\b(?:e\.?g\.?|i\.?e\.?|for example|for instance|such as|this includes|including|includes)\b",
+                         question, maxsplit=1, flags=re.I)[0]
+        named = countries_in(asked) or countries_in(str(job.get("location") or ""))
         sure = bool(named) and (home not in named or len(named) == 1)
         abroad = sure and home not in named
         if key == "work_authorization":
