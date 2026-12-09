@@ -56,6 +56,29 @@ SITE_ORDER = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters", "ke
               "rippling")
 
 
+#: Every page in the ATS Edges: window.open does nothing; a target="_blank" link does nothing,
+#: but an "Apply" one opens in the same tab.
+NO_POPUPS = """(() => {
+  window.open = function () { return null; };
+  document.addEventListener('click', (e) => {
+    const a = e.target && e.target.closest && e.target.closest('a[target]');
+    if (!a || a.target === '_self' || a.target === '_parent' || a.target === '_top') return;
+    e.preventDefault();
+    // An "Apply" link that would open the form in a new tab opens it in this one.
+    if (/\\bapply\\b/i.test(a.textContent || '') && a.href && !/^javascript:/i.test(a.href)) location.href = a.href;
+  }, true);
+})();"""
+
+
+def _close_others(context, keep) -> None:
+    """Close every tab but the bot's own."""
+    for extra in [p for p in context.pages if p != keep and not p.is_closed()]:
+        try:
+            extra.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def cfg():
     return settings.atsapply
 
@@ -301,7 +324,14 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
             log.warning("atsapply_edge_restart", worker=who, why="the tab did not navigate")
             edge.restart()
     with edge.attached() as context:
+        # No site opens a window or tab here (#290): each one came up on the operator's screen
+        # before it could be minimised, and the bot works in its one tab anyway.
+        try:
+            context.add_init_script(NO_POPUPS)
+        except Exception:  # noqa: BLE001 - pop-ups are still closed after each job
+            pass
         page = edge.new_tab(context)
+        _close_others(context, page)  # tabs left from before (a restart, an earlier pop-up)
         page.on("dialog", _answer_dialog)
         # A page a site opens (a pop-up, a link in a new window) comes up in front of the
         # operator: minimised at once, closed after the job.
@@ -317,11 +347,7 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
             ready[job["job_id"]].wait(timeout=180)
             edge.minimize(page)  # down again before each job, whatever brought it up
             outcome = _apply_one(page, job, dry=dry)
-            for extra in [p for p in context.pages if p != page and not p.is_closed()]:
-                try:
-                    extra.close()  # a pop-up the job opened (the bot works in Edge's one tab)
-                except Exception:  # noqa: BLE001
-                    pass
+            _close_others(context, page)  # a pop-up the job opened (the bot works in Edge's one tab)
             log.info("atsapply_outcome", worker=who, job_id=job["job_id"], status=outcome.status, detail=outcome.detail)
             if outcome.status == "error" and not_the_jobs_fault(outcome.detail):
                 # Offline, or Edge gone: every next job would fail the same way. Stop without using a try.
