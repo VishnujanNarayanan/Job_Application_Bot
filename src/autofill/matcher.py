@@ -42,7 +42,9 @@ _STOP = frozenset(
 _MACHINERY = re.compile(r"captcha|recaptcha|honeypot|csrf|authenticity_token", re.I)
 _CHOICE_TYPES = {"select", "radio", "checkbox_group", "combobox", "multiselect"}
 _TEXT_TYPES = {"text", "email", "tel", "url", "number", "textarea", "search", "date", ""}
-_OTHER_CURRENCY = re.compile(r"\b(usd|eur|gbp|aud|cad|sgd|aed|dollars?|euros?|pounds?)\b|[$€£]", re.I)
+_OTHER_CURRENCY = re.compile(r"\b(usd|eur|gbp|aud|cad|sgd|aed|dollars?|euros?|pounds?|rmb|cny|yuan|renminbi|jpy|yen|chf"
+                             r"|francs?|sek|nok|dkk|pln|myr|ringgit|idr|rupiah|thb|baht|vnd|krw|hkd|nzd|zar|brl|mxn"
+                             r"|ils|shekels?|qar|sar|kwd|bhd|omr|riyals?|dirhams?|dinars?)\b|[$€£¥₩₪]", re.I)
 
 
 # ---------------------------------------------------------------------------

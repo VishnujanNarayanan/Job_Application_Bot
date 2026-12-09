@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.10.1
+// @version      1.10.2
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -112,6 +112,18 @@
   // Yes is guessed only for willingness, ability and consent: a "Yes" to a question about a fact
   // ("Are you a current employee?", "Do you hold a certification?") would be a made-up claim.
   const WILLING = /^\s*(are you |would you be |will you be |would you |will you |do you |can you |could you )?(willing|open to|comfortable|ready to|able to|available to|happy to|okay with|ok with|agree|consent|acknowledge|accept|relocate|commute|join)\b|^\s*(can|could) you (join|start|work|relocate|commute)\b|^\s*(i )?(agree|consent|acknowledge|accept|confirm|declare)\b/i;
+  // "Have you been employed by Yext in the past?": a past job at THIS company (No). Only when
+  // the question names the job's company or "us" -- "worked with Spark before" is a skill.
+  function pastEmployerHere(q) {
+    const m = q.match(/\b(?:employed|worked)\s+(?:by|at|for)\s+([^?,]{1,60})/i);
+    if (!m) return false;
+    const who = m[1].toLowerCase();
+    if (/^(us|this (company|organi[sz]ation|firm|employer))\b/.test(who)) return true;
+    const words = String(window.__jabCompany || '').toLowerCase().split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 3 && !/^(inc|ltd|llc|the|and|pvt|private|limited|technologies|solutions|group)$/.test(w));
+    return words.some((w) => new RegExp('\\b' + w + '\\b').test(who));
+  }
+
   function fallbackValue(question, kind, options, years) {
     const q = question || '';
     const real = (options || []).filter((o) => o && !PLACEHOLDER.test(o));
@@ -127,7 +139,7 @@
     // Private questions: "prefer not to say" (else No). Declarations that a guessed Yes would make
     // false (convictions, a non-compete, a past job here, embargoed countries...): No.
     if (PRIVATE.test(q)) return real.length ? (find(PREFER_NOT) || find(/^\s*no\b/i) || ASK) : ASK;
-    if (RISKY.test(q)) return real.length ? (find(/^\s*no\b/i) || ASK) : (kind === 'checkbox' ? ASK : 'No');
+    if (RISKY.test(q) || pastEmployerHere(q)) return real.length ? (find(/^\s*no\b/i) || ASK) : (kind === 'checkbox' ? ASK : 'No');
     if (MONEY.test(q)) return ASK;  // a salary is never guessed (a 0 CTC was once sent)
     if (real.length) {
       // Year ranges ("Less than 1 yr / 1-3 yrs / 3-5 yrs"): the one holding the years.
@@ -758,7 +770,7 @@
       const f = {
         ref: remember(ftype, [el], Object.assign(widget ? { markEl: widget } : {}, had ? { had: true } : {})), label, context,
         name: el.name || '', id: el.id || '', automation_id: el.getAttribute('data-automation-id') || '',
-        autocomplete: el.getAttribute('autocomplete') || (phoneCodeBox(el, label) ? 'tel-country-code' : ''), type: ftype, options,
+        autocomplete: phoneCodeBox(el, label) ? 'tel-country-code' : (el.getAttribute('autocomplete') || ''), type: ftype, options,
         placeholder: el.getAttribute('placeholder') || '', group: groupOf(el),
         field_id: (fieldBox && fieldBox.getAttribute('data-automation-id')) || '',
         // A drop zone's own label says nothing; the "*" sits on the heading above it.
@@ -1889,6 +1901,7 @@
         return;
       }
       if (current && !current.opened) { current.opened = true; saveSession(current); }
+      if (res.job && res.job.company) window.__jabCompany = res.job.company;
       for (const d of res.decisions) {
         const f = fields.find((x) => x.ref === d.ref);
         d.required = f && f.required;

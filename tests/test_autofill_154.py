@@ -663,3 +663,10 @@ def test_a_rule_the_operator_confirmed_fills_without_a_doubt(files, monkeypatch,
     monkeypatch.setattr(matcher_mod, "confirmed_rules", facts_mod.confirmed_rules)
     d = _one(f, ask, "radio", options=["Yes", "No"])
     assert (d["action"], d["value"]) == ("fill", "Yes")
+
+
+@pytest.mark.parametrize("label", ["What is your expected annual gross salary for this position ? (in RMB)",
+                                   "Expected salary (in yuan)", "Expected salary in JPY", "Expected salary (¥)"])
+def test_a_salary_in_another_currency_is_asked_not_given_in_lpa(facts: Facts, label: str) -> None:
+    """#290: Remote People asked "in RMB" and was given "6 LPA"."""
+    assert _one(facts, label)["action"] == "unknown"

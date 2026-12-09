@@ -239,3 +239,26 @@ def test_greenhouse_phone_with_its_own_country_box(zoo) -> None:
     page = zoo.open("https://job-boards.greenhouse.io/acme/jobs/1", "greenhouse_phone.html")
     assert zoo.value(page, "#country") == "+91"
     assert zoo.value(page, "#phone") == "9000000000" or zoo.value(page, "#phone").replace("-", "").replace(" ", "") == "9000000000"
+
+
+@pytest.mark.parametrize("company, question, past_job_here", [
+    ("Yext", "Have you been employed by Yext in the past?", True),
+    ("Yext", "Have you ever worked for Yext or any of its subsidiaries?", True),
+    ("Acme Technologies Inc", "Have you previously been employed by Acme?", True),
+    ("Payoneer", "Have you ever worked for us before?", True),
+    ("Yext", "Have you worked with Spark before?", False),           # a skill, not a past job
+    ("Yext", "Have you worked at a fintech before?", False),
+    ("Yext", "Have you worked for a startup in the past?", False),
+])
+def test_a_past_job_at_this_company_is_known_by_its_name(browser, company, question, past_job_here) -> None:
+    """#290: "employed by Yext in the past?" is a past job here (No); one naming no company is not."""
+    import re as _re
+
+    from tests.e2e.harness import SCRIPT
+    fn = _re.search(r"  function pastEmployerHere\(q\) \{.*?\n  \}\n", SCRIPT.read_text(encoding="utf-8"), _re.S).group(0)
+    page = browser.new_page()
+    got = page.evaluate("([fn, co, q]) => { window.__jabCompany = co; "
+                        "return eval('(' + fn.trim().replace(/^function pastEmployerHere/, 'function') + ')')(q); }",
+                        [fn, company, question])
+    page.close()
+    assert got is past_job_here
