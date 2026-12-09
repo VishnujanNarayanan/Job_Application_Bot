@@ -383,6 +383,12 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         pass
     _inject(page, job_id)
     wait_filled(page)
+    if problems(page) + empty_required(page):
+        # A form that redraws itself after the upload (Workable reads the resume, Greenhouse
+        # reveals follow-ups) can be caught mid-change: let the userscript's next pass settle
+        # before the questions are collected, so one met late is asked, not skipped (#290).
+        time.sleep(3)
+        wait_filled(page, limit_s=20, quiet_s=4)
     fallbacks = page.evaluate("() => window.__jabFallbacks || []")
     # Answers it filled but is unsure of (a rule's answer, an answer not yet trusted): asked once
     # on Telegram, "keep" or the operator's own, then remembered; never sent unconfirmed (#290).
@@ -407,12 +413,6 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
                        _shot(page, job_id, "waiting"), [d.get("question") or "" for d in asks],
                        [f"{(d.get('question') or '')[:90]} → {d.get('answer') if d.get('answer') is not None else '(no guess)'}" for d in asks], asks=asks)
     left = problems(page) + empty_required(page)
-    if left:
-        # A form that redraws itself after the upload (Workable reads the resume) can be
-        # caught mid-change: let the userscript's next pass settle, then look once more.
-        time.sleep(3)
-        wait_filled(page, limit_s=20, quiet_s=4)
-        left = problems(page) + empty_required(page)
     if left:
         return _fail(page, job, "unanswered", "skipped", "a question has no stored answer", left)
     if resume_attached(page, settings.resume_filename) is False:
