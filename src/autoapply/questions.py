@@ -164,8 +164,8 @@ def _doubt_message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[st
     if opts:
         q["options"] = opts
         rows += [[{"text": o[:60], "callback_data": f"qa:{q['id']}:{i}"}] for i, o in enumerate(opts)]
-    else:
-        text += "\n\n↩ Or reply to this message with your own answer."
+    else:  # a typed answer (a list's answer must be one of its options)
+        rows.append([{"text": "✍️ Type my own answer", "callback_data": f"qr:{q['id']}"}])
     return text, {"inline_keyboard": rows}
 
 
@@ -186,8 +186,7 @@ def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any
         return text, {"inline_keyboard": rows}
     # An inline button, never force_reply: Telegram cannot edit a message sent with a forced-reply
     # prompt ("message can't be edited"), and the answered question must turn to a ✅ in place.
-    return (text + "\n\n↩ Reply to this message with your answer (swipe left on it, or long-press → Reply).",
-            {"inline_keyboard": [[{"text": "↩ Answer by replying to this message", "callback_data": f"qr:{q['id']}"}]]})
+    return text, {"inline_keyboard": [[{"text": "✍️ Type my own answer", "callback_data": f"qr:{q['id']}"}]]}
 
 
 def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
@@ -307,9 +306,8 @@ def poll(wait: int = 0) -> int:
     for u in updates:  # feedback first, before any saving
         cq = u.get("callback_query")
         if cq and str(cq.get("message", {}).get("chat", {}).get("id")) == chat:
-            if (cq.get("data") or "").startswith("qr:"):  # the "answer by replying" button: only a hint
-                _call("answerCallbackQuery", callback_query_id=cq["id"], show_alert=True,
-                      text="Swipe left on the question (or long-press → Reply) and type your answer.")
+            if (cq.get("data") or "").startswith("qr:"):  # "type my own answer": the reply box opens
+                _call("answerCallbackQuery", callback_query_id=cq["id"])
             else:
                 _call("answerCallbackQuery", callback_query_id=cq["id"], text="Got it, saving…")
     saved = 0
@@ -317,6 +315,8 @@ def poll(wait: int = 0) -> int:
         state = load()
         by_id = {q["id"]: q for q in state["questions"]}
         by_msg = {q.get("message_id"): q for q in state["questions"] if q.get("message_id")}
+        # The "type your answer" prompts: a reply to one answers its question.
+        by_msg.update({q["prompt_id"]: q for q in state["questions"] if q.get("prompt_id")})
         for u in updates:
             if int(u["update_id"]) < int(state.get("offset") or 0):
                 continue  # handled already (another poll got there first)
@@ -326,6 +326,18 @@ def poll(wait: int = 0) -> int:
                 if str(cq.get("message", {}).get("chat", {}).get("id")) != chat:
                     continue
                 parts = (cq.get("data") or "").split(":")
+                if len(parts) == 2 and parts[0] == "qr" and by_id.get(parts[1]) is not None \
+                        and by_id[parts[1]].get("answer") is None:
+                    # "Type my own answer": a prompt with Telegram's reply box already open on it
+                    # (force_reply; a message with buttons can't carry it), so the operator just types.
+                    q = by_id[parts[1]]
+                    sent = _call("sendMessage", chat_id=chat, text=f"✍️ Your answer to: {q['question'][:300]}",
+                                 reply_to_message_id=cq["message"]["message_id"],
+                                 reply_markup={"force_reply": True, "input_field_placeholder": "Type your answer"})
+                    if sent and sent.get("message_id"):
+                        q["prompt_id"] = sent["message_id"]
+                        by_msg[sent["message_id"]] = q
+                    continue
                 if len(parts) == 2 and parts[0] == "qk" and by_id.get(parts[1]) is not None \
                         and by_id[parts[1]].get("answer") is None:
                     q = by_id[parts[1]]
@@ -380,9 +392,16 @@ def poll(wait: int = 0) -> int:
             saved += 1
             # The question itself turns to ✅ (as a button tap does), not a new message.
             done = f"✅ {q['question']}\n→ {text}\n\nSaved; the waiting job is applied on the next run."
-            photo = bool((msg.get("reply_to_message") or {}).get("photo"))  # a question sent with its picture
-            edited = _call("editMessageCaption", chat_id=chat, message_id=reply, caption=done[:1024]) if photo \
-                else _call("editMessageText", chat_id=chat, message_id=reply, text=done)
+            if q.get("prompt_id") and reply == q["prompt_id"]:
+                # Typed into the "your answer" prompt: the prompt goes, the question itself turns ✅.
+                _call("deleteMessage", chat_id=chat, message_id=reply)
+                reply = q.get("message_id")
+                edited = (_call("editMessageText", chat_id=chat, message_id=reply, text=done)
+                          or _call("editMessageCaption", chat_id=chat, message_id=reply, caption=done[:1024])) if reply else None
+            else:
+                photo = bool((msg.get("reply_to_message") or {}).get("photo"))  # a question sent with its picture
+                edited = _call("editMessageCaption", chat_id=chat, message_id=reply, caption=done[:1024]) if photo \
+                    else _call("editMessageText", chat_id=chat, message_id=reply, text=done)
             if not edited:  # a question sent before this (with a forced-reply prompt) cannot be edited
                 _call("sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"],
                       text="✅ Saved; the waiting job is applied on the next run.")
