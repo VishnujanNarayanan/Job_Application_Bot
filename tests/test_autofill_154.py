@@ -695,6 +695,10 @@ def test_a_past_job_somewhere_is_not_a_skill_yes(facts: Facts) -> None:
     d = _one(facts, "Have you worked at Snowflake in the past in a Full-time, Part-time, contractor or Intern capacity?",
              "radio", options=["Yes", "No"])
     assert d["action"] == "unknown"
+    assert _one(facts, "Have you worked at Snowflake?", "radio", options=["Yes", "No"])["action"] == "unknown"
+    # Snowflake is also a tool: WITH / ON is the skill, AT / FOR the employer.
+    assert _one(facts, "Have you worked with Snowflake?", "radio", options=["Yes", "No"])["value"] == "Yes"
+    assert _one(facts, "Have you worked on Snowflake data warehouses?", "radio", options=["Yes", "No"])["value"] == "Yes"
     assert _one(facts, "Have you worked with Airflow?", "radio", options=["Yes", "No"])["value"] == "Yes"
 
 

@@ -921,8 +921,9 @@ _NOT_SKILL = re.compile(
     r"notice period|serving (your |the )?notice|relieved|graduat\w*|degree|backlog\w*|bond|night shift|shift|travel|age|gender|"
     r"currently employed|worked (for|at|with) (us|this company)|previously (worked|employed)|employee of|"
     r"non compete|offer|interviewed|applied)\b"
-    # A past job somewhere ("Have you worked at Snowflake in the past?"): never a skill's Yes (#290).
-    r"|\b(worked|employed) (at|for|by) .{0,60}\b(in the past|before|previously)\b|\bever (worked|been employed) (at|for|by)\b")
+    # A job somewhere: worked AT / FOR / BY a company is employment, never a skill's Yes ("worked
+    # WITH / ON / IN Snowflake" is the skill). #290: "Have you worked at Snowflake in the past?" -> Yes.
+    r"|\b(worked|employed) (at|for|by)\b|\bever (worked|been employed)\b")
 
 
 def _experience_unit(question: str) -> str:
