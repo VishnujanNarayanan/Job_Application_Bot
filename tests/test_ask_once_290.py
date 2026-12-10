@@ -332,3 +332,20 @@ def test_an_accented_resume_box_gets_the_resume(paths, label) -> None:
     facts = load_facts(paths[0], paths[1], paths[2])
     d = match_form([{"ref": "r", "label": label, "type": "file", "required": True}], facts)[0]
     assert d["action"] == "resume"
+
+
+def test_an_upload_box_labelled_drop_or_select_is_read_from_its_heading(paths) -> None:
+    # Rippling: the label is the drop zone's own words; "Résumé" / "Cover letter" are around it.
+    facts = load_facts(paths[0], paths[1], paths[2])
+    fs = [{"ref": "r", "label": "Drop or select (.doc / .docx / .pdf)", "type": "file",
+           "context": "Application : Senior Data Engineer Total 0 file selected Résumé"},
+          {"ref": "c", "label": "Drop or select (.doc / .docx / .pdf)", "type": "file",
+           "context": "Total 0 file selected Cover letter"}]
+    resume, cover = match_form(fs, facts)
+    assert resume["action"] == "resume"
+    assert cover.get("key") == "cover_letter" and cover["action"] != "resume"
+
+
+def test_last_work_day_is_not_the_notice_period(paths) -> None:
+    d = _match(paths, "if serving notice, what is your last work day?")
+    assert d.get("key") != "notice_period"
