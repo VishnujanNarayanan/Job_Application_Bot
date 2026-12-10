@@ -180,6 +180,13 @@ def test_an_optional_box_the_site_demands_is_asked_next_time(board, monkeypatch,
     assert page.evaluate("() => window.__submitted") is None
 
 
+def test_levers_location_type_ahead_is_chosen(board) -> None:
+    """MoonPay (Lever), live 2026-12-10: "Current location" was typed but never chosen, refused."""
+    page, out = _apply(board, FORM + "&leverloc=1")
+    assert out.status == "applied", out
+    assert page.evaluate("() => window.__leverLocation") == "Kochi, Kerala, India"
+
+
 def test_cloudflares_box_after_submit_is_a_captcha(board, monkeypatch) -> None:
     """Weekday (Workable), live 2026-12-09: "Verify you are human" and a stuck "Submitting..."."""
     monkeypatch.setattr(ats, "CONFIRM_WAIT_S", 5.0)
