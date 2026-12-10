@@ -167,3 +167,30 @@ def test_a_bare_no_is_not_a_question(paths) -> None:
     assert not paths[2].exists() or not (yaml.safe_load(paths[2].read_text()) or {}).get("learned")
     from src.autofill.matcher import question_score, LIKELY
     assert question_score("If no, please stipulate", "No") < LIKELY
+# --- location filters: the job's own place, never a saved answer (operator, 2026-12-10) -----
+
+_PLACES = ["Gurugram", "Hyderabad", "No, I am not located in any of these locations"]
+
+
+@pytest.mark.parametrize("location,options,pick", [
+    ("Hyderabad, Telangana, India", _PLACES, "Hyderabad"),
+    ("Gurgaon, Haryana", _PLACES, "Gurugram"),
+    ("Bangalore, Karnataka", ["Gurugram", "Bengaluru", "No"], "Bengaluru"),
+    ("Remote", _PLACES, "Gurugram"),
+])
+def test_a_list_of_places_gets_the_jobs_own_place(paths, location, options, pick) -> None:
+    facts = load_facts(paths[0], paths[1], paths[2])
+    d = match_form([{"ref": "q", "label": "Are you located in any of these locations?", "type": "select",
+                     "options": options, "required": True}], facts, {"company": "Acme", "location": location},
+                   site="greenhouse/acme", auto=True)[0]
+    assert (d["key"], d["action"], d["value"]) == ("based_in_place", "fill", pick)
+
+
+def test_a_place_answered_for_one_job_is_never_saved_or_reused(paths) -> None:
+    _ask(paths, "Are you located in any of these locations?", "Hyderabad", _PLACES)
+    assert not paths[2].exists() or not (yaml.safe_load(paths[2].read_text()) or {}).get("learned")
+    facts = load_facts(paths[0], paths[1], paths[2])
+    d = match_form([{"ref": "q", "label": "Which of these cities are you based in?", "type": "select",
+                     "options": ["Pune", "Mumbai", "Other"], "required": True}], facts,
+                   {"company": "Acme", "location": "Mumbai"}, site="greenhouse/acme", auto=True)[0]
+    assert d["value"] == "Mumbai"
