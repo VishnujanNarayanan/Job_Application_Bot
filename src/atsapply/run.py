@@ -143,12 +143,14 @@ def candidates(tried: dict, waiting: dict, *, now: datetime | None = None) -> li
     with session_scope() as s:
         rows = s.execute(
             select(Applied.job_id, Applied.final_score, Applied.built_at, AllJobs.role, AllJobs.company,
-                   AllJobs.job_url, AllJobs.job_url_direct, AllJobs.site)
+                   AllJobs.job_url, AllJobs.job_url_direct, AllJobs.site, AllJobs.location)
             .join(AllJobs, AllJobs.job_id == Applied.job_id)
             .where(AllJobs.site.in_(kinds), Applied.user_status == "pending", Applied.built_at >= since)
             .order_by(Applied.built_at.desc(), Applied.final_score.desc().nullslast())
         ).all()
-    return [job_of(r) for r in rows if r.job_id not in tried and r.job_id not in waiting and r.job_url]
+    # Jobs in mainland China are skipped (operator, 2026-12-10).
+    return [job_of(r) for r in rows if r.job_id not in tried and r.job_id not in waiting and r.job_url
+            and not sites.in_china(getattr(r, "location", None))]
 
 
 def job_of(r) -> dict:

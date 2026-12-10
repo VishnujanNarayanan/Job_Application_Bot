@@ -87,3 +87,13 @@ def apply_url(site: str, job_id: str, job_url: str, job_url_direct: str | None =
     if k in ("lever", "ashby", "workable", "recruitee") and job_url_direct:
         return job_url_direct  # the form itself (/apply, /application, /c/new)
     return job_url_direct or job_url
+
+
+#: A job in mainland China: never applied to, by either bot (operator, 2026-12-10). Hong Kong and
+#: Taiwan are not in it.
+CHINA = re.compile(r"\b(mainland china|china|prc|beijing|shanghai|shenzhen|guangzhou|hangzhou|chengdu|suzhou|"
+                   r"nanjing|wuhan|xi.an|tianjin|dalian|xiamen|qingdao|chongqing)\b", re.I)
+
+
+def in_china(location: str | None) -> bool:
+    return bool(CHINA.search(location or ""))
