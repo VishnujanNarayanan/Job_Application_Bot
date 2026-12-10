@@ -57,6 +57,8 @@ def confirm_rule(key: str) -> None:
     tmp.replace(CONFIRMED_PATH)
 #: Submitted unchanged this many times, a learned answer is filled without an outline.
 TRUSTED_AFTER = 2
+#: The operator's "Leave it empty" on the questions bot: an optional question left blank (#290).
+LEAVE_EMPTY = "(leave empty)"
 
 
 @dataclass

@@ -41,7 +41,7 @@ from typing import Any
 import structlog
 import yaml
 
-from src.autofill.facts import ANSWERS_PATH, LEARNED_PATH, load_answers_file, load_learned
+from src.autofill.facts import ANSWERS_PATH, LEARNED_PATH, LEAVE_EMPTY, load_answers_file, load_learned
 from src.autofill.matcher import LIKELY, SAME, _content, ats_of, is_generic, norm, question_score
 
 log = structlog.get_logger(__name__)
@@ -109,6 +109,8 @@ def worth_keeping(field: dict[str, Any]) -> bool:
         return False
     if set(norm(q).split()) <= {"yes", "no", "y", "n", "none", "na", "other", "not"}:
         return False  # an option read as a question ("No"), not a question (#290)
+    if field.get("asked") and value == LEAVE_EMPTY:
+        return True  # "Leave it empty" holds for "If no, please explain" too (#290)
     if (field.get("type") or "") in _SKIP_TYPES:
         return False
     if str(field.get("source") or "").startswith("fact:"):

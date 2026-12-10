@@ -132,22 +132,32 @@ def test_a_salary_picked_from_a_list_is_kept_for_that_list_only(paths) -> None:
     assert d["value"] != "Around 4 LPA" and "4.5" in str(d["value"])
 
 
-# --- optional questions: left empty when unsure, never asked (operator, 2026-12-10) ---------
+# --- optional questions: a "Leave it empty" button, remembered (operator, 2026-12-10) -------
 
-def test_an_optional_question_it_is_unsure_of_is_left_empty(paths) -> None:
-    # A form-learned answer not yet trusted: on a required box it is a doubt (asked); on an
-    # optional one it is left empty.
-    record_submission([{"question": "Do you have any access requirements we should be aware of?",
-                        "value": "None", "type": "text", "source": "", "filled": None}],
-                      "https://boards.greenhouse.io/x/jobs/1", None, path=paths[2], answers_path=paths[1])
+def test_leave_it_empty_leaves_an_optional_box_blank_on_every_later_form(paths) -> None:
+    from src.autofill.facts import LEAVE_EMPTY
+
+    _ask(paths, "If no, please stipulate", LEAVE_EMPTY)
     facts = load_facts(paths[0], paths[1], paths[2])
-    field = {"ref": "q", "label": "Do you have any access requirements we should be aware of?", "type": "text"}
+    field = {"ref": "q", "label": "If no, please stipulate", "type": "textarea"}
     opt = match_form([{**field, "required": False}], facts, {}, site="greenhouse/acme", auto=True)[0]
+    assert opt["action"] == "skip" and "value" not in opt
+    # A form that requires it: asked, never sent empty.
     req = match_form([{**field, "required": True}], facts, {}, site="greenhouse/acme", auto=True)[0]
-    assert opt["action"] == "skip" and req["action"] == "review"
-    # In the operator's own browser it is still filled for them to check.
-    own = match_form([{**field, "required": False}], facts, {}, site="greenhouse/acme")[0]
-    assert own["action"] == "review"
+    assert req["action"] == "unknown"
+
+
+def test_an_optional_question_offers_leave_it_empty(monkeypatch) -> None:
+    from src.autoapply import questions
+
+    q = {"id": "q1", "question": "If no, please stipulate", "options": [], "guess": "Yes", "doubt": True,
+         "optional": True}
+    _, markup = questions._message(q, {"company": "Acme", "role": "Engineer"})
+    assert ["qe:q1"] == [b["callback_data"] for row in markup["inline_keyboard"] for b in row
+                         if b["callback_data"].startswith("qe:")]
+    q2 = {**q, "optional": False}
+    _, markup = questions._message(q2, {"company": "Acme", "role": "Engineer"})
+    assert not any(b["callback_data"].startswith("qe:") for row in markup["inline_keyboard"] for b in row)
 
 
 def test_a_bare_no_is_not_a_question(paths) -> None:

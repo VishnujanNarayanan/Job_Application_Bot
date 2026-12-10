@@ -27,7 +27,7 @@ from urllib.parse import urlparse
 
 import yaml
 
-from src.autofill.facts import Facts, confirmed_rules
+from src.autofill.facts import LEAVE_EMPTY, Facts, confirmed_rules
 
 _FIELDS_PATH = Path(__file__).resolve().parents[2] / "config" / "ats_fields.yaml"
 
@@ -1404,6 +1404,16 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                 action = "fill" if score >= SAME and own.get("trusted", True) else "review"
                 source = own.get("source")
         decision: dict[str, Any] = {"ref": ref, "key": key, "question": question, "source": source}
+        if isinstance(value, Answer) and value.text == LEAVE_EMPTY:
+            # The operator said "Leave it empty" on the questions bot: an optional box stays blank;
+            # a form that requires it is asked again (an empty required box is refused).
+            if f.get("required"):
+                value, action = None, "unknown"
+                decision["source"] = None
+            else:
+                decision["action"], decision["reason"] = "skip", "left empty, as the operator said"
+                out.append(decision)
+                continue
         if action in ("resume", "skip") or value is None:
             decision["action"] = action
             out.append(decision)
@@ -1419,10 +1429,5 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                 if _shape(retry, f, Answer(own["answer"], own.get("choose") or [],
                                            own.get("only_if_required", False)), act, None, facts):
                     decision = retry
-        if auto and decision.get("action") == "review" and not f.get("required"):
-            # The bots: an optional question it isn't sure of is left empty, never asked on
-            # Telegram and never holding the job (operator, 2026-12-10, #290).
-            decision = {"ref": ref, "key": key, "question": question, "source": decision.get("source"),
-                        "action": "skip", "reason": "optional and not sure: left empty"}
         out.append(decision)
     return out
