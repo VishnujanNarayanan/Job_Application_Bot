@@ -1129,9 +1129,10 @@ autoapply:
 atsapply:
   enabled: true            # the loop applies only when true
   dry_run: false            # live since 2026-12-10 (operator: apply to the last day's ATS jobs); true: stop before Submit
-  sites: [greenhouse, lever, ashby, workable]   # ATS kinds (all_jobs.site without "ats:") it applies on; each added once
+  sites: [greenhouse, lever, ashby, workable, rippling]   # ATS kinds (all_jobs.site without "ats:") it applies on; each added once
                             # its zoo page and live dry runs pass. Not: keka (text CAPTCHA), bamboohr ("I'm not a robot"),
-                            # smartrecruiters (form in web components, entry dialogs: to do)
+                            # smartrecruiters (form in web components, entry dialogs: to do). rippling added 2026-12-10
+                            # after a live dry run filled every answer and uploaded the resume (PR #314)
   max_match_age_hours: 48   # only matches built this recently (older ones are taken as closed)
   idle_minutes: 5           # nothing to apply to: look again after this long
   ask_unknown: true         # a question with no saved answer: the job waits; asked on the questions bot
