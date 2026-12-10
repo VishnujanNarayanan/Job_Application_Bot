@@ -533,7 +533,7 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
 
 
 _PAY = re.compile(r"\b(e?ctc|salary|compensation|package|pay|lpa|remuneration|stipend)\b")
-_EXPECTED_SIDE = re.compile(r"\b(expect\w*|desired|ectc|requirement|requirements|asking)\b")
+_EXPECTED_SIDE = re.compile(r"\b(expect\w*|desired|ectc|requirement|requirements|asking|target\w*)\b")
 _CURRENT_SIDE = re.compile(r"\b(current\w*|present|existing|last drawn|last|previous|drawing)\b")
 # Salary questions that are not an amount: Yes/No about it, a range, a split, a percentage.
 _PAY_NOT_AMOUNT = re.compile(r"\b(negotiab\w*|flexib\w*|budget|range|within|upto|up to|currency|variable|bonus|"
@@ -574,6 +574,41 @@ def ctc_range(text: str) -> tuple[float | None, float | None] | None:
     return None
 
 
+def _option_band(option: str) -> tuple[float, float] | None:
+    """A salary option as (low, high) in LPA: "8 - 12LPA" (8, 12), "12+ LPA" (12, inf),
+    "5 LPA" (5, 5), "Up to 5 LPA" (0, 5), "900000" (9, 9); None when it names no amount."""
+    t = option.lower().replace(",", "")
+    rng = ctc_range(t)
+    if rng and rng != (None, None):
+        lo, hi = rng
+        return (lo if lo is not None else 0.0, hi if hi is not None else math.inf)
+    m = re.search(_AMT + r"(lpa|lakhs?|lacs?|l)?\b", t)
+    if not m:
+        return None
+    unit = m.group(2) or ("lpa" if re.search(r"\b(lpa|lakhs?|lacs?)\b", t) else None)
+    v = _lpa(m.group(1), unit)
+    if v is None and float(m.group(1)) < 100:
+        v = float(m.group(1))  # a bare "3" in a list of LPA bands
+    return (v, v) if v is not None else None
+
+
+def salary_option(options: list[str], lpa: float, side: str) -> str | None:
+    """The option a salary list takes for ``lpa`` (#290): the band holding it ("8 - 12LPA" for
+    9), else the nearest step below for the current salary (4.5 -> "4 LPA") and the nearest
+    above for the expected one. None when no option names an amount."""
+    bands = [(o, b) for o in options if (b := _option_band(o)) is not None]
+    if not bands:
+        return None
+    holding = [(o, b) for o, b in bands if b[0] <= lpa <= b[1]]
+    if holding:
+        return min(holding, key=lambda ob: ob[1][1] - ob[1][0])[0]
+    if side == "current":
+        below = [(o, b) for o, b in bands if b[1] <= lpa]
+        return max(below, key=lambda ob: ob[1][1])[0] if below else None
+    above = [(o, b) for o, b in bands if b[0] >= lpa]
+    return min(above, key=lambda ob: ob[1][0])[0] if above else None
+
+
 def pay_side(text: str) -> str | None:
     """Which salary a question asks for: "expected", "current", "both", or None (no salary).
     Expected and current are never swapped: a question naming one never gets the other."""
@@ -584,25 +619,75 @@ def pay_side(text: str) -> str | None:
     return "both" if exp and cur else "expected" if exp else "current" if cur else None
 
 
+_CORP_SUFFIX = frozenset("inc incorporated ltd limited llc llp pvt private corp corporation co plc gmbh".split())
+
+
+def company_names(job: dict[str, Any] | None, site: str = "") -> tuple[str, ...]:
+    """The names a question may call this job's company by: its name and the site's slug
+    ("greenhouse/envoyglobalinc" -> "envoyglobalinc")."""
+    names = [str((job or {}).get("company") or "")]
+    if "/" in (site or ""):
+        names.append(site.split("/", 1)[1])
+    return tuple(n for n in names if n.strip())
+
+
+def mask_company(text: str, names: Any) -> str:
+    """``text`` with the company's name said as "company" (#290): "employed by Okta, Inc. before?"
+    and "employed by Envoy Global before?" are one question, answered once for every company.
+    A word goes when it is one of a name's words, or (4+ letters) part of a name run together
+    ("Envoy" in the slug "envoyglobalinc"); "Inc", "Ltd"... go with it."""
+    text = re.sub(r"\([^)]*\)", " ", text or "") or text  # as question_score reads it
+    words = {w for n in names or () for w in norm(str(n)).split() if len(w) >= 3 and w not in _STOP}
+    joined = [norm(str(n)).replace(" ", "") for n in names or ()]
+    if not words and not any(joined):
+        return text
+    out: list[str] = []
+    for w in norm(text).split():
+        hit = w in words or (len(w) >= 4 and any(w in j for j in joined if j))
+        if hit or (w in _CORP_SUFFIX and out and out[-1] == "company"):
+            if not out or out[-1] != "company":
+                out.append("company")
+            continue
+        out.append(w)
+    return " ".join(out)
+
+
 def _operator_answer(question: str, options: Any, facts: Facts,
-                     site: str = "", asked_only: bool = False) -> tuple[dict[str, Any] | None, float]:
-    """The operator's entry for the most alike stored question, and how alike."""
+                     site: str = "", asked_only: bool = False,
+                     companies: Any = ()) -> tuple[dict[str, Any] | None, float]:
+    """The operator's entry for the most alike stored question, and how alike.
+
+    ``companies``: the names of the company asking now. Both sides are compared with the
+    company's name said as "company", so an answer given for one company serves them all.
+    An answer the operator gave on the questions bot holds for every company and site (#290)."""
     best: tuple[dict[str, Any] | None, float] = (None, 0.0)
+    companies = list(companies or ())
+    pay_q = bool(pay_side(question) or _PAY.search(norm(question)))
     for entry in facts.answers:
         if entry.get("answer") is None or entry.get("key") in field_keys():
             continue
         if asked_only and not entry.get("asked"):
             continue
-        if entry.get("company") and entry["company"] != site:
+        if entry.get("company") and entry["company"] != site and not entry.get("asked"):
             continue
-        for ask in entry["asks"]:
+        if pay_q and entry.get("asked"):
+            # A salary the operator picked from a list holds for that same list only; a box
+            # to type in gets the salary rule (the answers file's amounts), never an old pick.
+            eo, qo = _option_set(entry.get("options")), _option_set(options)
+            if not eo or not qo or len(eo & qo) / len(eo | qo) < 0.8:
+                continue
+        # The company asking now and the one asked then are both said as "company".
+        names = [*companies, *([entry["company_name"]] if entry.get("company_name") else [])]
+        q_cmp = mask_company(question, names) if names else question
+        for raw_ask in entry["asks"]:
+            ask = mask_company(raw_ask, names) if names else raw_ask
             side, ask_side = pay_side(question), pay_side(ask)
             if side and ask_side and side != ask_side:
                 continue  # an expected-CTC answer never fills a current-CTC question, nor the reverse
             if _PAY_NOT_AMOUNT.search(norm(ask)) and _PAY.search(norm(ask)) \
                     and not _PAY_NOT_AMOUNT.search(norm(question)):
                 continue  # "Is your salary negotiable?" Yes never fills a box asking for the salary
-            score = question_score(question, ask, options, entry.get("options"))
+            score = question_score(q_cmp, ask, options, entry.get("options"))
             # Entries are oldest first: on a tie the newest answer wins (the
             # operator answered "based in Bengaluru?" Yes, then No).
             if score >= LIKELY and score >= best[1]:
@@ -1118,8 +1203,11 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
         forms = [first, national, digits, "+" + digits]
         return Answer(first, [f for i, f in enumerate(forms) if f and f not in forms[:i]]), "fill"
     if key in ("current_ctc", "expected_ctc", "ctc_both"):
+        # The salary is the same for every company (operator, 2026-12-10): the answers file's
+        # current and expected amounts (expected: the middle of a range the company states).
+        # Filled, never asked as a doubt.
         if key in v:  # an operator override wins
-            return v[key], "review"
+            return v[key], "fill"
         cur = facts.salary.current
         # A range the question itself states ("Our budget is 8-12 LPA") beats the advert's.
         lo, hi = ctc_range(label) or (job.get("salary_min_lpa"), job.get("salary_max_lpa"))
@@ -1128,19 +1216,23 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
             # One number can't hold both (LinkedIn's digits-only boxes): ask, never put one of them.
             if ftype == "number" or cur is None or exp is None or _OTHER_CURRENCY.search(label):
                 return None, "unknown"
-            return f"Current CTC: {_num(cur)} LPA; Expected CTC: {_num(exp)} LPA", "review"
+            return f"Current CTC: {_num(cur)} LPA; Expected CTC: {_num(exp)} LPA", "fill"
         lpa = cur if key == "current_ctc" else exp
         if lpa is None:
             return None, "unknown"
         if ftype in _CHOICE_TYPES:
-            return lpa, "review"
+            options = [str(o) for o in f.get("options") or []]
+            if not options:
+                return lpa, "fill"
+            pick = salary_option(options, lpa, "current" if key == "current_ctc" else "expected")
+            return (pick, "fill") if pick is not None else (None, "unknown")
         text, _why = salary_text(lpa, label, ftype, str(f.get("placeholder") or ""))
         if not text:
             return None, "unknown"
         # The same figure in the other forms forms ask for; a form that rejects the first
         # ("Invalid input") gets the next (jab.user.js __jabNextForm).
         forms = [text, str(round(lpa * 100000)), _num(lpa), f"{_num(lpa)} LPA"]
-        return Answer(text, [f for i, f in enumerate(forms) if f not in forms[:i]]), "review"
+        return Answer(text, [f for i, f in enumerate(forms) if f not in forms[:i]]), "fill"
     if key == "resume":
         return True, "resume"
     if key == "cover_letter":
@@ -1229,6 +1321,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     so a correction lands on the answer it corrects.
     """
     job = job or {}
+    names = company_names(job, site)
     keys = field_keys()
     extra: dict[str, list[str]] = {}
     key_entry: dict[str, dict[str, Any]] = {}
@@ -1266,7 +1359,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         value, action, source = (None, "unknown", None)
         # The operator's answer when the bot asked them (questions bot): for this wording it
         # beats the facts -- it is what a form rejected the facts' answer for.
-        asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True) \
+        asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True, companies=names) \
             if question else (None, 0.0)
         f = _as_entry_field(f, facts.values)
         grouped = None if asked is not None and asked_score >= SAME else _group_answer(f, facts.values)
@@ -1288,7 +1381,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                 if action == "review":
                     # A doubt the operator settled once on Telegram is never a doubt again (#290):
                     # their own answer to this question, else the rule they confirmed.
-                    mine, score = _operator_answer(question, f.get("options"), facts, site) if question else (None, 0)
+                    mine, score = _operator_answer(question, f.get("options"), facts, site, companies=names) if question else (None, 0)
                     if mine is not None and score >= SAME and mine.get("trusted", True) and mine.get("asked"):
                         value = Answer(mine["answer"], mine.get("choose") or [], mine.get("only_if_required", False))
                         action, source = "fill", mine.get("source")
@@ -1300,7 +1393,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
             value, action, source = _na_form(m.group("val")), "review", "rule:says_na"
         if value is None and action == "unknown" and question:
             # Not a known key, or a known key with no value: the operator's own answers.
-            own, score = _operator_answer(question, f.get("options"), facts, site)
+            own, score = _operator_answer(question, f.get("options"), facts, site, companies=names)
             if own is not None:
                 value = Answer(own["answer"], own.get("choose") or [], own.get("only_if_required", False))
                 action = "fill" if score >= SAME and own.get("trusted", True) else "review"
@@ -1314,7 +1407,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         if not ok and key and source and source.startswith("fact:") and ftype in _CHOICE_TYPES:
             # A field the table read as a profile fact whose value is no option here
             # ("relatives working at the company?": Yes/No): try the operator's answers.
-            own, score = _operator_answer(question, f.get("options"), facts, site)
+            own, score = _operator_answer(question, f.get("options"), facts, site, companies=names)
             if own is not None:
                 retry = {"ref": ref, "key": None, "question": question, "source": own.get("source")}
                 act = "fill" if score >= SAME and own.get("trusted", True) else "review"

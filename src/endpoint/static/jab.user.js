@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.10.2
+// @version      1.10.3
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -1852,9 +1852,13 @@
       // The bots: an answer it is unsure of is asked once on Telegram ("keep" or your own),
       // then remembered (#290). Its own never-skip guesses are asked through __jabFallbacks.
       if (AUTO && !decision.fallback) {
-        window.__jabDoubts.push({ question: decision.question || clean(labelOf(el) || ''), answer: String(readValue(r) || v),
-          key: decision.key || '', source: decision.source || '', type: r.ftype || r.kind || '',
-          options: (r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : [])).slice(0, 20) });
+        // The answer it picked is one of the buttons: a dropdown drops the chosen option from
+        // its list once picked, and "Male" was missing from every gender question (#290).
+        const answer = String(readValue(r) || v);
+        const opts = (r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : [])).slice(0, 20);
+        if (opts.length && answer && !opts.some((o) => clean(o).toLowerCase() === clean(answer).toLowerCase())) opts.unshift(answer);
+        window.__jabDoubts.push({ question: decision.question || clean(labelOf(el) || ''), answer,
+          key: decision.key || '', source: decision.source || '', type: r.ftype || r.kind || '', options: opts });
       }
     }
     else { totals.filled++; r.outcome = 'filled: ' + String(readValue(r)).slice(0, 60); }

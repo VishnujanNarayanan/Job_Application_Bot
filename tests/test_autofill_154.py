@@ -149,11 +149,12 @@ def test_a_numbers_only_location_box_gets_the_pin_code(files) -> None:
     assert _one(facts, "Current Location?")["value"] == "Pune, Maharashtra, India"
 
 
-def test_salary_fields_are_filled_for_review(facts: Facts) -> None:
+def test_salary_fields_are_filled_never_doubted(facts: Facts) -> None:
+    # The salary is the same for every company (operator, 2026-12-10): filled, never asked.
     d = _one(facts, "What is your desired Salary?*", job={"salary_min_lpa": 10, "salary_max_lpa": 14})
-    assert (d["key"], d["action"], d["value"]) == ("expected_ctc", "review", "12 LPA")
+    assert (d["key"], d["action"], d["value"]) == ("expected_ctc", "fill", "12 LPA")
     d = _one(facts, "What is your Current CTC and Expected CTC? Please provide variable details as well.")
-    assert d["key"] == "ctc_both" and d["action"] == "review"
+    assert d["key"] == "ctc_both" and d["action"] == "fill"
     assert d["value"] == "Current CTC: 4 LPA; Expected CTC: 7 LPA"
     assert _one(facts, "Current CTC (in LPA)")["value"] == "4"
     assert _one(facts, "Desired salary (USD)")["action"] == "unknown"
