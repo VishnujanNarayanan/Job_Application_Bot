@@ -42,7 +42,7 @@ import structlog
 import yaml
 
 from src.autofill.facts import ANSWERS_PATH, LEARNED_PATH, load_answers_file, load_learned
-from src.autofill.matcher import LIKELY, SAME, _content, ats_of, is_generic, norm, question_score
+from src.autofill.matcher import LIKELY, SAME, _content, ats_of, is_generic, is_place_filter, norm, question_score
 
 log = structlog.get_logger(__name__)
 
@@ -108,6 +108,10 @@ def worth_keeping(field: dict[str, Any]) -> bool:
     if not q or is_generic(q) or _empty(value):
         return False
     if (field.get("type") or "") in _SKIP_TYPES:
+        return False
+    # A location filter is answered from each job's own place: one job's city never serves
+    # the next (#290; "Hyderabad" for Quantium overwrote "What state are you located in?").
+    if is_place_filter(q, field.get("options")):
         return False
     if str(field.get("source") or "").startswith("fact:"):
         return False
