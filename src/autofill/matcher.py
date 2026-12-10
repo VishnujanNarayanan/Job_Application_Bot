@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import lru_cache
@@ -53,7 +54,9 @@ _OTHER_CURRENCY = re.compile(r"\b(usd|eur|gbp|aud|cad|sgd|aed|dollars?|euros?|po
 
 def norm(text: str | None) -> str:
     """Lower-case words only: "What is your Notice Period?*" -> "what is your notice period"."""
-    t = (text or "").lower().replace("&", " and ")
+    # Accents folded first: "Résumé" is "resume", not "r sum" (Rippling's upload, #290).
+    t = unicodedata.normalize("NFKD", text or "")
+    t = "".join(c for c in t if not unicodedata.combining(c)).lower().replace("&", " and ")
     t = re.sub(r"[^a-z0-9+]+", " ", t)
     t = re.sub(r"\b(required|optional)\b", " ", t)
     return re.sub(r"\s+", " ", t).strip()
