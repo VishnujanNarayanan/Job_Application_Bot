@@ -194,3 +194,35 @@ def test_a_place_answered_for_one_job_is_never_saved_or_reused(paths) -> None:
                      "options": ["Pune", "Mumbai", "Other"], "required": True}], facts,
                    {"company": "Acme", "location": "Mumbai"}, site="greenhouse/acme", auto=True)[0]
     assert d["value"] == "Mumbai"
+
+
+# --- typed answers kept; pasted Telegram text cleaned (operator, 2026-12-10) ----------------
+
+def test_a_describe_answer_is_kept_and_not_asked_again(paths) -> None:
+    q = "Can you briefly describe your current agentic workflow? Which tools you use?"
+    _ask(paths, q, "I plan first, then build a thin end-to-end slice and iterate.", company="JustMarkets",
+         url="https://boards.greenhouse.io/justmarkets/jobs/1")
+    row = yaml.safe_load(paths[2].read_text())["learned"][0]
+    assert row["company"] is None  # names no company: every company's
+    d = _match(paths, q, company="Acme")
+    assert (d["action"], d["value"]) == ("fill", "I plan first, then build a thin end-to-end slice and iterate.")
+
+
+def test_an_essay_naming_the_company_stays_that_companys(paths) -> None:
+    _ask(paths, "Why do you want to join JustMarkets?", "Their trading platform.", company="JustMarkets",
+         url="https://boards.greenhouse.io/justmarkets/jobs/1")
+    row = yaml.safe_load(paths[2].read_text())["learned"][0]
+    assert row["company"] == "greenhouse/justmarkets"
+    assert _match(paths, "Why do you want to join Acme?", company="Acme")["action"] == "unknown"
+
+
+def test_a_pasted_telegram_message_is_cleaned() -> None:
+    from src.autoapply.questions import clean_answer
+
+    q = {"question": "Can you briefly describe your current agentic workflow? Which tools you use?"}
+    pasted = ("✅ Can you briefly describe your current agentic workflow? Which tools you use? → I use claude code, w…\n"
+              "Job Bot Questions\nI use claude code, and I build end to end first.")
+    assert clean_answer(pasted, q) == "I use claude code, and I build end to end first."
+    assert clean_answer("✅ Can you briefly describe your current agentic workflow? → Plan, then build.", q) \
+        == "Plan, then build."
+    assert clean_answer("Plain answer\nsecond line", q) == "Plain answer\nsecond line"

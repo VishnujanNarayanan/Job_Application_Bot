@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import re
 import os
 import threading
 from contextlib import contextmanager
@@ -245,6 +246,28 @@ def unanswered(ids: list[str]) -> list[str]:
     return [i for i in ids if i in have and have[i].get("answer") is None]
 
 
+def clean_answer(text: str, q: dict[str, Any]) -> str:
+    """The operator's reply without the bot's own message pasted in with it (#290): copying an
+    answered question from Telegram brings "✅ <question> → <answer>…" and the bot's name along.
+    """
+    lines = (text or "").strip().splitlines()
+    # "Job Bot Questions" (the sender's name a copied message carries): what follows is the answer.
+    for i in range(len(lines) - 1, -1, -1):
+        if re.fullmatch(r"\s*job bot( questions)?\s*", lines[i], re.I) and i + 1 < len(lines):
+            lines = lines[i + 1:]
+            break
+    # A first line quoting the question ("✅ Can you describe ...? → I use ..."): dropped when
+    # more follows, else only its answer part is kept.
+    head = (q.get("question") or "")[:40].strip().lower()
+    while lines and re.match(r"\s*(✅|❓|🟡|✍️)", lines[0]) or (lines and head and lines[0].lower().lstrip("✅❓🟡 ").startswith(head)):
+        if len(lines) > 1:
+            lines = lines[1:]
+        else:
+            lines = [lines[0].split("→", 1)[1]] if "→" in lines[0] else []
+            break
+    return "\n".join(lines).strip() or (text or "").strip()
+
+
 def _keep(q: dict[str, Any], answer: str) -> None:
     """Save the answer with the learned ones: every later form asking this gets it."""
     from src.autofill.learn import record_submission
@@ -418,7 +441,7 @@ def poll(wait: int = 0) -> int:
                             "long-press → Reply), so it goes to the right one.") if open_qs else
                       "No question is waiting for an answer.")
                 continue
-            _keep(q, text)
+            _keep(q, clean_answer(text, q))
             saved += 1
             # The question itself turns to ✅ (as a button tap does), not a new message.
             done = f"✅ {q['question']}\n→ {text}\n\nSaved; the waiting job is applied on the next run."

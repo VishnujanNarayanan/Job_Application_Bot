@@ -672,8 +672,8 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             continue
         if asked_only and not entry.get("asked"):
             continue
-        if entry.get("company") and entry["company"] != site and not entry.get("asked"):
-            continue
+        if entry.get("company") and entry["company"] != site:
+            continue  # an answer kept for one company (a "why join us?" naming it) stays there
         if pay_q and entry.get("asked"):
             # A salary the operator picked from a list holds for that same list only; a box
             # to type in gets the salary rule (the answers file's amounts), never an old pick.

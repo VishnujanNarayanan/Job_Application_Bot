@@ -119,11 +119,11 @@ def worth_keeping(field: dict[str, Any]) -> bool:
         return False
     if str(field.get("source") or "").startswith("fact:"):
         return False
-    # A profile "Summary" / "about yourself" box (Workable asks it on every job) answered on the
-    # questions bot is a standing self-description, not a per-job letter: kept (#290).
-    standing = bool(field.get("asked")) and bool(_STANDING.search(norm(q)) or (
-        _PAY_WORDS.search(norm(q)) and not _PER_JOB.search(_PAY_WORDS.sub(" ", norm(q)))))
-    if _PER_JOB.search(norm(q)) and not standing:
+    # The operator's own answer on the questions bot is always kept: asked once, never again
+    # (operator, 2026-12-10; "describe your agentic workflow" was asked four times, its answer
+    # dropped as a per-job prompt each time). A prompt naming the company is kept for that
+    # company only (record_submission's scope).
+    if _PER_JOB.search(norm(q)) and not field.get("asked"):
         return False
     # The operator's own answer on the questions bot is kept whatever its length (a "Summary" box,
     # #290): asked so it need not be asked again. Per-job prompts were excluded just above.
@@ -131,6 +131,18 @@ def worth_keeping(field: dict[str, Any]) -> bool:
         if len(value) > _MAX_TEXT or ((field.get("type") == "textarea") and len(value.split()) > _MAX_WORDS):
             return False
     return True
+
+
+def _essay_scope(question: str, job: dict[str, Any], site: str) -> str | None:
+    """An answer given on the questions bot: every company's, unless it answers a per-job prompt
+    ("why", "describe", "tell us"...) that names the company asking."""
+    from src.autofill.matcher import company_names, mask_company
+
+    n = norm(question)
+    if not _PER_JOB.search(n) or _PAY_WORDS.search(n):
+        return None
+    names = company_names(job, site)
+    return (site or None) if names and mask_company(question, names) != norm(re.sub(r"\([^)]*\)", " ", question)) else None
 
 
 def company_scope(question: str, job: dict[str, Any], site: str) -> str | None:
@@ -220,8 +232,9 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
                 continue  # an answer from the operator's own file, kept as it was
 
             # The operator's own answer holds for every company (#290): "employed by Okta before?"
-            # answered once answers "employed by Envoy before?" too.
-            scope = None if f.get("asked") else company_scope(question, job, site)
+            # answered once answers "employed by Envoy before?" too. A per-job prompt that names
+            # the company ("Why do you want to join JustMarkets?") is that company's own.
+            scope = (_essay_scope(question, job, site) if f.get("asked") else company_scope(question, job, site))
             replaces = source if source.startswith(_TRUST_SOURCES) else None
             if replaces is None and scope is None:
                 replaces = _null_entry_source(question, options, answers_path)
