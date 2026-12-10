@@ -251,7 +251,8 @@ def _entry(key: str | None, asks: list[str], raw: dict[str, Any], source: str) -
     return {"key": key, "asks": [a for a in asks if a], "answer": raw.get("answer"),
             "choose": list(raw.get("choose") or []), "only_if_required": bool(raw.get("only_if_required")),
             "options": list(raw.get("options") or []), "company": raw.get("company"),
-            "source": source, "trusted": True, "asked": bool(raw.get("asked"))}
+            "source": source, "trusted": True, "asked": bool(raw.get("asked")),
+            "company_name": raw.get("company_name")}
 
 
 def load_facts(profile_path: Path = PROFILE_JSON, answers_path: Path = ANSWERS_PATH,
@@ -286,8 +287,16 @@ def load_facts(profile_path: Path = PROFILE_JSON, answers_path: Path = ANSWERS_P
         target = by_source.get(row.get("replaces") or "")
         if target is not None:
             # A correction typed into a form beats what the answers file says.
+            # The operator's own answer on the questions bot stays theirs: it is never a doubt
+            # again (#290; dropping this flag re-asked every answer given for a new question).
+            # The wording the operator answered is a wording of this question too.
+            if row.get("ask") and row["ask"] not in target["asks"]:
+                target["asks"] = [*target["asks"], row["ask"]]
             target.update(answer=row.get("answer"), choose=[], only_if_required=False,
-                          source=f"learned:{row['id']}", trusted=trusted)
+                          source=f"learned:{row['id']}", trusted=trusted,
+                          asked=bool(row.get("asked")) or bool(target.get("asked")),
+                          options=list(row.get("options") or target.get("options") or []),
+                          company_name=row.get("company_name") or target.get("company_name"))
             continue
         if row.get("ask") and row.get("answer") is not None:
             entry = _entry(None, [row["ask"]], row, f"learned:{row['id']}")

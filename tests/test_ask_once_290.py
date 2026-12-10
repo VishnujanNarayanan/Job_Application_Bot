@@ -1,0 +1,132 @@
+"""Answered once on the questions bot, never asked again (#290, operator 2026-12-10).
+
+* an answer saved over a placeholder ("unanswered:") keeps the operator's mark, so it is
+  never a doubt again, and the wording they answered is matched too;
+* the company's name doesn't make a question new: answered for Okta, it answers Envoy;
+* the salary is the same for every company: filled, never doubted; from a list, the band
+  holding it (expected 9 -> "8 - 12LPA", current 4.5 -> "4 LPA"); a list the operator
+  picked from before gets their pick.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from src.autofill.facts import load_facts
+from src.autofill.learn import record_submission
+from src.autofill.matcher import mask_company, match_form, salary_option
+
+PROFILE = {"personal": {"name": "Test Person", "email": "t@example.com"}}
+ANSWERS = """\
+salary:
+  current_ctc_lpa: 4.5
+  expected_min_lpa: 9
+answers: {}
+unanswered:
+  - ask: Are you local to the Hyderabad area?
+    answer: null
+"""
+
+
+@pytest.fixture
+def paths(tmp_path: Path) -> tuple[Path, Path, Path]:
+    profile, answers, learned = tmp_path / "p.json", tmp_path / "ats_answers.yaml", tmp_path / "ats_learned.yaml"
+    profile.write_text(json.dumps(PROFILE))
+    answers.write_text(ANSWERS)
+    return profile, answers, learned
+
+
+def _ask(paths, question: str, value: str, options=(), company: str = "", url: str = "https://boards.greenhouse.io/x/jobs/1") -> None:
+    record_submission([{"question": question, "value": value, "options": list(options),
+                        "type": "radio" if options else "text", "source": "", "filled": None, "asked": True}],
+                      url, {"company": company} if company else None, path=paths[2], answers_path=paths[1])
+
+
+def _match(paths, label: str, options=(), company: str = "", site: str = "greenhouse/acme") -> dict:
+    facts = load_facts(paths[0], paths[1], paths[2])
+    ftype = "radio" if options else "text"
+    return match_form([{"ref": "q", "label": label, "type": ftype, "options": list(options), "required": True}],
+                      facts, {"company": company}, site=site, auto=True)[0]
+
+
+def test_an_answer_over_a_placeholder_is_never_a_doubt_again(paths) -> None:
+    _ask(paths, "Are you local to the Hyderabad area?", "No", ["Yes", "No"])
+    row = yaml.safe_load(paths[2].read_text())["learned"][0]
+    assert row["replaces"] == "unanswered:Are you local to the Hyderabad area?" and row["asked"]
+    d = _match(paths, "Are you local to the Hyderabad area?", ["Yes", "No"])
+    assert (d["action"], d["value"]) == ("fill", "No")
+
+
+def test_the_wording_answered_is_matched_too(paths) -> None:
+    # A placeholder asked one way, the operator answered it worded another way.
+    record_submission([{"question": "Gender Input gender", "value": "Male", "options": ["Male", "Female"],
+                        "type": "radio", "source": "unanswered:Are you local to the Hyderabad area?",
+                        "filled": None, "asked": True}], "https://jobs.ashbyhq.com/x", None,
+                      path=paths[2], answers_path=paths[1])
+    d = _match(paths, "Gender Input gender", ["Male", "Female", "Decline to self-identify"], site="ashby/x")
+    assert (d["action"], d["value"]) == ("fill", "Male")
+
+
+@pytest.mark.parametrize("asked,company_then,now,company_now", [
+    ("Have you been employed by Okta, Inc. or any of its subsidiaries in the past?", "Okta",
+     "Have you been employed by Envoy Global or any of its subsidiaries in the past?", "Envoy Global"),
+    ("If successful, how soon are you able to commence in this role with Envoy Global?", "Envoy Global",
+     "If successful, how soon are you able to commence in this role with Acme?", "Acme"),
+])
+def test_another_company_asking_the_same_gets_the_same_answer(paths, asked, company_then, now, company_now) -> None:
+    _ask(paths, asked, "No", ["Yes", "No"], company=company_then)
+    row = yaml.safe_load(paths[2].read_text())["learned"][0]
+    assert row["company"] is None and row["company_name"] == company_then
+    d = _match(paths, now, ["Yes", "No"], company=company_now, site="lever/" + company_now.lower().replace(" ", ""))
+    assert (d["action"], d["value"]) == ("fill", "No")
+
+
+def test_the_company_slug_alone_is_enough() -> None:
+    assert mask_company("Have you worked at Envoy Global before?", ["envoyglobalinc"]) == \
+        "have you worked at company before"
+    assert mask_company("Have you worked at Okta, Inc. before?", ["Okta"]) == "have you worked at company before"
+
+
+def test_an_answer_given_on_a_linkedin_form_holds_on_company_sites(paths) -> None:
+    _ask(paths, "Do you serve as a board member or company director for any organization?", "No",
+         ["Yes", "No"], url="https://www.linkedin.com/jobs/")
+    d = _match(paths, "Do you serve as a board member or company director for any organization?", ["Yes", "No"])
+    assert (d["action"], d["value"]) == ("fill", "No")
+
+
+@pytest.mark.parametrize("options,lpa,side,pick", [
+    (["3 LPA", "4 LPA", "5 LPA", "6 LPA", "8 - 12LPA", "12+ LPA"], 9, "expected", "8 - 12LPA"),
+    (["3 LPA", "4 LPA", "5 LPA", "6 LPA", "8-12 LPA"], 4.5, "current", "4 LPA"),
+    (["0-4 LPA", "4-6 LPA", "6-8 LPA", "8+ LPA"], 4.5, "current", "4-6 LPA"),
+    (["Up to 5 LPA", "5-8 LPA", "10-14 LPA"], 9, "expected", "10-14 LPA"),
+    (["700000", "900000", "1100000"], 9, "expected", "900000"),
+    (["Yes", "No"], 9, "expected", None),
+])
+def test_a_salary_list_gets_the_band_holding_the_salary(options, lpa, side, pick) -> None:
+    assert salary_option(options, lpa, side) == pick
+
+
+def test_salary_is_filled_not_doubted_and_a_typed_box_gets_the_rule(paths) -> None:
+    d = _match(paths, "What annual salary are you targeting for this role (INR)?",
+               ["3 LPA", "4 LPA", "5 LPA", "6 LPA", "8 - 12LPA", "12+ LPA"])
+    assert (d["action"], d["value"]) == ("fill", "8 - 12LPA")
+    d = _match(paths, "What is your current CTC per annum?", ["3 LPA", "4 LPA", "5 LPA", "6 LPA", "8-12 LPA"])
+    assert (d["action"], d["value"]) == ("fill", "4 LPA")
+    assert _match(paths, "What is your current CTC per annum?")["action"] == "fill"
+    assert _match(paths, "What is your expected CTC?")["value"] == "9 LPA"
+
+
+def test_a_salary_picked_from_a_list_is_kept_for_that_list_only(paths) -> None:
+    opts = ["Below 4 LPA", "Around 4 LPA", "Above 5 LPA"]
+    _ask(paths, "What is your current CTC per annum?", "Around 4 LPA", opts)
+    row = yaml.safe_load(paths[2].read_text())["learned"][0]
+    assert row["answer"] == "Around 4 LPA"
+    d = _match(paths, "What is your current CTC per annum?", opts)
+    assert (d["action"], d["value"]) == ("fill", "Around 4 LPA")
+    # A box to type in: the rule's amount, not the old pick.
+    d = _match(paths, "What is your current CTC per annum?")
+    assert d["value"] != "Around 4 LPA" and "4.5" in str(d["value"])

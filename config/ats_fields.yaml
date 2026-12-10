@@ -244,7 +244,8 @@ fields:
            "salary requirements", "desired pay", "expected pay", "ctc expected", "what are your salary",
            "expected gross pay", "expected gross salary", "expected gross", "expected gross ctc", "gross pay expected", "ctc expectation", "ctc expectations",
            "ectc", "expected yearly", "expected yearly compensation", "expected total compensation",
-           "expected annual compensation"]
+           "expected annual compensation", "salary are you targeting", "target salary", "targeted salary",
+           "salary target", "target compensation", "compensation are you targeting", "ctc are you targeting"]
     not: ["current and", "and current", "negotiable", "flexible"]
 
   salary_currency:

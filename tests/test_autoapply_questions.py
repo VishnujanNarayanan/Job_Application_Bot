@@ -113,7 +113,7 @@ def test_waiting_questions_a_rule_now_answers_are_closed(bot, monkeypatch) -> No
                          {"question": "Your favourite colour?"},
                          {"question": "Your Email ID?", "note": "LinkedIn said “Invalid input” to: a@b.c"}], JOB)
     monkeypatch.setattr(facts_mod, "load_facts", lambda: None)
-    monkeypatch.setattr(matcher, "match_form", lambda fields, facts, site="": [
+    monkeypatch.setattr(matcher, "match_form", lambda fields, facts, job=None, site="": [
         {"action": "fill", "value": "Yes", "source": "fact:skill_experience"} if "Azure" in fields[0]["label"]
         else {"action": "fill", "value": "a@b.c"} if "Email" in fields[0]["label"] else {"action": "unknown"}])
     assert questions.resolve_known() == 1

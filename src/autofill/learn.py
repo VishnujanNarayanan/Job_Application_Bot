@@ -57,12 +57,16 @@ _HEADER = """\
 #   ask        the question as the form put it (other wordings match too)
 #   answer     what you submitted
 #   replaces   the data/ats_answers.yaml answer this one corrects, if any
-#   company    set when the question is about one company: used only there
+#   company    set when the question is about one company: used only there (not for an answer
+#              given on the questions bot: that one holds for every company)
+#   company_name  the company that asked; its name in another company's question is the same
 #   confirms   times submitted unchanged; from 2 on it fills without an outline
 #   history    earlier answers, newest last
 """
 
-# Per job, never a standing answer.
+# Per job, never a standing answer. A salary the operator picked on the questions bot is kept:
+# the matcher reuses it only for the same list of options (#290).
+_PAY_WORDS = re.compile(r"\b(ctc|salary|salaries|compensation|stipend|package|lpa|remuneration|pay|wage|wages)\b")
 _PER_JOB = re.compile(
     r"\b(ctc|salary|salaries|compensation|stipend|package|lpa|remuneration|pay|wage|wages)\b"
     r"|\bwhy\b|\btell us\b|\bdescribe\b|\bcover letter\b|\bmotivat\w*|\banything else\b"
@@ -109,7 +113,8 @@ def worth_keeping(field: dict[str, Any]) -> bool:
         return False
     # A profile "Summary" / "about yourself" box (Workable asks it on every job) answered on the
     # questions bot is a standing self-description, not a per-job letter: kept (#290).
-    standing = bool(field.get("asked")) and bool(_STANDING.search(norm(q)))
+    standing = bool(field.get("asked")) and bool(_STANDING.search(norm(q)) or (
+        _PAY_WORDS.search(norm(q)) and not _PER_JOB.search(_PAY_WORDS.sub(" ", norm(q)))))
     if _PER_JOB.search(norm(q)) and not standing:
         return False
     # The operator's own answer on the questions bot is kept whatever its length (a "Summary" box,
@@ -206,7 +211,9 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
             if not changed:
                 continue  # an answer from the operator's own file, kept as it was
 
-            scope = company_scope(question, job, site)
+            # The operator's own answer holds for every company (#290): "employed by Okta before?"
+            # answered once answers "employed by Envoy before?" too.
+            scope = None if f.get("asked") else company_scope(question, job, site)
             replaces = source if source.startswith(_TRUST_SOURCES) else None
             if replaces is None and scope is None:
                 replaces = _null_entry_source(question, options, answers_path)
@@ -228,6 +235,8 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
                     row["options"] = options
                 row.update(answer=value, replaces=replaces, company=scope, confirms=0,
                            added=day, updated=day, seen_at=site)
+                if job.get("company"):
+                    row["company_name"] = str(job["company"])
                 if f.get("asked"):
                     row["asked"] = True  # answered by the operator when asked: wins for this wording
                 rows.append(row)

@@ -210,6 +210,12 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
                      "answer": None, "message_id": None}
                 if a.get("doubt"):
                     q.update(doubt=True, rule=rule)
+                # Where it was asked: the answer is saved as that company's and site's, so the
+                # company's name in another company's question reads as the same question (#290).
+                if job.get("company"):
+                    q["company"] = str(job["company"])
+                if job.get("apply_url") or job.get("url"):
+                    q["url"] = str(job.get("apply_url") or job.get("url"))
                 state["next"] += 1
                 state["questions"].append(q)
                 text, markup = _message(q, job)
@@ -239,7 +245,9 @@ def _keep(q: dict[str, Any], answer: str) -> None:
     q["answered_at"] = datetime.now().isoformat(timespec="seconds")
     record_submission([{"question": q["question"], "value": answer, "options": q.get("options") or [],
                         "type": q.get("type") or ("radio" if q.get("options") else "text"),
-                        "source": "", "filled": None, "asked": True}], "https://www.linkedin.com/jobs/")
+                        "source": "", "filled": None, "asked": True}],
+                      q.get("url") or "https://www.linkedin.com/jobs/",
+                      job={"company": q["company"]} if q.get("company") else None)
     log.info("questions_answered", id=q["id"], question=q["question"][:120], answer=answer[:120])
 
 
@@ -272,7 +280,8 @@ def resolve_known() -> int:
                 continue
             ftype = q.get("type") or ("radio" if q.get("options") else "text")
             d = match_form([{"ref": "q", "label": q["question"], "type": ftype, "options": q.get("options") or [],
-                             "required": True}], facts, site="linkedin.com")[0]
+                             "required": True}], facts, {"company": q.get("company") or ""},
+                           site="linkedin.com")[0]
             if d.get("action") != "fill" or d.get("value") in (None, ""):
                 continue
             q["answer"], q["answered_at"], q["by"] = str(d["value"]), datetime.now().isoformat(timespec="seconds"), d.get("source")
