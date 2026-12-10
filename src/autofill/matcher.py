@@ -1483,6 +1483,10 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                 action = "fill" if score >= SAME and own.get("trusted", True) else "review"
                 source = own.get("source")
         decision: dict[str, Any] = {"ref": ref, "key": key, "question": question, "source": source}
+        if f.get("required"):
+            # Told back: a box the page shows as optional can be required by the bot (a site that
+            # refused to leave it empty, src/atsapply/demanded.py), and an unknown one is asked.
+            decision["required"] = True
         if isinstance(value, Answer) and value.text == LEAVE_EMPTY:
             # The operator said "Leave it empty" on the questions bot: an optional box stays blank;
             # a form that requires it is asked again (an empty required box is refused).
