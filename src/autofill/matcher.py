@@ -1415,6 +1415,12 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
     return True
 
 
+#: A file box's label that only says how to upload, not what: "Drop or select (.doc / .docx / .pdf)".
+_UPLOAD_ONLY = re.compile(r"^((drag|drop|select|choose|browse|upload|attach|click|or|and|n|to|here|a|an|the|your|"
+                          r"file|files|document|documents|from|computer|device|max|size|mb|kb|\d+|doc|docx|pdf|rtf|"
+                          r"odt|txt|allowed|types?|formats?|accepted|supported)\b ?)*$")
+
+
 def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
                site: str = "", today: date | None = None,
                prefilled: list[str] | None = None, auto: bool = False) -> list[dict[str, Any]]:
@@ -1441,6 +1447,10 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     if "linkedin" in (site or "").lower():
         fields = [{**f, "type": "number"} if (f.get("type") or "text") == "text"
                   and _NUMERIC_ASK.search(question_text(f)) else f for f in fields]
+    # An upload box whose label is only the drop zone's own words ("Drop or select (.doc / .pdf)",
+    # Rippling) asks what the words around it say ("... Résumé", "... Cover letter").
+    fields = [{**f, "label": f.get("context") or ""} if (f.get("type") or "").lower() == "file"
+              and f.get("context") and _UPLOAD_ONLY.match(norm(f.get("label") or "")) else f for f in fields]
     matched = [(f, _key_for(f, extra)) for f in fields]
     # Consent boxes: the Easy Apply bot ticks them (an unticked one fails the application); in the
     # operator's own browser they stay for the operator to tick.
