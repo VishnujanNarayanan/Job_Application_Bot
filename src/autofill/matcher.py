@@ -421,6 +421,15 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
             and re.search(r"\b(enter|specify|provide|state|give)\b.{0,40}\b(amount|figure|number|salary)\b", lab) \
             and (side := pay_side(lab.split(" please ")[0] if " please " in lab else lab)) in ("expected", "current"):
         return f"{side}_ctc"
+    # "Select the currency for your salary expectation": the currency, not the amount (MoonPay,
+    # 2026-12-10: it was keyed expected_ctc, found no amount among the currencies and was asked).
+    # An amount asked "in your local currency" stays the amount: the currency is the question only
+    # when it is what is chosen (the words say so, or the options are currency codes).
+    codes = [str(o).strip() for o in f.get("options") or [] if str(o).strip()]
+    if re.search(r"\bcurrenc(y|ies)\b", lab) and (
+            re.search(r"\b(select|choose|pick|which|what)\b( is)?( the| your)? currenc", lab)
+            or (codes and sum(bool(re.match(r"^[A-Z]{3}\b", c)) for c in codes) >= max(2, len(codes) // 2))):
+        return "salary_currency"
     # A box that just says "Salary": the expected one (operator, 2026-12-10).
     if (f.get("type") or "text") in ("text", "number", "") and _BARE_SALARY.match(norm(f.get("label") or "")):
         return "expected_ctc"

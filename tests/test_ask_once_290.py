@@ -294,3 +294,20 @@ def test_demanded_questions_go_as_required(tmp_path) -> None:
     body = json.dumps({"url": "x", "fields": [{"label": "Portfolio link"}, {"label": "Cover letter"}]})
     out = json.loads(demanded.mark(body, path))
     assert out["fields"][0]["required"] is True and not out["fields"][1].get("required")
+def test_a_currency_question_is_answered_inr_never_asked() -> None:
+    """MoonPay, 2026-12-10: "Select the currency for your salary expectation" was asked with the
+    first 12 currencies only (INR not among them)."""
+    from src.autofill.matcher import match_form
+    from src.autofill.facts import load_facts
+    opts = ["AED", "AFN", "EUR", "GBP", "INR", "USD"]
+    d = match_form([{"label": "Select the currency for your salary expectation.", "type": "select",
+                     "options": opts, "required": True}], load_facts(), {"company": "MoonPay"}, site="ashby", auto=True)
+    assert d[0]["action"] == "fill" and d[0]["value"] == "INR", d
+
+
+def test_a_long_list_keeps_every_option_and_can_be_typed() -> None:
+    from src.autoapply import questions as Q
+    q = {"id": "q1", "question": "Country?", "options": [f"C{i}" for i in range(30)]}
+    text, kb = Q._message(q, {"company": "X", "role": "Y"})
+    assert len(q["options"]) == 30 and "first 12" in text
+    assert any(b["callback_data"] == "qr:q1" for row in kb["inline_keyboard"] for b in row)
