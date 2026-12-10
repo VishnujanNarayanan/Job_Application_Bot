@@ -27,7 +27,7 @@ salary:
   expected_min_lpa: 9
 answers: {}
 unanswered:
-  - ask: Are you local to the Hyderabad area?
+  - ask: Are you willing to work night shifts?
     answer: null
 """
 
@@ -54,17 +54,17 @@ def _match(paths, label: str, options=(), company: str = "", site: str = "greenh
 
 
 def test_an_answer_over_a_placeholder_is_never_a_doubt_again(paths) -> None:
-    _ask(paths, "Are you local to the Hyderabad area?", "No", ["Yes", "No"])
+    _ask(paths, "Are you willing to work night shifts?", "No", ["Yes", "No"])
     row = yaml.safe_load(paths[2].read_text())["learned"][0]
-    assert row["replaces"] == "unanswered:Are you local to the Hyderabad area?" and row["asked"]
-    d = _match(paths, "Are you local to the Hyderabad area?", ["Yes", "No"])
+    assert row["replaces"] == "unanswered:Are you willing to work night shifts?" and row["asked"]
+    d = _match(paths, "Are you willing to work night shifts?", ["Yes", "No"])
     assert (d["action"], d["value"]) == ("fill", "No")
 
 
 def test_the_wording_answered_is_matched_too(paths) -> None:
     # A placeholder asked one way, the operator answered it worded another way.
     record_submission([{"question": "Gender Input gender", "value": "Male", "options": ["Male", "Female"],
-                        "type": "radio", "source": "unanswered:Are you local to the Hyderabad area?",
+                        "type": "radio", "source": "unanswered:Are you willing to work night shifts?",
                         "filled": None, "asked": True}], "https://jobs.ashbyhq.com/x", None,
                       path=paths[2], answers_path=paths[1])
     d = _match(paths, "Gender Input gender", ["Male", "Female", "Decline to self-identify"], site="ashby/x")
@@ -169,3 +169,34 @@ def test_jobs_in_mainland_china_are_skipped(location, china) -> None:
     from src.atsapply.sites import in_china
 
     assert in_china(location) is china
+
+
+# --- 2026-12-10 decisions: local to, fits expectations, notice options -----------------------
+
+@pytest.mark.parametrize("label,options,want", [
+    ("Are you local to the Hyderabad area?", ["Yes", "No"], "Yes"),
+    ("Does this salary range fit your expectations?", ["Yes", "No"], "Yes"),
+    ("Does the hybrid setup align with your expectations?", ["Yes", "No"], "Yes"),
+])
+def test_filters_the_operator_says_yes_to(paths, label, options, want) -> None:
+    _ask(paths, label, "No", options)  # an old saved No never wins over these rules
+    d = _match(paths, label, options)
+    assert (d["action"], d["value"]) == ("fill", want)
+
+
+@pytest.mark.parametrize("options,want", [
+    (["Immediate", "2 weeks", "1 month", "2 months"], "2 weeks"),
+    (["Immediate", "Less than 1 month", "1-2 months", "More than 2 months"], "Less than 1 month"),
+    (["Immediate / Currently not employed", "15 to 30 days", "60 days", "90 days (or more)"], "15 to 30 days"),
+    (["Immediate", "30 days", "60 days"], "30 days"),
+])
+def test_the_notice_option_that_fits_is_picked_not_immediate(tmp_path, options, want) -> None:
+    profile, answers = tmp_path / "p.json", tmp_path / "a.yaml"
+    profile.write_text(json.dumps(PROFILE))
+    answers.write_text("answers:\n  notice_days: 15\n")
+    facts = load_facts(profile, answers, tmp_path / "l.yaml")
+    for label in ("What is your notice period?",
+                  "What is your official contract notice period with your current employer?"):
+        d = match_form([{"ref": "q", "label": label, "type": "select", "options": options, "required": True}],
+                       facts, {}, site="greenhouse/acme", auto=True)[0]
+        assert (d["key"], d["value"]) == ("notice_period", want)

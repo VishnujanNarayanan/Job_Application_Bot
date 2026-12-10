@@ -151,7 +151,7 @@ fields:
            "most recently worked", "current workplace"]
     not: ["why", "previous companies", "would you", "our company", "this company", "join", "referr*", "how did",
           "worked at", "worked for", "ever been employed", "^have you", "related to", "relative*", "website",
-          "school", "university", "size", "type of"]
+          "school", "university", "size", "type of", "notice", "salary", "ctc", "compensation"]
     attrs: ["org", "company", "current company", "employer"]
   current_title:
     asks: ["current title", "current job title", "current role", "current designation", "job title", "title",

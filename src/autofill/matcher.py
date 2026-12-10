@@ -434,6 +434,11 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     # location filter, answered Yes for any place (_based_in_answer).
     if is_place_filter(f.get("label") or f.get("context") or "", f.get("options")):
         return "based_in_place"
+    # "Does this (salary range / hybrid setup) fit your expectations?" Yes / No: Yes (operator,
+    # 2026-12-10).
+    if opts_n and opts_n <= {"yes", "no", "select an option", "select", ""} \
+            and _FITS_EXPECTATIONS.search(norm(f.get("label") or f.get("context") or "")):
+        return "fits_expectations"
     # "Did you graduate in 2021/2022/2023/2024?": a year filter, answered from the
     # graduation year, never from a plain "have you graduated" answer.
     gq = f.get("label") or f.get("context") or ""
@@ -978,6 +983,8 @@ _BASED_IN = re.compile(r"\b(are|do) you (currently )?(based|located|living|resid
 #: "Which of these cities are you based in?" / "Are you located in any of these locations?"
 _WHICH_PLACE = re.compile(r"\b(which|what|any) (one )?(of )?(these |the following |below )?"
                           r"(cities|city|locations?|places?|offices?|hubs?)\b")
+#: "Are you local to the Hyderabad area?": a location filter too, Yes (operator, 2026-12-10).
+_LOCAL_TO = re.compile(r"\b(are you|you are|is your|currently) (currently |based )?(local|nearby|close) (to|in)\b")
 _PLACE_WORDS = re.compile(r"\b(based|located|location|living|live|reside|residing|staying|work from|currently)\b")
 _NO_PLACE = re.compile(r"^(no|none|not|neither|other|others|prefer|n a|na)\b|\bnot (located|based|in)\b|\bnone of\b")
 #: The same city by its other names.
@@ -987,12 +994,16 @@ _PLACE_ALIASES = (("bengaluru", "bangalore"), ("gurugram", "gurgaon"), ("mumbai"
                   ("mysuru", "mysore"), ("vadodara", "baroda"))
 
 
+_FITS_EXPECTATIONS = re.compile(r"\b(fit|fits|align|aligns|match|matches|meet|meets|suit|suits|within|in line with)\b"
+                                r".{0,40}\b(your )?expectations?\b")
+
+
 def is_place_filter(question: str, options: Any = ()) -> bool:
     """A location screening question: "Are you based out of Bengaluru?", "Are you currently in
     Chennai?", or a list of places to be in ("Are you located in any of these locations?").
     Answered from the job's own place, never saved (operator, 2026-12-03 and 2026-12-10)."""
     n = norm(question)
-    if _BASED_IN.search(n) or _CURRENTLY_IN.search(question or ""):
+    if _BASED_IN.search(n) or _CURRENTLY_IN.search(question or "") or _LOCAL_TO.search(n):
         return True
     places = [o for o in options or () if not _NO_PLACE.search(norm(str(o)))
               and norm(str(o)) not in ("yes", "no", "select", "select an option", "")]
@@ -1080,14 +1091,17 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             return None, "unknown"
         days = int(days)
         if key == "notice_period":
-            # A list offering "Immediate" gets it (the operator's call); else the exact days,
-            # else the smallest bucket that covers them (15 days -> "30 Days").
-            choose = ["Immediate", "Immediately", "Immediate joiner", days, f"{days} days"]
+            # The option that fits the notice (operator, 2026-12-10; "Immediate" was picked
+            # whenever offered before): the exact days, the band holding them ("15 to 30 days",
+            # "Less than 1 month"), the nearest step ("2 weeks" for 15 days), else the smallest
+            # step above; "Immediate" only when no option fits.
+            choose: list[Any] = [days, f"{days} days"]
             opts = [str(o) for o in f.get("options") or []]
-            if opts and not any(re.search(r"\bimmediate", o, re.I) for o in opts):
-                up = _bucket_up(opts, float(days))
-                if up:
-                    choose.append(up)
+            if opts:
+                fit = _duration_option(opts, float(days)) or _bucket_up(opts, float(days) - 1)
+                if fit:
+                    choose.insert(0, fit)
+            choose += ["Immediate", "Immediately", "Immediate joiner"]
             if (f.get("type") or "") == "number":
                 return Answer(str(days), choose), "fill"
             return Answer(f"{days} days", choose), "fill"
@@ -1174,6 +1188,8 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         if (f.get("type") or "") == "checkbox_group":
             return (Answer(picks, picks), "fill") if picks else (None, "unknown")
         return True, "fill"
+    if key == "fits_expectations":
+        return Answer("Yes", ["Yes", "Y", "True"]), "fill"
     if key == "was_referred":
         return Answer("No", ["No", "N", "False"]), "fill"  # the bot applies directly: no referral
     if key == "referrer_name":
@@ -1408,9 +1424,10 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         value, action, source = (None, "unknown", None)
         # The operator's answer when the bot asked them (questions bot): for this wording it
         # beats the facts -- it is what a form rejected the facts' answer for.
-        # A location filter is answered from the job's place, never from a saved answer.
+        # A location filter (from the job's place) and "fits your expectations?" (Yes) are
+        # answered by their rules, never from a saved answer.
         asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True, companies=names) \
-            if question and key != "based_in_place" else (None, 0.0)
+            if question and key not in ("based_in_place", "fits_expectations") else (None, 0.0)
         f = _as_entry_field(f, facts.values)
         grouped = None if asked is not None and asked_score >= SAME else _group_answer(f, facts.values)
         if asked is not None and asked_score >= SAME:
