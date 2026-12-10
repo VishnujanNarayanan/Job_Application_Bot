@@ -682,6 +682,19 @@ def mask_company(text: str, names: Any) -> str:
     return " ".join(out)
 
 
+# A Yes / No picked from a list never fills a box that asks for an amount or a name: the
+# operator ticked Yes on "How many years as an AI engineer 5+?" (two buttons on LinkedIn);
+# the same words as a text box elsewhere want a number, not "Yes".
+_YES_NO = {"yes", "no"}
+_WH_ASK = re.compile(r"^\W*(how|what|which|when|where|who|whom|whose|why)\b|\bhow (many|much|long|old)\b")
+
+
+def _yes_no_into_box(entry: dict[str, Any], question: str, options: Any) -> bool:
+    if options or not entry.get("options"):
+        return False
+    return norm(str(entry.get("answer") or "")) in _YES_NO and bool(_WH_ASK.search(norm(question)))
+
+
 def _operator_answer(question: str, options: Any, facts: Facts,
                      site: str = "", asked_only: bool = False,
                      companies: Any = ()) -> tuple[dict[str, Any] | None, float]:
@@ -697,6 +710,8 @@ def _operator_answer(question: str, options: Any, facts: Facts,
         if entry.get("answer") is None or entry.get("key") in field_keys():
             continue
         if asked_only and not entry.get("asked"):
+            continue
+        if _yes_no_into_box(entry, question, options):
             continue
         if entry.get("company") and entry["company"] != site:
             continue  # an answer kept for one company (a "why join us?" naming it) stays there

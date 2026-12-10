@@ -311,3 +311,16 @@ def test_a_long_list_keeps_every_option_and_can_be_typed() -> None:
     text, kb = Q._message(q, {"company": "X", "role": "Y"})
     assert len(q["options"]) == 30 and "first 12" in text
     assert any(b["callback_data"] == "qr:q1" for row in kb["inline_keyboard"] for b in row)
+
+
+def test_a_yes_no_pick_never_fills_a_box_asking_how_many(paths) -> None:
+    # LinkedIn gave two buttons for "How many years ...?"; the operator ticked Yes. The same
+    # words as a box to type in want a number: the years rule, never "Yes".
+    q = "How many years of experience as an AI Engineer 5+ years (incl. 2+ years shipping LLM systems)"
+    _ask(paths, q, "Yes", ["Yes", "No"])
+    assert _match(paths, q, ["Yes", "No"])["value"] == "Yes"
+    d = _match(paths, q)
+    assert d["value"] != "Yes" and not str(d.get("source") or "").startswith("learned:")
+    # A yes / no question typed in a box still gets the operator's Yes.
+    _ask(paths, "Are you comfortable working night shifts?", "Yes", ["Yes", "No"])
+    assert _match(paths, "Are you comfortable working night shifts?")["value"] == "Yes"
