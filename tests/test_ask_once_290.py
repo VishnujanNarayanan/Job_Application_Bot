@@ -226,3 +226,17 @@ def test_a_pasted_telegram_message_is_cleaned() -> None:
     assert clean_answer("✅ Can you briefly describe your current agentic workflow? → Plan, then build.", q) \
         == "Plan, then build."
     assert clean_answer("Plain answer\nsecond line", q) == "Plain answer\nsecond line"
+
+
+def test_an_answer_the_bot_cant_reuse_is_reported(monkeypatch, paths) -> None:
+    from src.autoapply import questions
+    from src.autofill import facts as F
+
+    monkeypatch.setattr(F, "load_facts", lambda *a, **k: load_facts(paths[0], paths[1], paths[2]))
+    _ask(paths, "Are you willing to work night shifts?", "No", ["Yes", "No"])
+    q = {"id": "q1", "question": "Are you willing to work night shifts?", "options": ["Yes"], "type": "radio",
+         "url": "https://boards.greenhouse.io/x/jobs/1"}
+    assert questions.not_reusable(q, "No") is None  # reused (the picked option is put back)
+    q2 = {"id": "q2", "question": "Totally new question nobody answered?", "type": "text",
+          "url": "https://boards.greenhouse.io/x/jobs/1"}
+    assert questions.not_reusable(q2, "something") is not None
