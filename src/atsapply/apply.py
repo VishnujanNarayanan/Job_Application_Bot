@@ -275,11 +275,14 @@ _INVALID_JS = """() => {
         if (e.tagName === 'FORM' || e.tagName === 'FIELDSET' || e.closest('#jab-panel')) continue;
         // A dropdown's hidden helper box (react-select's requiredInput: aria-hidden, tabindex -1,
         // see-through) is "invalid" even when the dropdown is answered: never a reason.
-        if (e.getAttribute('aria-hidden') === 'true' || e.tabIndex < 0 && e.type !== 'radio') continue;
         const tick = e.type === 'radio' || e.type === 'checkbox';
+        // Hidden ticks behind a custom option box (Workable's Yes / No) count: their label or
+        // group is what shows.
+        if (!tick && (e.getAttribute('aria-hidden') === 'true' || e.tabIndex < 0)) continue;
         const style = getComputedStyle(e);
         if (!tick && (!shown(e) || style.opacity === '0' || style.visibility === 'hidden')) continue;
-        if (tick && !shown(e) && !(e.labels && [...e.labels].some(shown))) continue;
+        const group = tick && e.closest('fieldset, [role=radiogroup], [role=group], label');
+        if (tick && !shown(e) && !(e.labels && [...e.labels].some(shown)) && !(group && shown(group))) continue;
         const scope = e.closest('fieldset, [role=group], [role=radiogroup], label, div');
         const q = ((e.labels && e.labels[0] && e.labels[0].innerText) || (scope && scope.innerText) || e.name || '').trim();
         out.push('Invalid: ' + q.replace(/\\s+/g, ' ').slice(0, 120));
@@ -350,6 +353,62 @@ def record_failure(page, job_id: str, tag: str, detail: str, questions: list[str
         fh.write(json.dumps({k: info[k] for k in ("at", "job_id", "tag", "detail", "questions")}
                             | {"folder": name, "status": "open"}, ensure_ascii=False) + "\n")
     return str(folder / "screen.png")
+
+
+def lever_location(page, log=None) -> bool:
+    """Lever's "Current location" (#location-input) is a type-ahead: typed text alone stays
+    unchosen (the hidden #selected-location keeps an empty name) and the form is refused
+    (MoonPay 2026-12-10, 100ms 2026-12-08). Type the city slowly and pick the suggestion in
+    India. True when a place is chosen."""
+    try:
+        box = page.query_selector("input#location-input")
+        if box is None or not box.is_visible():
+            return False
+        chosen_js = """() => { const e = document.getElementById('selected-location');
+            try { return (JSON.parse((e && e.value) || '{}').name || ''); } catch (x) { return ''; } }"""
+        if page.evaluate(chosen_js):
+            return True
+        from src.autofill.facts import load_facts
+        v = load_facts().values
+        # The place the userscript typed (the job's city when the resume says "relocating to"),
+        # else the profile's: typed by its city, chosen by the rest ("Kerala, India").
+        typed = (box.input_value() or "").strip()
+        parts = [x.strip() for x in typed.split(",") if x.strip()] if typed else []
+        if parts:
+            cands, want = [parts[0], typed], parts[1:]
+        else:
+            cands, want = [v.get("city"), v.get("location"), v.get("state")], [str(v.get(k) or "") for k in ("state", "country")]
+        for text in dict.fromkeys(t for t in cands if t):
+            box.click()
+            box.fill("")
+            box.type(str(text), delay=70)
+            try:
+                page.wait_for_selector(".dropdown-results > *", state="visible", timeout=8000)
+            except Exception:  # noqa: BLE001 - "No location found": try the next wording
+                continue
+            for _ in range(3):
+                # The list is redrawn after each key: let it settle, then click a live suggestion.
+                time.sleep(1.2)
+                opts = page.query_selector_all(".dropdown-results > *")
+                pick = next((o for o in opts if all(w.lower() in o.inner_text().lower() for w in want if w)), None) \
+                    or next((o for o in opts if "india" in o.inner_text().lower()), None) or (opts[0] if opts else None)
+                if pick is None:
+                    break
+                try:
+                    pick.click(timeout=3000)
+                except Exception:  # noqa: BLE001 - replaced while clicking: look again
+                    continue
+                time.sleep(0.6)
+                if page.evaluate(chosen_js):
+                    break
+            if page.evaluate(chosen_js):
+                if log:
+                    log.info("atsapply_lever_location", chosen=page.evaluate(chosen_js))
+                return True
+    except Exception as exc:  # noqa: BLE001 - left empty: the refusal names it
+        if log:
+            log.info("atsapply_lever_location_failed", error=str(exc)[:200])
+    return False
 
 
 def _forward_ats(page_request: dict) -> dict:
@@ -447,6 +506,7 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         pass
     _inject(page, job_id)
     wait_filled(page)
+    lever_location(page, log)
     if problems(page) + empty_required(page):
         # A form that redraws itself after the upload (Workable reads the resume, Greenhouse
         # reveals follow-ups) can be caught mid-change: let the userscript's next pass settle
