@@ -368,10 +368,10 @@ def test_referral_questions_and_the_questions_own_na(facts) -> None:
     assert _one(facts, "Any certifications? If none, please write NA", "text")["value"] == "NA"
 
 
-def test_notice_buckets_take_immediate_if_offered_else_the_nearest_up(facts) -> None:
-    facts.values["notice_days"] = 15
+def test_notice_buckets_take_the_one_that_fits_else_the_nearest_up(facts) -> None:
+    facts.values["notice_days"] = 15  # the option that fits, not "Immediate" (operator, 2026-12-10)
     q = "What is your current notice period (or earliest available joining date)?"
-    assert _one(facts, q, "select", options=["Select an option", "Immediate", "30 Days", "60 Days"])["value"] == "Immediate"
+    assert _one(facts, q, "select", options=["Select an option", "Immediate", "30 Days", "60 Days"])["value"] == "30 Days"
     assert _one(facts, q, "select", options=["Select an option", "30 Days", "60 Days", "90 Days"])["value"] == "30 Days"
     assert _one(facts, q, "select", options=["Select", "15 days", "30 days"])["value"] == "15 days"
 

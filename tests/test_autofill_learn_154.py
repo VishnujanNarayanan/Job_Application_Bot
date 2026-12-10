@@ -104,8 +104,8 @@ def test_notice_period_in_any_shape(facts) -> None:
     assert _fill(_one(facts, "Notice period")) == ("fill", "10 days")
     assert _fill(_one(facts, "Notice period (in days)", "number")) == ("fill", "10")
     opts = ["Immediate", "0-15 days", "16-30 days", "More than 30 days"]
-    # The operator's call: "Immediate" whenever a list offers it.
-    assert _fill(_one(facts, "What is your notice period?", "radio", options=opts)) == ("fill", "Immediate")
+    # The option that fits the notice, not "Immediate" (operator, 2026-12-10).
+    assert _fill(_one(facts, "What is your notice period?", "radio", options=opts)) == ("fill", "0-15 days")
 
 
 def test_start_date_is_notice_days_from_today(facts) -> None:

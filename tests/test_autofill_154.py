@@ -115,7 +115,7 @@ def test_expected_ctc(lo, hi, want) -> None:
     ("Expected salary per month (INR)", "number", "58333"),
     ("Expected CTC (INR)", "number", "700000"),
     ("Expected CTC", "number", "700000"),
-    ("Expected CTC", "text", "7 LPA"),
+    ("Expected CTC", "text", "700000"),
     ("Desired salary (USD)", "text", None),
     ("Desired salary in $", "text", None),
     ("Current CTC in L.P.A", "text", "7"),
@@ -131,7 +131,7 @@ def test_salary_units_follow_the_label(label, ftype, want) -> None:
     ("e.g. 6 LPA", "text", "7"),
     ("e.g. 1500000", "text", "700000"),
     ("e.g. 15,00,000", "number", "700000"),
-    ("", "text", "7 LPA"),
+    ("", "text", "700000"),
 ])
 def test_with_no_unit_the_boxs_example_says_which(hint, ftype, want) -> None:
     """ "Expected CTC" with no unit: the box's placeholder shows LPA or rupees (#290)."""
@@ -152,7 +152,7 @@ def test_a_numbers_only_location_box_gets_the_pin_code(files) -> None:
 def test_salary_fields_are_filled_never_doubted(facts: Facts) -> None:
     # The salary is the same for every company (operator, 2026-12-10): filled, never asked.
     d = _one(facts, "What is your desired Salary?*", job={"salary_min_lpa": 10, "salary_max_lpa": 14})
-    assert (d["key"], d["action"], d["value"]) == ("expected_ctc", "fill", "12 LPA")
+    assert (d["key"], d["action"], d["value"]) == ("expected_ctc", "fill", "1200000")
     d = _one(facts, "What is your Current CTC and Expected CTC? Please provide variable details as well.")
     assert d["key"] == "ctc_both" and d["action"] == "fill"
     assert d["value"] == "Current CTC: 4 LPA; Expected CTC: 7 LPA"
@@ -426,7 +426,7 @@ def test_match_route(client, tmp_path: Path) -> None:
     out = r.json()
     by = {d["ref"]: d for d in out["decisions"]}
     assert by["a"]["value"] == "Asha Rao"
-    assert by["b"]["value"] == "12 LPA"
+    assert by["b"]["value"] == "1200000"
     assert by["c"]["action"] == "resume"
     assert by["d"]["action"] == "unknown"
     assert out["resume"]["url"].endswith("/resume/lever-acme-1.pdf")
