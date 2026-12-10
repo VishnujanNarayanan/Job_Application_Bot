@@ -185,10 +185,15 @@ def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any
         text += f"\n{q['note']}. What should it enter?"
     if q.get("guess"):
         text += f"\n(Its guess would have been: {q['guess']})"
-    opts = [o for o in q.get("options") or [] if o and not o.lower().startswith("select")][:12]
+    opts = [o for o in q.get("options") or [] if o and not o.lower().startswith("select")]
     if opts:
-        rows = [[{"text": o[:60], "callback_data": f"qa:{q['id']}:{i}"}] for i, o in enumerate(opts)]
+        # Telegram shows 12 buttons at most; a longer list (every currency, every country) keeps
+        # all its options, and the answer can be typed: it is matched to the list when used.
+        rows = [[{"text": o[:60], "callback_data": f"qa:{q['id']}:{i}"}] for i, o in enumerate(opts[:12])]
         q["options"] = opts
+        if len(opts) > 12:
+            text += f"\n\n{len(opts)} options, only the first 12 shown: type yours if it isn't here."
+            rows.append([{"text": "✍️ Type my own answer", "callback_data": f"qr:{q['id']}"}])
         return text, {"inline_keyboard": rows + _empty_row(q)}
     # An inline button, never force_reply: Telegram cannot edit a message sent with a forced-reply
     # prompt ("message can't be edited"), and the answered question must turn to a ✅ in place.
