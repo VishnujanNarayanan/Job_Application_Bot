@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.10.5
+// @version      1.10.6
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -662,7 +662,8 @@
         fields.push({
           ref: remember('ariaradio', [el], { radios }), label: question, context: question, name: '', id: el.id || '',
           automation_id: '', autocomplete: '', type: 'radio', options: radios.map((x) => clean(x.textContent)),
-          group: groupOf(el), required: requiredOf(el, question) || isRequiredBox(el),
+          // Workable puts its * beside the label, and marks each option aria-required (JoVE, #290).
+          group: groupOf(el), required: requiredOf(el, question) || isRequiredBox(el) || radios.some(markedRequired),
         });
         radios.forEach((x) => handled.add(x));
         continue;
@@ -680,7 +681,8 @@
           ref: remember(yesNo ? 'ariaradio' : 'ariachecks', [el.parentElement], yesNo ? { radios: row } : { chips: row }),
           label: question, context: question, name: '', id: '', automation_id: '', autocomplete: '',
           type: yesNo ? 'radio' : 'checkbox_group', options: row.map((c) => clean(c.textContent)),
-          group: groupOf(el), required: /[*✱]/.test(question),
+          // Workable puts its * beside the label, and marks each option aria-required (JoVE, #290).
+          group: groupOf(el), required: /[*✱]/.test(question) || row.some(markedRequired),
         });
         continue;
       }
@@ -1014,6 +1016,10 @@
     fire(el, 'input');
     fire(el, 'change');
     return true;
+  }
+
+  function markedRequired(el) {
+    return el.getAttribute('aria-required') === 'true' || !!el.querySelector('input[required], [aria-required=true]');
   }
 
   function pressOn(el) {
@@ -1796,7 +1802,14 @@
       ok = r.chips.some(ariaChecked);
     } else if (r.kind === 'ariaradio') {
       const hit = bestOption(r.radios, [String(v)].concat(decision.alts || []));
-      if (hit) { pressOn(hit); await sleep(150); ok = ariaChecked(hit) || (hit.click(), await sleep(150), ariaChecked(hit)); }
+      if (hit) {
+        pressOn(hit); await sleep(150);
+        ok = ariaChecked(hit) || (hit.click(), await sleep(150), ariaChecked(hit));
+        // Workable's option is a box around a hidden radio: only the radio's own change counts
+        // (JoVE and DataMark were refused with it unticked, #290).
+        const inner = !ok && hit.querySelector('input[type=radio], input[type=checkbox], label');
+        if (inner) { inner.click(); await sleep(150); ok = ariaChecked(hit) || !!(hit.querySelector('input:checked')); }
+      }
     } else if (r.kind === 'ariacheck') {
       if (v === true && !ariaChecked(el)) { pressOn(el); await sleep(150); if (!ariaChecked(el)) el.click(); }
       ok = true;

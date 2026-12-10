@@ -81,6 +81,18 @@ for (const host of document.querySelectorAll('.rs')) {
   host.querySelector('button').addEventListener('click', open);
 }
 const q = new URLSearchParams(location.search);
+if (q.get('wkradio')) {  // Workable's Yes / No: boxes around hidden radios; only the radio's change counts
+  const box = document.createElement('div');
+  box.innerHTML = '<span><strong>*</strong></span><span id="wk_label"><strong>Do you need visa sponsorship to work in India?</strong></span>'
+    + '<fieldset role="radiogroup" aria-labelledby="wk_label">'
+    + ['YES', 'NO'].map((t, i) => '<div role="radio" aria-checked="false" aria-required="true" tabindex="0"><label>'
+      + '<input type="radio" name="QA_1" value="' + (i ? 'false' : 'true') + '" required aria-hidden="true" tabindex="-1" style="position:absolute;opacity:0;width:1px;height:1px">'
+      + '<div><span>' + t + '</span></div></label></div>').join('') + '</fieldset>';
+  document.getElementById('submit').before(box);
+  box.querySelectorAll('input').forEach((r) => r.addEventListener('change', () => {
+    box.querySelectorAll('[role=radio]').forEach((w) => w.setAttribute('aria-checked', String(w.contains(r))));
+  }));
+}
 if (q.get('leverloc')) {  // Lever's "Current location": type, then pick a suggestion
   const box = document.createElement('div');
   box.className = 'field';
@@ -94,7 +106,7 @@ if (q.get('leverloc')) {  // Lever's "Current location": type, then pick a sugge
     document.getElementById('selected-location').value = '{"name":""}';
     setTimeout(() => {
       const t = input.value.trim().toLowerCase();
-      const all = ['Kochi, Kerala, India', 'Kochi, Kochi, Japan', 'Kerala, India'];
+      const all = ['Kochi, Kerala, India', 'Kochi, Kochi, Japan', 'Kerala, India', 'Pune, Maharashtra, India', 'Pune, Pune, India'];
       list.innerHTML = '';
       for (const p of all.filter((x) => t && x.toLowerCase().startsWith(t.split(',')[0]))) {
         const d = document.createElement('div'); d.textContent = p;
@@ -152,6 +164,12 @@ if (form) form.addEventListener('submit', (e) => {
     return;
   }
   if (q.get('leverloc')) window.__leverLocation = JSON.parse(document.getElementById('selected-location').value).name;
+  if (q.get('leverloc')) window.__leverTyped = document.getElementById('location-input').value;
+  if (q.get('wkradio')) {
+    const on = document.querySelector('input[name=QA_1]:checked');
+    if (!on) return;  // the browser's own "Please select one of these options"
+    window.__wk = on.value;  // No sponsorship: false
+  }
   // Refusals met on live sites after Submit (#290): nothing is sent in any of them.
   if (q.get('banner')) {  // Ashby: one long banner naming the whole question
     document.getElementById('errors').textContent = 'Your form needs corrections. Missing entry for required field: '

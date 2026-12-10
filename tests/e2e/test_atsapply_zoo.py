@@ -184,7 +184,17 @@ def test_levers_location_type_ahead_is_chosen(board) -> None:
     """MoonPay (Lever), live 2026-12-10: "Current location" was typed but never chosen, refused."""
     page, out = _apply(board, FORM + "&leverloc=1")
     assert out.status == "applied", out
-    assert page.evaluate("() => window.__leverLocation") == "Kochi, Kerala, India"
+    # The place the userscript typed (here the job's city, as the resume says "relocating to"),
+    # chosen from the list: the suggestion naming its state and country.
+    typed = page.evaluate("() => window.__leverTyped")
+    assert page.evaluate("() => window.__leverLocation") == typed and typed.endswith(", India"), typed
+
+
+def test_workables_yes_no_boxes_are_ticked(board) -> None:
+    """JoVE and DataMark (Workable), live: a required Yes / No left unticked, the form refused."""
+    page, out = _apply(board, FORM + "&wkradio=1")
+    assert out.status == "applied", out
+    assert page.evaluate("() => window.__wk") == "false"   # No: a citizen needs no sponsorship
 
 
 def test_cloudflares_box_after_submit_is_a_captcha(board, monkeypatch) -> None:
