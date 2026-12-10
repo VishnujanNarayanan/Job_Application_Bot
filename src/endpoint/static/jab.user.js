@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.10.3
+// @version      1.10.4
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -1858,7 +1858,8 @@
         const opts = (r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : [])).slice(0, 20);
         if (opts.length && answer && !opts.some((o) => clean(o).toLowerCase() === clean(answer).toLowerCase())) opts.unshift(answer);
         window.__jabDoubts.push({ question: decision.question || clean(labelOf(el) || ''), answer,
-          key: decision.key || '', source: decision.source || '', type: r.ftype || r.kind || '', options: opts });
+          key: decision.key || '', source: decision.source || '', type: r.ftype || r.kind || '', options: opts,
+          required: !!(decision.required || r.required) });
       }
     }
     else { totals.filled++; r.outcome = 'filled: ' + String(readValue(r)).slice(0, 60); }
