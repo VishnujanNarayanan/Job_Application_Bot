@@ -334,8 +334,8 @@ def salary_text(lpa: float, label: str, ftype: str, hint: str = "") -> tuple[str
     Units follow the label: "(in LPA)" gets "6", "per month" a monthly rupee
     figure, "INR" or "exact amount" annual rupees. With no unit in the label, the
     box's own example (``hint``: its placeholder, "e.g. 12.5" or "e.g. 1500000")
-    says which. A number box with no unit gets annual rupees; a text box gets
-    "6 LPA", which reads right whatever the form meant.
+    says which. With no unit at all, annual rupees ("600000" for 6 LPA; operator,
+    2026-12-10), in a number box and a text box alike.
     """
     raw = label or ""
     n = norm(raw)
@@ -357,9 +357,7 @@ def salary_text(lpa: float, label: str, ftype: str, hint: str = "") -> tuple[str
             return str(round(lpa * 100000)), "annual rupees, as the box's example shows"
         if 0 < x < 200:
             return _num(lpa), "in LPA, as the box's example shows"
-    if ftype == "number":
-        return str(round(lpa * 100000)), "no unit given: annual rupees"
-    return f"{_num(lpa)} LPA", "no unit given"
+    return str(round(lpa * 100000)), "no unit given: annual rupees"
 
 
 # ---------------------------------------------------------------------------
@@ -409,9 +407,16 @@ _RATING_ASK = re.compile(r"\b(rate|rating|scale|proficien\w*|level|expertise|exp
                          r"familiar\w*|knowledge|skill\w*|strength|how good|how well|competen\w*)\b")
 
 
+_BARE_SALARY = re.compile(r"^(annual |yearly |desired |target |your )?(salary|compensation|ctc expected)"
+                          r"( amount| per annum| per year| annual)?$")
+
+
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
         return None
+    # A box that just says "Salary": the expected one (operator, 2026-12-10).
+    if (f.get("type") or "text") in ("text", "number", "") and _BARE_SALARY.match(norm(f.get("label") or "")):
+        return "expected_ctc"
     # "You declare that you have read and agree to the privacy notice ...": [ ] I consent.
     if (f.get("type") or "") in ("checkbox", "checkbox_group") and _CONSENT.search(
             " ".join([f.get("label") or "", f.get("context") or ""] + [str(o) for o in f.get("options") or []])):

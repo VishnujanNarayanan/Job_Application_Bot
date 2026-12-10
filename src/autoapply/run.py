@@ -438,7 +438,7 @@ def candidates(tried: dict, since: datetime | None = None, ids: set[str] | None 
     with session_scope() as s:
         rows = s.execute(
             select(Applied.job_id, Applied.final_score, Applied.built_at, AllJobs.role, AllJobs.company,
-                   AllJobs.job_url, AllJobs.site)
+                   AllJobs.job_url, AllJobs.site, AllJobs.location)
             .join(AllJobs, AllJobs.job_id == Applied.job_id)
             .where(AllJobs.site == "linkedin", Applied.user_status == "pending",
                    Applied.job_id.in_(sorted(ids)) if ids is not None else Applied.built_at >= since)
@@ -450,6 +450,10 @@ def candidates(tried: dict, since: datetime | None = None, ids: set[str] | None 
             continue
         if musts and not any(m in (r.role or "").lower() for m in musts):
             continue
+        from src.atsapply.sites import in_china
+
+        if in_china(getattr(r, "location", None)):
+            continue  # jobs in mainland China are skipped (operator, 2026-12-10)
         out.append({"job_id": r.job_id, "role": r.role, "company": r.company, "url": r.job_url,
                     "score": r.final_score})
     return out

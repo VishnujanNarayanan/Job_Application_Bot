@@ -117,7 +117,7 @@ def test_salary_is_filled_not_doubted_and_a_typed_box_gets_the_rule(paths) -> No
     d = _match(paths, "What is your current CTC per annum?", ["3 LPA", "4 LPA", "5 LPA", "6 LPA", "8-12 LPA"])
     assert (d["action"], d["value"]) == ("fill", "4 LPA")
     assert _match(paths, "What is your current CTC per annum?")["action"] == "fill"
-    assert _match(paths, "What is your expected CTC?")["value"] == "9 LPA"
+    assert _match(paths, "What is your expected CTC?")["value"] == "900000"  # no unit: rupees
 
 
 def test_a_salary_picked_from_a_list_is_kept_for_that_list_only(paths) -> None:
@@ -129,7 +129,7 @@ def test_a_salary_picked_from_a_list_is_kept_for_that_list_only(paths) -> None:
     assert (d["action"], d["value"]) == ("fill", "Around 4 LPA")
     # A box to type in: the rule's amount, not the old pick.
     d = _match(paths, "What is your current CTC per annum?")
-    assert d["value"] != "Around 4 LPA" and "4.5" in str(d["value"])
+    assert d["value"] == "450000"
 
 
 # --- location filters: the job's own place, never a saved answer (operator, 2026-12-10) -----
@@ -159,3 +159,13 @@ def test_a_place_answered_for_one_job_is_never_saved_or_reused(paths) -> None:
                      "options": ["Pune", "Mumbai", "Other"], "required": True}], facts,
                    {"company": "Acme", "location": "Mumbai"}, site="greenhouse/acme", auto=True)[0]
     assert d["value"] == "Mumbai"
+
+
+@pytest.mark.parametrize("location,china", [
+    ("Shanghai, China", True), ("Beijing", True), ("Mainland China (Shenzhen)", True), ("Remote - China", True),
+    ("Hong Kong", False), ("Taipei, Taiwan", False), ("Bengaluru, India", False), ("", False), (None, False),
+])
+def test_jobs_in_mainland_china_are_skipped(location, china) -> None:
+    from src.atsapply.sites import in_china
+
+    assert in_china(location) is china
