@@ -414,6 +414,13 @@ _BARE_SALARY = re.compile(r"^(annual |yearly |desired |target |your )?(salary|co
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
         return None
+    # A salary box whose long instructions name "negotiable" as an answer they refuse ("Please enter
+    # a specific amount. Responses such as negotiable ... will not be accepted"): still the amount.
+    lab = norm(f.get("label") or "")
+    if (f.get("type") or "text") in ("text", "number", "") and not f.get("options") \
+            and re.search(r"\b(enter|specify|provide|state|give)\b.{0,40}\b(amount|figure|number|salary)\b", lab) \
+            and (side := pay_side(lab.split(" please ")[0] if " please " in lab else lab)) in ("expected", "current"):
+        return f"{side}_ctc"
     # A box that just says "Salary": the expected one (operator, 2026-12-10).
     if (f.get("type") or "text") in ("text", "number", "") and _BARE_SALARY.match(norm(f.get("label") or "")):
         return "expected_ctc"
@@ -682,8 +689,8 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             continue
         if asked_only and not entry.get("asked"):
             continue
-        if entry.get("company") and entry["company"] != site and not entry.get("asked"):
-            continue
+        if entry.get("company") and entry["company"] != site:
+            continue  # an answer kept for one company (a "why join us?" naming it) stays there
         if pay_q and entry.get("asked"):
             # A salary the operator picked from a list holds for that same list only; a box
             # to type in gets the salary rule (the answers file's amounts), never an old pick.
@@ -1433,6 +1440,11 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         # answered by their rules, never from a saved answer.
         asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True, companies=names) \
             if question and key not in ("based_in_place", "fits_expectations") else (None, 0.0)
+        if asked is not None and ftype in _CHOICE_TYPES and f.get("options") and asked.get("answer") != LEAVE_EMPTY \
+                and pick_option([str(o) for o in f["options"]], [*(asked.get("choose") or []), asked["answer"]]) is None:
+            # The saved answer isn't one of this field's options ("360000" saved over a Yes/No
+            # "ECTC upto 32LPA"): it steps aside and the rules answer (#290).
+            asked = None
         f = _as_entry_field(f, facts.values)
         grouped = None if asked is not None and asked_score >= SAME else _group_answer(f, facts.values)
         if asked is not None and asked_score >= SAME:

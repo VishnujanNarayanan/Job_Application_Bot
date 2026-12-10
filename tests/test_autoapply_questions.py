@@ -27,6 +27,7 @@ def bot(monkeypatch, tmp_path):
     monkeypatch.setattr(questions, "_call", call)
     import src.autofill.learn as learn
     monkeypatch.setattr(learn, "record_submission", lambda fields, url, **kw: learned.extend(fields))
+    monkeypatch.setattr(questions, "not_reusable", lambda q, answer: None)  # saving is stubbed above
     return sent, learned, updates
 
 
