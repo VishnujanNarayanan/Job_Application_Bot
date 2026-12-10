@@ -427,8 +427,7 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "was_referred"
     # "Are you currently based out of Bengaluru?" / "Are you currently in Chennai?": a
     # location filter, answered Yes for any place (_based_in_answer).
-    if (_BASED_IN.search(norm(f.get("label") or f.get("context") or ""))
-            or _CURRENTLY_IN.search(f.get("label") or f.get("context") or "")):
+    if is_place_filter(f.get("label") or f.get("context") or "", f.get("options")):
         return "based_in_place"
     # "Did you graduate in 2021/2022/2023/2024?": a year filter, answered from the
     # graduation year, never from a plain "have you graduated" answer.
@@ -971,10 +970,55 @@ _BASED_IN = re.compile(r"\b(are|do) you (currently )?(based|located|living|resid
                        r".{0,12}\b(out of|in|at|near|around)\b\s+\w")
 
 
-def _based_in_answer(question: str, v: dict[str, Any]) -> tuple[Any, str] | None:  # noqa: ARG001
+#: "Which of these cities are you based in?" / "Are you located in any of these locations?"
+_WHICH_PLACE = re.compile(r"\b(which|what|any) (one )?(of )?(these |the following |below )?"
+                          r"(cities|city|locations?|places?|offices?|hubs?)\b")
+_PLACE_WORDS = re.compile(r"\b(based|located|location|living|live|reside|residing|staying|work from|currently)\b")
+_NO_PLACE = re.compile(r"^(no|none|not|neither|other|others|prefer|n a|na)\b|\bnot (located|based|in)\b|\bnone of\b")
+#: The same city by its other names.
+_PLACE_ALIASES = (("bengaluru", "bangalore"), ("gurugram", "gurgaon"), ("mumbai", "bombay"),
+                  ("chennai", "madras"), ("kolkata", "calcutta"), ("delhi", "new delhi", "ncr"),
+                  ("thiruvananthapuram", "trivandrum"), ("kochi", "cochin"), ("pune", "poona"),
+                  ("mysuru", "mysore"), ("vadodara", "baroda"))
+
+
+def is_place_filter(question: str, options: Any = ()) -> bool:
+    """A location screening question: "Are you based out of Bengaluru?", "Are you currently in
+    Chennai?", or a list of places to be in ("Are you located in any of these locations?").
+    Answered from the job's own place, never saved (operator, 2026-12-03 and 2026-12-10)."""
+    n = norm(question)
+    if _BASED_IN.search(n) or _CURRENTLY_IN.search(question or ""):
+        return True
+    places = [o for o in options or () if not _NO_PLACE.search(norm(str(o)))
+              and norm(str(o)) not in ("yes", "no", "select", "select an option", "")]
+    return bool(places) and bool(_WHICH_PLACE.search(n)) and bool(_PLACE_WORDS.search(n))
+
+
+def _same_place(option: str, where: str) -> bool:
+    o, w = f" {norm(option)} ", f" {norm(where)} "
+    if not o.strip() or not w.strip():
+        return False
+    for names in _PLACE_ALIASES:
+        if any(f" {a} " in o for a in names) and any(f" {a} " in w for a in names):
+            return True
+    return any(f" {word} " in w for word in norm(option).split() if len(word) >= 4)
+
+
+def _based_in_answer(question: str, v: dict[str, Any], f: dict[str, Any] | None = None,
+                     job: dict[str, Any] | None = None) -> tuple[Any, str] | None:  # noqa: ARG001
     """Yes, whatever the place: "Are you based out of Bengaluru?" is a screening
     filter, and the operator relocates for the job (operator's rule, 2026-12-03;
-    it was answered from where the operator lives, so every other city got No)."""
+    it was answered from where the operator lives, so every other city got No).
+    A list of places: the job's own place when listed, else the first place, never "No"
+    (operator, 2026-12-10: the job in Bengaluru gets "Bengaluru", the next in Gurugram
+    "Gurugram"; nothing saved from one job serves the next)."""
+    options = [str(o) for o in (f or {}).get("options") or []]
+    places = [o for o in options if not _NO_PLACE.search(norm(o))
+              and norm(o) not in ("yes", "no", "select", "select an option", "")]
+    if places and "yes" not in {norm(o) for o in options}:
+        where = str((job or {}).get("location") or "")
+        pick = next((o for o in places if _same_place(o, where)), places[0])
+        return Answer(pick, [pick]), "fill"
     return Answer("Yes", ["Yes", "Y", "True"]), "fill"
 
 
@@ -1132,7 +1176,7 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         m = _SAYS_NA.search(question)
         return (_na_form(m.group("val")) if m else "N/A"), "fill"
     if key == "based_in_place":
-        return _based_in_answer(question, v) or (None, "unknown")
+        return _based_in_answer(question, v, f, job) or (None, "unknown")
     if key == "graduation_year_in":
         return _graduation_years_answer(question, v) or (None, "unknown")
     if key == "skill_experience":
@@ -1359,8 +1403,9 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         value, action, source = (None, "unknown", None)
         # The operator's answer when the bot asked them (questions bot): for this wording it
         # beats the facts -- it is what a form rejected the facts' answer for.
+        # A location filter is answered from the job's place, never from a saved answer.
         asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True, companies=names) \
-            if question else (None, 0.0)
+            if question and key != "based_in_place" else (None, 0.0)
         f = _as_entry_field(f, facts.values)
         grouped = None if asked is not None and asked_score >= SAME else _group_answer(f, facts.values)
         if asked is not None and asked_score >= SAME:

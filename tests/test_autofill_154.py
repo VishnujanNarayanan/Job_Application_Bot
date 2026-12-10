@@ -495,7 +495,8 @@ def test_a_saved_question_with_brackets_matches_itself() -> None:
 
 
 def test_the_newest_of_equal_answers_wins(facts: Facts) -> None:
-    ask = "Are you currently based out of Bengaluru? (Interview needs one round in person)"
+    # (A location filter is answered from the job's place, not saved answers: another question.)
+    ask = "Are you comfortable working night shifts? (Interview needs one round in person)"
     old = {"key": None, "asks": [ask], "answer": "Yes", "choose": [], "source": "learned:l1", "asked": True}
     new = {**old, "answer": "No", "source": "learned:l2"}
     facts.answers.extend([old, new])
