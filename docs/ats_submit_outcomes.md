@@ -30,7 +30,7 @@ Words count only when they are new after Submit, or the form has gone (an advert
 | Job | Site | Reported then | What really happened | Now |
 |---|---|---|---|---|
 | CUBE | Ashby | applied | confirmed | applied (proof now kept on disk; it wasn't then) |
-| DataMark | Workable | unconfirmed | **refused**: a required Yes/No ("relatives working at …?") left empty, no message on screen; Workable's custom radios were misread | refused (empty required / invalid field), retried after the radio fix |
+| DataMark | Workable | unconfirmed | **refused**: a required Yes/No ("relatives working at …?") left empty, no message on screen (the bot did not tick it) | refused (empty required / invalid field): retried, and the empty question is named in the report |
 | Snowflake | Ashby | unconfirmed | **refused**: red banner "Your form needs corrections · Missing entry for required field: <U.S. person question>" (over 200 characters, so the error reader skipped it) | refused (long banners read) |
 | Weekday | Workable | unconfirmed | **not sent**: Cloudflare "Verify you are human" box after Submit, button stuck on "Submitting…" | CAPTCHA |
 | Cred, Outreach | Lever | captcha | hCaptcha after Submit | CAPTCHA (unchanged) |
