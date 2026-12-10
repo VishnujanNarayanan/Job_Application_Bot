@@ -164,6 +164,22 @@ def test_a_refused_form_is_refused_not_unconfirmed(board, monkeypatch, mode, why
     assert out.status in RETRY_STATUSES
 
 
+def test_an_optional_box_the_site_demands_is_asked_next_time(board, monkeypatch, tmp_path) -> None:
+    """Operator, 2026-12-10: a question taken as optional and left empty, that the site then
+    refuses to leave empty, is required from then on: asked on the questions bot (or filled)."""
+    from src.atsapply import demanded
+    monkeypatch.setattr(demanded, "PATH", tmp_path / "demanded.json")
+    monkeypatch.setattr(ats, "CONFIRM_WAIT_S", 3.0)
+    _, out = _apply(board, FORM + "&demand=1")
+    assert out.status == "skipped" and "refused" in out.detail, out
+    assert any(q.startswith("Now required: Internal requisition") for q in out.questions), out.questions
+    assert "internal requisition reference given by the recruiter" in demanded.load()
+    page, out = _apply(board, FORM + "&demand=1")
+    assert out.status == "waiting", out
+    assert any("requisition" in (a.get("question") or "").lower() for a in out.asks), out.asks
+    assert page.evaluate("() => window.__submitted") is None
+
+
 def test_cloudflares_box_after_submit_is_a_captcha(board, monkeypatch) -> None:
     """Weekday (Workable), live 2026-12-09: "Verify you are human" and a stuck "Submitting..."."""
     monkeypatch.setattr(ats, "CONFIRM_WAIT_S", 5.0)

@@ -281,6 +281,19 @@ def test_the_notice_option_that_fits_is_picked_not_immediate(tmp_path, options, 
         assert (d["key"], d["value"]) == ("notice_period", want)
 
 
+def test_demanded_questions_go_as_required(tmp_path) -> None:
+    import json
+    from src.atsapply import demanded
+    path = tmp_path / "d.json"
+    fields = [{"question": "Portfolio link", "value": "", "required": False, "kind": "text"},
+              {"question": "Cover letter", "value": "", "required": False, "kind": "textarea"},
+              {"question": "Name *", "value": "", "required": True, "kind": "text"}]
+    wanted = demanded.flagged(fields, ["Invalid: Portfolio link", "Site: Name is required"])
+    assert wanted == ["Portfolio link"]
+    assert demanded.note(wanted, "j1", path) == ["Portfolio link"] and demanded.note(wanted, "j2", path) == []
+    body = json.dumps({"url": "x", "fields": [{"label": "Portfolio link"}, {"label": "Cover letter"}]})
+    out = json.loads(demanded.mark(body, path))
+    assert out["fields"][0]["required"] is True and not out["fields"][1].get("required")
 def test_a_currency_question_is_answered_inr_never_asked() -> None:
     """MoonPay, 2026-12-10: "Select the currency for your salary expectation" was asked with the
     first 12 currencies only (INR not among them)."""

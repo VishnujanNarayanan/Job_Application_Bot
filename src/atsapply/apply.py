@@ -21,7 +21,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from src.atsapply import sites
+from src.atsapply import demanded, sites
 from src.autoapply.linkedin import ENDPOINT, GM_SHIM, SCRIPT, Outcome, _forward
 from src.config import settings
 
@@ -352,6 +352,13 @@ def record_failure(page, job_id: str, tag: str, detail: str, questions: list[str
     return str(folder / "screen.png")
 
 
+def _forward_ats(page_request: dict) -> dict:
+    """The userscript's requests; a question a site refused to leave empty goes as required."""
+    if (page_request.get("url") or "").endswith("/autofill/match") and page_request.get("data"):
+        page_request = dict(page_request, data=demanded.mark(page_request["data"]))
+    return _forward(page_request)
+
+
 def _fail(page, job: dict, tag: str, status: str, detail: str, questions: list[str] | None = None) -> Outcome:
     shot = record_failure(page, job["job_id"], tag, detail, questions, job.get("url", ""))
     return Outcome(status, detail, shot, list(questions or []))
@@ -435,7 +442,7 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
     except Exception:  # noqa: BLE001 - a banner left open is only in the way of pictures and clicks
         pass
     try:
-        page.expose_function("__jabRequest", _forward)
+        page.expose_function("__jabRequest", _forward_ats)
     except Exception:  # noqa: BLE001 - already exposed on this page
         pass
     _inject(page, job_id)
@@ -521,6 +528,16 @@ def _after_submit(page, job: dict, site: sites.Site, before: str, said_before: b
         # field left empty, a field the browser calls invalid): it was not sent. Tried again
         # once the cause is fixed; never "unconfirmed" (#290: DataMark and Snowflake were refused,
         # reported as "no confirmation" and never retried).
+        # A question left empty as optional that the site wants after all: required from now on,
+        # so the retry fills a saved answer or asks it on the questions bot.
+        try:
+            fields = page.evaluate("() => window.__jabFieldsNow ? window.__jabFieldsNow() : []") or []
+        except Exception:  # noqa: BLE001
+            fields = []
+        wanted = demanded.flagged(fields, left)
+        if wanted:
+            demanded.note(wanted, job_id)
+            left = left + [f"Now required: {q[:120]}" for q in wanted]
         return _fail(page, job, "rejected", "skipped", "the site refused the form", left)
     return Outcome("unconfirmed", "pressed Submit but saw no confirmation",
                    record_failure(page, job_id, "no-confirm", "pressed Submit but saw no confirmation",

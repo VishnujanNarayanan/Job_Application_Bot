@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.10.4
+// @version      1.10.5
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -1909,7 +1909,10 @@
       if (res.job && res.job.company) window.__jabCompany = res.job.company;
       for (const d of res.decisions) {
         const f = fields.find((x) => x.ref === d.ref);
-        d.required = f && f.required;
+        // The page's own mark, or the bot's: a box the site refused to leave empty is required
+        // though it looks optional (#290).
+        d.required = !!(d.required || (f && f.required));
+        if (d.required && refs.get(d.ref)) refs.get(d.ref).required = true;
         try { await apply(d, res.resume); } catch (e) { mark(d.ref, 'jab-missing', 'fill failed: ' + e.message); }
         unseen.forEach((x) => { if (handled.has(x)) { unseen.delete(x); x.classList.remove('jab-unseen'); } });
         const r = refs.get(d.ref);

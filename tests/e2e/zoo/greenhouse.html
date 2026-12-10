@@ -81,6 +81,12 @@ for (const host of document.querySelectorAll('.rs')) {
   host.querySelector('button').addEventListener('click', open);
 }
 const q = new URLSearchParams(location.search);
+if (q.get('demand')) {  // An optional-looking box the site requires once Submit is pressed
+  const box = document.createElement('div');
+  box.className = 'field';
+  box.innerHTML = '<label for="q_ref">Internal requisition reference given by the recruiter</label><input id="q_ref" name="q_ref">';
+  document.getElementById('submit').before(box);
+}
 if (q.get('closed')) {
   // As Greenhouse does: the list of openings, with its search filters, and a notice.
   document.getElementById('app').innerHTML = '<div role="alert">The job you are looking for is no longer open.</div>'
@@ -106,6 +112,12 @@ if (form) form.addEventListener('submit', (e) => {
   if (!resume.files.length) missing.push('resume');
   if (missing.length) {
     document.getElementById('errors').textContent = 'Please complete the required fields: ' + missing.join(', ');
+    return;
+  }
+  if (q.get('demand') && !document.getElementById('q_ref').value.trim()) {
+    const ref = document.getElementById('q_ref');
+    ref.setAttribute('aria-invalid', 'true');
+    document.getElementById('errors').textContent = 'Internal requisition reference given by the recruiter is required';
     return;
   }
   // Refusals met on live sites after Submit (#290): nothing is sent in any of them.
