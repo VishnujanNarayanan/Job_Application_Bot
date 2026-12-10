@@ -140,6 +140,39 @@ def test_no_confirmation_after_submit_is_never_retried(board, monkeypatch) -> No
     assert out.status not in RETRY_STATUSES
 
 
+def test_a_confirmation_is_kept_as_proof(board, tmp_path) -> None:
+    _, out = _apply(board)
+    assert out.status == "applied", out
+    folder = ats.Path(out.screenshot).parent
+    assert folder.parent == tmp_path / "applied" and folder.name.endswith("-sent")
+    assert "Thank you for applying" in (folder / "confirmation.txt").read_text()
+
+
+@pytest.mark.parametrize("mode,why", [
+    ("banner=1", "needs corrections"),     # Snowflake (Ashby): a long banner
+    ("refuse=1", "requisition"),           # DataMark (Workable): a required field left empty, no message
+])
+def test_a_refused_form_is_refused_not_unconfirmed(board, monkeypatch, mode, why) -> None:
+    """Live 2026-12-09: both were reported "pressed Submit but saw no confirmation" and never
+    retried, though the site had kept them (#290). Refused: retried once the cause is fixed."""
+    monkeypatch.setattr(ats, "CONFIRM_WAIT_S", 3.0)
+    page, out = _apply(board, FORM + "&" + mode)
+    assert out.status == "skipped" and "refused" in out.detail, out
+    assert any(why in q.lower() for q in out.questions), out.questions
+    assert page.evaluate("() => window.__submitted") is None
+    from src.atsapply.run import RETRY_STATUSES
+    assert out.status in RETRY_STATUSES
+
+
+def test_cloudflares_box_after_submit_is_a_captcha(board, monkeypatch) -> None:
+    """Weekday (Workable), live 2026-12-09: "Verify you are human" and a stuck "Submitting..."."""
+    monkeypatch.setattr(ats, "CONFIRM_WAIT_S", 5.0)
+    board.route("https://challenges.cloudflare.com/**", lambda r, q: r.fulfill(
+        status=200, content_type="text/html", body="<label><input type=checkbox> Verify you are human</label>"))
+    _, out = _apply(board, FORM + "&turnstile=1")
+    assert out.status == "captcha", out
+
+
 def test_an_unknown_question_holds_the_job(board, monkeypatch) -> None:
     """The operator's rule: no guesses. A required question with no saved answer: nothing is sent."""
     import src.autofill.facts as facts_mod

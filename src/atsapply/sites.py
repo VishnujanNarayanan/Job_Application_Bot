@@ -58,9 +58,11 @@ CLOSED = re.compile(
 LOGIN = re.compile(r"sign in to (apply|continue)|log ?in to (apply|continue)|create an account to apply", re.I)
 
 #: A challenge a person must solve: the job waits for the operator.
-CAPTCHA_FRAMES = ("recaptcha/api2/bframe", "recaptcha/enterprise/bframe", "hcaptcha.com", "challenges.cloudflare.com")
-#: An "I'm not a robot" box (shown on the form; BambooHR). The invisible kind (size=invisible) is not one.
-CAPTCHA_BOXES = ("recaptcha/api2/anchor", "recaptcha/enterprise/anchor")
+CAPTCHA_FRAMES = ("recaptcha/api2/bframe", "recaptcha/enterprise/bframe", "hcaptcha.com")
+#: An "I'm not a robot" box (shown on the form; BambooHR), or Cloudflare's "Verify you are human"
+#: box (Turnstile, ~300x65; Workable showed it after Submit and the button stuck on "Submitting...").
+#: The invisible kind (size=invisible) is not one.
+CAPTCHA_BOXES = ("recaptcha/api2/anchor", "recaptcha/enterprise/anchor", "challenges.cloudflare.com")
 
 #: A code sent to the operator's email before the application is accepted (some Greenhouse boards).
 EMAIL_CODE = re.compile(r"(security|verification|confirmation) code|code (was |has been )?sent to (your )?e-?mail"
