@@ -166,7 +166,12 @@ def _doubt_message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[st
         rows += [[{"text": o[:60], "callback_data": f"qa:{q['id']}:{i}"}] for i, o in enumerate(opts)]
     else:  # a typed answer (a list's answer must be one of its options)
         rows.append([{"text": "✍️ Type my own answer", "callback_data": f"qr:{q['id']}"}])
-    return text, {"inline_keyboard": rows}
+    return text, {"inline_keyboard": rows + _empty_row(q)}
+
+
+def _empty_row(q: dict[str, Any]) -> list[list[dict[str, str]]]:
+    """An optional question: a button to leave it empty, on this form and every later one (#290)."""
+    return [[{"text": "⬜ Leave it empty", "callback_data": f"qe:{q['id']}"}]] if q.get("optional") else []
 
 
 def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
@@ -183,10 +188,11 @@ def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any
     if opts:
         rows = [[{"text": o[:60], "callback_data": f"qa:{q['id']}:{i}"}] for i, o in enumerate(opts)]
         q["options"] = opts
-        return text, {"inline_keyboard": rows}
+        return text, {"inline_keyboard": rows + _empty_row(q)}
     # An inline button, never force_reply: Telegram cannot edit a message sent with a forced-reply
     # prompt ("message can't be edited"), and the answered question must turn to a ✅ in place.
-    return text, {"inline_keyboard": [[{"text": "✍️ Type my own answer", "callback_data": f"qr:{q['id']}"}]]}
+    return text, {"inline_keyboard": [[{"text": "✍️ Type my own answer", "callback_data": f"qr:{q['id']}"}]]
+                  + _empty_row(q)}
 
 
 def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
@@ -210,6 +216,8 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
                      "answer": None, "message_id": None}
                 if a.get("doubt"):
                     q.update(doubt=True, rule=rule)
+                if a.get("required") is False:
+                    q["optional"] = True  # offered "Leave it empty"
                 # Where it was asked: the answer is saved as that company's and site's, so the
                 # company's name in another company's question reads as the same question (#290).
                 if job.get("company"):
@@ -346,6 +354,19 @@ def poll(wait: int = 0) -> int:
                     if sent and sent.get("message_id"):
                         q["prompt_id"] = sent["message_id"]
                         by_msg[sent["message_id"]] = q
+                    continue
+                if len(parts) == 2 and parts[0] == "qe" and by_id.get(parts[1]) is not None \
+                        and by_id[parts[1]].get("answer") is None:
+                    from src.autofill.facts import LEAVE_EMPTY
+
+                    q = by_id[parts[1]]
+                    _keep(q, LEAVE_EMPTY)
+                    saved += 1
+                    done = f"✅ {q['question']}\n→ left empty\n\nSaved; left empty on every later form, and the waiting job is applied on the next run."
+                    if cq["message"].get("photo"):
+                        _call("editMessageCaption", chat_id=chat, message_id=cq["message"]["message_id"], caption=done[:1024])
+                    else:
+                        _call("editMessageText", chat_id=chat, message_id=cq["message"]["message_id"], text=done)
                     continue
                 if len(parts) == 2 and parts[0] == "qk" and by_id.get(parts[1]) is not None \
                         and by_id[parts[1]].get("answer") is None:

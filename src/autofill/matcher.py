@@ -27,7 +27,7 @@ from urllib.parse import urlparse
 
 import yaml
 
-from src.autofill.facts import Facts, confirmed_rules
+from src.autofill.facts import LEAVE_EMPTY, Facts, confirmed_rules
 
 _FIELDS_PATH = Path(__file__).resolve().parents[2] / "config" / "ats_fields.yaml"
 
@@ -506,6 +506,9 @@ def _option_set(options: Any) -> frozenset[str]:
     return frozenset(n for n in (norm(str(o)) for o in options or []) if n)
 
 
+_BARE_WORDS = frozenset({"yes", "no", "y", "n", "none", "na", "nil", "other", "others", "not"})
+
+
 def question_score(question: str, ask: str, options: Any = (), ask_options: Any = ()) -> float:
     """How surely a stored question ``ask`` is the same as ``question``.
 
@@ -532,7 +535,9 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
         if score < SAME and len(a.split()) >= 2 and _has_phrase(q, ask):
             score = SAME + len(a) / 1000
         small, big = sorted((qc, ac), key=len)
-        if score < LIKELY and small <= big and len(big) - len(small) <= 2:
+        # A bare "No" / "Yes" (an option read as a question) is inside every question with that
+        # word: "If no, please stipulate" got the "Yes" saved for "No" (#290).
+        if score < LIKELY and small <= big and len(big) - len(small) <= 2 and not small <= _BARE_WORDS:
             score = LIKELY
     qo, ao = _option_set(options), _option_set(ask_options)
     if (len(qo) >= 3 and len(ao) >= 3 and not qo <= _COMMON_OPTIONS
@@ -1466,6 +1471,16 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                 action = "fill" if score >= SAME and own.get("trusted", True) else "review"
                 source = own.get("source")
         decision: dict[str, Any] = {"ref": ref, "key": key, "question": question, "source": source}
+        if isinstance(value, Answer) and value.text == LEAVE_EMPTY:
+            # The operator said "Leave it empty" on the questions bot: an optional box stays blank;
+            # a form that requires it is asked again (an empty required box is refused).
+            if f.get("required"):
+                value, action = None, "unknown"
+                decision["source"] = None
+            else:
+                decision["action"], decision["reason"] = "skip", "left empty, as the operator said"
+                out.append(decision)
+                continue
         if action in ("resume", "skip") or value is None:
             decision["action"] = action
             out.append(decision)
