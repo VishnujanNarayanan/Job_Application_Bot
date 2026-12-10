@@ -126,9 +126,11 @@ def problems(page) -> list[str]:
         for (const e of errs) {
             if (!shown(e) || e.closest('#jab-panel')) continue;
             const t = (e.innerText || '').trim();
-            if (!t || t.length > 200 || /success|uploaded|saved|added/i.test(t)) continue;
-            if (/required|can.?t be (blank|empty)|cannot be (blank|empty)|invalid|please (enter|select|choose|provide|fill|complete|upload|attach)|must (be|have|contain)|is not valid|too (long|short)|error/i.test(t))
-                out.push('Site: ' + t.slice(0, 140));
+            // A banner listing every missing field runs long (Ashby's "Your form needs corrections ·
+            // Missing entry for required field: <the whole question>"): read, cut for the report.
+            if (!t || t.length > 1200 || /success|uploaded|saved|added/i.test(t)) continue;
+            if (/required|can.?t be (blank|empty)|cannot be (blank|empty)|invalid|please (enter|select|choose|provide|fill|complete|upload|attach)|must (be|have|contain)|is not valid|too (long|short)|error|needs corrections|missing entry/i.test(t))
+                out.push('Site: ' + t.replace(/\\s+/g, ' ').slice(0, 160));
         }
         return [...new Set(out)]; }""")
 
@@ -264,6 +266,61 @@ def record_review(page, job_id: str, max_shots: int = 8) -> tuple[list[str], str
     except Exception:  # noqa: BLE001 - a missing record never stops an application
         pass
     return shots, text
+
+
+_INVALID_JS = """() => {
+    const shown = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+    const out = [];
+    for (const e of document.querySelectorAll('form :invalid, [aria-invalid=true]')) {
+        if (e.tagName === 'FORM' || e.tagName === 'FIELDSET' || e.closest('#jab-panel')) continue;
+        // A dropdown's hidden helper box (react-select's requiredInput: aria-hidden, tabindex -1,
+        // see-through) is "invalid" even when the dropdown is answered: never a reason.
+        if (e.getAttribute('aria-hidden') === 'true' || e.tabIndex < 0 && e.type !== 'radio') continue;
+        const tick = e.type === 'radio' || e.type === 'checkbox';
+        const style = getComputedStyle(e);
+        if (!tick && (!shown(e) || style.opacity === '0' || style.visibility === 'hidden')) continue;
+        if (tick && !shown(e) && !(e.labels && [...e.labels].some(shown))) continue;
+        const scope = e.closest('fieldset, [role=group], [role=radiogroup], label, div');
+        const q = ((e.labels && e.labels[0] && e.labels[0].innerText) || (scope && scope.innerText) || e.name || '').trim();
+        out.push('Invalid: ' + q.replace(/\\s+/g, ' ').slice(0, 120));
+    }
+    return [...new Set(out)].slice(0, 10);
+}"""
+
+
+def refusal(page, site: sites.Site, before: str) -> list[str]:
+    """Why the site kept the application, when it did: still on the same form, its Submit button
+    still there, and an error on screen, a required field empty, or a field the browser marks
+    invalid. Empty when it may have gone (the caller then says "unconfirmed")."""
+    try:
+        if page.url.split("#")[0] != before.split("#")[0] or page.evaluate(_FIELDS_JS) < 3 \
+                or find_button(page, site.submit) is None:
+            return []
+        reasons = problems(page) + empty_required(page)
+        try:
+            reasons += page.evaluate(_INVALID_JS) or []
+        except Exception:  # noqa: BLE001 - a page without a form element
+            pass
+        return list(dict.fromkeys(reasons))
+    except Exception:  # noqa: BLE001 - the page went away: not a refusal we can see
+        return []
+
+
+def keep_confirmation(page, job_id: str, text: str = "") -> str:
+    """Proof of a sent application: data/atsapply/applied/<time>-<job>-sent/ (screenshot, page
+    text, address). Returns the screenshot's path (for Telegram)."""
+    folder = APPLIED / f"{datetime.now():%Y%m%d-%H%M%S}-{_safe(job_id)}-sent"
+    folder.mkdir(parents=True, exist_ok=True)
+    shot = folder / "confirmation.png"
+    try:
+        page.screenshot(path=str(shot), full_page=False)
+    except Exception:  # noqa: BLE001
+        shot = None
+    try:
+        (folder / "confirmation.txt").write_text(f"{page.url}\n\n{(text or _text(page))[:20000]}")
+    except Exception:  # noqa: BLE001
+        pass
+    return str(shot) if shot else ""
 
 
 def record_failure(page, job_id: str, tag: str, detail: str, questions: list[str] | None = None,
@@ -449,7 +506,7 @@ def _after_submit(page, job: dict, site: sites.Site, before: str, said_before: b
         # "thank you for your interest" before anything is sent).
         if site.success.search(page.url) or (site.success.search(text) and (
                 not said_before or page.url != before or page.evaluate(_FIELDS_JS) < 3)):
-            return Outcome("applied", "submitted; the site confirmed it", _shot(page, job_id, "sent"),
+            return Outcome("applied", "submitted; the site confirmed it", keep_confirmation(page, job_id, text),
                            review=review, review_text=review_text)
         if not code_before and sites.EMAIL_CODE.search(text):
             return Outcome("email_code", "the site emailed a code to confirm the application",
@@ -458,9 +515,12 @@ def _after_submit(page, job: dict, site: sites.Site, before: str, said_before: b
         if captcha(page):
             return Outcome("captcha", "the site showed a CAPTCHA after Submit",
                            record_failure(page, job_id, "captcha", "CAPTCHA after Submit", job_url=job.get("url", "")))
-    left = problems(page)
-    if left and page.url == before:
-        # Still on the form, with the site's errors: it was not sent. Tried again later.
+    left = refusal(page, site, before)
+    if left:
+        # Still on the form with its Submit button, and the site says why (an error, a required
+        # field left empty, a field the browser calls invalid): it was not sent. Tried again
+        # once the cause is fixed; never "unconfirmed" (#290: DataMark and Snowflake were refused,
+        # reported as "no confirmation" and never retried).
         return _fail(page, job, "rejected", "skipped", "the site refused the form", left)
     return Outcome("unconfirmed", "pressed Submit but saw no confirmation",
                    record_failure(page, job_id, "no-confirm", "pressed Submit but saw no confirmation",

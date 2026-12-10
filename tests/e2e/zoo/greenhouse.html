@@ -108,6 +108,28 @@ if (form) form.addEventListener('submit', (e) => {
     document.getElementById('errors').textContent = 'Please complete the required fields: ' + missing.join(', ');
     return;
   }
+  // Refusals met on live sites after Submit (#290): nothing is sent in any of them.
+  if (q.get('banner')) {  // Ashby: one long banner naming the whole question
+    document.getElementById('errors').textContent = 'Your form needs corrections. Missing entry for required field: '
+      + 'A "U.S. person" is a citizen, legal permanent resident, or legal temporary resident (i.e., a refugee or asylee) '
+      + 'of the United States. Which of the following best describes your "U.S. person" status?';
+    return;
+  }
+  if (q.get('refuse') && !document.getElementById('q_ref')) {  // Workable: a required field left empty, no message
+    const box = document.createElement('div');
+    box.innerHTML = '<label for="q_ref">Internal requisition reference given by the recruiter</label><input id="q_ref" name="q_ref" required>';
+    form.insertBefore(box, document.getElementById('submit'));
+    return;
+  }
+  if (q.get('refuse')) return;
+  if (q.get('turnstile')) {  // Cloudflare's "Verify you are human" box; the button sticks
+    const f = document.createElement('iframe');
+    f.src = 'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/turnstile';
+    f.style.cssText = 'width:300px;height:65px;border:0;display:block';
+    form.insertBefore(f, document.getElementById('submit'));
+    document.getElementById('submit').textContent = 'Submitting...';
+    return;
+  }
   window.__submitted = {first: v('first_name'), email: v('email'), sponsor: v('q_sponsor'), heard: v('q_heard'),
                         resume: resume.files[0].name};
   if (q.get('silent')) return;  // sent, but the page shows nothing
