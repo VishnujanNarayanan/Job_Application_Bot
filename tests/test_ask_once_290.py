@@ -130,3 +130,30 @@ def test_a_salary_picked_from_a_list_is_kept_for_that_list_only(paths) -> None:
     # A box to type in: the rule's amount, not the old pick.
     d = _match(paths, "What is your current CTC per annum?")
     assert d["value"] != "Around 4 LPA" and "4.5" in str(d["value"])
+
+
+# --- optional questions: left empty when unsure, never asked (operator, 2026-12-10) ---------
+
+def test_an_optional_question_it_is_unsure_of_is_left_empty(paths) -> None:
+    # A form-learned answer not yet trusted: on a required box it is a doubt (asked); on an
+    # optional one it is left empty.
+    record_submission([{"question": "Do you have any access requirements we should be aware of?",
+                        "value": "None", "type": "text", "source": "", "filled": None}],
+                      "https://boards.greenhouse.io/x/jobs/1", None, path=paths[2], answers_path=paths[1])
+    facts = load_facts(paths[0], paths[1], paths[2])
+    field = {"ref": "q", "label": "Do you have any access requirements we should be aware of?", "type": "text"}
+    opt = match_form([{**field, "required": False}], facts, {}, site="greenhouse/acme", auto=True)[0]
+    req = match_form([{**field, "required": True}], facts, {}, site="greenhouse/acme", auto=True)[0]
+    assert opt["action"] == "skip" and req["action"] == "review"
+    # In the operator's own browser it is still filled for them to check.
+    own = match_form([{**field, "required": False}], facts, {}, site="greenhouse/acme")[0]
+    assert own["action"] == "review"
+
+
+def test_a_bare_no_is_not_a_question(paths) -> None:
+    record_submission([{"question": "No", "value": "Yes", "options": ["Yes"], "type": "radio",
+                        "source": "", "filled": None, "asked": True}],
+                      "https://boards.greenhouse.io/x/jobs/1", None, path=paths[2], answers_path=paths[1])
+    assert not paths[2].exists() or not (yaml.safe_load(paths[2].read_text()) or {}).get("learned")
+    from src.autofill.matcher import question_score, LIKELY
+    assert question_score("If no, please stipulate", "No") < LIKELY

@@ -497,6 +497,9 @@ def _option_set(options: Any) -> frozenset[str]:
     return frozenset(n for n in (norm(str(o)) for o in options or []) if n)
 
 
+_BARE_WORDS = frozenset({"yes", "no", "y", "n", "none", "na", "nil", "other", "others", "not"})
+
+
 def question_score(question: str, ask: str, options: Any = (), ask_options: Any = ()) -> float:
     """How surely a stored question ``ask`` is the same as ``question``.
 
@@ -523,7 +526,9 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
         if score < SAME and len(a.split()) >= 2 and _has_phrase(q, ask):
             score = SAME + len(a) / 1000
         small, big = sorted((qc, ac), key=len)
-        if score < LIKELY and small <= big and len(big) - len(small) <= 2:
+        # A bare "No" / "Yes" (an option read as a question) is inside every question with that
+        # word: "If no, please stipulate" got the "Yes" saved for "No" (#290).
+        if score < LIKELY and small <= big and len(big) - len(small) <= 2 and not small <= _BARE_WORDS:
             score = LIKELY
     qo, ao = _option_set(options), _option_set(ask_options)
     if (len(qo) >= 3 and len(ao) >= 3 and not qo <= _COMMON_OPTIONS
@@ -1414,5 +1419,10 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                 if _shape(retry, f, Answer(own["answer"], own.get("choose") or [],
                                            own.get("only_if_required", False)), act, None, facts):
                     decision = retry
+        if auto and decision.get("action") == "review" and not f.get("required"):
+            # The bots: an optional question it isn't sure of is left empty, never asked on
+            # Telegram and never holding the job (operator, 2026-12-10, #290).
+            decision = {"ref": ref, "key": key, "question": question, "source": decision.get("source"),
+                        "action": "skip", "reason": "optional and not sure: left empty"}
         out.append(decision)
     return out

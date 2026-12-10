@@ -107,6 +107,8 @@ def worth_keeping(field: dict[str, Any]) -> bool:
     value = field.get("value")
     if not q or is_generic(q) or _empty(value):
         return False
+    if set(norm(q).split()) <= {"yes", "no", "y", "n", "none", "na", "other", "not"}:
+        return False  # an option read as a question ("No"), not a question (#290)
     if (field.get("type") or "") in _SKIP_TYPES:
         return False
     if str(field.get("source") or "").startswith("fact:"):
