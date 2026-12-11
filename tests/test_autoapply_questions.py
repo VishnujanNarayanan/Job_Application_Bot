@@ -351,7 +351,8 @@ def test_select_all_that_apply_takes_several_answers(bot) -> None:
     ids = questions.ask([{"question": "Which server-side languages have you used professionally? (Select all that apply)",
                           "options": LANGS, "type": "checkbox_group"}], JOB)
     rows = sent[0][1]["reply_markup"]["inline_keyboard"]
-    assert rows[0][0] == {"text": "⬜ Go", "callback_data": "qm:q1:0"} and rows[-1][0]["callback_data"] == "qd:q1"
+    assert rows[0][0] == {"text": "⬜ Go", "callback_data": "qm:q1:0"} and rows[-2][0]["callback_data"] == "qd:q1"
+    assert rows[-1][0] == {"text": "🚫 None of these apply", "callback_data": "qe:q1"}
     _tap(updates, 1, "qd:q1")                     # Done with nothing ticked: ignored
     _tap(updates, 2, "qm:q1:2")
     _tap(updates, 3, "qm:q1:1")
@@ -360,7 +361,7 @@ def test_select_all_that_apply_takes_several_answers(bot) -> None:
     assert questions.poll() == 0 and questions.unanswered(ids) == ids
     marks = sent[-1][1]["reply_markup"]["inline_keyboard"]
     assert sent[-1][0] == "editMessageReplyMarkup" and [r[0]["text"].split()[0] for r in marks[:4]] == ["⬜", "☑️", "☑️", "⬜"]
-    assert marks[-1][0]["text"] == "✅ Done (2 picked)"
+    assert marks[-2][0]["text"] == "✅ Done (2 picked)"
     _tap(updates, 6, "qd:q1")
     assert questions.poll() == 1 and questions.unanswered(ids) == []
     assert learned[-1]["value"] == ["Python", "Node.js / TypeScript"]     # in the form's order
@@ -382,4 +383,4 @@ def test_a_tick_all_doubt_comes_with_the_bots_picks_ticked(bot) -> None:
     questions.ask([{"question": "Languages used (select all that apply)", "options": LANGS, "type": "checkbox_group",
                     "answer": ["Python", "Go"], "doubt": True}], JOB)
     rows = sent[0][1]["reply_markup"]["inline_keyboard"]
-    assert [r[0]["text"].split()[0] for r in rows[:3]] == ["☑️", "☑️", "⬜"] and rows[-1][0]["text"] == "✅ Done (2 picked)"
+    assert [r[0]["text"].split()[0] for r in rows[:3]] == ["☑️", "☑️", "⬜"] and rows[-2][0]["text"] == "✅ Done (2 picked)"

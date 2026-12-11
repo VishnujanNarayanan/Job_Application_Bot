@@ -1476,6 +1476,11 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
     return True
 
 
+def _named_company(question: str, names: Any) -> bool:
+    """The question names the hiring company (masked to "company" more times than the word occurs)."""
+    return norm(mask_company(question, names)).split().count("company") > norm(question).split().count("company")
+
+
 #: Asked by the company itself: is or was the applicant its employee ("company" is its name, masked).
 _EMPLOYED_HERE = re.compile(
     r"^(are|have|were|do|did) you (currently |ever |previously |presently |now |already )?(been )?"
@@ -1542,17 +1547,17 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     # "Have you worked with Nielsen?" asked by Nielsen is about the company, not a skill: never the
     # skills rule's Yes (a false declaration, SmartRecruiters 2026-12-11).
     if names:
-        matched = [(f, None if k == "skill_experience" and "company" in norm(mask_company(question_text(f), names)).split()
-                    and "company" not in norm(question_text(f)).split() else k) for f, k in matched]
+        matched = [(f, None if k == "skill_experience"
+                    and _named_company(question_text(f), names) else k) for f, k in matched]
         # "Are you currently employed at CoverGo?", "Have you worked with Nielsen in the past?",
         # asked by that company: always No (the operator never worked at a company applied to).
         matched = [(f, "employed_here" if k in (None, "skill_experience", "current_company")
                     and _EMPLOYED_HERE.match(norm(mask_company(question_text(f), names)))
-                    and "company" not in norm(question_text(f)).split() else k) for f, k in matched]
+                    and _named_company(question_text(f), names) else k) for f, k in matched]
         # "If you previously worked at LinkedIn or Microsoft, give your last date / company email /
         # employment type": a follow-up to a No -- left empty, or its "None" / "Not applicable" option.
         matched = [(f, "employed_here_followup" if _EMPLOYED_FOLLOWUP.search(norm(mask_company(question_text(f), names)))
-                    and "company" not in norm(question_text(f)).split() else k) for f, k in matched]
+                    and _named_company(question_text(f), names) else k) for f, k in matched]
     # Consent boxes: the Easy Apply bot ticks them (an unticked one fails the application); in the
     # operator's own browser they stay for the operator to tick.
     if not auto:

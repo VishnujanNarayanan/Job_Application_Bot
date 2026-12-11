@@ -191,6 +191,8 @@ def _multi_rows(q: dict[str, Any], opts: list[str]) -> list[list[dict[str, str]]
     n = len(picked)
     rows.append([{"text": f"✅ Done ({n} picked)" if n else "✅ Done (tick one or more first)",
                   "callback_data": f"qd:{q['id']}"}])
+    if not q.get("optional"):  # none applies ("if you worked at LinkedIn, which role?"): left unticked
+        rows.append([{"text": "🚫 None of these apply", "callback_data": f"qe:{q['id']}"}])
     return rows
 
 
