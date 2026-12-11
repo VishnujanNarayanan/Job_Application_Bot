@@ -43,8 +43,12 @@ _FIELDS_JS = """() => { const out = [];
 _COOKIES_JS = """() => {
     const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
     const buttons = [...document.querySelectorAll('button, [role=button], a')].filter(shown);
-    const inBanner = b => { for (let e = b, d = 0; e && d < 8; e = e.parentElement, d++)
-        if (/cookie/i.test(e.innerText || '') && (e.innerText || '').length < 3000) return true; return false; };
+    // In a box saying "cookie", or named for it (Oracle's AmEx: "cookie-consent__actions", its words
+    // nine boxes up).
+    const inBanner = b => { for (let e = b, d = 0; e && d < 12; e = e.parentElement, d++)
+        if ((/cookie/i.test(e.innerText || '') && (e.innerText || '').length < 3000)
+            || /cookie|consent|onetrust|cookiebot/i.test((e.id || '') + ' ' + (typeof e.className === 'string' ? e.className : ''))) return true;
+        return false; };
     const words = b => ((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')).trim();
     for (const re of [/^(decline|reject)( all)?( cookies)?$|^(only|use) (necessary|essential)|^necessary only|^deny/i,
                       /^(accept|allow)( all)?( cookies)?$|^i (agree|accept)$|^got it$|^ok(ay)?$/i]) {
