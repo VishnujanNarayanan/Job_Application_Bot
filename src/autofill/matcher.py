@@ -1104,7 +1104,8 @@ _NOT_SKILL = re.compile(
     r"\b(sponsor\w*|visa|relocat\w*|criminal|convicted|felony|relative\w*|related to|disabilit\w*|veteran|"
     r"notice period|serving (your |the )?notice|relieved|graduat\w*|degree|backlog\w*|bond|night shift|shift|travel|age|gender|"
     r"currently employed|worked (for|at|with) (us|this company)|previously (worked|employed)|employee of|"
-    r"non compete|offer|interviewed|applied)\b")
+    r"non compete|offer|interviewed|applied|in the past|ever (worked|been)|formerly|former|"
+    r"worked (with|for|at) [a-z0-9 ]{1,40} before)\b")
 
 
 def _experience_unit(question: str) -> str:
@@ -1465,6 +1466,11 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     fields = [_upload_question(f) if (f.get("type") or "").lower() == "file"
               and _UPLOAD_ONLY.match(norm(f.get("label") or "")) else f for f in fields]
     matched = [(f, _key_for(f, extra)) for f in fields]
+    # "Have you worked with Nielsen?" asked by Nielsen is about the company, not a skill: never the
+    # skills rule's Yes (a false declaration, SmartRecruiters 2026-12-11).
+    if names:
+        matched = [(f, None if k == "skill_experience" and "company" in norm(mask_company(question_text(f), names)).split()
+                    and "company" not in norm(question_text(f)).split() else k) for f, k in matched]
     # Consent boxes: the Easy Apply bot ticks them (an unticked one fails the application); in the
     # operator's own browser they stay for the operator to tick.
     if not auto:

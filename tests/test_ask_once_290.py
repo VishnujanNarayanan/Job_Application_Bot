@@ -369,3 +369,13 @@ def test_a_wordless_upload_box_gets_the_resume(paths) -> None:
     d = match_form([{"ref": "r", "label": "Choose a file or drop it here", "context": "10MB size limit",
                      "type": "file"}], facts)[0]
     assert d["action"] == "resume"
+
+
+@pytest.mark.parametrize("label", ["Have you worked with Nielsen in the past ?", "Have you worked with NielsenIQ?"])
+def test_worked_with_the_hiring_company_is_never_the_skills_yes(paths, label) -> None:
+    d = _match(paths, label, ["Yes", "No"], company="NielsenIQ")
+    assert d.get("value") != "Yes"
+
+
+def test_worked_with_a_skill_is_still_yes(paths) -> None:
+    assert _match(paths, "Have you worked with Kafka?", ["Yes", "No"], company="NielsenIQ")["value"] == "Yes"

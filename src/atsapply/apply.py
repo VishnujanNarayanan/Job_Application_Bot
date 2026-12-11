@@ -416,6 +416,217 @@ def lever_location(page, log=None) -> bool:
     return False
 
 
+def smartrecruiters_finish(page, log=None) -> None:
+    """SmartRecruiters (web components; Playwright's CSS reaches into them):
+
+    - "City" is a type-ahead whose typed text alone is refused ("Please provide your place of
+      residence"): type the profile's city and pick its suggestion in India.
+    - The resume upload makes it open Experience / Education entries filled from the resume,
+      each with its own Save: an entry left open is not sent. Each is saved."""
+    try:
+        box = page.locator("input[role=combobox][aria-autocomplete=list]").first
+        if box.count() and box.is_visible() and not re.search(r",", box.input_value() or ""):
+            from src.autofill.facts import load_facts
+            v = load_facts().values
+            city = str(v.get("city") or "").strip()
+            want = [str(v.get(k) or "").strip().lower() for k in ("state", "country")]
+            if city:
+                box.click()
+                box.fill("")
+                box.press_sequentially(city, delay=70)
+                for _ in range(3):
+                    time.sleep(1.5)
+                    # The suggestion's words are slotted into its spl-dropdown-item: read them there.
+                    opts = page.locator("spl-dropdown-item:visible")
+                    texts = [(opts.nth(i), (opts.nth(i).text_content() or "").strip().lower())
+                             for i in range(min(opts.count(), 12))]
+                    pick = next((o for o, t in texts if t and all(w in t for w in want if w)), None) \
+                        or next((o for o, t in texts if "india" in t), None)
+                    if pick is None:
+                        continue
+                    try:
+                        pick.click(timeout=3000)
+                    except Exception:  # noqa: BLE001 - redrawn while clicking: look again
+                        continue
+                    time.sleep(0.8)
+                    if "," in (box.input_value() or ""):
+                        break
+                if log:
+                    log.info("atsapply_smartrecruiters_city", chosen=box.input_value())
+    except Exception as exc:  # noqa: BLE001 - left empty: the refusal names it
+        if log:
+            log.info("atsapply_smartrecruiters_city_failed", error=str(exc)[:200])
+    # Reading the resume redraws the form and leaves "Confirm your email" empty: type the address
+    # the Email box holds.
+    try:
+        email, confirm = page.locator("input#email-input").first, page.locator("input#confirm-email-input").first
+        if confirm.count() and confirm.is_visible() and not confirm.input_value() and email.input_value():
+            confirm.click()
+            confirm.press_sequentially(email.input_value(), delay=20)
+            confirm.press("Tab")
+    except Exception as exc:  # noqa: BLE001
+        if log:
+            log.info("atsapply_smartrecruiters_confirm_failed", error=str(exc)[:200])
+    # An entry's Description gets the whole resume, over its 4000-character limit ("The value cannot
+    # be longer than 4000 characters"): cut it at the last line that fits.
+    try:
+        boxes = page.locator("textarea:visible")
+        for i in range(boxes.count()):
+            text = boxes.nth(i).input_value() or ""
+            if len(text) > 4000:
+                cut = text[:3900]
+                cut = cut[:cut.rfind("\n")] if "\n" in cut else cut
+                boxes.nth(i).fill(cut.rstrip())
+                boxes.nth(i).press("Tab")
+    except Exception as exc:  # noqa: BLE001
+        if log:
+            log.info("atsapply_smartrecruiters_trim_failed", error=str(exc)[:200])
+    # Entries opened from the resume: Save each (a later one may open only after the first closes).
+    for _ in range(12):
+        # By role: the button's word is slotted in from its spl-button, so it is in the name only.
+        saves = page.get_by_role("button", name=re.compile(r"^\s*save\s*$", re.I))
+        before = saves.count()
+        if not before:
+            break
+        try:
+            saves.first.click(timeout=3000)
+            time.sleep(1.2)
+            if saves.count() >= before:
+                break  # it stayed open (a required box in it is empty): the refusal names it
+        except Exception as exc:  # noqa: BLE001
+            if log:
+                log.info("atsapply_smartrecruiters_save_failed", error=str(exc)[:200])
+            break
+
+
+#: SmartRecruiters' own questions (a later step): web components whose words are slotted in, out of
+#: the userscript's reach. Each host holds its question as its text; its options are its items.
+_SR_HOSTS = ("spl-autocomplete[id^=question_], spl-radio-group, spl-checkbox, "
+             "spl-textarea[id^=question_], spl-input[id^=question_]:not([ariarole=combobox])")
+
+
+def _sr_items(page, host) -> list[str]:
+    """An autocomplete's options: open it (it lists all with no text typed), read, close."""
+    try:
+        host.locator("input").first.click(timeout=3000)
+        time.sleep(1.0)
+        items = page.locator("spl-dropdown-item:visible")
+        out = [re.sub(r"\s+", " ", items.nth(i).text_content() or "").strip() for i in range(min(items.count(), 200))]
+        page.keyboard.press("Escape")
+        time.sleep(0.3)
+        return [o for o in out if o]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
+    """Read, match and fill SmartRecruiters' question components. Returns what must be asked on
+    Telegram (unknown questions, unsure answers), in the userscript's fallback / doubt shape."""
+    hosts = page.locator(_SR_HOSTS)
+    found = []
+    for i in range(hosts.count()):
+        h = hosts.nth(i)
+        try:
+            if not h.is_visible():
+                continue
+            tag = (h.evaluate("e => e.tagName") or "").lower()
+            text = re.sub(r"\s+", " ", h.text_content() or "").strip()
+            if not text:
+                text = re.sub(r"^select\s+", "", h.get_attribute("aria-label") or "", flags=re.I).strip()
+            if not text:
+                continue
+            required = h.get_attribute("required") is not None
+            if tag == "spl-autocomplete":
+                kind, options = "select", _sr_items(page, h)
+            elif tag == "spl-radio-group":
+                radios = h.locator("spl-radio")
+                kind, options = "radio", [radios.nth(j).get_attribute("label") or "" for j in range(radios.count())]
+            elif tag == "spl-checkbox":
+                if (h.get_attribute("value") or "") == "true" or h.locator("input:checked").count():
+                    continue
+                kind, options = "checkbox", []
+            else:
+                if (h.locator("input, textarea").first.input_value() or "").strip():
+                    continue
+                kind, options = ("textarea" if tag == "spl-textarea" else "text"), []
+            found.append({"ref": f"sr{i}", "i": i, "tag": tag, "label": text.rstrip(" *"), "type": kind,
+                          "options": [o for o in options if o], "required": required})
+        except Exception:  # noqa: BLE001 - a host redrawn while read: the refusal check names it
+            continue
+    if not found:
+        return []
+    body = {"url": page.url, "job_id": job_id, "auto": True,
+            "fields": [{k: f[k] for k in ("ref", "label", "type", "options", "required")} for f in found]}
+    r = _forward_ats({"url": f"{ENDPOINT}/autofill/match", "method": "POST",
+                      "headers": {"Content-Type": "application/json", "X-JAB": "1"}, "data": json.dumps(body)})
+    decisions = {d["ref"]: d for d in json.loads(r.get("text") or "{}").get("decisions", [])}
+    asks = []
+    for f in found:
+        d = decisions.get(f["ref"]) or {}
+        action, value = d.get("action"), d.get("value")
+        if action not in ("fill", "review") or value in (None, "", []):
+            if f["required"] or f["type"] != "checkbox":
+                asks.append({"question": f["label"], "answer": None, "type": f["type"], "options": f["options"][:20]})
+            continue
+        ok = _sr_fill(page, hosts.nth(f["i"]), f, value)
+        if log:
+            log.info("atsapply_smartrecruiters_question", question=f["label"][:80], value=str(value)[:60], filled=ok)
+        if not ok:
+            asks.append({"question": f["label"], "answer": None, "type": f["type"], "options": f["options"][:20]})
+        elif action == "review":
+            asks.append({"question": f["label"], "answer": str(value), "type": f["type"],
+                         "options": f["options"][:20], "doubt": True})
+    return asks
+
+
+def _sr_pick(texts: list[str], value) -> int | None:
+    from src.autofill.matcher import norm
+    wants = [norm(str(v)) for v in (value if isinstance(value, list) else [value])]
+    opts = [norm(t) for t in texts]
+    for w in wants:
+        for j, o in enumerate(opts):
+            if o == w:
+                return j
+    for w in wants:
+        for j, o in enumerate(opts):
+            if w and (w in o or o in w):
+                return j
+    return None
+
+
+def _sr_fill(page, host, f: dict, value) -> bool:
+    try:
+        if f["type"] == "radio":
+            j = _sr_pick(f["options"], value)
+            if j is None:
+                return False
+            host.locator("spl-radio").nth(j).click(timeout=3000)
+            return True
+        if f["type"] == "checkbox":
+            if str(value).lower() in ("true", "yes", "1", "checked", "on") or value is True:
+                host.click(timeout=3000)
+            return True
+        if f["type"] == "select":
+            host.locator("input").first.click(timeout=3000)
+            time.sleep(1.0)
+            items = page.locator("spl-dropdown-item:visible")
+            texts = [re.sub(r"\s+", " ", items.nth(k).text_content() or "").strip() for k in range(min(items.count(), 200))]
+            j = _sr_pick(texts, value)
+            if j is None:
+                page.keyboard.press("Escape")
+                return False
+            items.nth(j).click(timeout=3000)
+            time.sleep(0.5)
+            return True
+        box = host.locator("input, textarea").first
+        box.click(timeout=3000)
+        box.fill(str(value))
+        box.press("Tab")
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _forward_ats(page_request: dict) -> dict:
     """The userscript's requests; a question a site refused to leave empty goes as required."""
     if (page_request.get("url") or "").endswith("/autofill/match") and page_request.get("data"):
@@ -485,6 +696,30 @@ def _open_form(page, site: sites.Site, url: str) -> str:
     return "none"
 
 
+#: Most pages a form in steps may have before its Submit.
+MAX_STEPS = 5
+NEXT = re.compile(r"^\s*(next|continue|next step|save and continue|save & continue|proceed)\s*$", re.I)
+#: What the page is now (its visible fields' ids and labels): unchanged after Next = not moved on.
+_FIELDS_SIG_JS = """() => { const roots=[document]; for (let i=0;i<roots.length;i++) for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
+    return roots.flatMap(r => [...r.querySelectorAll('input,select,textarea')]).filter(e => e.offsetWidth || e.offsetHeight)
+        .map(e => e.id || e.name || e.type).join('|'); }"""
+
+
+def find_next(page):
+    """The form's "Next" (by its words, or by role when the words are slotted into a web component)."""
+    b = find_button(page, NEXT)
+    if b is not None:
+        return b
+    try:
+        loc = page.get_by_role("button", name=NEXT)
+        for i in range(loc.count() - 1, -1, -1):
+            if loc.nth(i).is_visible() and loc.nth(i).is_enabled():
+                return loc.nth(i)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
     """Apply to one job (``job``: job_id, site, url, apply_url). Never guesses."""
     job_id = job["job_id"]
@@ -511,42 +746,77 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         pass
     _inject(page, job_id)
     wait_filled(page)
-    lever_location(page, log)
-    if problems(page) + empty_required(page):
-        # A form that redraws itself after the upload (Workable reads the resume, Greenhouse
-        # reveals follow-ups) can be caught mid-change: let the userscript's next pass settle
-        # before the questions are collected, so one met late is asked, not skipped (#290).
-        time.sleep(3)
-        wait_filled(page, limit_s=20, quiet_s=4)
-    fallbacks = page.evaluate("() => window.__jabFallbacks || []")
-    # Answers it filled but is unsure of (a rule's answer, an answer not yet trusted): asked once
-    # on Telegram, "keep" or the operator's own, then remembered; never sent unconfirmed (#290).
-    doubts = [dict(d, doubt=True) for d in page.evaluate("() => window.__jabDoubts || []")
-              if (d.get("question") or "").strip()] if bool(cfg().get("ask_doubts", True)) else []
-    if captcha(page):
-        return Outcome("captcha", "the site shows a CAPTCHA", record_failure(page, job_id, "captcha", "CAPTCHA before Submit",
-                                                                             job_url=job.get("url", "")))
-    # A role that needs a US security clearance or US citizenship (DoD, government contractors):
-    # the operator can't honestly get through it, so it is skipped, not asked (#290).
-    clearance = next((q for q in [d.get("question") or "" for d in fallbacks + doubts] + [_text(page, 30000)]
-                      if US_CLEARANCE.search(q)), None)
-    if clearance is not None:
-        return Outcome("ineligible", "needs a US security clearance or US citizenship",
-                       _shot(page, job_id, "ineligible"), [clearance[:200]])
-    asks = (fallbacks if bool(cfg().get("ask_unknown", True)) else []) + doubts
-    if asks:
-        # Unknown questions and unconfirmed answers: never sent. The job waits for the operator.
-        for d in asks:
-            d["shot"] = question_shot(page, job_id, d.get("question") or "")
-        return Outcome("waiting", f"{len(asks)} question(s) need your answer on Telegram",
-                       _shot(page, job_id, "waiting"), [d.get("question") or "" for d in asks],
-                       [f"{(d.get('question') or '')[:90]} → {d.get('answer') if d.get('answer') is not None else '(no guess)'}" for d in asks], asks=asks)
-    left = problems(page) + empty_required(page)
-    if left:
-        return _fail(page, job, "unanswered", "skipped", "a question has no stored answer", left)
-    if resume_attached(page, settings.resume_filename) is False:
-        return _fail(page, job, "resume", "skipped", "the tailored resume did not upload")
-    submit = find_button(page, site.submit)
+    # A form in steps (SmartRecruiters: details, then the company's questions): each page is filled
+    # and checked like a one-page form, then "Next"; Submit only on the last one.
+    for step in range(MAX_STEPS):
+        lever_location(page, log)
+        if step == 0 and sites.kind(job["site"]) == "smartrecruiters":
+            time.sleep(3)  # the resume is read, its entries opened
+            smartrecruiters_finish(page, log)
+            wait_filled(page, limit_s=15, quiet_s=3)
+        if problems(page) + empty_required(page):
+            # A form that redraws itself after the upload (Workable reads the resume, Greenhouse
+            # reveals follow-ups) can be caught mid-change: let the userscript's next pass settle
+            # before the questions are collected, so one met late is asked, not skipped (#290).
+            time.sleep(3)
+            wait_filled(page, limit_s=20, quiet_s=4)
+        fallbacks = page.evaluate("() => window.__jabFallbacks || []")
+        if sites.kind(job["site"]) == "smartrecruiters":
+            # Its question components: read and filled here; the userscript saw them without words.
+            fallbacks = [d for d in fallbacks if (d.get("question") or "").strip()]
+            extra = smartrecruiters_questions(page, job_id, log)
+            fallbacks += [d for d in extra if not d.get("doubt")]
+            sr_doubts = [d for d in extra if d.get("doubt")]
+        else:
+            sr_doubts = []
+        # Answers it filled but is unsure of (a rule's answer, an answer not yet trusted): asked once
+        # on Telegram, "keep" or the operator's own, then remembered; never sent unconfirmed (#290).
+        doubts = ([dict(d, doubt=True) for d in page.evaluate("() => window.__jabDoubts || []")
+                   if (d.get("question") or "").strip()] + sr_doubts) if bool(cfg().get("ask_doubts", True)) else []
+        if captcha(page):
+            return Outcome("captcha", "the site shows a CAPTCHA", record_failure(page, job_id, "captcha", "CAPTCHA before Submit",
+                                                                                 job_url=job.get("url", "")))
+        # A role that needs a US security clearance or US citizenship (DoD, government contractors):
+        # the operator can't honestly get through it, so it is skipped, not asked (#290).
+        clearance = next((q for q in [d.get("question") or "" for d in fallbacks + doubts] + [_text(page, 30000)]
+                          if US_CLEARANCE.search(q)), None)
+        if clearance is not None:
+            return Outcome("ineligible", "needs a US security clearance or US citizenship",
+                           _shot(page, job_id, "ineligible"), [clearance[:200]])
+        asks = (fallbacks if bool(cfg().get("ask_unknown", True)) else []) + doubts
+        if asks:
+            # Unknown questions and unconfirmed answers: never sent. The job waits for the operator.
+            for d in asks:
+                d["shot"] = question_shot(page, job_id, d.get("question") or "")
+            return Outcome("waiting", f"{len(asks)} question(s) need your answer on Telegram",
+                           _shot(page, job_id, "waiting"), [d.get("question") or "" for d in asks],
+                           [f"{(d.get('question') or '')[:90]} → {d.get('answer') if d.get('answer') is not None else '(no guess)'}" for d in asks], asks=asks)
+        left = problems(page) + empty_required(page)
+        if left:
+            return _fail(page, job, "unanswered", "skipped", "a question has no stored answer", left)
+        if step == 0 and resume_attached(page, settings.resume_filename) is False:
+            return _fail(page, job, "resume", "skipped", "the tailored resume did not upload")
+        submit = find_button(page, site.submit)
+        if submit is not None:
+            break
+        nxt = find_next(page)
+        if nxt is None:
+            break
+        url_before, fields_before = page.url, page.evaluate(_FIELDS_SIG_JS)
+        nxt.click()
+        log.info("atsapply_next_page", job_id=job_id, step=step + 1)
+        time.sleep(2.5)
+        try:
+            page.wait_for_load_state("networkidle", timeout=10000)
+        except Exception:  # noqa: BLE001
+            pass
+        if page.url == url_before and page.evaluate(_FIELDS_SIG_JS) == fields_before:
+            # Still the same page: it refused to move on (a box it wants is empty).
+            return _fail(page, job, "next-refused", "skipped", "the site refused the form",
+                         problems(page) + empty_required(page))
+        if page.evaluate("() => !window.__jabAutoApply"):
+            _inject(page, job_id)  # a new document: the userscript again
+        wait_filled(page)
     if submit is None:
         return _fail(page, job, "no-submit", "error", "no Submit button found")
     review, review_text = record_review(page, job_id)

@@ -197,6 +197,14 @@ def test_workables_yes_no_boxes_are_ticked(board) -> None:
     assert page.evaluate("() => window.__wk") == "false"   # No: a citizen needs no sponsorship
 
 
+def test_a_form_in_steps_is_filled_page_by_page(board) -> None:
+    """SmartRecruiters, 2026-12-11: details, then "Next" to the company's questions and Submit."""
+    page, out = _apply(board, FORM + "&steps=1")
+    assert out.status == "applied", out
+    assert page.evaluate("() => window.__steps") == 2
+    assert page.evaluate("() => window.__auth") == "Yes"
+
+
 def test_cloudflares_box_after_submit_is_a_captcha(board, monkeypatch) -> None:
     """Weekday (Workable), live 2026-12-09: "Verify you are human" and a stuck "Submitting..."."""
     monkeypatch.setattr(ats, "CONFIRM_WAIT_S", 5.0)

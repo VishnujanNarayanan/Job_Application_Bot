@@ -138,6 +138,27 @@ if (q.get('captcha')) {
   f.style.cssText = 'width:400px;height:580px;border:0;display:block';
   document.body.appendChild(f);
 }
+if (q.get('steps')) {  // SmartRecruiters: the details, then "Next" to the company's questions and Submit
+  const f = document.getElementById('application-form'), sub = document.getElementById('submit');
+  const page2 = document.createElement('div');
+  page2.id = 'page2';
+  page2.style.display = 'none';
+  page2.innerHTML = '<div class="field"><label for="q_auth">Are you legally authorized to work in India?<span>*</span></label>' +
+    '<select id="q_auth" required aria-required="true"><option value="">Select...</option><option>Yes</option><option>No</option></select></div>';
+  f.insertBefore(page2, document.getElementById('errors'));
+  sub.style.display = 'none';
+  const next = document.createElement('button');
+  next.type = 'button'; next.id = 'next'; next.textContent = 'Next';
+  f.insertBefore(next, sub);
+  next.addEventListener('click', () => {
+    if (!document.getElementById('first_name').value.trim() || !resume.files.length) {
+      document.getElementById('errors').textContent = 'Please complete the required fields';
+      return;  // stays on the first page
+    }
+    for (const el of [...f.children]) if (!['page2', 'errors', 'submit'].includes(el.id)) el.style.display = 'none';
+    page2.style.display = ''; sub.style.display = ''; window.__steps = 2;
+  });
+}
 const resume = document.getElementById('resume');
 if (resume) resume.addEventListener('change', (e) => {
   document.getElementById('resume-name').textContent = e.target.files[0] ? e.target.files[0].name : '';
@@ -194,6 +215,10 @@ if (form) form.addEventListener('submit', (e) => {
   }
   window.__submitted = {first: v('first_name'), email: v('email'), sponsor: v('q_sponsor'), heard: v('q_heard'),
                         resume: resume.files[0].name};
+  if (q.get('steps')) {
+    if (!document.getElementById('q_auth').value) { document.getElementById('errors').textContent = 'Please answer: authorized'; return; }
+    window.__auth = document.getElementById('q_auth').value;
+  }
   if (q.get('silent')) return;  // sent, but the page shows nothing
   if (q.get('code')) {
     document.getElementById('app').innerHTML = '<h2>Verify your email</h2><p>Enter the 8-character code sent to your email to finish your application.</p><input id="code">';
