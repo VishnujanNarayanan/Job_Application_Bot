@@ -93,6 +93,11 @@ if (q.get('wkradio')) {  // Workable's Yes / No: boxes around hidden radios; onl
     box.querySelectorAll('[role=radio]').forEach((w) => w.setAttribute('aria-checked', String(w.contains(r))));
   }));
 }
+if (q.get('busy')) {  // Rippling: the submit is greyed while the site reads the resume, then comes back
+  const b = document.getElementById('submit');
+  b.disabled = true; b.setAttribute('aria-disabled', 'true');
+  setTimeout(() => { b.disabled = false; b.setAttribute('aria-disabled', 'false'); }, 6000);
+}
 if (q.get('wkicons')) {  // Workable (CoverGo): the radio box holds only an icon whose <desc> says
   // "SVGs not supported by this browser."; the option's words are a sibling named by aria-labelledby
   const opts = ['No experience', 'Less than 2 years', '2\u20134 years', '5\u20137 years', '8+ years'];

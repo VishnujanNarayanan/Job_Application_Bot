@@ -214,6 +214,33 @@ def find_button(page, pattern: re.Pattern):
     return found
 
 
+def _disabled_button(page, pattern: re.Pattern) -> bool:
+    """A matching control is on the page but greyed out (Rippling greys "Apply" while it reads the resume)."""
+    for b in page.query_selector_all("button, input[type=submit], [role=button]"):
+        try:
+            if not b.is_visible() or b.is_enabled() and b.get_attribute("aria-disabled") != "true":
+                continue
+            words = [(b.inner_text() or "").strip(), (b.get_attribute("aria-label") or "").strip(),
+                     (b.get_attribute("value") or "").strip()]
+            if any(w and pattern.match(w) for w in words):
+                return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
+
+
+def wait_for_button(page, pattern: re.Pattern, limit_s: float = 90):
+    """The submit control, waiting while it is shown greyed out (the site still busy); None if absent."""
+    deadline = time.time() + limit_s
+    while True:
+        found = find_button(page, pattern)
+        if found is not None and found.get_attribute("aria-disabled") != "true":
+            return found
+        if time.time() > deadline or not _disabled_button(page, pattern):
+            return found
+        time.sleep(2)
+
+
 def _shot(page, job_id: str, tag: str) -> str:
     SHOTS.mkdir(parents=True, exist_ok=True)
     path = SHOTS / f"{datetime.now():%Y%m%d-%H%M%S}-{_safe(job_id)}-{tag}.png"
@@ -568,6 +595,8 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
     for f in found:
         d = decisions.get(f["ref"]) or {}
         action, value = d.get("action"), d.get("value")
+        if action == "skip":
+            continue  # left empty on purpose ("your LinkedIn email, if applicable"): never asked
         if action not in ("fill", "review") or value in (None, "", []):
             if f["required"] or f["type"] != "checkbox":
                 asks.append({"question": f["label"], "answer": None, "type": f["type"], "options": f["options"][:20]})
@@ -613,10 +642,20 @@ def _sr_fill(page, host, f: dict, value) -> bool:
                 host.click(timeout=3000)
             return True
         if f["type"] == "select":
-            host.locator("input").first.click(timeout=3000)
-            time.sleep(1.0)
+            box = host.locator("input").first
             items = page.locator("spl-dropdown-item:visible")
-            texts = [re.sub(r"\s+", " ", items.nth(k).text_content() or "").strip() for k in range(min(items.count(), 200))]
+            texts: list[str] = []
+            # The list may not open on the first click (focus left on it by the reader), and a long
+            # one opens only once typed into: click, then click again, then type the answer (LinkedIn's Gender).
+            for attempt in range(3):
+                if attempt < 2:
+                    box.click(timeout=3000)
+                else:
+                    box.fill(str(value[0] if isinstance(value, list) else value)[:20])
+                time.sleep(1.0)
+                texts = [re.sub(r"\s+", " ", items.nth(k).text_content() or "").strip() for k in range(min(items.count(), 200))]
+                if texts:
+                    break
             j = _sr_pick(texts, value)
             if j is None:
                 page.keyboard.press("Escape")
@@ -802,7 +841,7 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             return _fail(page, job, "unanswered", "skipped", "a question has no stored answer", left)
         if step == 0 and resume_attached(page, settings.resume_filename) is False:
             return _fail(page, job, "resume", "skipped", "the tailored resume did not upload")
-        submit = find_button(page, site.submit)
+        submit = wait_for_button(page, site.submit)
         if submit is not None:
             break
         nxt = find_next(page)

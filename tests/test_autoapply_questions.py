@@ -384,3 +384,15 @@ def test_a_tick_all_doubt_comes_with_the_bots_picks_ticked(bot) -> None:
                     "answer": ["Python", "Go"], "doubt": True}], JOB)
     rows = sent[0][1]["reply_markup"]["inline_keyboard"]
     assert [r[0]["text"].split()[0] for r in rows[:3]] == ["☑️", "☑️", "⬜"] and rows[-2][0]["text"] == "✅ Done (2 picked)"
+
+
+def test_a_question_answered_for_this_job_and_asked_again_is_flagged(bot) -> None:
+    """LinkedIn on SmartRecruiters, 2026-12-11: answered, yet the same box asked every 4 minutes."""
+    sent, learned, updates = bot
+    ask = {"question": "Gender", "options": ["Male", "Female"]}
+    questions.ask([ask], JOB)
+    _tap(updates, 1, "qa:q1:0")
+    questions.poll()
+    assert questions.answered_before([ask], JOB) == ["Gender"]
+    assert questions.answered_before([ask], {**JOB, "job_id": "linkedin-li-9"}) == []   # another job: fine
+    assert questions.answered_before([{"question": "Pronouns"}], JOB) == []

@@ -313,6 +313,17 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
     return ids
 
 
+def answered_before(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
+    """Questions this same job already had answered (by the operator or the rules) that its form
+    asks again: the answer didn't go in. Asking again would loop (LinkedIn on SmartRecruiters,
+    2026-12-11: the same three questions every 4 minutes)."""
+    jid = job.get("job_id")
+    if not jid:
+        return []
+    done = {q["key"] for q in load()["questions"] if q.get("answer") is not None and jid in (q.get("jobs") or [])}
+    return [a.get("question") or "" for a in asks if _norm(a.get("question") or "") in done]
+
+
 def unanswered(ids: list[str]) -> list[str]:
     state = load()
     have = {q["id"]: q for q in state["questions"]}
