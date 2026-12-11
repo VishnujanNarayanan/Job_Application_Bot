@@ -587,9 +587,11 @@ def _sr_pick(texts: list[str], value) -> int | None:
         for j, o in enumerate(opts):
             if o == w:
                 return j
+    # Then whole words, never letters: "male" is inside "female".
     for w in wants:
+        ww = set(w.split())
         for j, o in enumerate(opts):
-            if w and (w in o or o in w):
+            if ww and o and (ww <= set(o.split()) or set(o.split()) <= ww):
                 return j
     return None
 

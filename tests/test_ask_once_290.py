@@ -379,3 +379,15 @@ def test_worked_with_the_hiring_company_is_never_the_skills_yes(paths, label) ->
 
 def test_worked_with_a_skill_is_still_yes(paths) -> None:
     assert _match(paths, "Have you worked with Kafka?", ["Yes", "No"], company="NielsenIQ")["value"] == "Yes"
+
+
+def test_an_option_is_matched_by_whole_words() -> None:
+    from src.atsapply.apply import _sr_pick
+    assert _sr_pick(["Female", "Male", "Prefer not to say"], "Male") == 1   # "male" is inside "female"
+    assert _sr_pick(["Woman", "Man (Male)", "Decline"], "Male") == 1
+
+
+def test_a_former_employees_email_is_neither_the_email_nor_the_linkedin_url(paths) -> None:
+    d = _match(paths, "Please provide your LinkedIn or Microsoft full email address, if applicable.")
+    assert d.get("key") not in ("email", "linkedin")
+    assert _match(paths, "LinkedIn Profile").get("key") == "linkedin"

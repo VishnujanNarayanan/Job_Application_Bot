@@ -33,7 +33,7 @@ fields:
     attrs: ["last name", "lastname", "family name", "lname", "legalname lastname", "legal name section last name"]
   email:
     asks: ["email", "e mail", "email address", "email id"]
-    not: ["confirm", "re enter", "retype", "referrer", "manager", "reference", "alternate", "alternative", "secondary"]
+    not: ["confirm", "re enter", "retype", "referrer", "manager", "reference", "alternate", "alternative", "secondary", "if applicable"]
     attrs: ["email"]
   email_confirm:
     asks: ["confirm email", "confirm your email", "re enter email", "retype email", "verify email"]
@@ -127,6 +127,7 @@ fields:
   # --- links ----------------------------------------------------------------
   linkedin:
     asks: ["linkedin", "linkedin url", "linkedin profile", "linked in"]
+    not: ["email", "e mail", "worked at", "previously", "employee", "learning", "premium", "hear about", "heard about", "find out"]
     attrs: ["linkedin"]
   github:
     asks: ["github", "github url", "github profile", "git hub"]
