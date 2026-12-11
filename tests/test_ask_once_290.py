@@ -349,3 +349,23 @@ def test_an_upload_box_labelled_drop_or_select_is_read_from_its_heading(paths) -
 def test_last_work_day_is_not_the_notice_period(paths) -> None:
     d = _match(paths, "if serving notice, what is your last work day?")
     assert d.get("key") != "notice_period"
+
+
+def test_a_lone_letter_never_matches_a_stored_question(paths) -> None:
+    # "X (fka Twitter)" is "X" once brackets go; "Class X percentage" must not answer it.
+    _ask(paths, "Class X percentage", "92%")
+    assert _match(paths, "Class X percentage")["value"] == "92%"
+    assert _match(paths, "X (fka Twitter)").get("value") != "92%"
+
+
+def test_a_message_to_the_hiring_team_is_not_the_current_company(paths) -> None:
+    d = _match(paths, "Let the company know about your interest working there")
+    assert d.get("key") != "current_company"
+
+
+def test_a_wordless_upload_box_gets_the_resume(paths) -> None:
+    # SmartRecruiters: "Choose a file or drop it here" / "10MB size limit", its heading out of reach.
+    facts = load_facts(paths[0], paths[1], paths[2])
+    d = match_form([{"ref": "r", "label": "Choose a file or drop it here", "context": "10MB size limit",
+                     "type": "file"}], facts)[0]
+    assert d["action"] == "resume"

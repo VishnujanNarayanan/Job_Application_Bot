@@ -146,10 +146,15 @@ def empty_required(page) -> list[str]:
 def resume_attached(page, filename: str) -> bool | None:
     """Did the tailored PDF go up? True / False, or None when the page asks for no file at all."""
     stem = filename.rsplit(".", 1)[0]
+    # Web components too (SmartRecruiters keeps its upload boxes and the file's name in shadow roots).
     return page.evaluate("""(stem) => {
-        const files = [...document.querySelectorAll('input[type=file]')];
+        const roots = [document];
+        for (let i = 0; i < roots.length; i++)
+            for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
+        const files = roots.flatMap(r => [...r.querySelectorAll('input[type=file]')]);
         if (files.some(f => f.files && [...f.files].some(x => /\\.pdf$/i.test(x.name)))) return true;
-        const text = document.body.innerText || '';
+        // The page's shown text (never its scripts'), and the text inside its web components.
+        const text = [document.body.innerText || '', ...roots.slice(1).map(r => r.textContent || '')].join(' ');
         if (stem && text.includes(stem)) return true;
         const asks = files.length > 0 || /\\b(resume|résumé|cv)\\b/i.test(text) && /upload|attach|drop/i.test(text);
         return asks ? false : null; }""", stem)
