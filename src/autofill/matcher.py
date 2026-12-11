@@ -556,7 +556,10 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
         small, big = sorted((qc, ac), key=len)
         # A bare "No" / "Yes" (an option read as a question) is inside every question with that
         # word: "If no, please stipulate" got the "Yes" saved for "No" (#290).
-        if score < LIKELY and small <= big and len(big) - len(small) <= 2 and not small <= _BARE_WORDS:
+        # A lone letter or two is too little to go on: "X (fka Twitter)" is "X" once brackets go,
+        # and "X" is inside "Class X percentage" (SmartRecruiters got the 10th marks).
+        if score < LIKELY and small <= big and len(big) - len(small) <= 2 and not small <= _BARE_WORDS \
+                and any(len(w) >= 3 for w in small):
             score = LIKELY
     qo, ao = _option_set(options), _option_set(ask_options)
     if (len(qo) >= 3 and len(ao) >= 3 and not qo <= _COMMON_OPTIONS
@@ -1101,7 +1104,8 @@ _NOT_SKILL = re.compile(
     r"\b(sponsor\w*|visa|relocat\w*|criminal|convicted|felony|relative\w*|related to|disabilit\w*|veteran|"
     r"notice period|serving (your |the )?notice|relieved|graduat\w*|degree|backlog\w*|bond|night shift|shift|travel|age|gender|"
     r"currently employed|worked (for|at|with) (us|this company)|previously (worked|employed)|employee of|"
-    r"non compete|offer|interviewed|applied)\b")
+    r"non compete|offer|interviewed|applied|in the past|ever (worked|been)|formerly|former|"
+    r"worked (with|for|at) [a-z0-9 ]{1,40} before)\b")
 
 
 def _experience_unit(question: str) -> str:
@@ -1417,8 +1421,15 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
 
 #: A file box's label that only says how to upload, not what: "Drop or select (.doc / .docx / .pdf)".
 _UPLOAD_ONLY = re.compile(r"^((drag|drop|select|choose|browse|upload|attach|click|or|and|n|to|here|a|an|the|your|"
-                          r"file|files|document|documents|from|computer|device|max|size|mb|kb|\d+|doc|docx|pdf|rtf|"
-                          r"odt|txt|allowed|types?|formats?|accepted|supported)\b ?)*$")
+                          r"file|files|document|documents|from|computer|device|max|maximum|size|limit|it|mb|kb|\d+(mb|kb)?|doc|"
+                          r"docx|pdf|rtf|odt|txt|allowed|types?|formats?|accepted|supported)\b ?)*$")
+
+
+def _upload_question(f: dict[str, Any]) -> dict[str, Any]:
+    context = f.get("context") or ""
+    if context and not _UPLOAD_ONLY.match(norm(context)):
+        return {**f, "label": context}
+    return {**f, "label": "Resume"}
 
 
 def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
@@ -1449,9 +1460,17 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                   and _NUMERIC_ASK.search(question_text(f)) else f for f in fields]
     # An upload box whose label is only the drop zone's own words ("Drop or select (.doc / .pdf)",
     # Rippling) asks what the words around it say ("... Résumé", "... Cover letter").
-    fields = [{**f, "label": f.get("context") or ""} if (f.get("type") or "").lower() == "file"
-              and f.get("context") and _UPLOAD_ONLY.match(norm(f.get("label") or "")) else f for f in fields]
+    # One whose words around say nothing either (SmartRecruiters: "Choose a file or drop it here",
+    # "10MB size limit", its "Resume" heading out of reach in a web component) is the resume: what
+    # a bare upload box on an application form is for.
+    fields = [_upload_question(f) if (f.get("type") or "").lower() == "file"
+              and _UPLOAD_ONLY.match(norm(f.get("label") or "")) else f for f in fields]
     matched = [(f, _key_for(f, extra)) for f in fields]
+    # "Have you worked with Nielsen?" asked by Nielsen is about the company, not a skill: never the
+    # skills rule's Yes (a false declaration, SmartRecruiters 2026-12-11).
+    if names:
+        matched = [(f, None if k == "skill_experience" and "company" in norm(mask_company(question_text(f), names)).split()
+                    and "company" not in norm(question_text(f)).split() else k) for f, k in matched]
     # Consent boxes: the Easy Apply bot ticks them (an unticked one fails the application); in the
     # operator's own browser they stay for the operator to tick.
     if not auto:
