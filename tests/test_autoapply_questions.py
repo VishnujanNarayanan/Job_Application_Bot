@@ -340,3 +340,38 @@ def test_a_typed_answer_can_be_changed_too(bot) -> None:
     updates.append({"update_id": 3, "message": {"message_id": 7, "chat": {"id": 42}, "text": "The data work",
                                                 "reply_to_message": {"message_id": mid}}})
     assert questions.poll() == 1 and learned[-1]["value"] == "The data work"
+
+
+LANGS = ["Go", "Python", "Node.js / TypeScript", "Java", "Rust", "Other (please specify in open text)"]
+
+
+def test_select_all_that_apply_takes_several_answers(bot) -> None:
+    """Jeeves (Lever), 2026-12-11: a tick-all question stopped at one tap."""
+    sent, learned, updates = bot
+    ids = questions.ask([{"question": "Which server-side languages have you used professionally? (Select all that apply)",
+                          "options": LANGS, "type": "checkbox_group"}], JOB)
+    rows = sent[0][1]["reply_markup"]["inline_keyboard"]
+    assert rows[0][0] == {"text": "⬜ Go", "callback_data": "qm:q1:0"} and rows[-1][0]["callback_data"] == "qd:q1"
+    _tap(updates, 1, "qd:q1")                     # Done with nothing ticked: ignored
+    _tap(updates, 2, "qm:q1:2")
+    _tap(updates, 3, "qm:q1:1")
+    _tap(updates, 4, "qm:q1:3")
+    _tap(updates, 5, "qm:q1:3")                   # untick Java
+    assert questions.poll() == 0 and questions.unanswered(ids) == ids
+    marks = sent[-1][1]["reply_markup"]["inline_keyboard"]
+    assert sent[-1][0] == "editMessageReplyMarkup" and [r[0]["text"].split()[0] for r in marks[:4]] == ["⬜", "☑️", "☑️", "⬜"]
+    assert marks[-1][0]["text"] == "✅ Done (2 picked)"
+    _tap(updates, 6, "qd:q1")
+    assert questions.poll() == 1 and questions.unanswered(ids) == []
+    assert learned[-1]["value"] == ["Python", "Node.js / TypeScript"]     # in the form's order
+    assert "Python, Node.js / TypeScript" in sent[-1][1]["text"]
+
+
+def test_a_tick_all_answer_reopens_with_its_ticks(bot) -> None:
+    sent, learned, updates = bot
+    questions.ask([{"question": "Cloud platforms used? (Select all that apply)", "options": ["AWS", "GCP", "Azure"]}], JOB)
+    _tap(updates, 1, "qm:q1:0")
+    _tap(updates, 2, "qd:q1")
+    _tap(updates, 3, "qc:q1")
+    questions.poll()
+    assert [r[0]["text"] for r in sent[-1][1]["reply_markup"]["inline_keyboard"][:3]] == ["☑️ AWS", "⬜ GCP", "⬜ Azure"]

@@ -170,6 +170,30 @@ def _doubt_message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[st
     return text, {"inline_keyboard": rows + _empty_row(q)}
 
 
+def _shown(answer: Any) -> str:
+    return ", ".join(map(str, answer)) if isinstance(answer, list) else str(answer)
+
+
+_MANY = re.compile(r"select all|all that apply|choose all|tick all|check all|select (one or )?more|multiple", re.I)
+
+
+def is_multi(q: dict[str, Any]) -> bool:
+    """A question taking several answers: tick boxes, or "(Select all that apply)" (Jeeves, 2026-12-11)."""
+    return bool(q.get("options")) and ((q.get("type") or "") in ("checkbox_group", "multiselect")
+                                       or bool(_MANY.search(q.get("question") or "")))
+
+
+def _multi_rows(q: dict[str, Any], opts: list[str]) -> list[list[dict[str, str]]]:
+    """Each option toggles (☑️ / ⬜); Done saves them all."""
+    picked = set(q.get("picked") or [])
+    rows = [[{"text": ("☑️ " if o in picked else "⬜ ") + o[:56], "callback_data": f"qm:{q['id']}:{i}"}]
+            for i, o in enumerate(opts[:12])]
+    n = len(picked)
+    rows.append([{"text": f"✅ Done ({n} picked)" if n else "✅ Done (tick one or more first)",
+                  "callback_data": f"qd:{q['id']}"}])
+    return rows
+
+
 def _change_markup(q: dict[str, Any]) -> dict[str, Any]:
     """An answered question keeps one button: a wrong tap is changed by tapping it (operator, 2026-12-11)."""
     return {"inline_keyboard": [[{"text": "✏️ Change answer", "callback_data": f"qc:{q['id']}"}]]}
@@ -191,15 +215,17 @@ def reopen(q: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
     """"Change answer": the question is open again with every choice; the new answer replaces the old
     one in the learned answers (same wording), and jobs not yet applied use it."""
     old = q.get("answer")
-    q.update(answer=None, changing=True, previous=old)
+    q.update(answer=None, changing=True, previous=old,
+             picked=list(old) if isinstance(old, list) else ([old] if old in (q.get("options") or []) else []))
     q.pop("answered_at", None)
     q.pop("prompt_id", None)
     plain = {k: v for k, v in q.items() if k not in ("doubt", "guess", "note")}
     if q.get("doubt") and q.get("options") and q.get("guess") and q["guess"] not in q["options"]:
         plain["options"] = [str(q["guess"])] + list(q["options"])  # a doubt's buttons left its guess out
     text, markup = _message(plain, {"company": q.get("company") or "?", "role": "change"})
-    text = f"✏️ Changing your answer (was: {old})\n\n" + text.split("\n\nAsked by", 1)[0] \
-        + "\n\nTap the right answer; it replaces the old one for every later form."
+    text = f"✏️ Changing your answer (was: {_shown(old)})\n\n" + text.split("\n\nAsked by", 1)[0] \
+        + ("\n\nTick every answer that applies, then Done; it replaces the old one for every later form."
+           if is_multi(plain) else "\n\nTap the right answer; it replaces the old one for every later form.")
     q["options"] = plain.get("options") or q.get("options") or []
     return text, markup
 
@@ -210,7 +236,7 @@ def _empty_row(q: dict[str, Any]) -> list[list[dict[str, str]]]:
 
 
 def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
-    if q.get("doubt"):
+    if q.get("doubt") and not is_multi(q):
         return _doubt_message(q, job)
     text = (f"❓ {q['question']}\n\n"
             f"Asked by {job.get('company', '?')} — {job.get('role', '?')}. That job waits, unapplied, "
@@ -223,8 +249,11 @@ def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any
     if opts:
         # Telegram shows 12 buttons at most; a longer list (every currency, every country) keeps
         # all its options, and the answer can be typed: it is matched to the list when used.
-        rows = [[{"text": o[:60], "callback_data": f"qa:{q['id']}:{i}"}] for i, o in enumerate(opts[:12])]
         q["options"] = opts
+        if is_multi(q):
+            text += "\n\nSeveral answers allowed: tick each that applies, then Done."
+            return text, {"inline_keyboard": _multi_rows(q, opts) + _empty_row(q)}
+        rows = [[{"text": o[:60], "callback_data": f"qa:{q['id']}:{i}"}] for i, o in enumerate(opts[:12])]
         if len(opts) > 12:
             text += f"\n\n{len(opts)} options, only the first 12 shown: type yours if it isn't here."
             rows.append([{"text": "✍️ Type my own answer", "callback_data": f"qr:{q['id']}"}])
@@ -319,7 +348,7 @@ def _keep(q: dict[str, Any], answer: str) -> None:
                         "source": "", "filled": None, "asked": True}],
                       q.get("url") or "https://www.linkedin.com/jobs/",
                       job={"company": q["company"]} if q.get("company") else None)
-    log.info("questions_answered", id=q["id"], question=q["question"][:120], answer=answer[:120])
+    log.info("questions_answered", id=q["id"], question=q["question"][:120], answer=_shown(answer)[:120])
     why = not_reusable(q, answer)
     if why:
         # Never silently asked again (#290): the operator hears at once that this answer won't be
@@ -338,7 +367,7 @@ def not_reusable(q: dict[str, Any], answer: str) -> str | None:
         from src.autofill.matcher import ats_of, match_form, pay_side
 
         opts = [str(o) for o in q.get("options") or []]
-        if opts and answer not in opts:
+        if opts and isinstance(answer, str) and answer not in opts:
             opts = [answer, *opts]  # a dropdown leaves the picked option out of its list
         ftype = q.get("type") or ("radio" if opts else "text")
         if answer == LEAVE_EMPTY:
@@ -422,7 +451,7 @@ def poll(wait: int = 0) -> int:
     for u in updates:  # feedback first, before any saving
         cq = u.get("callback_query")
         if cq and str(cq.get("message", {}).get("chat", {}).get("id")) == chat:
-            if (cq.get("data") or "").startswith(("qr:", "qc:")):  # the reply box / the choices open
+            if (cq.get("data") or "").startswith(("qr:", "qc:", "qm:")):  # reply box / choices / a tick
                 _call("answerCallbackQuery", callback_query_id=cq["id"])
             else:
                 _call("answerCallbackQuery", callback_query_id=cq["id"], text="Got it, saving…")
@@ -442,6 +471,26 @@ def poll(wait: int = 0) -> int:
                 if str(cq.get("message", {}).get("chat", {}).get("id")) != chat:
                     continue
                 parts = (cq.get("data") or "").split(":")
+                if len(parts) == 3 and parts[0] == "qm" and by_id.get(parts[1]) is not None \
+                        and by_id[parts[1]].get("answer") is None and parts[2].isdigit() \
+                        and int(parts[2]) < len(by_id[parts[1]].get("options") or []):
+                    q = by_id[parts[1]]
+                    opt = q["options"][int(parts[2])]
+                    picked = list(q.get("picked") or [])
+                    picked = [p for p in picked if p != opt] if opt in picked else picked + [opt]
+                    q["picked"] = [o for o in q["options"] if o in picked]  # in the form's order
+                    _call("editMessageReplyMarkup", chat_id=chat, message_id=cq["message"]["message_id"],
+                          reply_markup={"inline_keyboard": _multi_rows(q, q["options"]) + _empty_row(q)})
+                    continue
+                if len(parts) == 2 and parts[0] == "qd" and by_id.get(parts[1]) is not None \
+                        and by_id[parts[1]].get("answer") is None and by_id[parts[1]].get("picked"):
+                    q = by_id[parts[1]]
+                    answer = list(q.pop("picked"))
+                    _keep(q, answer)
+                    saved += 1
+                    done = f"✅ {q['question']}\n→ {_shown(answer)}\n\nSaved; the waiting job is applied on the next run."
+                    _show(chat, cq["message"]["message_id"], done, _change_markup(q), bool(cq["message"].get("photo")))
+                    continue
                 if len(parts) == 2 and parts[0] == "qc" and by_id.get(parts[1]) is not None \
                         and by_id[parts[1]].get("answer") is not None:
                     q = by_id[parts[1]]
