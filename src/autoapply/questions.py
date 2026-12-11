@@ -170,6 +170,40 @@ def _doubt_message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[st
     return text, {"inline_keyboard": rows + _empty_row(q)}
 
 
+def _change_markup(q: dict[str, Any]) -> dict[str, Any]:
+    """An answered question keeps one button: a wrong tap is changed by tapping it (operator, 2026-12-11)."""
+    return {"inline_keyboard": [[{"text": "✏️ Change answer", "callback_data": f"qc:{q['id']}"}]]}
+
+
+def _show(chat: str, message_id: int | None, text: str, markup: dict[str, Any] | None, photo: bool | None = None) -> Any:
+    """Rewrite a question's message in place (its caption when it was sent with its picture)."""
+    if not message_id:
+        return None
+    kw = {"reply_markup": markup} if markup else {}
+    if photo is not True:
+        got = _call("editMessageText", chat_id=chat, message_id=message_id, text=text, **kw)
+        if got or photo is False:
+            return got
+    return _call("editMessageCaption", chat_id=chat, message_id=message_id, caption=text[:1024], **kw)
+
+
+def reopen(q: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    """"Change answer": the question is open again with every choice; the new answer replaces the old
+    one in the learned answers (same wording), and jobs not yet applied use it."""
+    old = q.get("answer")
+    q.update(answer=None, changing=True, previous=old)
+    q.pop("answered_at", None)
+    q.pop("prompt_id", None)
+    plain = {k: v for k, v in q.items() if k not in ("doubt", "guess", "note")}
+    if q.get("doubt") and q.get("options") and q.get("guess") and q["guess"] not in q["options"]:
+        plain["options"] = [str(q["guess"])] + list(q["options"])  # a doubt's buttons left its guess out
+    text, markup = _message(plain, {"company": q.get("company") or "?", "role": "change"})
+    text = f"✏️ Changing your answer (was: {old})\n\n" + text.split("\n\nAsked by", 1)[0] \
+        + "\n\nTap the right answer; it replaces the old one for every later form."
+    q["options"] = plain.get("options") or q.get("options") or []
+    return text, markup
+
+
 def _empty_row(q: dict[str, Any]) -> list[list[dict[str, str]]]:
     """An optional question: a button to leave it empty, on this form and every later one (#290)."""
     return [[{"text": "⬜ Leave it empty", "callback_data": f"qe:{q['id']}"}]] if q.get("optional") else []
@@ -279,6 +313,7 @@ def _keep(q: dict[str, Any], answer: str) -> None:
 
     q["answer"] = answer
     q["answered_at"] = datetime.now().isoformat(timespec="seconds")
+    q.pop("changing", None)
     record_submission([{"question": q["question"], "value": answer, "options": q.get("options") or [],
                         "type": q.get("type") or ("radio" if q.get("options") else "text"),
                         "source": "", "filled": None, "asked": True}],
@@ -348,7 +383,7 @@ def resolve_known() -> int:
     with _locked():
         state = load()
         for q in state["questions"]:
-            if q.get("answer") is not None or q.get("note"):  # a form rejected the known answer: keep asking
+            if q.get("answer") is not None or q.get("note") or q.get("changing"):  # rejected / being changed: ask
                 continue
             ftype = q.get("type") or ("radio" if q.get("options") else "text")
             d = match_form([{"ref": "q", "label": q["question"], "type": ftype, "options": q.get("options") or [],
@@ -387,7 +422,7 @@ def poll(wait: int = 0) -> int:
     for u in updates:  # feedback first, before any saving
         cq = u.get("callback_query")
         if cq and str(cq.get("message", {}).get("chat", {}).get("id")) == chat:
-            if (cq.get("data") or "").startswith("qr:"):  # "type my own answer": the reply box opens
+            if (cq.get("data") or "").startswith(("qr:", "qc:")):  # the reply box / the choices open
                 _call("answerCallbackQuery", callback_query_id=cq["id"])
             else:
                 _call("answerCallbackQuery", callback_query_id=cq["id"], text="Got it, saving…")
@@ -407,6 +442,14 @@ def poll(wait: int = 0) -> int:
                 if str(cq.get("message", {}).get("chat", {}).get("id")) != chat:
                     continue
                 parts = (cq.get("data") or "").split(":")
+                if len(parts) == 2 and parts[0] == "qc" and by_id.get(parts[1]) is not None \
+                        and by_id[parts[1]].get("answer") is not None:
+                    q = by_id[parts[1]]
+                    text, markup = reopen(q)
+                    _show(chat, cq["message"]["message_id"], text, markup, bool(cq["message"].get("photo")))
+                    q["message_id"] = cq["message"]["message_id"]
+                    log.info("questions_reopened", id=q["id"], was=str(q.get("previous"))[:120])
+                    continue
                 if len(parts) == 2 and parts[0] == "qr" and by_id.get(parts[1]) is not None \
                         and by_id[parts[1]].get("answer") is None:
                     # "Type my own answer": a prompt with Telegram's reply box already open on it
@@ -427,10 +470,7 @@ def poll(wait: int = 0) -> int:
                     _keep(q, LEAVE_EMPTY)
                     saved += 1
                     done = f"✅ {q['question']}\n→ left empty\n\nSaved; left empty on every later form, and the waiting job is applied on the next run."
-                    if cq["message"].get("photo"):
-                        _call("editMessageCaption", chat_id=chat, message_id=cq["message"]["message_id"], caption=done[:1024])
-                    else:
-                        _call("editMessageText", chat_id=chat, message_id=cq["message"]["message_id"], text=done)
+                    _show(chat, cq["message"]["message_id"], done, _change_markup(q), bool(cq["message"].get("photo")))
                     continue
                 if len(parts) == 2 and parts[0] == "qk" and by_id.get(parts[1]) is not None \
                         and by_id[parts[1]].get("answer") is None:
@@ -438,10 +478,7 @@ def poll(wait: int = 0) -> int:
                     keep_doubt(q)
                     saved += 1
                     done = f"✅ {q['question']}\n→ {q['guess']} (kept)\n\nSaved; not asked again, and the waiting job is applied on the next run."
-                    if cq["message"].get("photo"):
-                        _call("editMessageCaption", chat_id=chat, message_id=cq["message"]["message_id"], caption=done[:1024])
-                    else:
-                        _call("editMessageText", chat_id=chat, message_id=cq["message"]["message_id"], text=done)
+                    _show(chat, cq["message"]["message_id"], done, _change_markup(q), bool(cq["message"].get("photo")))
                     continue
                 q = by_id.get(parts[1]) if len(parts) == 3 and parts[0] == "qa" else None
                 if q is None or not parts[2].isdigit() or int(parts[2]) >= len(q.get("options") or []):
@@ -450,10 +487,7 @@ def poll(wait: int = 0) -> int:
                 _keep(q, answer)
                 saved += 1
                 done = f"✅ {q['question']}\n→ {answer}\n\nSaved; the waiting job is applied on the next run."
-                if cq["message"].get("photo"):  # a question sent with its picture: edit the caption
-                    _call("editMessageCaption", chat_id=chat, message_id=cq["message"]["message_id"], caption=done)
-                else:
-                    _call("editMessageText", chat_id=chat, message_id=cq["message"]["message_id"], text=done)
+                _show(chat, cq["message"]["message_id"], done, _change_markup(q), bool(cq["message"].get("photo")))
                 continue
             msg = u.get("message") or {}
             if str(msg.get("chat", {}).get("id")) != chat or not (msg.get("text") or msg.get("forward_origin")
@@ -490,12 +524,10 @@ def poll(wait: int = 0) -> int:
                 # Typed into the "your answer" prompt: the prompt goes, the question itself turns ✅.
                 _call("deleteMessage", chat_id=chat, message_id=reply)
                 reply = q.get("message_id")
-                edited = (_call("editMessageText", chat_id=chat, message_id=reply, text=done)
-                          or _call("editMessageCaption", chat_id=chat, message_id=reply, caption=done[:1024])) if reply else None
+                edited = _show(chat, reply, done, _change_markup(q))
             else:
                 photo = bool((msg.get("reply_to_message") or {}).get("photo"))  # a question sent with its picture
-                edited = _call("editMessageCaption", chat_id=chat, message_id=reply, caption=done[:1024]) if photo \
-                    else _call("editMessageText", chat_id=chat, message_id=reply, text=done)
+                edited = _show(chat, reply, done, _change_markup(q), photo)
             if not edited:  # a question sent before this (with a forced-reply prompt) cannot be edited
                 _call("sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"],
                       text="✅ Saved; the waiting job is applied on the next run.")

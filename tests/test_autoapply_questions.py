@@ -288,3 +288,55 @@ def test_a_doubt_without_a_rule_kept_is_saved_as_the_operators_answer(bot, monke
     assert questions.poll() == 1 and questions.unanswered(ids) == []
     assert learned[0]["value"] == "He/Him" and learned[0]["asked"] is True
     assert facts.confirmed_rules() == set()
+
+
+def _tap(updates, uid, data, mid=101):
+    updates.append({"update_id": uid, "callback_query": {"id": "c", "data": data,
+                                                         "message": {"message_id": mid, "chat": {"id": 42}}}})
+
+
+def test_a_wrong_tap_is_changed_with_the_change_button(bot) -> None:
+    """Operator, 2026-12-11: a wrong click is fixed on Telegram; the choices come back."""
+    sent, learned, updates = bot
+    ids = questions.ask([{"question": "Are you willing to relocate?", "options": ["Yes", "No"]}], JOB)
+    _tap(updates, 1, "qa:q1:1")                                    # "No", by mistake
+    assert questions.poll() == 1 and learned[-1]["value"] == "No"
+    done = sent[-1][1]
+    assert done["reply_markup"]["inline_keyboard"][0][0] == {"text": "✏️ Change answer", "callback_data": "qc:q1"}
+
+    _tap(updates, 2, "qc:q1")
+    assert questions.poll() == 0 and questions.unanswered(ids) == ids  # open again
+    shown = sent[-1][1]
+    assert "was: No" in shown["text"] and [r[0]["text"] for r in shown["reply_markup"]["inline_keyboard"]] == ["Yes", "No"]
+    assert questions.resolve_known() == 0                           # never settled by the old answer
+
+    _tap(updates, 3, "qa:q1:0")
+    assert questions.poll() == 1 and learned[-1]["value"] == "Yes" and questions.unanswered(ids) == []
+    assert "changing" not in questions.load()["questions"][0]
+
+
+def test_changing_a_kept_doubt_offers_its_guess_again(bot, monkeypatch, tmp_path) -> None:
+    import src.autofill.facts as facts
+    monkeypatch.setattr(facts, "CONFIRMED_PATH", tmp_path / "confirmed.yaml")
+    sent, learned, updates = bot
+    questions.ask([{"question": "Gender pronouns", "answer": "He/Him", "doubt": True,
+                    "options": ["He/Him", "She/Her", "They/Them"]}], JOB)
+    _tap(updates, 1, "qk:q1")
+    _tap(updates, 2, "qc:q1")
+    questions.poll()
+    assert [r[0]["text"] for r in sent[-1][1]["reply_markup"]["inline_keyboard"]] == ["He/Him", "She/Her", "They/Them"]
+
+
+def test_a_typed_answer_can_be_changed_too(bot) -> None:
+    sent, learned, updates = bot
+    questions.ask([{"question": "Why do you want to join us?"}], JOB)
+    mid = questions.load()["questions"][0]["message_id"]
+    updates.append({"update_id": 1, "message": {"message_id": 6, "chat": {"id": 42}, "text": "typo",
+                                                "reply_to_message": {"message_id": mid}}})
+    questions.poll()
+    _tap(updates, 2, "qc:q1", mid)
+    questions.poll()
+    assert sent[-1][1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "qr:q1"
+    updates.append({"update_id": 3, "message": {"message_id": 7, "chat": {"id": 42}, "text": "The data work",
+                                                "reply_to_message": {"message_id": mid}}})
+    assert questions.poll() == 1 and learned[-1]["value"] == "The data work"
