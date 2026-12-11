@@ -574,7 +574,7 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
         if not ok:
             asks.append({"question": f["label"], "answer": None, "type": f["type"], "options": f["options"][:20]})
         elif action == "review":
-            asks.append({"question": f["label"], "answer": str(value), "type": f["type"],
+            asks.append({"question": f["label"], "answer": value if isinstance(value, list) else str(value), "type": f["type"],
                          "options": f["options"][:20], "doubt": True})
     return asks
 

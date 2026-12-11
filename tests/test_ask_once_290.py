@@ -416,3 +416,26 @@ def test_a_bracketed_instruction_doesnt_turn_the_ctc_amount_into_fixed_or_variab
     # got the "fixed or variable?" answer instead of the amount.
     d = _match(paths, "What is your current CTC (Please include only Fixed+Variable)")
     assert d.get("key") == "current_ctc" and d["value"] == "450000"
+
+
+@pytest.mark.parametrize("label", [
+    "Please provide your LinkedIn or Microsoft full email address, if applicable. (user@linkedin.com or user@microsoft.com)",
+    "If you have previously worked at LinkedIn or Microsoft, please provide your approximate last date of employment.",
+])
+def test_a_follow_up_for_the_companys_own_staff_is_left_empty(paths, label) -> None:
+    d = _match(paths, label, company="LinkedIn")                     # required: says it doesn't apply
+    assert (d["action"], d["value"]) == ("fill", "N/A")
+
+
+def test_a_follow_up_with_a_none_option_picks_it(paths) -> None:
+    d = _match(paths, "If you currently or previously worked at LinkedIn, please select the employment type.",
+               ["LinkedIn - Employee", "None of the above"], company="LinkedIn")
+    assert d["value"] == "None of the above"
+
+
+@pytest.mark.parametrize("label", ["I understand that my application will not be considered if I do not provide a resume.",
+                                   "I acknowledge I have read the job description"])
+def test_an_acknowledgement_box_is_ticked(paths, label) -> None:
+    facts = load_facts(paths[0], paths[1], paths[2])
+    d = match_form([{"ref": "c", "label": label, "type": "checkbox", "required": True}], facts, auto=True)[0]
+    assert d.get("key") == "consent_box" and d["action"] == "fill"

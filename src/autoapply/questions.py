@@ -285,6 +285,9 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
                      "answer": None, "message_id": None}
                 if a.get("doubt"):
                     q.update(doubt=True, rule=rule)
+                if is_multi(q) and q.get("guess"):  # the bot's own picks come ticked, to change or keep
+                    g = q["guess"] if isinstance(q["guess"], list) else [q["guess"]]
+                    q["picked"] = [o for o in q["options"] if o in g]
                 if a.get("required") is False:
                     q["optional"] = True  # offered "Leave it empty"
                 # Where it was asked: the answer is saved as that company's and site's, so the

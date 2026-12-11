@@ -1291,6 +1291,16 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         return Answer("Yes", ["Yes", "Y", "True"]), "fill"
     if key == "employed_here":
         return Answer("No", ["No", "N", "False"]), "fill"
+    if key == "employed_here_followup":
+        opts = [str(o) for o in f.get("options") or []]
+        none = [o for o in opts if re.match(r"\s*(none|no\b|not applicable|n/?a\b|never|i have not|i haven.t|does not apply)", o, re.I)]
+        if none:
+            return Answer(none[0], [none[0]]), "fill"
+        if not f.get("required"):
+            return None, "skip"
+        # Required: a typed box says it doesn't apply; a list with no "none" option is asked.
+        return (Answer("N/A", ["N/A"]), "fill") if not opts and (f.get("type") or "text") in ("text", "textarea", "") \
+            else (None, "unknown")
     if key == "self_rating":
         # Always one below the top (the operator's rule): 9 of 1-10, 4 of 1-5, Advanced of
         # Beginner-Expert. Options that are a scale say where the top is; else the question does.
@@ -1473,6 +1483,15 @@ _EMPLOYED_HERE = re.compile(
     r"( (at|for|with|by|in|of))? (the )?company\b")
 
 
+#: A question only for someone who is or was the hiring company's employee ("company" is its name, masked).
+_EMPLOYED_FOLLOWUP = re.compile(
+    r"\bif (yes|so|applicable)?,? ?you (are |were |have |had )?(currently |ever |previously |formerly )?"
+    r"(or (previously|formerly|currently) )?(been )?(worked|work|working|employed|an employee)( (at|for|with|by))? "
+    r"(the )?company\b"
+    r"|\bcompany (or [\w ]{2,30} )?(full |work |official |corporate )?(email|e mail|alias|employee id|employee number)\b.*\bif applicable\b"
+    r"|\bif applicable\b.*\bcompany (or [\w ]{2,30} )?(full |work |official |corporate )?(email|e mail|alias|employee id)\b")
+
+
 #: A file box's label that only says how to upload, not what: "Drop or select (.doc / .docx / .pdf)".
 _UPLOAD_ONLY = re.compile(r"^((drag|drop|select|choose|browse|upload|attach|click|or|and|n|to|here|a|an|the|your|"
                           r"file|files|document|documents|from|computer|device|max|maximum|size|limit|it|mb|kb|\d+(mb|kb)?|doc|"
@@ -1529,6 +1548,10 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         # asked by that company: always No (the operator never worked at a company applied to).
         matched = [(f, "employed_here" if k in (None, "skill_experience", "current_company")
                     and _EMPLOYED_HERE.match(norm(mask_company(question_text(f), names)))
+                    and "company" not in norm(question_text(f)).split() else k) for f, k in matched]
+        # "If you previously worked at LinkedIn or Microsoft, give your last date / company email /
+        # employment type": a follow-up to a No -- left empty, or its "None" / "Not applicable" option.
+        matched = [(f, "employed_here_followup" if _EMPLOYED_FOLLOWUP.search(norm(mask_company(question_text(f), names)))
                     and "company" not in norm(question_text(f)).split() else k) for f, k in matched]
     # Consent boxes: the Easy Apply bot ticks them (an unticked one fails the application); in the
     # operator's own browser they stay for the operator to tick.

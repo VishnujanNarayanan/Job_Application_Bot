@@ -375,3 +375,11 @@ def test_a_tick_all_answer_reopens_with_its_ticks(bot) -> None:
     _tap(updates, 3, "qc:q1")
     questions.poll()
     assert [r[0]["text"] for r in sent[-1][1]["reply_markup"]["inline_keyboard"][:3]] == ["☑️ AWS", "⬜ GCP", "⬜ Azure"]
+
+
+def test_a_tick_all_doubt_comes_with_the_bots_picks_ticked(bot) -> None:
+    sent, learned, updates = bot
+    questions.ask([{"question": "Languages used (select all that apply)", "options": LANGS, "type": "checkbox_group",
+                    "answer": ["Python", "Go"], "doubt": True}], JOB)
+    rows = sent[0][1]["reply_markup"]["inline_keyboard"]
+    assert [r[0]["text"].split()[0] for r in rows[:3]] == ["☑️", "☑️", "⬜"] and rows[-1][0]["text"] == "✅ Done (2 picked)"

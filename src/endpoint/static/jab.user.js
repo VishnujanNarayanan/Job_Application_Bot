@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.10.7
+// @version      1.10.8
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -153,7 +153,7 @@
       if (WILLING.test(q)) return find(/^\s*yes\b/i) || find(/^(i )?(agree|accept|confirm|acknowledge)/i) || ASK;
       return ASK;
     }
-    if (kind === 'checkbox') return WILLING.test(q) || /\b(agree|consent|acknowledg|accept|confirm|declare|privacy|terms)\b/i.test(q) ? true : ASK;
+    if (kind === 'checkbox') return WILLING.test(q) || /\b(agree|consent|acknowledg|accept|confirm|declare|privacy|terms|certify|attest|i understand|true and (correct|accurate|complete)|best of my knowledge)\b/i.test(q) ? true : ASK;
     if (/\b(how many|number of) years\b|\byears of (experience|exp)\b/i.test(q)) return String(years);
     if (WILLING.test(q)) return 'Yes';
     return ASK;  // a fact about you, or an essay: yours to answer
