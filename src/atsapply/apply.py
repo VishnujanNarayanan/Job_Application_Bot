@@ -214,6 +214,33 @@ def find_button(page, pattern: re.Pattern):
     return found
 
 
+def _disabled_button(page, pattern: re.Pattern) -> bool:
+    """A matching control is on the page but greyed out (Rippling greys "Apply" while it reads the resume)."""
+    for b in page.query_selector_all("button, input[type=submit], [role=button]"):
+        try:
+            if not b.is_visible() or b.is_enabled() and b.get_attribute("aria-disabled") != "true":
+                continue
+            words = [(b.inner_text() or "").strip(), (b.get_attribute("aria-label") or "").strip(),
+                     (b.get_attribute("value") or "").strip()]
+            if any(w and pattern.match(w) for w in words):
+                return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
+
+
+def wait_for_button(page, pattern: re.Pattern, limit_s: float = 90):
+    """The submit control, waiting while it is shown greyed out (the site still busy); None if absent."""
+    deadline = time.time() + limit_s
+    while True:
+        found = find_button(page, pattern)
+        if found is not None and found.get_attribute("aria-disabled") != "true":
+            return found
+        if time.time() > deadline or not _disabled_button(page, pattern):
+            return found
+        time.sleep(2)
+
+
 def _shot(page, job_id: str, tag: str) -> str:
     SHOTS.mkdir(parents=True, exist_ok=True)
     path = SHOTS / f"{datetime.now():%Y%m%d-%H%M%S}-{_safe(job_id)}-{tag}.png"
@@ -802,7 +829,7 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             return _fail(page, job, "unanswered", "skipped", "a question has no stored answer", left)
         if step == 0 and resume_attached(page, settings.resume_filename) is False:
             return _fail(page, job, "resume", "skipped", "the tailored resume did not upload")
-        submit = find_button(page, site.submit)
+        submit = wait_for_button(page, site.submit)
         if submit is not None:
             break
         nxt = find_next(page)

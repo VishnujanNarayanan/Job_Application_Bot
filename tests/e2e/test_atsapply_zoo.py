@@ -205,6 +205,12 @@ def test_a_form_in_steps_is_filled_page_by_page(board) -> None:
     assert page.evaluate("() => window.__auth") == "Yes"
 
 
+def test_a_greyed_submit_is_waited_for(board) -> None:
+    """Forbes Advisor (Rippling), 2026-12-11: "no Submit button found" while it was greyed out."""
+    page, out = _apply(board, FORM + "&busy=1")
+    assert out.status == "applied", out
+
+
 def test_workables_options_are_read_without_their_icons(board) -> None:
     """CoverGo (Workable), 2026-12-11: every option was asked as "SVGs not supported by this browser."
     (its icon's <desc>); the words are a sibling named by aria-labelledby. The years rule picks 2-4."""

@@ -45,7 +45,8 @@ SITES: dict[str, Site] = {
     "keka": Site("keka", re.compile(SUBMIT.pattern + r"|^\s*apply\s*$", re.I), GENERIC_SUCCESS),
     "bamboohr": Site("bamboohr", SUBMIT, GENERIC_SUCCESS),
     "recruitee": Site("recruitee", re.compile(SUBMIT.pattern + r"|^\s*apply( now)?\s*$", re.I), GENERIC_SUCCESS),
-    "rippling": Site("rippling", SUBMIT, GENERIC_SUCCESS),
+    # Rippling's button says "Apply" (Forbes Advisor, 2026-12-11).
+    "rippling": Site("rippling", re.compile(SUBMIT.pattern + r"|^\s*apply\s*$", re.I), GENERIC_SUCCESS),
 }
 
 #: The job is gone: the site says so, or sends us to its list of openings.
