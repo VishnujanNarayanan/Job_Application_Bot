@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.10.6
+// @version      1.10.8
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -153,7 +153,7 @@
       if (WILLING.test(q)) return find(/^\s*yes\b/i) || find(/^(i )?(agree|accept|confirm|acknowledge)/i) || ASK;
       return ASK;
     }
-    if (kind === 'checkbox') return WILLING.test(q) || /\b(agree|consent|acknowledg|accept|confirm|declare|privacy|terms)\b/i.test(q) ? true : ASK;
+    if (kind === 'checkbox') return WILLING.test(q) || /\b(agree|consent|acknowledg|accept|confirm|declare|privacy|terms|certify|attest|i understand|true and (correct|accurate|complete)|best of my knowledge)\b/i.test(q) ? true : ASK;
     if (/\b(how many|number of) years\b|\byears of (experience|exp)\b/i.test(q)) return String(years);
     if (WILLING.test(q)) return 'Yes';
     return ASK;  // a fact about you, or an essay: yours to answer
@@ -269,6 +269,22 @@
     const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
     while (walk.nextNode()) parts.push(walk.currentNode.nodeValue);
     return clean(parts.join(' '));
+  }
+
+  // An option's words. Its own text, icons left out: Workable's radio box holds only an <svg> whose
+  // <desc> says "SVGs not supported by this browser." (asked as every option, CoverGo 2026-12-11);
+  // else what it names in aria-labelledby (not its group's question), its <label>, its aria-label.
+  function optText(x) {
+    if (!x) return '';
+    const own = textOf(x);
+    if (own) return own;
+    const group = x.parentElement && x.parentElement.closest('[role=radiogroup], [role=group], fieldset');
+    const groupIds = group ? (group.getAttribute('aria-labelledby') || '').split(/\s+/) : [];
+    const named = (x.getAttribute('aria-labelledby') || '').split(/\s+/).filter((i) => i && !groupIds.includes(i))
+      .map((i) => document.getElementById(i)).filter(Boolean).map(textOf).join(' ');
+    if (clean(named)) return clean(named);
+    const label = x.closest('label');
+    return clean((label && textOf(label)) || x.getAttribute('aria-label') || '');
   }
 
   // The document or shadow root an element lives in: ids and labels are looked up there.
@@ -658,10 +674,10 @@
         const radios = [...el.querySelectorAll('[role="radio"]')].filter((x) => !NATIVE.test(x.tagName));
         if (!radios.length) continue;  // native radios inside: read as a group below
         if (radios.some(ariaChecked)) { radios.concat(el).forEach((x) => handled.add(x)); continue; }
-        const question = labelOf(el) || contextOf(el, radios.map((x) => clean(x.textContent)));
+        const question = labelOf(el) || contextOf(el, radios.map((x) => optText(x)));
         fields.push({
           ref: remember('ariaradio', [el], { radios }), label: question, context: question, name: '', id: el.id || '',
-          automation_id: '', autocomplete: '', type: 'radio', options: radios.map((x) => clean(x.textContent)),
+          automation_id: '', autocomplete: '', type: 'radio', options: radios.map((x) => optText(x)),
           // Workable puts its * beside the label, and marks each option aria-required (JoVE, #290).
           group: groupOf(el), required: requiredOf(el, question) || isRequiredBox(el) || radios.some(markedRequired),
         });
@@ -675,12 +691,12 @@
         row.forEach((c) => handled.add(c));
         if (row.some(ariaChecked)) continue;
         const question = labelOf(el.parentElement) || headingBefore(el.parentElement) || labelNear(el.parentElement)
-          || contextOf(el.parentElement, row.map((c) => clean(c.textContent)));
-        const yesNo = row.length === 2 && row.every((c) => /^(yes|no)$/i.test(clean(c.textContent)));
+          || contextOf(el.parentElement, row.map((c) => optText(c)));
+        const yesNo = row.length === 2 && row.every((c) => /^(yes|no)$/i.test(optText(c)));
         fields.push({
           ref: remember(yesNo ? 'ariaradio' : 'ariachecks', [el.parentElement], yesNo ? { radios: row } : { chips: row }),
           label: question, context: question, name: '', id: '', automation_id: '', autocomplete: '',
-          type: yesNo ? 'radio' : 'checkbox_group', options: row.map((c) => clean(c.textContent)),
+          type: yesNo ? 'radio' : 'checkbox_group', options: row.map((c) => optText(c)),
           // Workable puts its * beside the label, and marks each option aria-required (JoVE, #290).
           group: groupOf(el), required: /[*✱]/.test(question) || row.some(markedRequired),
         });
@@ -693,10 +709,10 @@
           chips.forEach((c) => handled.add(c));
           if (chips.some(ariaChecked)) continue;
           const question = labelOf(el.parentElement) || headingBefore(el.parentElement) || labelNear(el.parentElement)
-            || contextOf(el.parentElement, chips.map((c) => clean(c.textContent)));
+            || contextOf(el.parentElement, chips.map((c) => optText(c)));
           fields.push({
             ref: remember('ariachecks', [el.parentElement], { chips }), label: question, context: question, name: '',
-            id: '', automation_id: '', autocomplete: '', type: 'checkbox_group', options: chips.map((c) => clean(c.textContent)),
+            id: '', automation_id: '', autocomplete: '', type: 'checkbox_group', options: chips.map((c) => optText(c)),
             group: groupOf(el), required: /[*✱]/.test(question),
           });
           continue;
@@ -734,11 +750,11 @@
         if (toggles.some((b) => handled.has(b))) { handled.add(el); continue; }
         toggles.forEach((b) => handled.add(b));
         if (toggles.some((b) => b.getAttribute('aria-pressed') === 'true')) { handled.add(el); continue; }
-        const label = labelOf(el) || contextOf(el, toggles.map((b) => clean(b.textContent)));
+        const label = labelOf(el) || contextOf(el, toggles.map((b) => optText(b)));
         fields.push({
           ref: remember('buttons', [el], { buttons: toggles }), label, context: label, name: el.name || '',
           id: el.id || '', automation_id: '', autocomplete: '', type: 'radio',
-          options: toggles.map((b) => clean(b.textContent)), required: requiredOf(el, label) || isRequiredBox(el),
+          options: toggles.map((b) => optText(b)), required: requiredOf(el, label) || isRequiredBox(el),
         });
         continue;
       }
@@ -1050,19 +1066,19 @@
     for (const w of wants) {
       const want = n(w);
       if (!want) continue;
-      const exact = opts.find((o) => n(o.textContent) === want);
+      const exact = opts.find((o) => n(optText(o)) === want);
       if (exact) return exact;
       // Several options holding the answer: the one with the fewest other words. "Careers page"
       // is "MongoDB Careers Page", not "College Careers Page / Event" listed before it (#290).
-      const words = (o) => n(o.textContent).split(' ').length;
+      const words = (o) => n(optText(o)).split(' ').length;
       const fewest = (list) => list.reduce((best, o) => (best === null || words(o) < words(best) ? o : best), null);
-      const hit = fewest(opts.filter((o) => n(o.textContent).startsWith(want + ' ')))
-        || (want.length >= 4 ? fewest(opts.filter((o) => (' ' + n(o.textContent) + ' ').includes(' ' + want + ' '))) : null);
+      const hit = fewest(opts.filter((o) => n(optText(o)).startsWith(want + ' ')))
+        || (want.length >= 4 ? fewest(opts.filter((o) => (' ' + n(optText(o)) + ' ').includes(' ' + want + ' '))) : null);
       if (hit) return hit;
       // The site's shorter name inside the answer ("University of Petroleum and Energy Studies"
       // for "University of Petroleum and Energy Studies (UPES), Dehradun"): the longest such.
-      const inside = opts.filter((o) => { const t = n(o.textContent); return t.length >= 8 && t.split(' ').length >= 2 && (' ' + want + ' ').includes(' ' + t + ' '); });
-      if (inside.length) return inside.reduce((a, b) => (n(b.textContent).length > n(a.textContent).length ? b : a));
+      const inside = opts.filter((o) => { const t = n(optText(o)); return t.length >= 8 && t.split(' ').length >= 2 && (' ' + want + ' ').includes(' ' + t + ' '); });
+      if (inside.length) return inside.reduce((a, b) => (n(optText(b)).length > n(optText(a)).length ? b : a));
     }
     return null;
   }
@@ -1409,19 +1425,19 @@
       case 'checkbox_group': return r.els.filter((e) => e.checked).map(optionLabel);
       case 'checkbox': return el.checked ? 'Yes' : '';
       case 'ariacheck': return ariaChecked(el) ? 'Yes' : '';
-      case 'ariaradio': { const c = r.radios.find(ariaChecked); return c ? clean(c.textContent) : ''; }
-      case 'ariachecks': return r.chips.filter(ariaChecked).map((c) => clean(c.textContent));
+      case 'ariaradio': { const c = r.radios.find(ariaChecked); return c ? optText(c) : ''; }
+      case 'ariachecks': return r.chips.filter(ariaChecked).map((c) => optText(c));
       case 'richtext': return clean(el.textContent);
       case 'file': return '';
       case 'buttons': {
         const b = r.buttons.find((x) => x.getAttribute('aria-pressed') === 'true'
           || /(^|[\s_-])(active|selected|checked)\b/i.test(x.className));
-        return b ? clean(b.textContent) : '';
+        return b ? optText(b) : '';
       }
       case 'prompt': {
         const box = promptBox(el);
         const items = box ? [...box.querySelectorAll('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li')]
-          .map((x) => clean(x.textContent)).filter(Boolean) : [];
+          .map((x) => optText(x)).filter(Boolean) : [];
         return items.length > 1 ? items : (items[0] || '');
       }
       case 'combobox': {
@@ -1437,7 +1453,7 @@
         const one = box && box.querySelector('[class*="single-value" i], [class*="singleValue" i]');
         if (one) return clean(one.textContent);
         const many = box ? [...box.querySelectorAll('[class*="multi-value__label" i], [class*="multiValueLabel" i]')]
-          .map((x) => clean(x.textContent)) : [];
+          .map((x) => optText(x)) : [];
         return many.length ? many : clean(el.value);
       }
       default: return clean(el.value);
@@ -1771,17 +1787,17 @@
     }
     if (a === 'unknown' && NEVER_SKIP && !r.had && (decision.required || r.required)) {
       const fb = fallbackValue(decision.question || '', r.kind === 'checkbox' ? 'checkbox' : (r.ftype || r.kind),
-        r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : []), (AUTO && AUTO.years) || 1);
+        r.options || (r.radios ? r.radios.map((x) => optText(x)) : []), (AUTO && AUTO.years) || 1);
       if (fb === ASK) {
         // Nothing guessed: asked as it is; the box stays empty and the job waits.
         window.__jabFallbacks.push({ question: decision.question || '', answer: null,
-          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : [])).slice(0, 20) });
+          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20) });
         totals.missing++;
         return mark(decision.ref, 'jab-missing', 'asked on Telegram');
       }
       if (fb !== null && fb !== undefined) {
         window.__jabFallbacks.push({ question: decision.question || '', answer: String(fb),
-          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : [])).slice(0, 20) });
+          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20) });
         return apply(Object.assign({}, decision, { action: 'review', value: fb, fallback: true }), resume);
       }
     }
@@ -1868,7 +1884,7 @@
         // The answer it picked is one of the buttons: a dropdown drops the chosen option from
         // its list once picked, and "Male" was missing from every gender question (#290).
         const answer = String(readValue(r) || v);
-        const opts = (r.options || (r.radios ? r.radios.map((x) => clean(x.textContent)) : [])).slice(0, 20);
+        const opts = (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20);
         if (opts.length && answer && !opts.some((o) => clean(o).toLowerCase() === clean(answer).toLowerCase())) opts.unshift(answer);
         window.__jabDoubts.push({ question: decision.question || clean(labelOf(el) || ''), answer,
           key: decision.key || '', source: decision.source || '', type: r.ftype || r.kind || '', options: opts,

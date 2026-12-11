@@ -1048,6 +1048,11 @@ tailor:
 # submits. Field phrasings: config/ats_fields.yaml.
 # ---------------------------------------------------------------------------
 autofill:
+  # A salary asked in another currency ("current gross salary per month in USD"): the rupee
+  # figures converted at these rough rates (rupees per unit), rounded. Not live rates: a form
+  # asking in a currency missing here is asked on Telegram. Update now and then.
+  exchange_rates: {USD: 88, EUR: 103, GBP: 118, AED: 24, SGD: 68, AUD: 58, CAD: 63, CHF: 110,
+                   SAR: 23.5, QAR: 24, HKD: 11.3, NZD: 52, MYR: 20}
   # Add the #jab tag to Telegram Apply links. Harmless with the laptop off: the
   # fragment never reaches the ATS and the posting opens as before.
   tag_apply_links: true

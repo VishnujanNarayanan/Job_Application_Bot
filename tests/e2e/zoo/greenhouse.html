@@ -93,6 +93,22 @@ if (q.get('wkradio')) {  // Workable's Yes / No: boxes around hidden radios; onl
     box.querySelectorAll('[role=radio]').forEach((w) => w.setAttribute('aria-checked', String(w.contains(r))));
   }));
 }
+if (q.get('wkicons')) {  // Workable (CoverGo): the radio box holds only an icon whose <desc> says
+  // "SVGs not supported by this browser."; the option's words are a sibling named by aria-labelledby
+  const opts = ['No experience', 'Less than 2 years', '2\u20134 years', '5\u20137 years', '8+ years'];
+  const box = document.createElement('div');
+  box.innerHTML = '<span id="yrs_label"><strong>How many years of experience do you have in a role focused on cloud infrastructure, SRE, or DevOps?</strong></span><span>*</span>'
+    + '<fieldset role="radiogroup" aria-labelledby="yrs_label">'
+    + opts.map((t, i) => '<label role="presentation"><div role="radio" aria-checked="false" aria-required="true" tabindex="0" aria-labelledby="yrs_label yrs_' + i + '">'
+      + '<input type="radio" name="QA_2" value="' + i + '" required aria-hidden="true" tabindex="-1" style="position:absolute;opacity:0;width:1px;height:1px">'
+      + '<svg width="16" height="16" aria-hidden="true"><desc aria-hidden="true"><p>SVGs not supported by this browser.</p></desc><circle cx="8" cy="8" r="7"></circle></svg></div>'
+      + '<span id="yrs_' + i + '">' + t + '</span></label>').join('') + '</fieldset>';
+  document.getElementById('submit').before(box);
+  box.querySelectorAll('input').forEach((r) => r.addEventListener('change', () => {
+    box.querySelectorAll('[role=radio]').forEach((w) => w.setAttribute('aria-checked', String(w.contains(r))));
+    window.__wkYears = opts[+r.value];
+  }));
+}
 if (q.get('leverloc')) {  // Lever's "Current location": type, then pick a suggestion
   const box = document.createElement('div');
   box.className = 'field';
@@ -219,6 +235,7 @@ if (form) form.addEventListener('submit', (e) => {
     if (!document.getElementById('q_auth').value) { document.getElementById('errors').textContent = 'Please answer: authorized'; return; }
     window.__auth = document.getElementById('q_auth').value;
   }
+  if (q.get('wkicons') && !window.__wkYears) { document.getElementById('errors').textContent = 'Please answer: years'; return; }
   if (q.get('silent')) return;  // sent, but the page shows nothing
   if (q.get('code')) {
     document.getElementById('app').innerHTML = '<h2>Verify your email</h2><p>Enter the 8-character code sent to your email to finish your application.</p><input id="code">';
