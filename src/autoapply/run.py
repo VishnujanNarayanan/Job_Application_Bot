@@ -655,6 +655,10 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                         tomorrow = (local + timedelta(days=1)).replace(hour=int(c.hours[0]), minute=0, second=0, microsecond=0)
                         pause(state, outcome.detail, tomorrow)
                         break
+                    if outcome.status == "waiting" and (again := questions.answered_before(outcome.asks, job)):
+                        # Answered already, asked again: the answer didn't go in; never asked twice.
+                        outcome.status = "error"
+                        outcome.detail = "a known answer didn't go in: " + "; ".join(q[:80] for q in again[:3])
                     if outcome.status == "waiting":
                         # Unapplied until answered: not "tried", so a later run applies it.
                         qids = questions.ask(outcome.asks, job)

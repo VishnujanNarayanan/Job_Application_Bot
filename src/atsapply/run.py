@@ -220,6 +220,10 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     from src.autoapply.run import _defaults_text, mark_applied, notify, notify_photo, notify_review
 
     now = datetime.now().astimezone()
+    if outcome.status == "waiting" and (again := questions.answered_before(outcome.asks, job)):
+        # Answered already, yet asked again: the answer didn't go in. Never asked twice; the job is
+        # an error (retried a few times, then left), and the operator hears which box.
+        outcome.status, outcome.detail = "error", "a known answer didn't go in: " + "; ".join(q[:80] for q in again[:3])
     if outcome.status == "waiting":
         # Unapplied until answered: not "tried", so it is applied once every answer is in.
         qids = questions.ask(outcome.asks, job)

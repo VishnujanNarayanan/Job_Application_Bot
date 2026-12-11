@@ -595,6 +595,8 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
     for f in found:
         d = decisions.get(f["ref"]) or {}
         action, value = d.get("action"), d.get("value")
+        if action == "skip":
+            continue  # left empty on purpose ("your LinkedIn email, if applicable"): never asked
         if action not in ("fill", "review") or value in (None, "", []):
             if f["required"] or f["type"] != "checkbox":
                 asks.append({"question": f["label"], "answer": None, "type": f["type"], "options": f["options"][:20]})
@@ -640,10 +642,20 @@ def _sr_fill(page, host, f: dict, value) -> bool:
                 host.click(timeout=3000)
             return True
         if f["type"] == "select":
-            host.locator("input").first.click(timeout=3000)
-            time.sleep(1.0)
+            box = host.locator("input").first
             items = page.locator("spl-dropdown-item:visible")
-            texts = [re.sub(r"\s+", " ", items.nth(k).text_content() or "").strip() for k in range(min(items.count(), 200))]
+            texts: list[str] = []
+            # The list may not open on the first click (focus left on it by the reader), and a long
+            # one opens only once typed into: click, then click again, then type the answer (LinkedIn's Gender).
+            for attempt in range(3):
+                if attempt < 2:
+                    box.click(timeout=3000)
+                else:
+                    box.fill(str(value[0] if isinstance(value, list) else value)[:20])
+                time.sleep(1.0)
+                texts = [re.sub(r"\s+", " ", items.nth(k).text_content() or "").strip() for k in range(min(items.count(), 200))]
+                if texts:
+                    break
             j = _sr_pick(texts, value)
             if j is None:
                 page.keyboard.press("Escape")
