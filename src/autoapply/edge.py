@@ -102,9 +102,24 @@ def ensure_relay(wait_s: float = 15.0) -> None:
     raise RuntimeError("the DevTools relay on Windows did not start")
 
 
-def is_running(port: int | None = None) -> bool:
+def _profile_pids() -> list[int]:
+    """Windows process ids of the Edge running on this bot's own profile (exactly that one:
+    AtsProfile-lever is not AtsProfile-leverage)."""
+    path = str(PureWindowsPath(str(_cfg().edge_profile)))
+    ps = ("$p = [regex]::Escape('" + path.replace("'", "''") + "') + '(\"|\\s|$)'; "
+          "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | Where-Object { $_.CommandLine -match $p } "
+          "| ForEach-Object { $_.ProcessId }")
     try:
-        with urllib.request.urlopen(devtools_url(port) + "/json/version", timeout=2) as r:
+        out = subprocess.run([POWERSHELL, "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                             timeout=60, check=False).stdout
+    except Exception:  # noqa: BLE001 - unknown: taken as not running
+        return []
+    return [int(x) for x in out.split() if x.strip().isdigit()]
+
+
+def is_running(port: int | None = None, timeout: float = 5) -> bool:
+    try:
+        with urllib.request.urlopen(devtools_url(port) + "/json/version", timeout=timeout) as r:
             return "Browser" in json.loads(r.read())
     except Exception:  # noqa: BLE001 - not up (or not reachable)
         return False
@@ -117,6 +132,17 @@ def ensure_edge(start_url: str | None = None, wait_s: float = 25.0) -> None:
     ensure_relay()
     if is_running():
         return
+    if _profile_pids():
+        # This Edge is up but slow to answer (five bots at work). Starting it again would not
+        # start anything: Windows opens a NEW, visible window in the running Edge (an
+        # about:blank tab on the operator's screen, #290). Wait for it instead.
+        deadline = time.monotonic() + max(wait_s, 60)
+        while time.monotonic() < deadline:
+            if is_running(timeout=10):
+                return
+            time.sleep(1)
+        raise RuntimeError("the Job Bot Edge is running but its DevTools port does not answer; "
+                           "not opening a second window")
     args = [f"--remote-debugging-port={int(cfg.cdp_port)}", f"--user-data-dir={cfg.edge_profile}",
             "--no-first-run", "--no-default-browser-check",
             # No "Restore pages" bubble after an unclean exit: the bot opens its own tabs.
@@ -221,14 +247,14 @@ def restart() -> None:
     A long session can leave it accepting commands while no new tab navigates;
     a restart clears that, and the LinkedIn login survives in the profile.
     """
-    ps = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | Where-Object { $_.CommandLine -like '*"
-          + PureWindowsPath(str(_cfg().edge_profile)).name + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
-          "-ErrorAction SilentlyContinue }")
-    subprocess.run([POWERSHELL, "-NoProfile", "-Command", ps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                   timeout=60, check=False)
-    deadline = time.monotonic() + 15
-    while is_running() and time.monotonic() < deadline:
-        time.sleep(0.5)
+    pids = _profile_pids()
+    if pids:
+        ps = "Stop-Process -Force -ErrorAction SilentlyContinue -Id " + ",".join(str(p) for p in pids)
+        subprocess.run([POWERSHELL, "-NoProfile", "-Command", ps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=60, check=False)
+    deadline = time.monotonic() + 30  # gone, all of it: else the start below would only wait for it
+    while (is_running(timeout=2) or _profile_pids()) and time.monotonic() < deadline:
+        time.sleep(1)
     ensure_edge()
 
 
