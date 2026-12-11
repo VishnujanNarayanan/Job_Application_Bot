@@ -116,8 +116,10 @@ def test_expected_ctc(lo, hi, want) -> None:
     ("Expected CTC (INR)", "number", "700000"),
     ("Expected CTC", "number", "700000"),
     ("Expected CTC", "text", "700000"),
-    ("Desired salary (USD)", "text", None),
-    ("Desired salary in $", "text", None),
+    ("Desired salary (USD)", "text", "7955"),        # 7 LPA at the config's 88 rupees a dollar
+    ("Desired salary in $", "text", "7955"),
+    ("Desired salary per month (USD)", "text", "663"),
+    ("Desired salary (ZAR)", "text", None),          # no rate: asked
     ("Current CTC in L.P.A", "text", "7"),
     ("Expected CTC (exact amount)", "text", "700000"),
     ("Expected CTC in numbers", "text", "700000"),
@@ -157,7 +159,7 @@ def test_salary_fields_are_filled_never_doubted(facts: Facts) -> None:
     assert d["key"] == "ctc_both" and d["action"] == "fill"
     assert d["value"] == "Current CTC: 4 LPA; Expected CTC: 7 LPA"
     assert _one(facts, "Current CTC (in LPA)")["value"] == "4"
-    assert _one(facts, "Desired salary (USD)")["action"] == "unknown"
+    assert _one(facts, "Desired salary (USD)")["action"] == "fill"   # converted (operator, 2026-12-11)
 
 
 # ---------------------------------------------------------------------------

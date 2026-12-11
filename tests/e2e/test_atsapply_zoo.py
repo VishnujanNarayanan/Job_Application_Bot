@@ -205,6 +205,14 @@ def test_a_form_in_steps_is_filled_page_by_page(board) -> None:
     assert page.evaluate("() => window.__auth") == "Yes"
 
 
+def test_workables_options_are_read_without_their_icons(board) -> None:
+    """CoverGo (Workable), 2026-12-11: every option was asked as "SVGs not supported by this browser."
+    (its icon's <desc>); the words are a sibling named by aria-labelledby. The years rule picks 2-4."""
+    page, out = _apply(board, FORM + "&wkicons=1")
+    assert out.status == "applied", out
+    assert page.evaluate("() => window.__wkYears") == "2\u20134 years"
+
+
 def test_cloudflares_box_after_submit_is_a_captcha(board, monkeypatch) -> None:
     """Weekday (Workable), live 2026-12-09: "Verify you are human" and a stuck "Submitting..."."""
     monkeypatch.setattr(ats, "CONFIRM_WAIT_S", 5.0)

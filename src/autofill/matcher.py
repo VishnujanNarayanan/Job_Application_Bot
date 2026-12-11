@@ -331,6 +331,46 @@ def _num(x: float) -> str:
     return f"{x:.2f}".rstrip("0").rstrip(".")
 
 
+#: The currency a label names: its code, by word or sign ("$" alone is the US dollar).
+_CURRENCY_OF = (("USD", r"\busd\b|\bus ?\$|\bdollars?\b|\$"), ("EUR", r"\beur\b|\beuros?\b|€"),
+                ("GBP", r"\bgbp\b|\bpounds?\b|£"), ("AED", r"\baed\b|\bdirhams?\b"), ("SGD", r"\bsgd\b"),
+                ("AUD", r"\baud\b"), ("CAD", r"\bcad\b"), ("CHF", r"\bchf\b|\bfrancs?\b"),
+                ("SAR", r"\bsar\b"), ("QAR", r"\bqar\b"), ("HKD", r"\bhkd\b"), ("NZD", r"\bnzd\b"),
+                ("MYR", r"\bmyr\b|\bringgit\b"))  # not yen: ¥ is yuan too, asked
+
+
+def _rates() -> dict[str, float]:
+    try:
+        from src.config import settings
+        rates = settings.autofill.get("exchange_rates")
+        rates = rates.as_dict() if hasattr(rates, "as_dict") else (rates or {})
+        return {str(k).upper(): float(v) for k, v in rates.items()}
+    except Exception:  # noqa: BLE001 - no config: every other currency is asked
+        return {}
+
+
+def foreign_salary(lpa: float, label: str) -> tuple[str | None, str]:
+    """The rupee figure in the currency the label names, per month or per year as it asks
+    ("current gross salary per month in USD"). (None, reason) for a currency without a rate,
+    or a period other than a month or a year."""
+    for code, pattern in _CURRENCY_OF:
+        # The SGD / AUD / CAD / HKD / NZD codes win over their bare "$".
+        if re.search(pattern, label, re.I) and not (code == "USD" and re.search(r"\b(sgd|aud|cad|hkd|nzd)\b", label, re.I)):
+            break
+    else:
+        return None, "asks in another currency"
+    rate = _rates().get(code)
+    if not rate:
+        return None, f"asks in {code}, which has no rate"
+    n = norm(label)
+    if re.search(r"\b(per hour|hourly|an hour|per day|daily|per week|weekly)\b", n):
+        return None, "asks for an hourly / daily / weekly figure"
+    yearly = lpa * 100000 / rate
+    if re.search(r"\b(per month|monthly|a month|month)\b", n):
+        return str(round(yearly / 12)), f"monthly {code}, as the label asks"
+    return str(round(yearly)), f"yearly {code}, as the label asks"
+
+
 def salary_text(lpa: float, label: str, ftype: str, hint: str = "") -> tuple[str | None, str]:
     """The figure as this field wants it, and why: (None, reason) when unsure.
 
@@ -343,7 +383,7 @@ def salary_text(lpa: float, label: str, ftype: str, hint: str = "") -> tuple[str
     raw = label or ""
     n = norm(raw)
     if _OTHER_CURRENCY.search(raw):
-        return None, "asks in another currency"
+        return foreign_salary(lpa, raw)
     if re.search(r"\b(lpa|l p a|lakh|lakhs|lac|lacs|lakh per annum|in l)\b", n):
         return _num(lpa), "in LPA, as the label asks"
     if re.search(r"\b(per month|monthly|month)\b", n):
@@ -997,7 +1037,8 @@ _BUDGET = re.compile(r"\b(ectc|ctc|salary|budget|compensation|package|pay)\b.*\b
                      r"\b\d+(\.\d+)?\s*(lpa|lakhs?|lacs?)\b.*\b(ctc|salary|budget|compensation|package)\b")
 
 
-_CONSENT = re.compile(r"\b(consent|privacy|agree|declare|declaration|acknowledg\w*|terms|accept|authori[sz]e)\b", re.I)
+_CONSENT = re.compile(r"\b(consent|privacy|agree|declare|declaration|acknowledg\w*|terms|accept|authori[sz]e|certify|attest|"
+                      r"confirm that|true and (correct|accurate|complete)|best of my knowledge|i understand)\b", re.I)
 _CONSENT_OPTION = re.compile(r"\b(i )?(consent|agree|accept|acknowledge|confirm|declare|yes|authori[sz]e)\b", re.I)
 
 
@@ -1245,6 +1286,8 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         return _graduation_years_answer(question, v) or (None, "unknown")
     if key == "skill_experience":
         return Answer("Yes", ["Yes", "Y", "True"]), "fill"
+    if key == "employed_here":
+        return Answer("No", ["No", "N", "False"]), "fill"
     if key == "self_rating":
         # Always one below the top (the operator's rule): 9 of 1-10, 4 of 1-5, Advanced of
         # Beginner-Expert. Options that are a scale say where the top is; else the question does.
@@ -1339,7 +1382,8 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
             return None, "unknown"
         # The same figure in the other forms forms ask for; a form that rejects the first
         # ("Invalid input") gets the next (jab.user.js __jabNextForm).
-        forms = [text, str(round(lpa * 100000)), _num(lpa), f"{_num(lpa)} LPA"]
+        # Not for another currency: rupee figures there would be false.
+        forms = [text] if _OTHER_CURRENCY.search(label) else [text, str(round(lpa * 100000)), _num(lpa), f"{_num(lpa)} LPA"]
         return Answer(text, [f for i, f in enumerate(forms) if f not in forms[:i]]), "fill"
     if key == "resume":
         return True, "resume"
@@ -1419,6 +1463,13 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
     return True
 
 
+#: Asked by the company itself: is or was the applicant its employee ("company" is its name, masked).
+_EMPLOYED_HERE = re.compile(
+    r"^(are|have|were|do|did) you (currently |ever |previously |presently |now |already )?(been )?"
+    r"(employed|working|work|worked|an employee|a current employee|a former employee|an ex employee|a former|an ex)"
+    r"( (at|for|with|by|in|of))? (the )?company\b")
+
+
 #: A file box's label that only says how to upload, not what: "Drop or select (.doc / .docx / .pdf)".
 _UPLOAD_ONLY = re.compile(r"^((drag|drop|select|choose|browse|upload|attach|click|or|and|n|to|here|a|an|the|your|"
                           r"file|files|document|documents|from|computer|device|max|maximum|size|limit|it|mb|kb|\d+(mb|kb)?|doc|"
@@ -1471,6 +1522,11 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     if names:
         matched = [(f, None if k == "skill_experience" and "company" in norm(mask_company(question_text(f), names)).split()
                     and "company" not in norm(question_text(f)).split() else k) for f, k in matched]
+        # "Are you currently employed at CoverGo?", "Have you worked with Nielsen in the past?",
+        # asked by that company: always No (the operator never worked at a company applied to).
+        matched = [(f, "employed_here" if k in (None, "skill_experience", "current_company")
+                    and _EMPLOYED_HERE.match(norm(mask_company(question_text(f), names)))
+                    and "company" not in norm(question_text(f)).split() else k) for f, k in matched]
     # Consent boxes: the Easy Apply bot ticks them (an unticked one fails the application); in the
     # operator's own browser they stay for the operator to tick.
     if not auto:
@@ -1511,6 +1567,12 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
             if action == "skip":
                 out.append({"ref": ref, "key": key, "question": question, "source": source, "action": "skip"})
                 continue
+        elif key == "employed_here" and (here := _operator_answer(question, f.get("options"), facts, site,
+                                                                  companies=names))[0] is not None \
+                and here[0].get("company") == site and here[1] >= SAME:
+            # A Yes the operator gave this company itself ("previously worked at Acme?" on Acme's form) stays.
+            value = Answer(here[0]["answer"], here[0].get("choose") or [], False)
+            action, source = "fill", here[0].get("source")
         elif key:
             value, action = _value_for(key, f, facts, job, form_has_code, today)
             if value is not None:
