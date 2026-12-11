@@ -439,3 +439,14 @@ def test_an_acknowledgement_box_is_ticked(paths, label) -> None:
     facts = load_facts(paths[0], paths[1], paths[2])
     d = match_form([{"ref": "c", "label": label, "type": "checkbox", "required": True}], facts, auto=True)[0]
     assert d.get("key") == "consent_box" and d["action"] == "fill"
+
+def test_an_option_is_matched_by_whole_words() -> None:
+    from src.atsapply.apply import _sr_pick
+    assert _sr_pick(["Female", "Male", "Prefer not to say"], "Male") == 1   # "male" is inside "female"
+    assert _sr_pick(["Woman", "Man (Male)", "Decline"], "Male") == 1
+
+
+def test_a_former_employees_email_is_neither_the_email_nor_the_linkedin_url(paths) -> None:
+    d = _match(paths, "Please provide your LinkedIn or Microsoft full email address, if applicable.")
+    assert d.get("key") not in ("email", "linkedin")
+    assert _match(paths, "LinkedIn Profile").get("key") == "linkedin"
