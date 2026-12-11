@@ -524,7 +524,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     t = norm(texts[0])
     # "What's your expected fixed CTC?", "Salary you are asking for": an amount whose words name
     # one side get that side's figure, however the phrases are split.
-    if (side := pay_side(t)) and not _PAY_NOT_AMOUNT.search(t):
+    # A bracketed instruction is not the question: "What is your current CTC (Please include only
+    # Fixed+Variable)" asks the amount, not whether pay is fixed (Forbes Advisor, 2026-12-11).
+    bare = norm(re.sub(r"\([^)]*\)", " ", texts[0]))
+    if (side := pay_side(t)) and not _PAY_NOT_AMOUNT.search(bare or t):
         return "ctc_both" if side == "both" else f"{side}_ctc"
     # A rating however it is worded ("Your proficiency level in Python", "How comfortable are you
     # with Airflow?") when its options are a scale: one below the top (the operator's rule).

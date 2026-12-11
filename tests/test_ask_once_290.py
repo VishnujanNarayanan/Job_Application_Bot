@@ -409,3 +409,10 @@ def test_i_certify_is_ticked(paths) -> None:
     d = match_form([{"ref": "c", "label": "I certify that all information in this application is true and correct "
                      "to the best of my knowledge.", "type": "checkbox", "required": True}], facts, auto=True)[0]
     assert d.get("key") == "consent_box"
+
+
+def test_a_bracketed_instruction_doesnt_turn_the_ctc_amount_into_fixed_or_variable(paths) -> None:
+    # Forbes Advisor (Rippling): "What is your current CTC (Please include only Fixed+Variable)"
+    # got the "fixed or variable?" answer instead of the amount.
+    d = _match(paths, "What is your current CTC (Please include only Fixed+Variable)")
+    assert d.get("key") == "current_ctc" and d["value"] == "450000"
