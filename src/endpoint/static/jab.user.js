@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.10.8
+// @version      1.10.9
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -643,6 +643,13 @@
     return /^(on|off|true|false|1|0)$/i.test(v) ? '' : (v || own);
   }
 
+  const IMAGE_TYPE = /^(image\/.*|\.(bmp|gif|jfif|jpe?g|png|tiff?|webp|heic|svg))$/i;
+  function photoBox(el) {
+    const accept = (el.getAttribute('accept') || '').split(',').map((t) => t.trim()).filter(Boolean);
+    if (accept.length && accept.every((t) => IMAGE_TYPE.test(t))) return true;
+    return /\b(profile (image|photo|picture)|avatar|headshot|your photo)\b/i.test(labelOf(el) || '');
+  }
+
   function scan() {
     const fields = [];
     const groups = new Map();
@@ -655,8 +662,17 @@
       // A listbox button (Workday's dropdowns) is a question, though its type is "button".
       if (NATIVE.test(el.tagName) && el.tagName !== 'BUTTON' && SKIP_TYPES.includes(type)) continue;
       if (/captcha/i.test((el.name || '') + (el.id || '') + (el.className || ''))) continue;
+      // A date picker's own parts are no question: its wrapper around the real box
+      // (SmartRecruiters' trigger holds the From box, and its text is the month list
+      // "Jan Feb Mar ... Dec"), and the calendar's month grid and year spinner (#290).
+      if (el.closest('.flatpickr-calendar, [class*="calendar-popup" i]')) continue;
+      if (!NATIVE.test(el.tagName) && /date|picker|calendar/i.test(String(el.className || ''))
+          && el.querySelector('input:not([type="hidden"])')) continue;
       const isFile = type === 'file';
       if (isFile && NO_FILES) continue;
+      // A profile photo (an upload that takes only pictures: SmartRecruiters' "Upload profile
+      // image"): never the resume, never asked; left empty (#290).
+      if (isFile && photoBox(el)) { handled.add(el); continue; }
       // A hidden box a custom dropdown keeps for the browser's "required" check (react-select's
       // requiredInput on Greenhouse): not a question of its own; the dropdown is (#290).
       if (!isFile && el.tagName === 'INPUT' && el.getAttribute('aria-hidden') === 'true' && el.tabIndex < 0) continue;

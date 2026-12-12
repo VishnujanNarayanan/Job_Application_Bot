@@ -152,20 +152,20 @@ def company_scope(question: str, job: dict[str, Any], site: str) -> str | None:
     return None
 
 
-def _null_entry_source(question: str, options: Any, answers_path: Path) -> str | None:
-    """The answers-file entry still waiting for this question's answer, if any."""
+def _null_entry_source(question: str, options: Any, answers_path: Path, floor: float = LIKELY) -> str | None:
+    """The answers-file entry still waiting for this question's answer, if any (at ``floor`` or closer)."""
     data = load_answers_file(answers_path)
     best: tuple[str | None, float] = (None, 0.0)
     for key, entry in (data.get("answers") or {}).items():
         if isinstance(entry, dict) and entry.get("answer") is None:
             for ask in entry.get("asks") or []:
                 s = question_score(question, ask, options)
-                if s >= LIKELY and s > best[1]:
+                if s >= floor and s > best[1]:
                     best = (f"answers:{key}", s)
     for entry in data.get("unanswered") or []:
         if isinstance(entry, dict) and entry.get("answer") is None and entry.get("ask"):
             s = question_score(question, entry["ask"], options, entry.get("options"))
-            if s >= LIKELY and s > best[1]:
+            if s >= floor and s > best[1]:
                 best = (f"unanswered:{entry['ask']}", s)
     return best[0]
 
@@ -237,7 +237,12 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
             scope = (_essay_scope(question, job, site) if f.get("asked") else company_scope(question, job, site))
             replaces = source if source.startswith(_TRUST_SOURCES) else None
             if replaces is None and scope is None:
-                replaces = _null_entry_source(question, options, answers_path)
+                # An answer the operator typed for this wording is kept for this wording: it joins
+                # another question's row only when the matcher would fill one from the other. At
+                # LIKELY, "valid passport?" was saved on "Valid Indian Passport?" (0.70) and the
+                # bot asked it again, since it fills only at SAME (#290).
+                replaces = _null_entry_source(question, options, answers_path,
+                                              floor=SAME if f.get("asked") else LIKELY)
             if replaces:
                 row = next((r for r in rows if r.get("replaces") == replaces and r.get("company") == scope), None)
             else:
