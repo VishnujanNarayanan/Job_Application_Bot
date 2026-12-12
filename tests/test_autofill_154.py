@@ -674,3 +674,13 @@ def test_a_rule_the_operator_confirmed_fills_without_a_doubt(files, monkeypatch,
 def test_a_salary_in_another_currency_is_asked_not_given_in_lpa(facts: Facts, label: str) -> None:
     """#290: Remote People asked "in RMB" and was given "6 LPA"."""
     assert _one(facts, label)["action"] == "unknown"
+
+
+def test_years_asked_with_only_yes_no_is_yes(facts) -> None:
+    """"How many years of X?" with only Yes / No (Graphient's Gen AI question): Yes, never asked."""
+    d = _one(facts, "How many years of experience do you have building Gen AI applications?", "radio",
+             options=["Yes", "No"])
+    assert (d["action"], d.get("value")) == ("fill", "Yes")
+    d = _one(facts, "How many years of experience do you have with Python?", "radio",
+             options=["0-1 years", "1-3 years", "3+ years"])
+    assert d.get("value") != "Yes"

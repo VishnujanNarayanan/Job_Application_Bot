@@ -172,3 +172,19 @@ def test_a_us_clearance_job_is_recognised_and_plain_us_work_rights_are_not() -> 
     assert US_CLEARANCE.search("Must be a U.S. citizen with an active Secret clearance")
     assert not US_CLEARANCE.search("Are you legally authorized to work in the United States?")
     assert not US_CLEARANCE.search("Will you require visa sponsorship?")
+
+
+def test_a_failed_job_waiting_on_an_answer_is_not_retried(monkeypatch) -> None:
+    """ashby-silver (#290): failed once, then waiting on a question, it was retried every pass
+    all night, asked again each time, and its site's other jobs never got a turn."""
+    from src.autoapply import questions
+
+    now = datetime.now().astimezone()
+    tried = {"a": {"status": "error", "attempts": 1, "at": (now - timedelta(hours=2)).isoformat()},
+             "b": {"status": "error", "attempts": 1, "at": (now - timedelta(hours=2)).isoformat()}}
+    state = {"tried": tried, "waiting": {"a": {"job": {"job_id": "a"}, "questions": ["q1"]},
+                                         "b": {"job": {"job_id": "b"}, "questions": ["q2"]}}}
+    monkeypatch.setattr(questions, "unanswered", lambda ids: [i for i in ids if i == "q1"])
+    monkeypatch.setattr(runner, "one_job", lambda i: {"job_id": i})
+    monkeypatch.setattr(runner, "candidates", lambda tried, waiting: [])
+    assert [j["job_id"] for j in runner.queue(state, dry=False)] == ["b"]  # a waits; b's answer is in

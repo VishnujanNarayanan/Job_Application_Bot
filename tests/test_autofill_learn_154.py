@@ -394,3 +394,20 @@ def test_a_long_answer_given_on_the_questions_bot_is_kept() -> None:
     long = "Data engineer building Python and SQL pipelines on AWS, with Spark, Airflow and dbt, " * 3
     assert not worth_keeping({"question": "Summary", "value": long, "type": "textarea"})
     assert worth_keeping({"question": "Summary", "value": long, "type": "textarea", "asked": True})
+
+
+def test_an_asked_answer_is_kept_for_its_own_wording(files) -> None:
+    """Answered on the questions bot: saved under the wording asked, so the next form fills it.
+    A placeholder only probably the same ("Valid Indian Passport", 0.70) is not where it goes:
+    the matcher fills only at SAME, and the operator was asked again (#290)."""
+    profile, answers = files
+    answers.write_text(ANSWERS + "  - ask: Do you have a Valid Indian Passport ?\n    type: select\n"
+                       "    options: ['Yes', 'No']\n    answer: null\n")
+    indian = dict(_sub("Do you have a Valid Indian Passport ?", "Yes", ftype="select", options=["Yes", "No"]),
+                  asked=True)
+    assert _learn(files, [indian])["added"] == 1  # the row that answer sits on
+    q = "Do you have a valid passport?"
+    field = dict(_sub(q, "Yes", ftype="radio", options=["Yes", "No"]), asked=True)
+    assert _learn(files, [field])["added"] == 1  # its own row, not a correction of the other
+    d = _one(load_facts(*files), q, "radio", options=["Yes", "No"])
+    assert _fill(d) == ("fill", "Yes")

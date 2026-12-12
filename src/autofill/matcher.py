@@ -1437,6 +1437,10 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
             decision.update(action=action, value=picks)
             return True
         pick = pick_option(options, wanted)
+        if pick is None and key == "years_experience" and {norm(o) for o in options} <= {"yes", "no"}:
+            # "How many years of X?" offered only Yes / No (Graphient): the form means "any
+            # experience of X?", and the years rule never answers under 2, so Yes (#290).
+            pick = pick_option(options, ["Yes"])
         if pick is None:
             decision.update(action="unknown", reason="the answer is not among the options")
             return False

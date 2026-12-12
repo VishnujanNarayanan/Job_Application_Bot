@@ -523,11 +523,39 @@ def smartrecruiters_finish(page, log=None) -> None:
             saves.first.click(timeout=3000)
             time.sleep(1.2)
             if saves.count() >= before:
-                break  # it stayed open (a required box in it is empty): the refusal names it
+                # It stayed open. An entry read from a resume project has no dates ("From: Please
+                # provide start date"): no honest date exists, so the entry is dropped (Cancel);
+                # the resume itself still carries the project. Any other empty box: the refusal
+                # names it (#290).
+                if not _sr_drop_dateless_entry(page, log):
+                    break
         except Exception as exc:  # noqa: BLE001
             if log:
                 log.info("atsapply_smartrecruiters_save_failed", error=str(exc)[:200])
             break
+
+
+def _sr_drop_dateless_entry(page, log=None) -> bool:
+    """The first open entry, if its required start date is empty: Cancel it. True if dropped."""
+    try:
+        start = page.locator("input.c-spl-date-picker-input[aria-required=true]:visible").first
+        if not start.count() or (start.input_value() or "").strip():
+            return False
+        cancels = page.get_by_role("button", name=re.compile(r"^\s*cancel\s*$", re.I))
+        before = cancels.count()
+        if not before:
+            return False
+        title = page.locator("input[role=combobox]:visible").first
+        name = (title.input_value() or "").strip() if title.count() else ""
+        cancels.first.click(timeout=3000)
+        time.sleep(1.2)
+        if log:
+            log.info("atsapply_smartrecruiters_entry_dropped", title=name[:80], reason="no start date")
+        return cancels.count() < before
+    except Exception as exc:  # noqa: BLE001 - kept: the refusal names the empty box
+        if log:
+            log.info("atsapply_smartrecruiters_drop_failed", error=str(exc)[:200])
+        return False
 
 
 #: SmartRecruiters' own questions (a later step): web components whose words are slotted in, out of

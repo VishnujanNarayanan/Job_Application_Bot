@@ -197,7 +197,11 @@ def queue(state: dict, dry: bool) -> list[dict]:
     tried = {**state.get("tried", {}), **(state.get("dry_tried", {}) if dry else {})}
     waiting = state.setdefault("waiting", {})
     ready = [w["job"] for j, w in waiting.items() if not questions.unanswered(w["questions"]) and j not in tried]
-    retry = [] if dry else [j for j in (one_job(i) for i in retry_failed(state.get("tried", {}), datetime.now().astimezone())) if j]
+    # A failed job now waiting on the operator's answer is not retried until it is answered: it
+    # was reopened every ~40 s all night (ashby-silver, 78 times) and held its site's queue (#290).
+    retry_ids = [i for i in retry_failed(state.get("tried", {}), datetime.now().astimezone())
+                 if i not in waiting or not questions.unanswered(waiting[i]["questions"])]
+    retry = [] if dry else [j for j in (one_job(i) for i in retry_ids) if j]
     first = ready + retry
     seen = {j["job_id"] for j in first}
     still = {j: w for j, w in waiting.items() if j not in seen}
