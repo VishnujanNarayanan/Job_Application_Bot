@@ -1104,8 +1104,8 @@ autoapply:
     lunch_minutes: [40, 75]          # ... and lasts this long
     extra_breaks: [1, 2]             # short breaks besides lunch
     extra_break_minutes: [25, 45]
-    daily_cap: [22, 30]              # the day's cap, drawn each morning; never above max_per_day
-    light_day_chance: 0.1            # now and then a light day: 40-60% of the cap
+    daily_cap: [30, 30]              # the operator: 30 every day (2026-12-14); never above max_per_day
+    light_day_chance: 0              # no light days (operator, 2026-12-14; was 0.1: 40-60% of the cap)
     day_off_chance: 0.0              # a day with no runs (0: never; the operator applies every day)
     gap_minutes: [20, 45]            # between runs (no half-hour grid)
     fresh_every_minutes: [50, 70]    # the newest-postings search, about hourly
