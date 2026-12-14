@@ -452,6 +452,10 @@ _RATING_ASK = re.compile(r"\b(rate|rating|scale|proficien\w*|level|expertise|exp
 
 _BARE_SALARY = re.compile(r"^(annual |yearly |desired |target |your )?(salary|compensation|ctc expected)"
                           r"( amount| per annum| per year| annual)?$")
+# "What is your salary?" names no side but asks what is paid now: the current one (operator,
+# 2026-12-14: Mindera, Workable). A box that just says "Salary" stays the expected one.
+_WHAT_IS_SALARY = re.compile(r"^(what is|what s|whats) your (annual |yearly |monthly |gross |base |fixed )*"
+                             r"(salary|ctc|compensation|package)( amount| per annum| per year| per month)?$")
 
 
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
@@ -473,9 +477,13 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
             re.search(r"\b(select|choose|pick|which|what)\b( is)?( the| your)? currenc", lab)
             or (codes and sum(bool(re.match(r"^[A-Z]{3}\b", c)) for c in codes) >= max(2, len(codes) // 2))):
         return "salary_currency"
-    # A box that just says "Salary": the expected one (operator, 2026-12-10).
-    if (f.get("type") or "text") in ("text", "number", "") and _BARE_SALARY.match(norm(f.get("label") or "")):
-        return "expected_ctc"
+    # A box that just says "Salary": the expected one (operator, 2026-12-10). A multi-line box
+    # counts too (Workable asks salaries in a textarea).
+    if (f.get("type") or "text") in ("text", "number", "textarea", "") and not f.get("options"):
+        if _BARE_SALARY.match(norm(f.get("label") or "")):
+            return "expected_ctc"
+        if _WHAT_IS_SALARY.match(norm(f.get("label") or "")):
+            return "current_ctc"
     # "You declare that you have read and agree to the privacy notice ...": [ ] I consent.
     if (f.get("type") or "") in ("checkbox", "checkbox_group") and _CONSENT.search(
             " ".join([f.get("label") or "", f.get("context") or ""] + [str(o) for o in f.get("options") or []])):
