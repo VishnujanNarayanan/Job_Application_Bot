@@ -188,3 +188,17 @@ def test_a_failed_job_waiting_on_an_answer_is_not_retried(monkeypatch) -> None:
     monkeypatch.setattr(runner, "one_job", lambda i: {"job_id": i})
     monkeypatch.setattr(runner, "candidates", lambda tried, waiting: [])
     assert [j["job_id"] for j in runner.queue(state, dry=False)] == ["b"]  # a waits; b's answer is in
+
+
+@pytest.mark.parametrize("text", [
+    "This job ad has expired Find more job offers at https://jobs.smartrecruiters.com",  # SmartRecruiters, 2026-12-14
+    "This position has been filled", "The job has expired", "This posting is closed",
+])
+def test_a_closed_job_page_is_read_as_closed(text: str) -> None:
+    from src.atsapply import sites
+    assert sites.CLOSED.search(text)
+
+
+def test_an_open_form_is_not_closed() -> None:
+    from src.atsapply import sites
+    assert not sites.CLOSED.search("Apply for this job. Upload your resume. Job advert: Data Engineer")
