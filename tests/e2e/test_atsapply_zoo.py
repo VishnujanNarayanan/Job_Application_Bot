@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 
 import pytest
 
@@ -264,3 +265,27 @@ def test_no_site_opens_a_tab_and_an_apply_link_opens_here(browser) -> None:  # n
     page.wait_for_url("**/form")
     assert len(context.pages) == 1
     context.close()
+
+
+_SLOTTED = """<!doctype html><html><body><form>
+<script>
+customElements.define('spl-button', class extends HTMLElement {
+  constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<button type="button"><slot></slot></button>'; }
+});
+</script>
+<oc-button data-test="footer-back"><spl-button><span>Back</span></spl-button></oc-button>
+<oc-button data-test="footer-submit"><spl-button><span>Submit</span></spl-button></oc-button>
+<div id="jab-panel"><button>Submit</button></div>
+</form></body></html>"""
+
+
+def test_a_submit_whose_word_is_slotted_is_found(browser) -> None:  # noqa: F811
+    """SmartRecruiters' Submit is <spl-button><span>Submit</span></spl-button>: the shadow <button>
+    has no text of its own, its word comes from the slot (MicroStrategy, 2026-12-14)."""
+    page = browser.new_context().new_page()
+    page.set_content(_SLOTTED)
+    b = ats.find_button(page, sites.SUBMIT)
+    assert b is not None
+    assert not b.evaluate("e => !!e.closest('#jab-panel')")
+    assert b.evaluate("e => e.getRootNode() instanceof ShadowRoot")
+    assert ats.find_button(page, re.compile(r"^\s*apply\s*$", re.I)) is None
