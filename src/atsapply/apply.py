@@ -211,6 +211,18 @@ def find_button(page, pattern: re.Pattern):
                 found = b
         except Exception:  # noqa: BLE001 - detached while looking
             continue
+    if found is None:
+        # A web component's button takes its word from a slot (SmartRecruiters' <spl-button><span>Submit
+        # </span></spl-button>): the shadow <button> has no text of its own, only an accessible name.
+        # SmartRecruiters never submitted before this (2026-12-14: "no Submit button found", MicroStrategy).
+        try:
+            named = page.get_by_role("button", name=pattern)
+            for i in range(named.count()):
+                b = named.nth(i).element_handle(timeout=1000)
+                if b and b.is_visible() and b.is_enabled() and not b.evaluate("e => !!e.closest('#jab-panel')"):
+                    found = b
+        except Exception:  # noqa: BLE001 - the page changed while looking
+            pass
     return found
 
 
