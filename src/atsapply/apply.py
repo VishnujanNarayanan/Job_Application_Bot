@@ -641,7 +641,7 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
             if f["required"] or f["type"] != "checkbox":
                 asks.append({"question": f["label"], "answer": None, "type": f["type"], "options": f["options"][:20]})
             continue
-        ok = _sr_fill(page, hosts.nth(f["i"]), f, value)
+        ok = _sr_fill(page, hosts.nth(f["i"]), f, value, log)
         if log:
             log.info("atsapply_smartrecruiters_question", question=f["label"][:80], value=str(value)[:60], filled=ok)
         if not ok:
@@ -669,12 +669,19 @@ def _sr_pick(texts: list[str], value) -> int | None:
     return None
 
 
-def _sr_fill(page, host, f: dict, value) -> bool:
+def _sr_fill(page, host, f: dict, value, log=None) -> bool:
+    """Fill one SmartRecruiters component. A failure is logged with why (the list seen, the error),
+    so a field that never fills can be fixed from the log (NielsenIQ, Tieto, 2026-12-14)."""
+    def why(reason: str, **kw) -> bool:
+        if log:
+            log.info("atsapply_smartrecruiters_fill_failed", question=f["label"][:80], type=f["type"], tag=f.get("tag"),
+                     value=str(value)[:60], reason=reason, options=[o[:40] for o in f.get("options", [])[:12]], **kw)
+        return False
     try:
         if f["type"] == "radio":
             j = _sr_pick(f["options"], value)
             if j is None:
-                return False
+                return why("no radio matches the value")
             host.locator("spl-radio").nth(j).click(timeout=3000)
             return True
         if f["type"] == "checkbox":
@@ -699,7 +706,8 @@ def _sr_fill(page, host, f: dict, value) -> bool:
             j = _sr_pick(texts, value)
             if j is None:
                 page.keyboard.press("Escape")
-                return False
+                return why("no listed option matches the value" if texts else "the list never opened",
+                           listed=[t[:40] for t in texts[:12]])
             items.nth(j).click(timeout=3000)
             time.sleep(0.5)
             return True
@@ -708,8 +716,8 @@ def _sr_fill(page, host, f: dict, value) -> bool:
         box.fill(str(value))
         box.press("Tab")
         return True
-    except Exception:  # noqa: BLE001
-        return False
+    except Exception as exc:  # noqa: BLE001
+        return why("error: " + str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__)
 
 
 def _forward_ats(page_request: dict) -> dict:
@@ -817,6 +825,9 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
     if state == "login":
         return Outcome("login", "the site wants an account before applying", _shot(page, job_id, "login"))
     if state == "none":
+        if captcha(page):  # a bot wall in place of the page (DataDome): a person's job, never retried
+            return Outcome("captcha", "the site showed a CAPTCHA instead of the form",
+                           record_failure(page, job_id, "captcha", "CAPTCHA instead of the form", job_url=job.get("url", "")))
         return _fail(page, job, "no-form", "error", "no application form found on the page")
     try:
         closed = page.evaluate(_COOKIES_JS)
