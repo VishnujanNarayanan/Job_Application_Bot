@@ -587,6 +587,21 @@ def test_a_saved_salary_answer_never_fills_the_other_side(facts: Facts) -> None:
     assert _one(facts, "Salary").get("value") != "Yes"
 
 
+@pytest.mark.parametrize("label, ftype, key", [
+    ("What is your salary?", "textarea", "current_ctc"),  # Mindera, Workable, 2026-12-14
+    ("What is your salary?", "text", "current_ctc"),
+    ("What's your annual salary?", "number", "current_ctc"),
+    ("Salary", "textarea", "expected_ctc"),
+    ("What is your expected salary?", "textarea", "expected_ctc"),
+])
+def test_a_salary_naming_no_side(facts: Facts, label: str, ftype: str, key: str) -> None:
+    d = _one(facts, label, ftype)
+    assert d["key"] == key
+    assert d.get("value")
+    want = _one(facts, "Current CTC" if key == "current_ctc" else "Expected CTC", ftype)["value"]
+    assert d["value"] == want
+
+
 def test_both_salaries_in_one_digits_box_are_asked(facts: Facts) -> None:
     d = match_form([_field("What is your current CTC and expected CTC?", "number")], facts)[0]
     assert d["action"] == "unknown"
