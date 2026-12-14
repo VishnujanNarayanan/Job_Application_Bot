@@ -59,7 +59,9 @@ CLOSED = re.compile(
 LOGIN = re.compile(r"sign in to (apply|continue)|log ?in to (apply|continue)|create an account to apply", re.I)
 
 #: A challenge a person must solve: the job waits for the operator.
-CAPTCHA_FRAMES = ("recaptcha/api2/bframe", "recaptcha/enterprise/bframe", "hcaptcha.com")
+#: DataDome's full-page challenge (geo.captcha-delivery.com) replaces the whole page: SmartRecruiters
+#: showed it on every page from 15:36 on 2026-12-14, read as "no form" and retried 3 times a job.
+CAPTCHA_FRAMES = ("recaptcha/api2/bframe", "recaptcha/enterprise/bframe", "hcaptcha.com", "captcha-delivery.com")
 #: An "I'm not a robot" box (shown on the form; BambooHR), or Cloudflare's "Verify you are human"
 #: box (Turnstile, ~300x65; Workable showed it after Submit and the button stuck on "Submitting...").
 #: The invisible kind (size=invisible) is not one.

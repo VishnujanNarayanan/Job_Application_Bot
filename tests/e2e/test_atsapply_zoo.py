@@ -289,3 +289,20 @@ def test_a_submit_whose_word_is_slotted_is_found(browser) -> None:  # noqa: F811
     assert not b.evaluate("e => !!e.closest('#jab-panel')")
     assert b.evaluate("e => e.getRootNode() instanceof ShadowRoot")
     assert ats.find_button(page, re.compile(r"^\s*apply\s*$", re.I)) is None
+
+
+def test_a_datadome_wall_is_a_captcha(browser) -> None:  # noqa: F811
+    """DataDome's challenge replaces the whole SmartRecruiters page (Bosch, 2026-12-14): a CAPTCHA,
+    never "no application form found" (which retried each job 3 times into the wall)."""
+    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    context.route("https://geo.captcha-delivery.com/**", lambda r, q: r.fulfill(
+        status=200, content_type="text/html", body="<p>Verification required</p>"))
+    context.route("https://jobs.smartrecruiters.com/**", lambda r, q: r.fulfill(
+        status=403, content_type="text/html", body=(
+            '<html><head><title>smartrecruiters.com</title></head><body style="margin:0">'
+            '<iframe src="https://geo.captcha-delivery.com/captcha/?initialCid=x" title="DataDome CAPTCHA" '
+            'width="100%" height="100%" style="height:100vh;" frameborder="0"></iframe></body></html>')))
+    page = context.new_page()
+    page.goto("https://jobs.smartrecruiters.com/oneclick-ui/company/X/publication/1")
+    page.wait_for_load_state("load")
+    assert ats.captcha(page)
