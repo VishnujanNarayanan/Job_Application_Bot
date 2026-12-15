@@ -72,6 +72,10 @@ def mark(body: str, path: Path | None = None) -> str:
         return body
     changed = False
     for f in data.get("fields") or []:
+        # An upload is never a demanded question: the resume goes in by itself, and an upload box
+        # that borrowed a demanded label ("Location") was asked as one (Ashby, #328).
+        if f.get("type") == "file":
+            continue
         for text in (f.get("label"), f.get("context")):
             if text and not f.get("required") and key(text) in known:
                 f["required"] = changed = True

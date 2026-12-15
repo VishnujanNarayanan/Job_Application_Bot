@@ -485,8 +485,15 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         if _WHAT_IS_SALARY.match(norm(f.get("label") or "")):
             return "current_ctc"
     # "You declare that you have read and agree to the privacy notice ...": [ ] I consent.
-    if (f.get("type") or "") in ("checkbox", "checkbox_group") and _CONSENT.search(
-            " ".join([f.get("label") or "", f.get("context") or ""] + [str(o) for o in f.get("options") or []])):
+    # Compliance is always agreed to, never asked (operator, 2026-12-15, #328); an optional
+    # marketing opt-in (SMS updates, newsletters, job alerts) is not compliance and stays empty.
+    consent_text = " ".join([f.get("label") or "", f.get("context") or ""] + [str(o) for o in f.get("options") or []])
+    opt_in = _MARKETING.search(" ".join([f.get("label") or "", f.get("context") or ""])) and not f.get("required")
+    if not opt_in and (f.get("type") or "") in ("checkbox", "checkbox_group") and _CONSENT.search(consent_text):
+        return "consent_box"
+    # The same as a list with only an acknowledgement to choose ("Point of data transfer":
+    # "I acknowledge this"; Greenhouse's "Acknowledgment of Data Transfer": "Acknowledge / Confirm").
+    if not opt_in and (f.get("type") or "") in ("select", "combobox", "radio") and _only_acknowledgement(f):
         return "consent_box"
     # "ECTC upto 32LPA" / "Budget is 12 LPA, is that OK?" (Yes / No): within the operator's expectation?
     opts_n = {norm(str(o)) for o in f.get("options") or []}
@@ -1051,6 +1058,22 @@ _BUDGET = re.compile(r"\b(ectc|ctc|salary|budget|compensation|package|pay)\b.*\b
 _CONSENT = re.compile(r"\b(consent|privacy|agree|declare|declaration|acknowledg\w*|terms|accept|authori[sz]e|certify|attest|"
                       r"confirm that|true and (correct|accurate|complete)|best of my knowledge|i understand)\b", re.I)
 _CONSENT_OPTION = re.compile(r"\b(i )?(consent|agree|accept|acknowledge|confirm|declare|yes|authori[sz]e)\b", re.I)
+_REFUSE = re.compile(r"\b(not|don.t|do not|disagree|decline|no)\b", re.I)
+_ACK_WORD = re.compile(r"\b(acknowledg\w*|consent|agree|accept|confirm|understood|i understand)\b", re.I)
+_MARKETING = re.compile(r"\b(sms|text messages?|whatsapp updates|newsletters?|marketing|promotional|job alerts?|"
+                        r"talent (community|network)|future (job )?(opportunities|openings) (emails?|updates)|"
+                        r"subscribe)\b", re.I)
+_PLACEHOLDER_OPTION = re.compile(r"^\s*(-+\s*)?(select|choose|please (select|choose))\b.*$|^\s*-+\s*$|^\s*$", re.I)
+
+
+def _only_acknowledgement(f: dict[str, Any]) -> bool:
+    """A required choice whose every real option agrees ("I acknowledge this"), about consent or the
+    options say so themselves: the one answer a compliance question allows."""
+    opts = [str(o) for o in f.get("options") or [] if not _PLACEHOLDER_OPTION.match(str(o))]
+    if not opts or len(opts) > 2 or any(_REFUSE.search(o) or not _CONSENT_OPTION.search(o) for o in opts):
+        return False
+    about = " ".join([f.get("label") or "", f.get("context") or ""])
+    return bool(_CONSENT.search(about) or all(_ACK_WORD.search(o) for o in opts))
 
 
 _REFERRER_NAME = re.compile(r"\breferr(ed|al|er)\b.*\b(name|who|list|mention|specify|provide)\b|"
@@ -1282,6 +1305,8 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         picks = [o for o in opts if _CONSENT_OPTION.search(o) and not re.search(r"\b(not|don.t|do not|disagree|decline)\b", o, re.I)]
         if (f.get("type") or "") == "checkbox_group":
             return (Answer(picks, picks), "fill") if picks else (None, "unknown")
+        if (f.get("type") or "") in ("select", "combobox", "radio"):
+            return (Answer(picks[0], picks), "fill") if picks else (None, "unknown")
         return True, "fill"
     if key == "fits_expectations":
         return Answer("Yes", ["Yes", "Y", "True"]), "fill"

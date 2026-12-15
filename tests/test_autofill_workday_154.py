@@ -408,3 +408,27 @@ def test_a_ctc_ceiling_question_compares_with_the_expected_ctc(facts) -> None:
     ask = lambda q: _one(facts, q, "radio", options=["Yes", "No"])["value"]  # noqa: E731
     assert ask("ECTC upto 32LPA") == "Yes"
     assert ask("Our budget is 5 LPA for this role, is that okay?") == "No"
+
+
+def test_compliance_is_agreed_to_and_marketing_opt_ins_left_alone(facts) -> None:
+    """#328: compliance acknowledgements are never asked (operator, 2026-12-15).
+
+    "Point of data transfer" (one option, "I acknowledge this") and Greenhouse's "Acknowledgment
+    of Data Transfer" ("Acknowledge / Confirm") reached the questions bot; an optional SMS opt-in
+    is not compliance, and a list that offers a refusal is still a real question.
+    """
+    def one(label, ftype, options=(), required=True, auto=True):
+        f = {"ref": "a", "label": label, "context": label, "type": ftype, "options": list(options), "required": required}
+        return match_form([f], facts, {}, auto=auto)[0]
+
+    d = one("Point of data transfer", "combobox", ["I acknowledge this"])
+    assert (d["key"], d["action"], d["value"]) == ("consent_box", "fill", "I acknowledge this")
+    d = one("Acknowledgment of Data Transfer", "combobox", ["Select...", "Acknowledge / Confirm"])
+    assert (d["action"], d["value"]) == ("fill", "Acknowledge / Confirm")
+    d = one("You declare that you have read and understand the privacy notice of NielsenIQ.", "checkbox")
+    assert (d["action"], d["value"]) == ("fill", True)
+    assert one("Point of data transfer", "combobox", ["I acknowledge this"], auto=False)["action"] != "fill"
+    # Not compliance: an optional SMS / newsletter opt-in, a lone "Yes" to a real question, a refusal on offer.
+    assert one("I consent to receive SMS updates about my application", "checkbox", required=False)["key"] != "consent_box"
+    assert one("Are you willing to relocate?", "radio", ["Yes"])["key"] != "consent_box"
+    assert one("I agree to the background check", "select", ["I agree", "I do not agree"])["key"] != "consent_box"
