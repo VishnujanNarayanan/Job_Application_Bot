@@ -294,6 +294,12 @@ def test_demanded_questions_go_as_required(tmp_path) -> None:
     body = json.dumps({"url": "x", "fields": [{"label": "Portfolio link"}, {"label": "Cover letter"}]})
     out = json.loads(demanded.mark(body, path))
     assert out["fields"][0]["required"] is True and not out["fields"][1].get("required")
+    # An upload is never made a demanded question: Ashby's resume-autofill box borrowed the
+    # demanded "Location" and held 10 jobs on it (#328).
+    demanded.note(["Location"], "j3", path)
+    body = json.dumps({"url": "x", "fields": [{"label": "Location", "type": "file"}, {"label": "Location", "type": "combobox"}]})
+    out = json.loads(demanded.mark(body, path))
+    assert not out["fields"][0].get("required") and out["fields"][1]["required"] is True
 def test_a_currency_question_is_answered_inr_never_asked() -> None:
     """MoonPay, 2026-12-10: "Select the currency for your salary expectation" was asked with the
     first 12 currencies only (INR not among them)."""

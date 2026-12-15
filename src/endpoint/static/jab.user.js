@@ -442,6 +442,14 @@
     return !!(entry && entry.querySelector('[class*="required" i]'));
   }
 
+  // A group's own title (its legend, or a label / heading directly inside its box) marked required by class.
+  function titleRequired(box) {
+    if (!box || !box.querySelector) return false;
+    const title = box.querySelector(':scope > legend, :scope > label, :scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > span');
+    const cls = String((title && title.className) || '');
+    return /required/i.test(cls) && !/not[-_ ]?required|optional/i.test(cls);
+  }
+
   // Workday's search-and-pick boxes ("How did you hear", School, Skills).
   const promptBox = (el) => el.closest('[data-automation-id="multiselectInputContainer"]');
   // Also a box's own prompt ("Type your response" on Lever's questions, #290): the question is the text beside it.
@@ -650,6 +658,28 @@
     return /\b(profile (image|photo|picture)|avatar|headshot|your photo)\b/i.test(labelOf(el) || '');
   }
 
+  // A "fill the form from your resume" helper (Ashby's "Autofill from resume", above its real
+  // Resume field): no question, when the page has another upload. Read as one, it took the
+  // job's "Location" heading as its label and held 10 Ashby jobs on a question (#328).
+  const AUTOFILL_HELPER = /\bauto-?fill\b|\bimport (your )?(resume|cv)\b|\bparse your (resume|cv)\b/i;
+  function autofillHelper(el) {
+    let box = el.parentElement;
+    for (let d = 0; box && d < 4; d++, box = box.parentElement) {
+      const t = textOf(box);
+      if (t.length > 300) return false;
+      if (AUTOFILL_HELPER.test(t)) {
+        return deepAll('input[type="file"]').some((f) => f !== el && !box.contains(f));
+      }
+    }
+    return false;
+  }
+
+  const boxKeys = new WeakMap();
+  function boxKey(box) {
+    if (!boxKeys.has(box)) boxKeys.set(box, 'box' + (boxKeys.n = (boxKeys.n || 0) + 1));
+    return boxKeys.get(box);
+  }
+
   function scan() {
     const fields = [];
     const groups = new Map();
@@ -673,6 +703,7 @@
       // A profile photo (an upload that takes only pictures: SmartRecruiters' "Upload profile
       // image"): never the resume, never asked; left empty (#290).
       if (isFile && photoBox(el)) { handled.add(el); continue; }
+      if (isFile && autofillHelper(el)) { handled.add(el); continue; }
       // A hidden box a custom dropdown keeps for the browser's "required" check (react-select's
       // requiredInput on Greenhouse): not a question of its own; the dropdown is (#290).
       if (!isFile && el.tagName === 'INPUT' && el.getAttribute('aria-hidden') === 'true' && el.tabIndex < 0) continue;
@@ -776,7 +807,12 @@
       }
       if (isTick) {
         const box = el.closest('[role="radiogroup"], [role="group"], fieldset');
-        const key = type + ':' + (el.name || (box && (box.id || box.getAttribute('aria-labelledby'))) || Math.random());
+        // Checkboxes that are one question's options share their box, not a name: Ashby names each
+        // after its option ("Recruiter", "Referral"), so "Where did you hear about this job?" was
+        // read as lone boxes and left empty (Silver, #328). A box holding only ticks is one group.
+        const optionBox = type === 'checkbox' && box && !box.querySelector('input:not([type="checkbox"]):not([type="hidden"]), select, textarea')
+          && box.querySelectorAll('input[type="checkbox"]').length > 1;
+        const key = type + ':' + ((optionBox && boxKey(box)) || el.name || (box && (box.id || box.getAttribute('aria-labelledby'))) || Math.random());
         if (!groups.has(key)) groups.set(key, { type, els: [] });
         groups.get(key).els.push(el);
         continue;
@@ -813,7 +849,9 @@
       fields.push(f);
     }
 
+    const otherUpload = (box) => deepAll('input[type="file"]').some((f) => !box.contains(f) && !autofillHelper(f));
     for (const { el, box, about } of (NO_FILES ? [] : uploadButtons())) {
+      if (AUTOFILL_HELPER.test(about) && otherUpload(box)) continue;  // the helper's own "Upload file" (#328)
       fields.push({
         ref: remember('uploadbutton', [el], { markEl: box, box }), label: about, context: about, name: '',
         id: el.id || '', automation_id: '', autocomplete: '', type: 'file', options: [], group: '',
@@ -822,6 +860,7 @@
     }
 
     for (const zone of (NO_FILES ? [] : dropZones())) {
+      if (AUTOFILL_HELPER.test(textOf(zone.parentElement || zone).slice(0, 300)) && otherUpload(zone)) continue;
       const label = headingBefore(zone) || labelNear(zone) || contextOf(zone, []) || textOf(zone);
       const context = clean(headingBefore(zone) + ' ' + textOf(zone)).slice(0, 300);
       fields.push({
@@ -861,7 +900,10 @@
       fields.push({
         ref: remember(ftype, g.els, groupHad ? { had: true } : null), label: question, context: question, name: g.els[0].name || '',
         id: '', automation_id: '', autocomplete: '', type: ftype, options: opts, group: groupOf(g.els[0]),
-        required: g.els.some((e) => e.required) || /[*✱]/.test(question),
+        // Ashby marks a group required only with a class on its title (its "*" is drawn by CSS):
+        // read as optional, "Which office is commutable" and "Where did you hear" were left
+        // empty and the site refused the form (Lilt, Silver; #328).
+        required: g.els.some((e) => e.required) || /[*✱]/.test(question) || titleRequired(box),
       });
     }
     // A box inside a job's block (beside its Company / Title boxes): which job it is, so

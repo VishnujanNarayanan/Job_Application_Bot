@@ -262,3 +262,23 @@ def test_a_past_job_at_this_company_is_known_by_its_name(browser, company, quest
                         [fn, company, question])
     page.close()
     assert got is past_job_here
+
+
+def test_ashby_autofill_helper_is_no_question_and_group_titles_say_required(zoo) -> None:
+    """#328: Ashby's "Autofill from resume" box was read as a question named after the job's
+    "Location" heading (10 jobs waited on it); a group's "required" lives in its title's class."""
+    page = zoo.open("https://jobs.ashbyhq.com/exampleco/1111-2222/application", "ashby.html")
+    no_errors(page)
+    fields = zoo.sent("/autofill/match")[0]["fields"]
+    files = [f for f in fields if f["type"] == "file"]
+    assert len(files) == 1 and "Resume" in (files[0]["label"] + files[0]["context"])   # the real Resume field only
+    assert not any(f["label"] == "Location" for f in fields)
+    office = next(f for f in fields if f["label"].startswith("Which office is commutable"))
+    teams = next(f for f in fields if f["label"].startswith("Which teams interest you"))
+    assert office["required"] is True and teams["required"] is False
+    assert zoo.value(page, "#_systemfield_resume") == RESUME_NAME
+    assert zoo.value(page, "#autofill") == ""                                            # the helper stays empty
+    heard = next(f for f in fields if f["label"].startswith("Where did you hear"))
+    assert heard["type"] == "checkbox_group" and heard["required"] is True                # one question, not 5 lone boxes
+    assert heard["options"] == ["Recruiter", "Referral", "Website", "Linkedin", "Job alerts email"]
+    assert zoo.value(page, "#h3") is True                                                 # "Company website" -> Website
