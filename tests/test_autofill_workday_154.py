@@ -432,3 +432,16 @@ def test_compliance_is_agreed_to_and_marketing_opt_ins_left_alone(facts) -> None
     assert one("I consent to receive SMS updates about my application", "checkbox", required=False)["key"] != "consent_box"
     assert one("Are you willing to relocate?", "radio", ["Yes"])["key"] != "consent_box"
     assert one("I agree to the background check", "select", ["I agree", "I do not agree"])["key"] != "consent_box"
+
+
+def test_a_texting_opt_in_choice_is_declined(facts) -> None:
+    """#328: Rippling greys "Apply" until its SMS opt-in has an answer, though it is not marked
+    required; every Rippling job stopped there. The refusal is picked, never the consent."""
+    opts = ["Yes - I consent to receiving text messages", "No - I do not consent to receiving text messages"]
+    ctx = ("Check Yes or No to indicate your agreement to receive text message updates from Forbes Advisor "
+           "regarding your job application. Frequency may vary.")
+    f = {"ref": "s", "label": ctx, "context": ctx, "type": "radio", "options": opts, "required": False}
+    d = match_form([f], facts, {}, auto=True)[0]
+    assert (d["key"], d["action"], d["value"]) == ("marketing_opt_out", "fill", opts[1])
+    d = match_form([dict(f, type="select", options=["Select...", "Yes", "No"])], facts, {}, auto=True)[0]
+    assert d["value"] == "No"

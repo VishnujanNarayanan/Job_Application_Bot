@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<!-- Made-up Rippling-shaped form (#328), modelled on ats.rippling.com pages saved by the bot on
+     2026-12-11..15: after a resume is chosen the page reads it, then swaps in a fresh, EMPTY file
+     input and shows the file in its own chip (the name cut short). A Yes/No texting opt-in, not
+     marked required, must be answered before "Apply" is enabled. -->
+<html><head><meta charset="utf-8"><title>Application: Data Engineer</title></head>
+<body>
+<h1>Application: Data Engineer</h1>
+<form id="app" onsubmit="event.preventDefault(); window.__submitted = true; document.body.innerHTML = '<h1>Thank you for applying!</h1><p>Your application has been submitted.</p>';">
+  <div data-testid="field"><span id="res-label">Résumé</span><span>*</span>
+    <div id="drop"><span id="chip"></span><input type="file" id="resume" aria-required="true" style="opacity:0;position:absolute;width:1px;height:1px">
+      <button type="button" onclick="document.getElementById('resume').click()">Drop or select (.doc / .docx / .pdf)</button></div>
+    <p>The résumé will be parsed to fill in the application details</p></div>
+  <div data-testid="field"><label for="fn">First name</label><span>*</span><input id="fn" aria-required="true"></div>
+  <div data-testid="field"><label for="em">Email</label><span>*</span><input id="em" aria-required="true"></div>
+  <p>Check Yes or No to indicate your agreement to receive text message updates from Example Co regarding your job application.</p>
+  <div role="radiogroup" id="sms">
+    <label><input type="radio" name="sms" value="yes"> Yes - I consent to receiving text messages</label>
+    <label><input type="radio" name="sms" value="no"> No - I do not consent to receiving text messages</label>
+  </div>
+  <button type="submit" data-testid="Apply" data-disabled="true" disabled>Apply</button>
+</form>
+<script>
+  window.__uploads = 0;
+  function wire(input) {
+    input.addEventListener('change', () => {
+      if (!input.files.length) return;
+      window.__uploads++;
+      const name = input.files[0].name;
+      setTimeout(() => {   // "parsed": the chip shows the file; the input is replaced by an empty one
+        document.getElementById('chip').textContent = name.slice(0, 15) + '...pdf';
+        const fresh = input.cloneNode(); input.replaceWith(fresh); wire(fresh);
+        // Like Rippling, the parse writes what it read into the boxes, over what was there.
+        for (const [id, v] of [['fn', 'Parsed'], ['em', '']]) {
+          const box = document.getElementById(id);
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, v);
+          box.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        check();
+      }, 300);
+    });
+  }
+  wire(document.getElementById('resume'));
+  function check() {
+    const ok = document.getElementById('chip').textContent && document.getElementById('fn').value
+      && document.getElementById('em').value && document.querySelector('input[name=sms]:checked');
+    const b = document.querySelector('[data-testid=Apply]'); b.disabled = !ok; b.setAttribute('data-disabled', String(!ok));
+  }
+  document.addEventListener('input', check); document.addEventListener('change', check);
+</script>
+</body></html>
