@@ -633,13 +633,18 @@ scoring:
   # 1,433 jobs (2026-10-17): the floor skips as many jobs as 0.40 did under
   # `share`; 0.51 / 0.88 save as many LLM calls as 0.44 / 0.75 did, losing 9
   # LLM matches instead of 17. Bump `version` when a cut-off moves.
+  #
+  # #327 (operator, 2026-12-15): the dictionary + registry decides EVERY job; no JD-parse LLM
+  # calls, so the free tokens go to answering the questions bot's questions (#330). skip_below =
+  # trust_above leaves the LLM band empty: below 0.88 is BELOW_SKIP, at/above is ABOVE_TRUST.
+  # To bring the LLM band back, set skip_below to 0.51 again.
   parse_routing:
     floor: 0.437
     enabled: true
-    skip_below: 0.51
+    skip_below: 0.88
     trust_above: 0.88
     daily_llm_budget: null
-    version: "2026-10-17"
+    version: "2026-12-15-dictionary-only"
 
   # Jobs below this are not applied to (LOW_SCORE). The one number to turn if
   # match volume is wrong: lower for more, raise for fewer. At 0.65 a
