@@ -282,3 +282,4 @@ def test_ashby_autofill_helper_is_no_question_and_group_titles_say_required(zoo)
     assert heard["type"] == "checkbox_group" and heard["required"] is True                # one question, not 5 lone boxes
     assert heard["options"] == ["Recruiter", "Referral", "Website", "Linkedin", "Job alerts email"]
     assert zoo.value(page, "#h3") is True                                                 # "Company website" -> Website
+

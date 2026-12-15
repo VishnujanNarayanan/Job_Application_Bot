@@ -1387,6 +1387,8 @@
     return false;
   }
 
+  // Resume boxes already given the PDF on this page (page path + the box's question).
+  const resumeSent = new Set();
   const pdfFile = (blob, filename) => new File([blob], filename, { type: 'application/pdf' });
 
   function attach(el, blob, filename) {
@@ -1791,12 +1793,19 @@
     if (a === 'skip') return;
     if (a === 'resume' && NO_FILES) return;  // auto-apply: the bot uploads the tailored PDF itself
     if (a === 'resume') {
+      // Once per field per page: Rippling empties its file input after it reads the resume (the
+      // file lives on in its own chip), so every later scan saw an empty Resume box and sent it
+      // again: ~40 uploads and resume parses a form, each one rewriting the boxes already filled,
+      // and "Apply" greyed for good (every Rippling job ended "no Submit button", #328).
+      const once = location.pathname + '|' + (decision.question || decision.ref);
+      if (resumeSent.has(once)) { totals.resume = totals.resume || 'resume attached'; return; }
       if (!resume) {
         totals.resume = 'resume: attach it yourself (no match tag)';
         return mark(decision.ref, 'jab-missing', 'attach your resume');
       }
       try {
         const blob = await fetchResume(resume.url);
+        resumeSent.add(once);
         const area = r.kind === 'dropzone' ? el : (uploadArea(el) || el.parentElement || el);
         const before = n(textOf(area));
         const pageBefore = n(document.body.innerText);

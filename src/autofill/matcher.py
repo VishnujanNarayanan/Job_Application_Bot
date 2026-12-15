@@ -495,6 +495,11 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     # "I acknowledge this"; Greenhouse's "Acknowledgment of Data Transfer": "Acknowledge / Confirm").
     if not opt_in and (f.get("type") or "") in ("select", "combobox", "radio") and _only_acknowledgement(f):
         return "consent_box"
+    # A texting / marketing opt-in offered as a choice ("Yes - I consent to receiving text messages" /
+    # "No - I do not consent"): always the refusal. Rippling greys "Apply" until it has an answer,
+    # though it is not marked required: every Rippling job stopped at "no Submit button" (#328).
+    if (f.get("type") or "") in ("select", "combobox", "radio") and _MARKETING.search(consent_text) and _opt_out(f):
+        return "marketing_opt_out"
     # "ECTC upto 32LPA" / "Budget is 12 LPA, is that OK?" (Yes / No): within the operator's expectation?
     opts_n = {norm(str(o)) for o in f.get("options") or []}
     if opts_n and opts_n <= {"yes", "no", "select an option", "select", ""} and _BUDGET.search(norm(f.get("label") or "")):
@@ -1066,6 +1071,13 @@ _MARKETING = re.compile(r"\b(sms|text messages?|whatsapp updates|newsletters?|ma
 _PLACEHOLDER_OPTION = re.compile(r"^\s*(-+\s*)?(select|choose|please (select|choose))\b.*$|^\s*-+\s*$|^\s*$", re.I)
 
 
+def _opt_out(f: dict[str, Any]) -> str | None:
+    """The option that declines (a "No" / "I do not consent" among the choices), if there is one."""
+    opts = [str(o) for o in f.get("options") or [] if not _PLACEHOLDER_OPTION.match(str(o))]
+    no = [o for o in opts if re.search(r"^\s*no\b|\b(do not|don.t|decline|opt out|unsubscribe)\b", o, re.I)]
+    return no[0] if len(no) == 1 and len(opts) > 1 else None
+
+
 def _only_acknowledgement(f: dict[str, Any]) -> bool:
     """A required choice whose every real option agrees ("I acknowledge this"), about consent or the
     options say so themselves: the one answer a compliance question allows."""
@@ -1299,6 +1311,9 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             return None, "unknown"
         top = max(nums)
         return ("Yes" if float(exp) <= top else "No"), "fill"
+    if key == "marketing_opt_out":
+        pick = _opt_out(f)
+        return (Answer(pick, [pick]), "fill") if pick else (None, "unknown")
     if key == "consent_box":
         # Tick the consent option(s): a box about the privacy notice / terms is always agreed to.
         opts = [str(o) for o in f.get("options") or []]
