@@ -26,3 +26,13 @@ def test_deep_text_reads_a_popup_inside_a_shadow_root():
     except Exception as exc:  # noqa: BLE001 - no browser installed here
         pytest.skip(f"no browser: {exc}")
     assert "Review" in deep and sites.SITES["successfactors"].success.search(deep)
+
+
+def test_held_boards_are_left_out_of_the_queue(monkeypatch):
+    from src.atsapply import run as R
+    jobs = [{"job_id": "successfactors-careers.wipro.com-1", "site": "ats:successfactors"},
+            {"job_id": "successfactors-careers.hcltech.com-2", "site": "ats:successfactors"}]
+    monkeypatch.setattr(R, "candidates", lambda tried, waiting: jobs)
+    monkeypatch.setattr(R, "retry_failed", lambda *a: [])
+    monkeypatch.setattr(R, "cfg", lambda: {"hold_boards": ["careers.wipro.com"]})
+    assert [j["job_id"] for j in R.queue({}, False)] == ["successfactors-careers.hcltech.com-2"]

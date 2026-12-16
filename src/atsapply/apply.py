@@ -1279,6 +1279,20 @@ _SF_BUSY_JS = ("() => [...document.querySelectorAll('*')].some(e => e.offsetWidt
                "/^\\s*Loading\\.*\\s*$/.test(e.textContent || '') && e.children.length < 3)")
 
 
+#: The company's cookie-settings frame put back as new: with the bot attached it can stay unloaded
+#: for good (Wipro, 2026-12-16: never navigated, "Loading..." over the form for minutes, every
+#: click blocked); a fresh copy of the same frame loads and the page goes on at once.
+_SF_COOKIE_FRAME_JS = """() => { const f = document.getElementById('cookiemanageriframe');
+    if (!f) return false; f.replaceWith(f.cloneNode()); return true; }"""
+
+
+def _sf_cookie_frame(page) -> bool:
+    try:
+        return bool(page.evaluate(_SF_COOKIE_FRAME_JS))
+    except Exception:  # noqa: BLE001 - navigating
+        return False
+
+
 def _sf_unstick(page, seconds: float = 8) -> None:
     """SuccessFactors shows "Loading..." over the whole page until its hidden frames (a company's
     cookie-settings frame) have loaded. With the bot attached, Edge sometimes holds such a frame
@@ -1300,6 +1314,7 @@ def _sf_unstick(page, seconds: float = 8) -> None:
                     page.context.new_cdp_session(f).send("Runtime.runIfWaitingForDebugger")
                 except Exception:  # noqa: BLE001 - a frame in the page's own process: nothing to resume
                     pass
+            _sf_cookie_frame(page)
             nudged = True
         time.sleep(0.5)
 
@@ -1308,6 +1323,7 @@ def _sf_wait(page, wanted: tuple[str, ...], seconds: float) -> str | None:
     """Which SuccessFactors page this is, once it is one of ``wanted``: the company's job page
     ("job"), the application ("form") or the sign-in ("login"); None after ``seconds``."""
     deadline = time.monotonic() + seconds
+    stuck_at = time.monotonic()
     while time.monotonic() < deadline:
         try:
             # The one-page application (Wipro: "Expand all sections") or the step-by-step one
@@ -1325,6 +1341,13 @@ def _sf_wait(page, wanted: tuple[str, ...], seconds: float) -> str | None:
                 return "job"
         except Exception:  # noqa: BLE001 - the page is navigating
             pass
+        if time.monotonic() - stuck_at > 8:  # "Loading..." for 8 s: the cookie frame is put back new
+            stuck_at = time.monotonic()
+            try:
+                if page.evaluate(_SF_BUSY_JS):
+                    _sf_cookie_frame(page)
+            except Exception:  # noqa: BLE001
+                pass
         time.sleep(0.5)
     return None
 
@@ -1372,7 +1395,7 @@ def _sf_enter(page, url: str = "") -> str:
             # directly goes to the careers home page (both seen 2026-12-16). The link is clicked from
             # inside the page: the page's own Apply action runs, covered or not.
             page.locator("a[href*='/apply/']", has_text=_SF_APPLY).first.evaluate("a => a.click()", timeout=10000)
-        if _sf_wait(page, ("form", "login"), 45) is None:
+        if _sf_wait(page, ("form", "login"), 90) is None:
             return "none"
     if page.evaluate(_SF_LOGIN_JS):
         password = sf_password(url)
