@@ -464,9 +464,18 @@ _WHAT_IS_SALARY = re.compile(r"^(what is|what s|whats) your (annual |yearly |mon
                              r"(salary|ctc|compensation|package)( amount| per annum| per year| per month)?$")
 
 
+#: "I identify my gender as:", "Please confirm your gender", "Sex": one fact (operator, 2026-12-16:
+#: answered Male ~30 times as the wording changed). Not transgender / LGBTQ+ / pronoun questions.
+_GENDER_ASK = re.compile(r"\b(gender|sex)\b")
+_NOT_GENDER = re.compile(r"\b(transgender|trans|lgbt\w*|queer|pronouns?|orientation|sexual|assigned at birth|same as)\b")
+
+
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
         return None
+    glab = norm(f.get("label") or f.get("context") or "")
+    if _GENDER_ASK.search(glab) and not _NOT_GENDER.search(glab) and (f.get("type") or "") != "file":
+        return "gender_fact"
     # A salary box whose long instructions name "negotiable" as an answer they refuse ("Please enter
     # a specific amount. Responses such as negotiable ... will not be accepted"): still the amount.
     lab = norm(f.get("label") or "")
@@ -1405,6 +1414,32 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
     v = facts.values
     label = question_text(f)
     ftype = f.get("type") or ""
+    if key == "gender_fact":
+        # Male, from any list ("Male", "Man", "M"), never "Female": whole words. A dropdown that
+        # leaves the picked option out of its list still gets "Male" to type and match.
+        # The operator's own gender: the answers file's `gender` entry (or a `gender:` override).
+        entry = next((a for a in facts.answers if a.get("key") == "gender"), None)
+        g = v.get("gender") or (entry or {}).get("answer")
+        if not g:
+            return None, "unknown"
+        # The operator's own answer fills; one only learned from a submitted form is checked first.
+        act = "fill" if v.get("gender") or (entry or {}).get("trusted", True) or (entry or {}).get("asked") else "review"
+        g = str(g)
+        mine = r"\b(male|man|men|he him|masculine|mr)\b" if norm(g) in ("male", "man", "m") else \
+            r"\b(female|woman|women|she her|feminine|ms|mrs)\b" if norm(g) in ("female", "woman", "f") else re.escape(norm(g))
+        other = r"\b(female|woman|women|she her)\b" if norm(g) in ("male", "man", "m") else \
+            r"\b(male|man|men|he him)\b" if norm(g) in ("female", "woman", "f") else r"$^"
+        short = {"male": ("male", "man", "m", "mr"), "female": ("female", "woman", "f", "ms")}.get(norm(g), (norm(g),))
+        opts = [str(o) for o in f.get("options") or [] if str(o).strip()]
+        pick = next((o for o in opts if norm(o) in short), None) \
+            or next((o for o in opts if re.search(mine, norm(o)) and not re.search(other, norm(o))), None)
+        if opts and pick is None:
+            if any(re.search(other, norm(o)) for o in opts):
+                # Female listed, Male not: a dropdown that shows its picked option outside its list
+                # (the ~10 gender questions re-asked on 2026-12-10). Already filled: left as it is.
+                return None, "skip"
+            return None, "unknown"  # no option names a man at all: asked, never skipped silently
+        return Answer(pick or g, [x for x in (pick, g, *short) if x]), act
     worked = _computed(key, f, v, job, today or date.today())
     if worked is not None:
         return worked
