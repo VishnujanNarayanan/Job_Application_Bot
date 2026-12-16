@@ -1091,8 +1091,16 @@ def _sf_picklists(page, job_id: str, log=None) -> dict[str, dict]:
         label = f["label"].rstrip(" *")
         box = page.locator(f"[id='{f['id']}']").first
         try:
-            box.evaluate(_SF_PRESS_JS)
-            options = _sf_rows(page, f["list"], 3)
+            # A list not drawn yet (2026-12-17: "legally authorized?" asked with no options):
+            # opened again, up to 3 times.
+            options = []
+            for _ in range(3):
+                box.evaluate(_SF_PRESS_JS)
+                options = _sf_rows(page, f["list"], 4)
+                if options:
+                    break
+                page.keyboard.press("Escape")
+                time.sleep(1)
             body = {"url": page.url, "job_id": job_id, "auto": True,
                     "fields": [{"ref": "p0", "label": label, "type": "combobox", "options": options,
                                 "required": f["required"], "group": f["group"]}]}
@@ -1366,6 +1374,8 @@ def _open_form(page, site: sites.Site, url: str) -> str:
         page.set_viewport_size(VIEWPORT)
     except Exception:  # noqa: BLE001 - the form is still tried
         pass
+    if site.name == "successfactors":
+        _sf_switch(page, url)
     try:
         resp = page.goto(url, wait_until="domcontentloaded", timeout=60000)
     except Exception as exc:  # noqa: BLE001
@@ -1509,7 +1519,58 @@ def sf_password(url: str) -> str:
     return (os.environ.get(f"SF_PASSWORD_{name}", "") if name else "") or os.environ.get("SF_PASSWORD", "")
 
 
+#: The company whose SuccessFactors account the Edge is signed in to (None: unknown, after a start).
+_SF_SIGNED_IN: list[str | None] = [None]
+
+
+def _sf_company(url: str) -> str:
+    from urllib.parse import urlparse
+
+    return (urlparse(url).hostname or "").lower()
+
+
+def _sf_switch(page, url: str) -> None:
+    """Signed out of SuccessFactors before a job at another company. HCLTech and Wipro share one
+    SuccessFactors site (career55.sapsf.eu): signed in to one, signing in to the other ends on
+    "An error occurred while processing your request" (2026-12-17: Wipro's jobs "no application
+    form found" and a sign-in that hung, after HCLTech's). Its cookies cleared, each signs in
+    fresh: HCLTech, Wipro, HCLTech all opened their forms."""
+    company = _sf_company(url)
+    if _SF_SIGNED_IN[0] == company:
+        return
+    try:
+        cookies = [c for c in page.context.cookies() if "sapsf" in c["domain"] or "successfactors" in c["domain"]]
+        for domain in sorted({c["domain"] for c in cookies}):
+            page.context.clear_cookies(domain=domain)
+    except Exception as exc:  # noqa: BLE001 - not signed out: the sign-in is tried as it is
+        log.info("atsapply_sf_signout_failed", error=str(exc)[:200])
+    _SF_SIGNED_IN[0] = company
+
+
 def _sf_enter(page, url: str = "") -> str:
+    """The application, from the job page; from the job page again (up to 3 times) after
+    SuccessFactors' own error page ("An error occurred while processing your request") or a
+    page that never stopped loading."""
+    for attempt in range(3):
+        where = _sf_enter_once(page, url)
+        # A sign-in that did not go through (once seen: the first HCLTech job of a run, 201571,
+        # and the next try went in) is tried again too, when there is a password to sign in with.
+        if not url or where not in ("none", "login") or (where == "login" and not sf_password(url)):
+            return where
+        # Its error page, or "Loading..." that never ended (228124, 90 s): from the job page again.
+        if attempt == 2:
+            break
+        log.info("atsapply_sf_retry", attempt=attempt + 1, where=where, error_page=bool(_SF_ERROR.search(_text(page, 3000))))
+        _SF_SIGNED_IN[0] = None
+        _sf_switch(page, url)
+        page.goto(url, wait_until="domcontentloaded", timeout=60000)
+    return where
+
+
+_SF_ERROR = re.compile(r"an error occurred while processing your request", re.I)
+
+
+def _sf_enter_once(page, url: str = "") -> str:
     """SAP SuccessFactors (#329): from the company's job page to the application.
 
     The job page (careers.wipro.com) has an "Apply now" button that opens a menu; its
@@ -1532,8 +1593,16 @@ def _sf_enter(page, url: str = "") -> str:
             return "closed"
         if page.locator("#unifyApplyNowTopButton:visible").count():
             # Wipro: "Apply now" opens a menu; its "Apply Now" item is the manual application.
-            page.locator("#unifyApplyNowTopButton:visible").first.click(timeout=10000)
-            page.locator("#applyOption--manual:visible").first.click(timeout=10000)
+            # The menu can stay shut on a click made while the page still draws (2026-12-17).
+            for _ in range(4):
+                page.locator("#unifyApplyNowTopButton:visible").first.click(timeout=10000)
+                try:
+                    page.locator("#applyOption--manual:visible").first.click(timeout=5000)
+                    break
+                except Exception:  # noqa: BLE001 - not open yet
+                    time.sleep(2)
+            else:
+                return "none"
         else:
             # HCLTech: a plain "Apply now" link. The page can leave its content drawn invisibly (only
             # the logo shows, so a mouse click lands on the empty page), and its address opened
@@ -1551,7 +1620,9 @@ def _sf_enter(page, url: str = "") -> str:
             return "login"
         page.locator("input[name=username], #username").first.fill(email)
         page.locator("input[type=password]").first.fill(password)
-        page.locator("input[type=password]").first.press("Enter")
+        # Not waited on: the next page can hang on "Loading..." (2026-12-17: 30 s, then the job
+        # failed); _sf_wait below watches for the form.
+        page.locator("input[type=password]").first.press("Enter", no_wait_after=True)
         # Enter does not always send the sign-in (HCLTech, 2026-12-16: the page stayed on Sign In):
         # still there after a few seconds, its own "Sign In" button is clicked.
         if _sf_wait(page, ("form",), 8) is None and page.evaluate(_SF_LOGIN_JS):
