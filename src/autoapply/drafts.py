@@ -269,7 +269,8 @@ Rules:
 - If OPTIONS are given, "answer" must be copied exactly from one option (for a tick-all question, put every option that applies in "picks").
 - A rating or level question: pick the level the profile's bullets and work history support, never higher.
 - "Have you used / do you know X?": Yes only if a bullet or the skills show X; otherwise No.
-- Essays: 1-2 sentences, first person, plain, from the bullets and facts shown. "Why us / what excites you": tie one thing in the advert to one thing in the profile.
+- Essays (any question wanting a sentence or more) are ALWAYS answered: can_answer true, 1-2 sentences, first person, plain, from the bullets and facts shown. An approach or design question: the approach their bullets show. "Why us / what excites you / what interests you": tie one thing in the advert to one thing in the profile. An opinion or personal question: a short, friendly, professional answer.
+- If an essay asks about a tool, product, credential or experience the context does not show, say so honestly in a few words and give the closest real experience (e.g. "I haven't used Rust in production; my back-end work is in Python, where I built ..."). Never claim what the context does not show.
 - Short answers: as short as the question allows.
 - "source" names what you used: a saved answer, "bullets", "facts", "advert"."""
 
@@ -319,8 +320,8 @@ def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | Non
     except LLMError as exc:
         log.warning("drafts_llm_failed", id=q.get("id"), error=str(exc)[:200])
         return None
-    if not got.can_answer:
-        return None
+    if not got.can_answer and not (k == "essay" and (got.answer or "").strip()):
+        return None  # an essay is always answered (operator, 2026-12-16); its text is kept
     opts = [str(o) for o in q.get("options") or [] if o]
     if opts and _multi(q):
         picks = [p for p in (_one_of(x, opts) for x in (got.picks or [got.answer])) if p]

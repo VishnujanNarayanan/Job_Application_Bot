@@ -202,3 +202,29 @@ def test_questions_already_waiting_get_their_suggestion(bot, monkeypatch) -> Non
     assert "🤖 Suggested: Their data platform" in edit["text"]
     assert edit["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "qu:q1"
     assert questions.unanswered(ids) == ids
+
+
+@pytest.mark.parametrize("label,options,want", [
+    ("I identify my gender as:", ["Male", "Female", "Non-binary"], "Male"),
+    ("Please confirm your gender", ["Woman", "Man", "Prefer not to say"], "Man"),
+    ("Gender", ["Cisgender woman", "Cisgender man"], "Cisgender man"),
+    ("Sex", ["F", "M"], "M"),
+    ("Gender", [], "Male"),
+])
+def test_gender_is_one_fact_however_it_is_worded(label, options, want) -> None:
+    from src.autofill.facts import Facts, Salary
+    from src.autofill.matcher import match_form
+
+    facts = Facts(values={"gender": "Male"}, salary=Salary(current=None, expected_min=None), answers=[])
+    d = match_form([{"ref": "a", "label": label, "type": "select" if options else "text", "options": options,
+                     "required": True}], facts, {"company": "X"}, site="greenhouse", auto=True)[0]
+    assert (d["action"], d["value"]) == ("fill", want)
+
+
+def test_gender_with_no_man_in_the_list_is_asked_not_skipped() -> None:
+    from src.autofill.facts import Facts, Salary
+    from src.autofill.matcher import match_form
+
+    facts = Facts(values={"gender": "Male"}, salary=Salary(current=None, expected_min=None), answers=[])
+    f = {"ref": "a", "label": "Gender identity", "type": "select", "options": ["Cisgender", "Transgender"], "required": True}
+    assert match_form([f], facts, {"company": "X"}, site="greenhouse", auto=True)[0]["action"] == "unknown"
