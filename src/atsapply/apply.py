@@ -15,6 +15,7 @@ job and tells the operator.
 from __future__ import annotations
 
 import json
+import os
 import math
 import re
 import time
@@ -844,6 +845,10 @@ def _open_form(page, site: sites.Site, url: str) -> str:
         pass
     if resp is not None and resp.status in (404, 410):
         return "closed"
+    if site.name == "successfactors":
+        entered = _sf_enter(page)
+        if entered != "form":
+            return entered
     for attempt in range(2):
         fields = page.evaluate(_FIELDS_JS)
         text = _text(page, 6000)
@@ -869,6 +874,76 @@ def _open_form(page, site: sites.Site, url: str) -> str:
             while time.monotonic() < deadline and page.evaluate(_FIELDS_JS) < 3:
                 time.sleep(0.5)
     return "none"
+
+
+_SF_LOGIN_JS = "() => !!document.querySelector('input[type=password]:not([id^=fbclc])')"
+
+
+def _sf_wait(page, wanted: tuple[str, ...], seconds: float) -> str | None:
+    """Which SuccessFactors page this is, once it is one of ``wanted``: the company's job page
+    ("job"), the application ("form") or the sign-in ("login"); None after ``seconds``."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            if "form" in wanted and page.get_by_text("Expand all sections").count():
+                return "form"
+            if "login" in wanted and page.evaluate(_SF_LOGIN_JS):
+                return "login"
+            if "job" in wanted and page.locator("#unifyApplyNowTopButton:visible").count():
+                return "job"
+        except Exception:  # noqa: BLE001 - the page is navigating
+            pass
+        time.sleep(0.5)
+    return None
+
+
+def _sf_enter(page) -> str:
+    """SAP SuccessFactors (#329): from the company's job page to the application.
+
+    The job page (careers.wipro.com) has an "Apply now" button that opens a menu; its
+    "Apply Now" (manual) item goes to the application, on the same tab. Signed in (the
+    profile's Edge keeps the session across restarts), the application opens; signed out,
+    the sign-in page shows: the operator's email and SF_PASSWORD from .env, if it is set,
+    otherwise the job waits as "login". The application's sections start collapsed:
+    "Expand all sections" shows every field for the userscript."""
+    where = _sf_wait(page, ("job", "form", "login"), 30)
+    if where is None:
+        return "none"
+    for name in ("Accept All", "Accept all"):
+        try:
+            page.get_by_role("button", name=name).first.click(timeout=1500)
+            break
+        except Exception:  # noqa: BLE001 - no cookie banner
+            pass
+    if where == "job":
+        if sites.CLOSED.search(_text(page, 6000)):
+            return "closed"
+        page.locator("#unifyApplyNowTopButton:visible").first.click(timeout=10000)
+        page.locator("#applyOption--manual:visible").first.click(timeout=10000)
+        if _sf_wait(page, ("form", "login"), 45) is None:
+            return "none"
+    if page.evaluate(_SF_LOGIN_JS):
+        password = os.environ.get("SF_PASSWORD", "")
+        from src.autofill.facts import load_facts
+
+        email = str((load_facts().values or {}).get("email") or "")
+        if not (password and email):
+            return "login"
+        page.locator("input[name=username], #username").first.fill(email)
+        page.locator("input[type=password]").first.fill(password)
+        page.locator("input[type=password]").first.press("Enter")
+        if _sf_wait(page, ("form",), 45) is None:
+            return "login"  # wrong password, or a code by email: the operator's call
+    # The page says "Loading..." a while after it shows; a click on "Expand all sections" before
+    # that opens nothing. Clicked until the fields show (up to ~30 s).
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and page.evaluate(_FIELDS_JS) < 6:
+        try:
+            page.get_by_text("Expand all sections").first.click(timeout=5000)
+        except Exception:  # noqa: BLE001 - still drawing
+            pass
+        time.sleep(3)
+    return "form"
 
 
 #: Most pages a form in steps may have before its Submit.

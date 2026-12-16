@@ -47,13 +47,13 @@ MAX_ATTEMPTS = 3
 RETRY_STATUSES = ("skipped", "error")
 LABELS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "workable": "Workable",
           "smartrecruiters": "SmartRecruiters", "keka": "Keka", "bamboohr": "BambooHR", "recruitee": "Recruitee",
-          "rippling": "Rippling"}
+          "rippling": "Rippling", "successfactors": "SuccessFactors"}
 
 
 #: Each site's port pair is cdp_port / cdp_relay_port + 2 x its place here (fixed: a site
 #: keeps its ports and profile whatever ``sites`` lists). New sites go at the end.
 SITE_ORDER = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters", "keka", "bamboohr", "recruitee",
-              "rippling")
+              "rippling", "successfactors")
 
 
 #: Every page in the ATS Edges: window.open does nothing; a target="_blank" link does nothing,
