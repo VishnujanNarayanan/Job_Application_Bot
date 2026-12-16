@@ -24,7 +24,11 @@ from contextlib import contextmanager
 from pathlib import PureWindowsPath
 from typing import Iterator
 
+import structlog
+
 from src.config import settings
+
+log = structlog.get_logger(__name__)
 
 
 _OVERRIDE = None
@@ -275,6 +279,51 @@ def healthy(context, timeout_ms: int = 20000) -> bool:
         return False
 
 
+def clear_tabs(port: int | None = None) -> int:
+    """Close every tab of the Job Bot Edge but one blank one, over its plain DevTools address (no
+    Playwright). A tab left paused (a page waiting for a debugger that went away) makes Playwright's
+    connect hang for good: 2026-12-16 a stray tab held the SuccessFactors bot off its Edge. The
+    bot's own tabs are parked on about:blank between runs, so nothing of a run is lost."""
+    base = devtools_url(port)
+    try:
+        with urllib.request.urlopen(base + "/json/list", timeout=5) as r:
+            pages = [t for t in json.loads(r.read()) if t.get("type") == "page"]
+    except Exception:  # noqa: BLE001 - not up
+        return 0
+    keep = next((t for t in pages if t.get("url") == "about:blank"), None)
+    if keep is None:
+        try:
+            req = urllib.request.Request(base + "/json/new?about:blank", method="PUT")
+            urllib.request.urlopen(req, timeout=5).read()
+        except Exception:  # noqa: BLE001
+            pass
+    closed = 0
+    for t in pages:
+        if t is keep:
+            continue
+        try:
+            urllib.request.urlopen(f"{base}/json/close/{t['id']}", timeout=5).read()
+            closed += 1
+        except Exception:  # noqa: BLE001
+            pass
+    return closed
+
+
+def _connect(p, timeout_ms: float = 30000):
+    """Attach Playwright to the Job Bot Edge; when that hangs, its stray tabs are closed and it is
+    tried again, and then Edge is restarted: a stuck tab never keeps a bot off its browser."""
+    try:
+        return p.chromium.connect_over_cdp(devtools_url(), timeout=timeout_ms)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("edge_connect_stuck", closed=clear_tabs(), error=str(exc)[:120])
+    try:
+        return p.chromium.connect_over_cdp(devtools_url(), timeout=timeout_ms)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("edge_connect_restart", error=str(exc)[:120])
+    restart()
+    return p.chromium.connect_over_cdp(devtools_url(), timeout=timeout_ms)
+
+
 @contextmanager
 def attached() -> Iterator[object]:
     """Playwright attached to the running Job Bot Edge: yields its browser context.
@@ -285,7 +334,7 @@ def attached() -> Iterator[object]:
 
     ensure_edge()
     with sync_playwright() as p:
-        browser = p.chromium.connect_over_cdp(devtools_url())
+        browser = _connect(p)
         try:
             yield browser.contexts[0] if browser.contexts else browser.new_context()
         finally:
