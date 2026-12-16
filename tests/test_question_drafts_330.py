@@ -228,3 +228,13 @@ def test_gender_with_no_man_in_the_list_is_asked_not_skipped() -> None:
     facts = Facts(values={"gender": "Male"}, salary=Salary(current=None, expected_min=None), answers=[])
     f = {"ref": "a", "label": "Gender identity", "type": "select", "options": ["Cisgender", "Transgender"], "required": True}
     assert match_form([f], facts, {"company": "X"}, site="greenhouse", auto=True)[0]["action"] == "unknown"
+
+
+def test_the_message_names_the_company_and_hides_an_old_guess_beside_a_suggestion(monkeypatch) -> None:
+    from src.autoapply import questions
+
+    monkeypatch.setattr(questions, "_job_of", lambda jid: {"company": "IFS", "role": "Lead Data Engineer"})
+    q = {"id": "q1", "question": "Detail where your skills meet the role", "type": "textarea", "jobs": ["j1"],
+         "guess": "2", "draft": {"answer": "My ETL work...", "source": "bullets", "by": "llm"}}
+    text, _ = questions._message(q, questions._who(q))
+    assert "Asked by IFS — Lead Data Engineer" in text and "guess would have been" not in text
