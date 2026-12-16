@@ -206,7 +206,9 @@ def queue(state: dict, dry: bool) -> list[dict]:
     seen = {j["job_id"] for j in first}
     still = {j: w for j, w in waiting.items() if j not in seen}
     fresh_tried = {j: r for j, r in tried.items() if j not in seen}
-    return first + [j for j in candidates(fresh_tried, still) if j["job_id"] not in seen]
+    held = [str(h).lower() for h in (cfg().get("hold_boards") or [])]
+    return [j for j in first + [j for j in candidates(fresh_tried, still) if j["job_id"] not in seen]
+            if not any(h in j["job_id"].lower() for h in held)]
 
 
 def _title(job: dict) -> str:

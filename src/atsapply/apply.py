@@ -85,6 +85,23 @@ def _text(page, limit: int = 20000) -> str:
         return ""
 
 
+#: The page's text plus the text inside open shadow roots: a SuccessFactors (UI5) "Success" popup
+#: lives in one, so body.innerText never shows it (HCLTech, 2026-12-16: submitted, read "unconfirmed").
+_DEEP_TEXT_JS = """(limit) => { const out = [document.body && document.body.innerText || ''];
+  const walk = r => { for (const e of r.querySelectorAll('*')) if (e.shadowRoot) {
+      const t = [...e.shadowRoot.childNodes].map(n => n.innerText || (n.nodeType === 3 ? n.textContent : '')).join(' ').trim();
+      if (t) out.push(t); walk(e.shadowRoot); } };
+  walk(document); return out.join('\\n').replace(/[ \\t]+/g, ' ').slice(0, limit); }"""
+
+
+def _deep_text(page, limit: int = 40000) -> str:
+    """``_text`` with what open shadow roots show (popups drawn by web components)."""
+    try:
+        return page.evaluate(_DEEP_TEXT_JS, limit)
+    except Exception:  # noqa: BLE001 - mid-navigation
+        return _text(page, limit)
+
+
 def _inject(page, job_id: str) -> None:
     """The userscript, over the whole page, uploading the tailored resume itself."""
     script = (SCRIPT.read_text(encoding="utf-8").replace("__JAB_ENDPOINT__", ENDPOINT)
@@ -1262,6 +1279,20 @@ _SF_BUSY_JS = ("() => [...document.querySelectorAll('*')].some(e => e.offsetWidt
                "/^\\s*Loading\\.*\\s*$/.test(e.textContent || '') && e.children.length < 3)")
 
 
+#: The company's cookie-settings frame put back as new: with the bot attached it can stay unloaded
+#: for good (Wipro, 2026-12-16: never navigated, "Loading..." over the form for minutes, every
+#: click blocked); a fresh copy of the same frame loads and the page goes on at once.
+_SF_COOKIE_FRAME_JS = """() => { const f = document.getElementById('cookiemanageriframe');
+    if (!f) return false; f.replaceWith(f.cloneNode()); return true; }"""
+
+
+def _sf_cookie_frame(page) -> bool:
+    try:
+        return bool(page.evaluate(_SF_COOKIE_FRAME_JS))
+    except Exception:  # noqa: BLE001 - navigating
+        return False
+
+
 def _sf_unstick(page, seconds: float = 8) -> None:
     """SuccessFactors shows "Loading..." over the whole page until its hidden frames (a company's
     cookie-settings frame) have loaded. With the bot attached, Edge sometimes holds such a frame
@@ -1283,6 +1314,7 @@ def _sf_unstick(page, seconds: float = 8) -> None:
                     page.context.new_cdp_session(f).send("Runtime.runIfWaitingForDebugger")
                 except Exception:  # noqa: BLE001 - a frame in the page's own process: nothing to resume
                     pass
+            _sf_cookie_frame(page)
             nudged = True
         time.sleep(0.5)
 
@@ -1291,6 +1323,7 @@ def _sf_wait(page, wanted: tuple[str, ...], seconds: float) -> str | None:
     """Which SuccessFactors page this is, once it is one of ``wanted``: the company's job page
     ("job"), the application ("form") or the sign-in ("login"); None after ``seconds``."""
     deadline = time.monotonic() + seconds
+    stuck_at = time.monotonic()
     while time.monotonic() < deadline:
         try:
             # The one-page application (Wipro: "Expand all sections") or the step-by-step one
@@ -1308,6 +1341,13 @@ def _sf_wait(page, wanted: tuple[str, ...], seconds: float) -> str | None:
                 return "job"
         except Exception:  # noqa: BLE001 - the page is navigating
             pass
+        if time.monotonic() - stuck_at > 8:  # "Loading..." for 8 s: the cookie frame is put back new
+            stuck_at = time.monotonic()
+            try:
+                if page.evaluate(_SF_BUSY_JS):
+                    _sf_cookie_frame(page)
+            except Exception:  # noqa: BLE001
+                pass
         time.sleep(0.5)
     return None
 
@@ -1355,7 +1395,7 @@ def _sf_enter(page, url: str = "") -> str:
             # directly goes to the careers home page (both seen 2026-12-16). The link is clicked from
             # inside the page: the page's own Apply action runs, covered or not.
             page.locator("a[href*='/apply/']", has_text=_SF_APPLY).first.evaluate("a => a.click()", timeout=10000)
-        if _sf_wait(page, ("form", "login"), 45) is None:
+        if _sf_wait(page, ("form", "login"), 90) is None:
             return "none"
     if page.evaluate(_SF_LOGIN_JS):
         password = sf_password(url)
@@ -1536,7 +1576,7 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         submit.scroll_into_view_if_needed()
         return Outcome("dry_run", "filled; stopped before Submit", _shot(page, job_id, "ready-to-submit"),
                        review=review, review_text=review_text)
-    first = _text(page)
+    first = _deep_text(page)
     before, said_before, code_before = page.url, bool(site.success.search(first)), bool(sites.EMAIL_CODE.search(first))
     submit.click()
     log.info("atsapply_submitted", job_id=job_id)
@@ -1555,7 +1595,7 @@ def _after_submit(page, job: dict, site: sites.Site, before: str, said_before: b
     deadline = time.monotonic() + CONFIRM_WAIT_S
     while time.monotonic() < deadline:
         time.sleep(0.8)
-        text = _text(page)
+        text = _deep_text(page)
         # The site's words count only if they are new, or the form has gone (an advert can say
         # "thank you for your interest" before anything is sent).
         if site.success.search(page.url) or (site.success.search(text) and (
