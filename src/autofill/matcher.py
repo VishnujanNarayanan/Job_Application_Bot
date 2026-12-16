@@ -474,6 +474,12 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
         return None
     glab = norm(f.get("label") or f.get("context") or "")
+    # "Title" offering Mr. / Ms. (HCLTech): a salutation, not the job title (2026-12-16).
+    if glab in ("title", "salutation", "prefix", "name prefix") and \
+            any(norm(str(o)) in ("mr", "ms", "mrs") for o in f.get("options") or []):
+        return "salutation_fact"
+    if re.fullmatch(r"(your )?(nationality|citizenship|country of citizenship)", glab):
+        return "nationality_fact"
     if _GENDER_ASK.search(glab) and not _NOT_GENDER.search(glab) and (f.get("type") or "") != "file":
         return "gender_fact"
     # A salary box whose long instructions name "negotiable" as an answer they refuse ("Please enter
@@ -745,6 +751,10 @@ def company_names(job: dict[str, Any] | None, site: str = "") -> tuple[str, ...]
     return tuple(n for n in names if n.strip())
 
 
+#: What follows a short brand inside a name run together: "HCL" in "HCLTech", "TCS" in "TCSGlobal".
+_BRAND_TAIL = re.compile(r"tech|technologies|technology|soft|software|systems|global|labs|india|group|digital|infotech|infosystems")
+
+
 def mask_company(text: str, names: Any) -> str:
     """``text`` with the company's name said as "company" (#290): "employed by Okta, Inc. before?"
     and "employed by Envoy Global before?" are one question, answered once for every company.
@@ -757,7 +767,8 @@ def mask_company(text: str, names: Any) -> str:
         return text
     out: list[str] = []
     for w in norm(text).split():
-        hit = w in words or (len(w) >= 4 and any(w in j for j in joined if j))
+        hit = w in words or (len(w) >= 4 and any(w in j for j in joined if j)) \
+            or (len(w) >= 3 and w not in _STOP and any(j.startswith(w) and _BRAND_TAIL.fullmatch(j[len(w):]) for j in joined if j))
         if hit or (w in _CORP_SUFFIX and out and out[-1] == "company"):
             if not out or out[-1] != "company":
                 out.append("company")
@@ -1414,6 +1425,25 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
     v = facts.values
     label = question_text(f)
     ftype = f.get("type") or ""
+    if key == "salutation_fact":
+        # Mr. / Ms. from the operator's gender (the gender fact's own source).
+        entry = next((a for a in facts.answers if a.get("key") == "gender"), None)
+        g = norm(str(v.get("gender") or (entry or {}).get("answer") or ""))
+        want = {"male": "mr", "man": "mr", "m": "mr", "female": "ms", "woman": "ms", "f": "ms"}.get(g)
+        pick = next((o for o in f.get("options") or [] if want and norm(str(o)) == want), None)
+        return (str(pick), "fill") if pick else (None, "unknown")
+    if key == "nationality_fact":
+        # The citizenship fact: a list of countries has it ("India"), a list of nationalities its
+        # people ("Indian": the option starting with the country's name).
+        home = str(v.get("citizenship") or "").strip()
+        if not home:
+            return None, "unknown"
+        opts = [str(o) for o in f.get("options") or [] if str(o).strip()]
+        pick = next((o for o in opts if norm(o) == norm(home)), None) or \
+            next((o for o in opts if norm(o).startswith(norm(home)) and len(norm(o)) - len(norm(home)) <= 3), None)
+        if opts and pick is None:
+            return None, "unknown"
+        return Answer(pick or home, [x for x in (pick, home) if x]), "fill"
     if key == "gender_fact":
         # Male, from any list ("Male", "Man", "M"), never "Female": whole words. A dropdown that
         # leaves the picked option out of its list still gets "Male" to type and match.
@@ -1591,6 +1621,14 @@ _EMPLOYED_FOLLOWUP = re.compile(
     r"|\bif applicable\b.*\bcompany (or [\w ]{2,30} )?(full |work |official |corporate )?(email|e mail|alias|employee id)\b")
 
 
+#: Keys whose answer is Yes or No.
+_YES_NO_KEYS = {"work_authorization", "sponsorship", "employed_here", "adult", "relocate", "relocation", "willing_to_relocate"}
+
+
+#: The ID an ex-employee is asked for, only "if yes" (the employed-here question just before it).
+_EMPLOYEE_ID_IF_YES = re.compile(r"^if (yes|so)\b.{0,40}\b(employee|emp|staff|associate) ?(id|number|no|code)\b")
+
+
 #: A file box's label that only says how to upload, not what: "Drop or select (.doc / .docx / .pdf)".
 _UPLOAD_ONLY = re.compile(r"^((drag|drop|select|choose|browse|upload|attach|click|or|and|n|to|here|a|an|the|your|"
                           r"file|files|document|documents|from|computer|device|max|maximum|size|limit|it|mb|kb|\d+(mb|kb)?|doc|"
@@ -1638,6 +1676,15 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     fields = [_upload_question(f) if (f.get("type") or "").lower() == "file"
               and _UPLOAD_ONLY.match(norm(f.get("label") or "")) else f for f in fields]
     matched = [(f, _key_for(f, extra)) for f in fields]
+    # A visa's or work permit's country is not where the operator lives ("Country - Visa", HCLTech
+    # 2026-12-16): the operator holds none, so it stays empty.
+    matched = [(f, None if k == "country" and re.search(r"\b(visa|permit|passport)\b", norm(question_text(f))) else k)
+               for f, k in matched]
+    # A date box is never a Yes / No question: "Start Date of Work Permit" got "Yes" from the work
+    # permit words (HCLTech, 2026-12-16), and the site marked it invalid.
+    matched = [(f, None if k in _YES_NO_KEYS and ((f.get("type") or "") == "date"
+                                                 or re.search(r"\b(date|dates|dd mm|mm dd|yyyy)\b", norm(question_text(f))))
+                else k) for f, k in matched]
     # "Have you worked with Nielsen?" asked by Nielsen is about the company, not a skill: never the
     # skills rule's Yes (a false declaration, SmartRecruiters 2026-12-11).
     if names:
@@ -1652,6 +1699,12 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         # employment type": a follow-up to a No -- left empty, or its "None" / "Not applicable" option.
         matched = [(f, "employed_here_followup" if _EMPLOYED_FOLLOWUP.search(norm(mask_company(question_text(f), names)))
                     and _named_company(question_text(f), names) else k) for f, k in matched]
+    # "If Yes, then provide your employee ID, else enter N/A" after "Have you worked with HCL in the
+    # past?" (HCLTech, 2026-12-16): the same follow-up, though it doesn't name the company, and it may
+    # come alone (each field is sent by itself). The operator never worked at a company applied to.
+    if names or any(k == "employed_here" for _, k in matched):
+        matched = [(f, "employed_here_followup" if not k and _EMPLOYEE_ID_IF_YES.search(norm(question_text(f))) else k)
+                   for f, k in matched]
     # Consent boxes: the Easy Apply bot ticks them (an unticked one fails the application); in the
     # operator's own browser they stay for the operator to tick.
     if not auto:

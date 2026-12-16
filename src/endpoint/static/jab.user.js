@@ -688,6 +688,11 @@
       if (handled.has(el) || el.closest('#' + PANEL_ID) || inPopup(el)) continue;
       if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
       if (el.readOnly && !looksPicker(el)) continue;
+      // The box inside a SuccessFactors value-help field (UI5-INPUT with a list behind its arrow:
+      // HCLTech's Title, Country, Highest Education): never typed into here; the bot opens its
+      // arrow and picks from the real list (operator, 2026-12-16: "it types values instead").
+      const host = rootOf(el).host;
+      if (host && /^UI5-INPUT/.test(host.tagName) && host.hasAttribute('show-suggestions')) continue;
       const type = (el.getAttribute('type') || el.type || '').toLowerCase();
       // A listbox button (Workday's dropdowns) is a question, though its type is "button".
       if (NATIVE.test(el.tagName) && el.tagName !== 'BUTTON' && SKIP_TYPES.includes(type)) continue;
@@ -1145,7 +1150,9 @@
   function comboOptions(el) {
     const id = el.getAttribute('aria-controls') || el.getAttribute('aria-owns');
     const own = id && document.getElementById(id);
-    const scope = own && visible(own) ? own : document;
+    // Its own list, once shown; while it is still hidden, nothing (not another box's open list).
+    if (own && !visible(own)) return [];
+    const scope = own || document;
     return [...scope.querySelectorAll('[role="option"], [role="treeitem"], .select2-results__option, .chosen-results li, .choices__item--choice')]
       .filter((o) => visible(o) && !/loading|searching|no results/i.test(o.textContent));
   }
@@ -1192,19 +1199,42 @@
       () => { input.focus(); input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, bubbles: true })); },
       () => { const b = input.parentElement && input.parentElement.querySelector('button'); if (b) pressOn(b); },
     ];
+    // The box's own list when it names one (aria-controls / aria-owns), else any new options.
+    const ownId = input.getAttribute('aria-controls') || input.getAttribute('aria-owns');
+    const read = () => {
+      const own = ownId && document.getElementById(ownId);
+      // A box naming its own list is read from that list only, never from another still open
+      // (SuccessFactors leaves the last box's list showing: Gender read as phone codes).
+      const pool = ownId && own ? (visible(own) ? [...own.querySelectorAll('[role="option"], li')].filter(visible) : [])
+        : ownId ? [] : now().filter((o) => !before.has(o));
+      return pool.filter((o) => !LOADING.test(o.textContent || ''));
+    };
+    const texts = (els) => [...new Set(els.map((o) => clean(o.textContent)).filter(Boolean))];
     let got = [];
     for (const go of tries) {
       go();
       for (let i = 0; i < 8 && !got.length; i++) {
         await sleep(100);
-        got = now().filter((o) => !before.has(o) && !LOADING.test(o.textContent || ''));
+        got = read();
       }
       if (got.length) break;
     }
+    // One list shared by every box (SuccessFactors): it shows the previous box's options for a
+    // moment before its own arrive (Gender read as the phone codes, 2026-12-16). Read until the
+    // list is not the last one read and has stopped changing (up to ~2 s).
+    let list = texts(got);
+    const key = (l) => l.slice(0, 40).join('\u0001');
+    for (let i = 0; i < 20 && list.length; i++) {
+      await sleep(100);
+      const again = texts(read());
+      if (key(again) === key(list) && (key(list) !== peekOptions.last || i >= 15)) break;
+      list = again;
+    }
+    peekOptions.last = key(list);
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
     if (input.blur) input.blur();
     await sleep(80);
-    return [...new Set(got.map((o) => clean(o.textContent)).filter(Boolean))].slice(0, 300);
+    return list.slice(0, 300);
   }
 
   // Each dropdown of this pass with no options read yet: its options (or that it is a typeahead).

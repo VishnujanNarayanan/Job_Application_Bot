@@ -15,15 +15,20 @@ job and tells the operator.
 from __future__ import annotations
 
 import json
+import os
 import math
 import re
 import time
+
+import structlog
 from datetime import datetime
 from pathlib import Path
 
 from src.atsapply import demanded, sites
 from src.autoapply.linkedin import ENDPOINT, GM_SHIM, SCRIPT, Outcome, _forward
 from src.config import settings
+
+log = structlog.get_logger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = ROOT / "data" / "atsapply"
@@ -92,17 +97,31 @@ def _inject(page, job_id: str) -> None:
     page.evaluate(script)
 
 
+#: Every value on the page, web components' inner boxes too: what a pass of the userscript changes.
+_VALUES_SIG_JS = """() => { const roots=[document]; for (let i=0;i<roots.length;i++) for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
+  return roots.flatMap(r => [...r.querySelectorAll('input, select, textarea')]).map(e => e.type === 'checkbox' || e.type === 'radio' ? (e.checked ? 1 : 0)
+    : e.type === 'file' ? (e.files ? e.files.length : 0) : (e.value || '').length + ':' + (e.value || '').slice(0, 8)).join('|'); }"""
+
+
 def wait_filled(page, limit_s: float | None = None, quiet_s: float = 2.5) -> None:
-    """Until the userscript has filled the page: at least one pass, then no new pass for
-    ``quiet_s`` (a filled field can reveal another; an upload takes a moment)."""
+    """Until the userscript has filled the page: at least one pass, then nothing on the page changing
+    for ``quiet_s`` (a filled field can reveal another; an upload takes a moment). Passes that change
+    nothing don't count: on a field it can't answer the userscript tries again every ~2 s, and
+    waiting for those to stop sat out the whole limit on every page (HCLTech, 2026-12-16)."""
     limit_s = float(limit_s if limit_s is not None else cfg().get("fill_wait_seconds", 45))
     start = time.monotonic()
-    last, since = -1, time.monotonic()
+    last, since = None, time.monotonic()
     while time.monotonic() - start < limit_s:
-        busy, passes = page.evaluate("() => [!!window.__jabBusy, window.__jabPasses || 0]")
-        if busy or passes != last:
-            last, since = passes, time.monotonic()
-        elif passes >= 1 and time.monotonic() - since >= quiet_s:
+        try:
+            busy, passes = page.evaluate("() => [!!window.__jabBusy, window.__jabPasses || 0]")
+            sig = page.evaluate(_VALUES_SIG_JS)
+        except Exception:  # noqa: BLE001 - the page is navigating
+            busy, passes, sig = True, 0, None
+        if sig != last:
+            last, since = sig, time.monotonic()
+        # Settled: nothing changed for quiet_s after a pass; a userscript still "busy" (waiting on a
+        # list that never opens) holds it only 6 s more.
+        elif passes >= 1 and time.monotonic() - since >= quiet_s + (6 if busy else 0):
             return
         time.sleep(0.25)
 
@@ -145,6 +164,30 @@ def empty_required(page) -> list[str]:
     fields = page.evaluate("() => window.__jabFieldsNow ? window.__jabFieldsNow() : []") or []
     return [f"Empty: {(f.get('question') or '?')[:120]}" for f in fields
             if f.get("required") and f.get("kind") != "file" and not f.get("value")]
+
+
+def _upload_resume(page, job_id: str) -> None:
+    """The tailored PDF put in the page's first upload box by the bot itself: SuccessFactors' step-by-
+    step application (HCLTech) keeps its box inside web components the userscript does not reach;
+    Playwright's selectors do."""
+    import tempfile
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"{ENDPOINT}/resume/{job_id}.pdf", timeout=60) as r:
+            data = r.read()
+        path = Path(tempfile.mkdtemp()) / settings.resume_filename
+        path.write_bytes(data)
+        page.locator("input[type=file]").first.set_input_files(str(path), timeout=10000)
+        time.sleep(2)
+        # An application started before asks first: "Uploading your resume again will overwrite the
+        # prefilled data... proceed?" Yes: this job's tailored resume is the one to use.
+        confirm = page.locator("[accessible-role=AlertDialog]:visible, [role=alertdialog]:visible")
+        if confirm.count() and "overwrite" in (confirm.first.inner_text() or "").lower():
+            confirm.first.get_by_role("button", name=re.compile(r"^\s*yes\b", re.I)).first.click(timeout=5000)
+        time.sleep(4)  # the site reads the file (and may prefill from it)
+    except Exception as exc:  # noqa: BLE001 - checked right after
+        log.warning("atsapply_direct_upload_failed", job_id=job_id, error=str(exc)[:200])
 
 
 def resume_attached(page, filename: str) -> bool | None:
@@ -198,19 +241,41 @@ def captcha(page) -> bool:
     return False
 
 
+#: SAP UI5 buttons (SuccessFactors' step-by-step application, HCLTech) read with their design after
+#: the label: "Next Emphasized", "Yes Emphasized". The label is the words before it.
+_UI5_STYLE = re.compile(r"\s+(emphasized|transparent|default|positive|negative|attention|accept|reject)$", re.I)
+
+
+#: Every clickable control on the page (shadow roots too), read in one call: its text, label, value,
+#: and whether it is shown and enabled. One by one this took ~20 s on a SuccessFactors page with
+#: hundreds of links (2026-12-16).
+_CONTROLS_JS = """() => { const roots=[document]; for (let i=0;i<roots.length;i++) for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
+  window.__jabCtl = roots.flatMap(r => [...r.querySelectorAll('button, input[type=submit], input[type=button], a[role=button], [role=button], a')]);
+  return window.__jabCtl.map(e => { const shown = !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length)
+      && getComputedStyle(e).visibility !== 'hidden';
+    const off = !!e.disabled || e.getAttribute('aria-disabled') === 'true';
+    return [shown, off, !!e.closest('#jab-panel'), (e.innerText || '').trim().slice(0, 80), e.getAttribute('aria-label') || '', e.getAttribute('value') || '']; }); }"""
+
+
+def _controls(page, pattern: re.Pattern) -> list[tuple[int, bool]]:
+    """(index, disabled) of the shown controls whose words match ``pattern``."""
+    try:
+        rows = page.evaluate(_CONTROLS_JS)
+    except Exception:  # noqa: BLE001 - navigating
+        return []
+    out = []
+    for k, (shown, off, ours, *words) in enumerate(rows):
+        if not shown or ours:
+            continue
+        if any(w and pattern.match(_UI5_STYLE.sub("", w.strip())) for w in words):
+            out.append((k, off))
+    return out
+
+
 def find_button(page, pattern: re.Pattern):
     """The visible, enabled control whose text, label or value matches (the last one: Submit sits at the end)."""
-    found = None
-    for b in page.query_selector_all("button, input[type=submit], input[type=button], a[role=button], [role=button], a"):
-        try:
-            if not b.is_visible() or not b.is_enabled() or b.evaluate("e => !!e.closest('#jab-panel')"):
-                continue
-            words = [(b.inner_text() or "").strip(), (b.get_attribute("aria-label") or "").strip(),
-                     (b.get_attribute("value") or "").strip()]
-            if any(w and pattern.match(w) for w in words):
-                found = b
-        except Exception:  # noqa: BLE001 - detached while looking
-            continue
+    hits = [k for k, off in _controls(page, pattern) if not off]
+    found = page.evaluate_handle("k => window.__jabCtl[k]", hits[-1]).as_element() if hits else None
     if found is None:
         # A web component's button takes its word from a slot (SmartRecruiters' <spl-button><span>Submit
         # </span></spl-button>): the shadow <button> has no text of its own, only an accessible name.
@@ -228,17 +293,7 @@ def find_button(page, pattern: re.Pattern):
 
 def _disabled_button(page, pattern: re.Pattern) -> bool:
     """A matching control is on the page but greyed out (Rippling greys "Apply" while it reads the resume)."""
-    for b in page.query_selector_all("button, input[type=submit], [role=button]"):
-        try:
-            if not b.is_visible() or b.is_enabled() and b.get_attribute("aria-disabled") != "true":
-                continue
-            words = [(b.inner_text() or "").strip(), (b.get_attribute("aria-label") or "").strip(),
-                     (b.get_attribute("value") or "").strip()]
-            if any(w and pattern.match(w) for w in words):
-                return True
-        except Exception:  # noqa: BLE001
-            continue
-    return False
+    return any(off for _k, off in _controls(page, pattern))
 
 
 def wait_for_button(page, pattern: re.Pattern, limit_s: float = 90):
@@ -655,6 +710,331 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
     return asks
 
 
+#: SAP UI5 fields (SuccessFactors' step-by-step application, HCLTech): web components the userscript
+#: does not see. Read, matched and filled here, the way a person would: what kind of field it is,
+#: its real options (a list is opened and read, never typed into blind), then checked (operator,
+#: 2026-12-16: "it doesn't click the dropdowns; it types BTech, which is not one of the options").
+_UI5_SCAN_JS = """() => { const roots=[document]; for (let i=0;i<roots.length;i++) for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
+  const all = roots.flatMap(r => [...r.querySelectorAll('*')]);
+  const labels = all.filter(x => /^UI5-LABEL(-XWEB|$)/.test(x.tagName));
+  const kinds = {'UI5-SELECT': 'select', 'UI5-COMBOBOX': 'combobox', 'UI5-MULTI-COMBOBOX': 'multiselect', 'UI5-DATE-PICKER': 'date',
+                 'UI5-INPUT': 'text', 'UI5-TEXT-AREA': 'textarea', 'UI5-TEXTAREA': 'textarea', 'UI5-CHECKBOX': 'checkbox'};
+  const base = el => el.tagName.replace(/-XWEB-[A-Z-]+$/, '');  // HCLTech's scoped names: UI5-SELECT-XWEB-DYNAMIC-CONTENT
+  window.__jabUi5 = all.filter(el => kinds[base(el)] && el.offsetWidth);
+  return window.__jabUi5.map((el, i) => { const l = labels.find(x => el.id && x.getAttribute('for') === el.id);
+    const label = ((l && l.textContent) || el.accessibleName || el.getAttribute('accessible-name') || el.getAttribute('text') || '').replace(/\\s+/g, ' ').trim();
+    const opts = [...el.querySelectorAll('*')].filter(o => /^UI5-(OPTION|CB-ITEM|MCB-ITEM)(-XWEB|$)/.test(o.tagName)).map(o => (o.getAttribute('text') || o.textContent || '').trim()).filter(Boolean);
+    const value = base(el) === 'UI5-CHECKBOX' ? (el.checked ? 'true' : '') : String((el.selectedOption && el.selectedOption.textContent) || el.value || '').trim();
+    // A text box with a list behind an arrow (HCLTech: Title, State, Nationality; data-testid=value-help-input)
+    // is a dropdown: opened and picked from, never typed into.
+    const kind = base(el) === 'UI5-INPUT' && el.hasAttribute('show-suggestions') ? 'valuehelp' : kinds[base(el)];
+    return {i, kind, label, value, options: opts, required: !!(el.required || (l && l.hasAttribute('required'))),
+            disabled: !!(el.disabled || el.readonly), invalid: /^(Error|Negative)$/.test(el.valueState || el.getAttribute('value-state') || ''), format: el.getAttribute('format-pattern') || el.getAttribute('placeholder') || ''}; }); }"""
+
+
+_UI5_ASK_TYPE = {"valuehelp": "select", "combobox": "select", "date": "text"}
+
+
+def _ui5(page, i: int):
+    return page.evaluate_handle("i => (window.__jabUi5 || [])[i] || null", i).as_element()
+
+
+def _ui5_refind(page, label: str, wait_s: float = 15):
+    """A field again after the page redrew itself (a step re-rendered: every handle gone): (index,
+    element) once the field with this label is back, else (None, None)."""
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        try:
+            for g in page.evaluate(_UI5_SCAN_JS):
+                if g["label"] == label:
+                    return g["i"], _ui5(page, g["i"])
+        except Exception:  # noqa: BLE001 - navigating
+            pass
+        time.sleep(0.5)
+    return None, None
+
+
+def _ui5_value(page, i: int) -> str:
+    return page.evaluate("""i => { const el = window.__jabUi5[i]; return String((el.selectedOption && el.selectedOption.textContent)
+        || (/^UI5-CHECKBOX/.test(el.tagName) ? (el.checked ? 'true' : '') : el.value) || '').trim(); }""", i)
+
+
+_UI5_ROWS_JS = """el => [...el.querySelectorAll('*')].filter(x => /^UI5-SUGGESTION-ITEM/.test(x.tagName)).map(x => {
+    const li = x.shadowRoot && x.shadowRoot.querySelector('li[role=option]');
+    return li && li.getBoundingClientRect().height > 0 ? (li.textContent || '').replace(/\\s+/g, ' ').trim() : null; })"""
+
+
+def _ui5_rows(el) -> list:
+    """A value-help field's list as shown now: one text per row (None for a row not drawn), read in
+    one call (251 countries one by one took minutes, 2026-12-16)."""
+    try:
+        return el.evaluate(_UI5_ROWS_JS) or []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _ui5_list_items(page, el=None) -> list:
+    """The rows of a list open now, drawn outside the field (UI5-SELECT / COMBOBOX popovers)."""
+    items = page.locator("ui5-li:visible, ui5-li-custom:visible, [role=option]:visible")
+    return [items.nth(k) for k in range(min(items.count(), 400))]
+
+
+def _ui5_options(page, f: dict) -> list[str]:
+    """A list's real options: its own items, or (filled on opening: State after Country) the items its
+    list shows once opened by its arrow."""
+    if f["options"] and f["kind"] != "valuehelp":
+        return f["options"]
+    try:
+        el = _ui5(page, f["i"])
+        _ui5_open(page, f["i"], el)
+        out = [re.sub(r"\s+", " ", it.text_content() or "").strip() for it in _ui5_list_items(page, el)]
+        _ui5_close(page, f["i"], el)
+        return [o for o in out if o]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _ui5_open(page, i: int, el) -> list:
+    """Open a field's list and return its rows. A value-help box (HCLTech) opens only by a real click
+    on the button inside its arrow (ui5-button[slot=icon] > button.ui5-button-root); clicking the
+    box, F4 or Alt+Down open nothing (inspected 2026-12-16). Anything else opens by a click on itself."""
+    btn = el.query_selector("[slot=icon] button.ui5-button-root") if el is not None else None
+    if btn is None:
+        el.click(timeout=4000)
+        time.sleep(0.8)
+        return []
+    rows: list = _ui5_rows(el)
+    for _attempt in range(2):  # a first open can be swallowed while the page is still busy: once more
+        if any(rows):
+            break
+        try:
+            btn.click(timeout=2500)
+        except Exception:  # noqa: BLE001 - covered (the cookie manager's layer): the arrow's own click
+            el.evaluate("e => { const b = [...e.children].find(c => /^UI5-BUTTON/.test(c.tagName)); b && b.click(); }")
+        for _ in range(25):  # the rows are drawn a moment after the list opens (State: after a fetch)
+            rows = _ui5_rows(el)
+            if any(rows):
+                break
+            time.sleep(0.2)
+    return rows
+
+
+def _ui5_close(page, i: int, el) -> None:
+    """Shut a list left open without a pick."""
+    try:
+        if any(_ui5_rows(el)):
+            page.keyboard.press("Escape")
+            time.sleep(0.2)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _ui5_pick_row(el, k: int) -> None:
+    """Click row ``k`` of a value-help field's open list (scrolled into view first: India is row 100)."""
+    row = el.evaluate_handle(
+        "(el, k) => { const it = [...el.querySelectorAll('*')].filter(x => /^UI5-SUGGESTION-ITEM/.test(x.tagName))[k];"
+        " return it && it.shadowRoot && it.shadowRoot.querySelector('li[role=option]'); }", k).as_element()
+    try:
+        row.scroll_into_view_if_needed(timeout=3000)
+        row.click(timeout=3000)
+    except Exception:  # noqa: BLE001 - covered (the cookie manager's layer): the row's own click
+        row.evaluate("li => li.click()")
+
+
+def _country_of(countries: list[str], demonym) -> int | None:
+    """A nationality list that holds countries (HCLTech): "Indian" is India, "Nigerian" Nigeria,
+    the longest country the answer starts with."""
+    from src.autofill.matcher import norm
+
+    w = norm(str(demonym or ""))
+    hits = [(len(norm(c)), j) for j, c in enumerate(countries) if len(norm(c)) >= 4 and w.startswith(norm(c))]
+    return max(hits)[1] if hits else None
+
+
+#: A bachelor's degree as written on a resume (B.Tech, BE, B.Sc, BCA, Bachelor of ...).
+_BACHELOR = re.compile(r"^\s*(b\.?\s?(tech|e|sc|s|a|com|ca|ba|eng)\b|bachelor)", re.I)
+
+
+def _degree_level(options: list[str], degree) -> int | None:
+    """A degree answered on a list of levels (HCLTech: no B.Tech, but Graduation): a bachelor's
+    picks "Bachelor..." (not an EU-only one) if listed, else "Graduation" / "Graduate"; never
+    "Undergraduate" (in India that reads as still studying)."""
+    if not _BACHELOR.search(str(degree or "")):
+        return None
+    texts = [str(o).strip() for o in options]
+    for pat in (r"^bachelor(?!.*\(eu\))", r"^graduation$", r"^graduate( degree)?$"):
+        j = next((k for k, t in enumerate(texts) if re.search(pat, t, re.I)), None)
+        if j is not None:
+            return j
+    return None
+
+
+def _ui5_date(value: str, fmt: str) -> str:
+    """A date in the box's own pattern ("MMM d, yyyy" -> "Mar 4, 2000")."""
+    from dateutil import parser as dparser
+
+    text = str(value).strip()
+    try:  # ISO (2000-03-04) is year-month-day; anything else is read day first, as written in India
+        d = dparser.parse(text, dayfirst=not re.match(r"^\d{4}-\d{1,2}-\d{1,2}", text))
+    except (ValueError, OverflowError):
+        return str(value)
+    py = (fmt or "MMM d, yyyy").replace("yyyy", "%Y").replace("MMMM", "%B").replace("MMM", "%b").replace("MM", "%m")
+    py = re.sub(r"(?<!%)dd", "%d", py)
+    py = re.sub(r"(?<![%a-zA-Z])d(?![a-zA-Z])", "DAY", py)
+    return d.strftime(py).replace("DAY", str(d.day))
+
+
+def _ui5_fill(page, f: dict, value, log=None) -> bool:
+    """Fill one UI5 field the way its kind is filled, then read it back."""
+    from src.autofill.matcher import norm
+
+    i, kind = f["i"], f["kind"]
+    want = value[0] if isinstance(value, list) and value else value
+    try:
+        el = _ui5(page, i)
+        if el is None or not el.evaluate("e => e.isConnected"):
+            i, el = _ui5_refind(page, f["label"])
+            if el is None:
+                return False
+            f = dict(f, i=i)
+        if kind == "valuehelp":
+            # Opened by its arrow, the real rows read, the matching row clicked: never typed into
+            # (operator, 2026-12-16: "it doesn't open the dropdown, it types values instead").
+            rows = _ui5_open(page, i, el)
+            shown = [r or "" for r in rows]
+            j = None
+            if any(shown) and re.search(r"education|qualification|degree", f["label"], re.I):
+                # A degree level first: the matcher reads B.Tech as "Bachelor(EU)" (HCLTech, 2026-12-16).
+                j = _degree_level(shown, want)
+            if j is None and any(shown):
+                j = _sr_pick(shown, value)
+            if j is None and any(shown) and re.search(r"nationality|citizenship", f["label"], re.I):
+                j = _country_of(shown, want)
+            if j is None:
+                if log:
+                    log.info("atsapply_ui5_no_match", question=f["label"][:80], value=str(value)[:60], options=[r for r in shown if r][:12])
+                _ui5_close(page, i, el)
+                return False
+            _ui5_pick_row(el, j)
+            for _ in range(10):
+                time.sleep(0.2)
+                if norm(_ui5_value(page, i)) == norm(shown[j]):
+                    return True
+            return False
+        if kind in ("select", "combobox"):
+            opts = f.get("read_options") or []
+            j = _sr_pick(opts, value) if opts else None
+            if j is None:
+                return False
+            target = opts[j]
+            el.click(timeout=4000)
+            time.sleep(1.0)
+            if kind == "combobox":  # a long list (countries, states): typed to narrow it, then the item clicked
+                inner = el.evaluate_handle("e => e.shadowRoot && e.shadowRoot.querySelector('input')").as_element()
+                if inner is not None:
+                    inner.fill(target[:30])
+                    time.sleep(1.0)
+            hit = next((it for it in _ui5_list_items(page) if norm(it.text_content() or "") == norm(target)), None)
+            if hit is None:
+                page.keyboard.press("Escape")
+                return False
+            hit.click(timeout=4000)
+            time.sleep(0.8)
+            return norm(_ui5_value(page, i)) == norm(target)
+        if kind == "date":
+            text = _ui5_date(str(want), f.get("format") or "")
+            # The real box is two shadows down (ui5-date-picker > ui5-input > input): Playwright's
+            # query pierces them (a fill on the picker itself is refused, 2026-12-16).
+            inner = el.query_selector("input")
+            (inner or el).fill(text)
+            (inner or el).press("Enter")
+            time.sleep(0.5)
+            return bool(_ui5_value(page, i)) and page.evaluate("i => window.__jabUi5[i].valueState !== 'Error' && window.__jabUi5[i].valueState !== 'Negative'", i)
+        if kind == "checkbox":
+            if _ui5_value(page, i) != "true":
+                el.click(timeout=4000)
+            return _ui5_value(page, i) == "true"
+        inner = el.query_selector("input, textarea")
+        (inner or el).fill(str(want))
+        (inner or el).press("Tab")
+        time.sleep(0.3)
+        return norm(_ui5_value(page, i)) == norm(str(want))
+    except Exception as exc:  # noqa: BLE001 - asked instead
+        if log:
+            log.info("atsapply_ui5_fill_failed", question=f["label"][:80], error=str(exc)[:200])
+        try:
+            page.keyboard.press("Escape")
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+
+def successfactors_questions(page, job_id: str, log=None) -> list[dict]:
+    """This step's UI5 fields, one at a time in page order, the way a person does it: a list is
+    opened, read, its answer clicked and checked, then the next field (operator, 2026-12-16: "go in
+    the order the page gives; it opens and doesn't click"). The page is read again after each field:
+    a choice redraws or unlocks the ones after it (State after Country, City after State).
+    Returns what must be asked on Telegram, with the real options."""
+    asks: dict[str, dict] = {}
+    done: set[str] = set()
+    # SAP's own cookie banner sits over the lower fields (2026-12-16): cleared first, like the job page's.
+    try:
+        page.get_by_role("button", name=re.compile(r"^\s*accept all( cookies)?\s*$", re.I)).first.click(timeout=1500)
+    except Exception:  # noqa: BLE001 - no banner
+        pass
+    for _ in range(60):
+        f = next((g for g in page.evaluate(_UI5_SCAN_JS) if g["label"] and not g["disabled"]
+                  and (not g["value"] or g["invalid"]) and g["label"] not in done), None)
+        if f is None:
+            break
+        done.add(f["label"])
+        label = f["label"].rstrip(" *")
+        el = _ui5(page, f["i"])
+        options = f["options"]
+        if f["kind"] == "valuehelp":
+            try:
+                options = [r for r in _ui5_open(page, f["i"], el) if r]  # left open: the answer is clicked next
+            except Exception as exc:  # noqa: BLE001 - one field never ends the job: it is asked
+                if log:
+                    log.info("atsapply_ui5_open_failed", question=label[:80], error=str(exc)[:200])
+                options = []
+        elif f["kind"] in ("select", "combobox", "multiselect") and not options:
+            options = _ui5_options(page, f)
+        f["read_options"] = options
+        kind = {"combobox": "select", "valuehelp": "select", "multiselect": "multiselect"}.get(f["kind"], f["kind"])
+        body = {"url": page.url, "job_id": job_id, "auto": True,
+                "fields": [{"ref": "u0", "label": label, "type": kind, "options": options, "required": f["required"]}]}
+        r = _forward_ats({"url": f"{ENDPOINT}/autofill/match", "method": "POST",
+                          "headers": {"Content-Type": "application/json", "X-JAB": "1"}, "data": json.dumps(body)})
+        d = next(iter(json.loads(r.get("text") or "{}").get("decisions", [])), {}) or {}
+        action, value = d.get("action"), d.get("value")
+        ask_type = _UI5_ASK_TYPE.get(f["kind"], f["kind"])
+        if action not in ("fill", "review") or value in (None, "", []):
+            _ui5_close(page, f["i"], el)
+            if f["invalid"] and f["value"] and not f["required"]:
+                # A wrong value someone put in (the userscript's "Yes" in a date box): emptied, as it
+                # was; the site refuses Next while it is there.
+                try:
+                    box = el.query_selector("input, textarea")
+                    if box is not None:
+                        box.fill("")
+                        box.press("Tab")
+                except Exception:  # noqa: BLE001
+                    pass
+            if f["required"] and action != "skip":
+                asks[label] = {"question": label, "answer": None, "type": ask_type, "options": options[:40]}
+            continue
+        ok = _ui5_fill(page, f, value, log)
+        if log:
+            log.info("atsapply_ui5_field", question=label[:80], kind=f["kind"], value=str(value)[:60], filled=ok)
+        if not ok and f["required"]:
+            asks[label] = {"question": label, "answer": None, "type": ask_type, "options": options[:40]}
+        elif ok and action == "review":
+            asks[label] = {"question": label, "answer": value if isinstance(value, list) else str(value),
+                           "type": ask_type, "options": options[:40], "doubt": True}
+    return list(asks.values())
+
+
 def _sr_pick(texts: list[str], value) -> int | None:
     from src.autofill.matcher import norm
     wants = [norm(str(v)) for v in (value if isinstance(value, list) else [value])]
@@ -844,6 +1224,9 @@ def _open_form(page, site: sites.Site, url: str) -> str:
         pass
     if resp is not None and resp.status in (404, 410):
         return "closed"
+    if site.name == "successfactors":
+        # Its first step may hold a single upload box: the form, however few fields it shows.
+        return _sf_enter(page, url)
     for attempt in range(2):
         fields = page.evaluate(_FIELDS_JS)
         text = _text(page, 6000)
@@ -869,6 +1252,136 @@ def _open_form(page, site: sites.Site, url: str) -> str:
             while time.monotonic() < deadline and page.evaluate(_FIELDS_JS) < 3:
                 time.sleep(0.5)
     return "none"
+
+
+_SF_APPLY = re.compile(r"^\s*apply now\s*$", re.I)
+_SF_LOGIN_JS = "() => !!document.querySelector('input[type=password]:not([id^=fbclc])')"
+
+
+_SF_BUSY_JS = ("() => [...document.querySelectorAll('*')].some(e => e.offsetWidth && "
+               "/^\\s*Loading\\.*\\s*$/.test(e.textContent || '') && e.children.length < 3)")
+
+
+def _sf_unstick(page, seconds: float = 8) -> None:
+    """SuccessFactors shows "Loading..." over the whole page until its hidden frames (a company's
+    cookie-settings frame) have loaded. With the bot attached, Edge sometimes holds such a frame
+    paused, waiting for a go that never comes (2026-12-16: the same page loaded at once in a tab
+    with nothing attached). Each frame gets its go at once; then the page is waited for a few seconds
+    only: the "Loading..." line can stay up for good while the form under it works (2026-12-16: the
+    bot sat 30 s on it before every step)."""
+    deadline = time.monotonic() + seconds
+    nudged = False
+    while time.monotonic() < deadline:
+        try:
+            if not page.evaluate(_SF_BUSY_JS):
+                return
+        except Exception:  # noqa: BLE001 - navigating
+            pass
+        if not nudged:
+            for f in page.frames[1:]:
+                try:
+                    page.context.new_cdp_session(f).send("Runtime.runIfWaitingForDebugger")
+                except Exception:  # noqa: BLE001 - a frame in the page's own process: nothing to resume
+                    pass
+            nudged = True
+        time.sleep(0.5)
+
+
+def _sf_wait(page, wanted: tuple[str, ...], seconds: float) -> str | None:
+    """Which SuccessFactors page this is, once it is one of ``wanted``: the company's job page
+    ("job"), the application ("form") or the sign-in ("login"); None after ``seconds``."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            # The one-page application (Wipro: "Expand all sections") or the step-by-step one
+            # (HCLTech: "Job Application", "1. Getting Started", Next).
+            # A step-by-step application started before reopens at the step it stopped on: its
+            # "Job Application" heading is on every step.
+            if "form" in wanted and (page.get_by_text("Expand all sections").count()
+                                     or page.get_by_text("Getting Started").count()
+                                     or page.get_by_text("Job Application", exact=True).count()):
+                return "form"
+            if "login" in wanted and page.evaluate(_SF_LOGIN_JS):
+                return "login"
+            if "job" in wanted and (page.locator("#unifyApplyNowTopButton:visible").count()
+                                    or page.locator("a[href*='/apply/']", has_text=_SF_APPLY).count()):
+                return "job"
+        except Exception:  # noqa: BLE001 - the page is navigating
+            pass
+        time.sleep(0.5)
+    return None
+
+
+def sf_password(url: str) -> str:
+    """The SuccessFactors password for this company's site: each company runs its own copy with
+    its own account, so ``SF_PASSWORD_<COMPANY>`` (careers.wipro.com -> SF_PASSWORD_WIPRO,
+    careers.hcltech.com -> SF_PASSWORD_HCLTECH), else ``SF_PASSWORD``. Only ever from .env."""
+    from urllib.parse import urlparse
+
+    host = (urlparse(url).hostname or "").lower()
+    parts = [p for p in host.split(".") if p not in ("www", "careers", "jobs", "com", "co", "in", "eu", "net", "org")]
+    name = re.sub(r"[^A-Z0-9]", "", (parts[0] if parts else "").upper())
+    return (os.environ.get(f"SF_PASSWORD_{name}", "") if name else "") or os.environ.get("SF_PASSWORD", "")
+
+
+def _sf_enter(page, url: str = "") -> str:
+    """SAP SuccessFactors (#329): from the company's job page to the application.
+
+    The job page (careers.wipro.com) has an "Apply now" button that opens a menu; its
+    "Apply Now" (manual) item goes to the application, on the same tab. Signed in (the
+    profile's Edge keeps the session across restarts), the application opens; signed out,
+    the sign-in page shows: the operator's email and SF_PASSWORD from .env, if it is set,
+    otherwise the job waits as "login". The application's sections start collapsed:
+    "Expand all sections" shows every field for the userscript."""
+    where = _sf_wait(page, ("job", "form", "login"), 30)
+    if where is None:
+        return "none"
+    for name in ("Accept All", "Accept all", "Accept All Cookies"):
+        try:
+            page.get_by_role("button", name=name).first.click(timeout=1500)
+            break
+        except Exception:  # noqa: BLE001 - no cookie banner
+            pass
+    if where == "job":
+        if sites.CLOSED.search(_text(page, 6000)):
+            return "closed"
+        if page.locator("#unifyApplyNowTopButton:visible").count():
+            # Wipro: "Apply now" opens a menu; its "Apply Now" item is the manual application.
+            page.locator("#unifyApplyNowTopButton:visible").first.click(timeout=10000)
+            page.locator("#applyOption--manual:visible").first.click(timeout=10000)
+        else:
+            # HCLTech: a plain "Apply now" link. The page can leave its content drawn invisibly (only
+            # the logo shows, so a mouse click lands on the empty page), and its address opened
+            # directly goes to the careers home page (both seen 2026-12-16). The link is clicked from
+            # inside the page: the page's own Apply action runs, covered or not.
+            page.locator("a[href*='/apply/']", has_text=_SF_APPLY).first.evaluate("a => a.click()", timeout=10000)
+        if _sf_wait(page, ("form", "login"), 45) is None:
+            return "none"
+    if page.evaluate(_SF_LOGIN_JS):
+        password = sf_password(url)
+        from src.autofill.facts import load_facts
+
+        email = str((load_facts().values or {}).get("email") or "")
+        if not (password and email):
+            return "login"
+        page.locator("input[name=username], #username").first.fill(email)
+        page.locator("input[type=password]").first.fill(password)
+        page.locator("input[type=password]").first.press("Enter")
+        if _sf_wait(page, ("form",), 45) is None:
+            return "login"  # wrong password, or a code by email: the operator's call
+    _sf_unstick(page)
+    if not page.get_by_text("Expand all sections").count():
+        return "form"  # the step-by-step application: nothing to expand
+    # The page says "Loading..." a while after it shows; a click on "Expand all sections" before
+    # that opens nothing. Clicked until the fields show (up to ~30 s).
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and page.evaluate(_FIELDS_JS) < 6:
+        try:
+            page.get_by_text("Expand all sections").first.click(timeout=5000)
+        except Exception:  # noqa: BLE001 - still drawing
+            pass
+        time.sleep(3)
+    return "form"
 
 
 #: Most pages a form in steps may have before its Submit.
@@ -939,10 +1452,13 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             time.sleep(3)
             wait_filled(page, limit_s=20, quiet_s=4)
         fallbacks = page.evaluate("() => window.__jabFallbacks || []")
-        if sites.kind(job["site"]) == "smartrecruiters":
+        if sites.kind(job["site"]) in ("smartrecruiters", "successfactors"):
             # Its question components: read and filled here; the userscript saw them without words.
             fallbacks = [d for d in fallbacks if (d.get("question") or "").strip()]
-            extra = smartrecruiters_questions(page, job_id, log)
+            extra = (smartrecruiters_questions if sites.kind(job["site"]) == "smartrecruiters"
+                     else successfactors_questions)(page, job_id, log)
+            seen = {(d.get("question") or "").strip().lower() for d in extra}
+            fallbacks = [d for d in fallbacks if (d.get("question") or "").strip().lower() not in seen]
             fallbacks += [d for d in extra if not d.get("doubt")]
             sr_doubts = [d for d in extra if d.get("doubt")]
         else:
@@ -972,16 +1488,34 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         left = problems(page) + empty_required(page)
         if left:
             return _fail(page, job, "unanswered", "skipped", "a question has no stored answer", left)
+        if step == 0 and resume_attached(page, settings.resume_filename) is False \
+                and sites.kind(job["site"]) == "successfactors":
+            _upload_resume(page, job["job_id"])
         if step == 0 and resume_attached(page, settings.resume_filename) is False:
             return _fail(page, job, "resume", "skipped", "the tailored resume did not upload")
-        submit = wait_for_button(page, site.submit)
+        nxt = None
+        if sites.kind(job["site"]) == "successfactors":
+            # The step can redraw itself after a choice (a skeleton for a few seconds): Next is
+            # looked for until it is back, rather than taking its absence for the last step.
+            for _ in range(20):
+                nxt = find_next(page)
+                if nxt is not None or find_button(page, site.submit) is not None:
+                    break
+                time.sleep(0.75)
+        # A SuccessFactors step with "Next" is not the last: no waiting for a Submit it doesn't have.
+        submit = wait_for_button(page, site.submit) if nxt is None else None
         if submit is not None:
             break
-        nxt = find_next(page)
+        nxt = nxt or find_next(page)
         if nxt is None:
             break
         url_before, fields_before = page.url, page.evaluate(_FIELDS_SIG_JS)
-        nxt.click()
+        if sites.kind(job["site"]) == "successfactors":
+            _sf_unstick(page)
+        try:
+            nxt.click(timeout=10000)
+        except Exception:  # noqa: BLE001 - covered (a busy layer, the bot's own panel): clicked from inside
+            nxt.evaluate("e => e.click()")
         log.info("atsapply_next_page", job_id=job_id, step=step + 1)
         time.sleep(2.5)
         try:
