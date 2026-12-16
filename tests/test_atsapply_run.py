@@ -202,3 +202,14 @@ def test_a_closed_job_page_is_read_as_closed(text: str) -> None:
 def test_an_open_form_is_not_closed() -> None:
     from src.atsapply import sites
     assert not sites.CLOSED.search("Apply for this job. Upload your resume. Job advert: Data Engineer")
+
+
+def test_an_empty_queue_opens_no_edge(monkeypatch) -> None:
+    # Idle sites kept an Edge each open all day (operator, 2026-12-16: the laptop heated up).
+    from src.atsapply import run as runner
+    from src.autoapply import edge
+
+    opened = []
+    monkeypatch.setattr(edge, "attached", lambda: opened.append(1))
+    assert runner._work(lambda: [], dry=True) == []
+    assert opened == []

@@ -164,10 +164,17 @@ def _doubt_message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[st
     opts = [o for o in q.get("options") or [] if o and not o.lower().startswith("select") and o != q["guess"]][:10]
     if opts:
         q["options"] = opts
-        rows += [[{"text": o[:60], "callback_data": f"qa:{q['id']}:{i}"}] for i, o in enumerate(opts)]
+        text += _listed(opts)
+        rows += [[{"text": f"{i + 1}. {o[:56]}", "callback_data": f"qa:{q['id']}:{i}"}] for i, o in enumerate(opts)]
     else:  # a typed answer (a list's answer must be one of its options)
         rows.append([{"text": "✍️ Type my own answer", "callback_data": f"qr:{q['id']}"}])
     return text, {"inline_keyboard": rows + _empty_row(q)}
+
+
+def _listed(opts: list[str]) -> str:
+    """Every option in full, numbered like its button: a button shows only ~30 characters
+    (operator, 2026-12-16: "the options are cut halfway through")."""
+    return "\n\nOptions:\n" + "\n".join(f"{i}. {o}" for i, o in enumerate(opts, 1)) if opts else ""
 
 
 def _shown(answer: Any) -> str:
@@ -186,7 +193,7 @@ def is_multi(q: dict[str, Any]) -> bool:
 def _multi_rows(q: dict[str, Any], opts: list[str]) -> list[list[dict[str, str]]]:
     """Each option toggles (☑️ / ⬜); Done saves them all."""
     picked = set(q.get("picked") or [])
-    rows = [[{"text": ("☑️ " if o in picked else "⬜ ") + o[:56], "callback_data": f"qm:{q['id']}:{i}"}]
+    rows = [[{"text": ("☑️ " if o in picked else "⬜ ") + f"{i + 1}. " + o[:52], "callback_data": f"qm:{q['id']}:{i}"}]
             for i, o in enumerate(opts[:12])]
     n = len(picked)
     rows.append([{"text": f"✅ Done ({n} picked)" if n else "✅ Done (tick one or more first)",
@@ -263,6 +270,19 @@ def _edited_message(q: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return text, {"inline_keyboard": rows}
 
 
+def _who(q: dict[str, Any]) -> dict[str, Any]:
+    """The company and role a question was asked for: its own, else its waiting job's (questions
+    asked before they were stored showed "Asked by ?", 2026-12-16)."""
+    job = {"company": q.get("company"), "role": q.get("role")}
+    if not (job["company"] and job["role"]):
+        for jid in q.get("jobs") or []:
+            w = _job_of(jid)
+            if w:
+                job = {"company": job["company"] or w.get("company"), "role": job["role"] or w.get("role")}
+                break
+    return {"company": job["company"] or "?", "role": job["role"] or "?"}
+
+
 def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
     if q.get("doubt") and not is_multi(q):
         return _doubt_message(q, job)
@@ -271,17 +291,21 @@ def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any
             f"until you answer; the answer is kept for every later form.")
     if q.get("note"):
         text += f"\n{q['note']}. What should it enter?"
-    if q.get("guess"):
+    # The old word-rule guess, only while there is no suggestion: beside one it only confused
+    # ("Its guess would have been: 2" under an essay, 2026-12-16).
+    if q.get("guess") and not (q.get("draft") or {}).get("answer"):
         text += f"\n(Its guess would have been: {q['guess']})"
     opts = [o for o in q.get("options") or [] if o and not o.lower().startswith("select")]
     if opts:
         # Telegram shows 12 buttons at most; a longer list (every currency, every country) keeps
         # all its options, and the answer can be typed: it is matched to the list when used.
         q["options"] = opts
+        text += _listed(opts)
         if is_multi(q):
             text += "\n\nSeveral answers allowed: tick each that applies, then Done."
             return text, {"inline_keyboard": _draft_rows(q) + _multi_rows(q, opts) + _empty_row(q)}
-        rows = _draft_rows(q) + [[{"text": o[:60], "callback_data": f"qa:{q['id']}:{i}"}] for i, o in enumerate(opts[:12])]
+        rows = _draft_rows(q) + [[{"text": f"{i + 1}. {o[:56]}", "callback_data": f"qa:{q['id']}:{i}"}]
+                                 for i, o in enumerate(opts[:12])]
         if len(opts) > 12:
             text += f"\n\n{len(opts)} options, only the first 12 shown: type yours if it isn't here."
             rows.append([{"text": "✍️ Type my own answer", "callback_data": f"qr:{q['id']}"}])
@@ -422,7 +446,7 @@ def suggest_open(only: list[str] | None = None) -> int:
                 q["role"] = m["role"]
             if is_multi(q):
                 q["picked"] = [o for o in q.get("options") or [] if o in (m["draft"]["answer"] or [])]
-            text, markup = _message(q, {"company": q.get("company") or "?", "role": q.get("role") or "?"})
+            text, markup = _message(q, _who(q))
             if not (len(text) <= 1024 and _show(chat, q.get("message_id"), text, markup)):
                 sent = _call("sendMessage", chat_id=chat, text=text, reply_markup=markup)
                 if sent and sent.get("message_id"):
@@ -689,7 +713,7 @@ def poll(wait: int = 0) -> int:
                         # ✖️ Leave it: the edit is dropped and the question waits as it was.
                         q.pop("edited", None)
                         q.pop("editing", None)
-                        text, markup = _message(q, {"company": q.get("company") or "?", "role": q.get("role") or "?"})
+                        text, markup = _message(q, _who(q))
                         _show(chat, mid, text, markup, photo)
                     continue
                 if len(parts) == 2 and parts[0] == "qe" and by_id.get(parts[1]) is not None \

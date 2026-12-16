@@ -1094,8 +1094,9 @@ autoapply:
                             # the backlog's main terms, in turn: one that runs out rests until tomorrow
   backlog_new_per_run: 20   # new (never seen) jobs a backlog run looks for, paging deeper and on to the next term
   backlog_max_pages: 30     # list pages (10 jobs each) per term per run at most
-  close_edge_after_run: false # false: Edge stays open between runs, one tab on the LinkedIn home page
+  close_edge_after_run: false # false: Edge stays open between runs on a blank page (starting it again takes the focus)
   start_minimized: true     # Edge opens minimised
+  offscreen: false          # on-screen (minimised): the operator can bring it up from the taskbar (2026-12-16)
   ask_unknown: true         # a question with no saved answer: job waits; asked on the questions bot (TELEGRAM_QUESTIONS_BOT_TOKEN)
   easy_apply_only: true     # the bot's scrape asks LinkedIn for Easy Apply postings only (normal runs don't)
   per_run: 0               # 0: every Easy Apply match of the run, up to max_per_day
@@ -1151,7 +1152,7 @@ atsapply:
   never_skip: true          # the userscript records each unknown question instead of leaving it
   fill_wait_seconds: 45     # longest wait for the userscript to fill a page (uploads included)
   start_minimized: true
-  offscreen: true          # and off-screen: a window that comes back up never covers the operator's work
+  offscreen: false         # on-screen (minimised): the operator can bring it up from the taskbar (2026-12-16)
   edge_exe: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
   edge_profile: "C:\\Users\\ASUS\\AppData\\Local\\JobBot\\AtsProfile"
   cdp_port: 9225

@@ -41,7 +41,8 @@ def test_asked_once_answered_by_button_and_kept(bot) -> None:
     again = questions.ask([ask], {**JOB, "job_id": "linkedin-li-2"})   # the same question, another job
     assert ids == again and [m for m, _ in sent].count("sendMessage") == 1
     buttons = sent[0][1]["reply_markup"]["inline_keyboard"]
-    assert [b[0]["text"] for b in buttons] == ["Yes", "No"]          # no placeholder button
+    assert [b[0]["text"] for b in buttons] == ["1. Yes", "2. No"]    # numbered, no placeholder button
+    assert "Options:\n1. Yes\n2. No" in sent[0][1]["text"]        # every option in full in the message
     assert questions.unanswered(ids) == ids
 
     updates.append({"update_id": 7, "callback_query": {"id": "c", "data": buttons[1][0]["callback_data"],
@@ -282,7 +283,7 @@ def test_a_doubt_without_a_rule_kept_is_saved_as_the_operators_answer(bot, monke
     ids = questions.ask([{"question": "Gender pronouns", "answer": "He/Him", "doubt": True,
                           "options": ["He/Him", "She/Her", "They/Them"]}], JOB)
     markup = sent[0][1]["reply_markup"]["inline_keyboard"]
-    assert [r[0]["text"] for r in markup] == ["✅ Keep: He/Him", "She/Her", "They/Them"]  # or pick another
+    assert [r[0]["text"] for r in markup] == ["✅ Keep: He/Him", "1. She/Her", "2. They/Them"]  # or pick another
     updates.append({"update_id": 3, "callback_query": {"id": "c", "data": "qk:q1",
                                                        "message": {"message_id": 101, "chat": {"id": 42}}}})
     assert questions.poll() == 1 and questions.unanswered(ids) == []
@@ -307,7 +308,7 @@ def test_a_wrong_tap_is_changed_with_the_change_button(bot) -> None:
     _tap(updates, 2, "qc:q1")
     assert questions.poll() == 0 and questions.unanswered(ids) == ids  # open again
     shown = sent[-1][1]
-    assert "was: No" in shown["text"] and [r[0]["text"] for r in shown["reply_markup"]["inline_keyboard"]] == ["Yes", "No"]
+    assert "was: No" in shown["text"] and [r[0]["text"] for r in shown["reply_markup"]["inline_keyboard"]] == ["1. Yes", "2. No"]
     assert questions.resolve_known() == 0                           # never settled by the old answer
 
     _tap(updates, 3, "qa:q1:0")
@@ -324,7 +325,7 @@ def test_changing_a_kept_doubt_offers_its_guess_again(bot, monkeypatch, tmp_path
     _tap(updates, 1, "qk:q1")
     _tap(updates, 2, "qc:q1")
     questions.poll()
-    assert [r[0]["text"] for r in sent[-1][1]["reply_markup"]["inline_keyboard"]] == ["He/Him", "She/Her", "They/Them"]
+    assert [r[0]["text"] for r in sent[-1][1]["reply_markup"]["inline_keyboard"]] == ["1. He/Him", "2. She/Her", "3. They/Them"]
 
 
 def test_a_typed_answer_can_be_changed_too(bot) -> None:
@@ -351,7 +352,7 @@ def test_select_all_that_apply_takes_several_answers(bot) -> None:
     ids = questions.ask([{"question": "Which server-side languages have you used professionally? (Select all that apply)",
                           "options": LANGS, "type": "checkbox_group"}], JOB)
     rows = sent[0][1]["reply_markup"]["inline_keyboard"]
-    assert rows[0][0] == {"text": "⬜ Go", "callback_data": "qm:q1:0"} and rows[-2][0]["callback_data"] == "qd:q1"
+    assert rows[0][0] == {"text": "⬜ 1. Go", "callback_data": "qm:q1:0"} and rows[-2][0]["callback_data"] == "qd:q1"
     assert rows[-1][0] == {"text": "🚫 None of these apply", "callback_data": "qe:q1"}
     _tap(updates, 1, "qd:q1")                     # Done with nothing ticked: ignored
     _tap(updates, 2, "qm:q1:2")
@@ -375,7 +376,7 @@ def test_a_tick_all_answer_reopens_with_its_ticks(bot) -> None:
     _tap(updates, 2, "qd:q1")
     _tap(updates, 3, "qc:q1")
     questions.poll()
-    assert [r[0]["text"] for r in sent[-1][1]["reply_markup"]["inline_keyboard"][:3]] == ["☑️ AWS", "⬜ GCP", "⬜ Azure"]
+    assert [r[0]["text"] for r in sent[-1][1]["reply_markup"]["inline_keyboard"][:3]] == ["☑️ 1. AWS", "⬜ 2. GCP", "⬜ 3. Azure"]
 
 
 def test_a_tick_all_doubt_comes_with_the_bots_picks_ticked(bot) -> None:

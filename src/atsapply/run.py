@@ -329,6 +329,11 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
 
     done: list[dict] = []
     ready: dict = {}
+    # Nothing to do: no Edge at all (operator, 2026-12-16: eight idle Edges heated the laptop).
+    first = jobs_next()
+    if not first:
+        return done
+    pending_first = [first]
     with edge.attached() as context:
         if not edge.healthy(context):
             log.warning("atsapply_edge_restart", worker=who, why="the tab did not navigate")
@@ -347,7 +352,7 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
         # operator: minimised at once, closed after the job.
         context.on("page", edge.minimize)
         while not limit or len(done) < limit:
-            jobs = jobs_next()
+            jobs = pending_first.pop() if pending_first else jobs_next()
             if not jobs:
                 break
             for j in jobs[:2]:  # this one's PDF, and the next's while this form is filled
