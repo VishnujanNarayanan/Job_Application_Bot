@@ -552,8 +552,12 @@
       m = el.id.match(GH_WORK);
       if (m) return 'Work Experience ' + (+m[2] + 1);
     }
-    let node = el.parentElement;
-    for (let depth = 0; node && depth < 14; depth++, node = node.parentElement) {
+    // Up through shadow roots too: a date box inside a web component (Wipro's UI5 date pickers)
+    // belongs to the section around the component (2026-12-16: read with no section, so "Start
+    // Date" took the availability date).
+    const up = (n) => n.parentElement || (n.getRootNode && n.getRootNode().host) || null;
+    let node = up(el);
+    for (let depth = 0; node && depth < 18; depth++, node = up(node)) {
       const lb = node.getAttribute && node.getAttribute('aria-labelledby');
       const t = (lb && byIds(lb)) || '';
       if (SECTION.test(t)) return t.match(SECTION)[0];
@@ -566,7 +570,7 @@
         // fields; "Add another" repeats them) are numbered in order; a lone
         // question above them ("Do you have past experience?") belongs to entry 1.
         let block = el;
-        while (block.parentElement && block.parentElement !== node) block = block.parentElement;
+        while (up(block) && up(block) !== node) block = up(block);
         const isEntry = (b) => b.querySelectorAll
           && b.querySelectorAll('input:not([type=hidden]), select, textarea, [role="combobox"]').length >= 2;
         let index = 1;
@@ -693,6 +697,9 @@
       // arrow and picks from the real list (operator, 2026-12-16: "it types values instead").
       const host = rootOf(el).host;
       if (host && /^UI5-INPUT/.test(host.tagName) && host.hasAttribute('show-suggestions')) continue;
+      // SuccessFactors' own picklist (Wipro): the bot drives it, one at a time; typed into here and
+      // left, it took its first suggestion ("British Indian Ocean Territory" for India, 2026-12-16).
+      if (el.classList && el.classList.contains('rcmpaginatedselectinput')) continue;
       const type = (el.getAttribute('type') || el.type || '').toLowerCase();
       // A listbox button (Workday's dropdowns) is a question, though its type is "button".
       if (NATIVE.test(el.tagName) && el.tagName !== 'BUTTON' && SKIP_TYPES.includes(type)) continue;
@@ -1290,7 +1297,8 @@
       setNative(input, q);
       fire(input, 'input');
       input.dispatchEvent(new KeyboardEvent('keyup', { key: q.slice(-1), bubbles: true }));
-      hit = await waitOption(input, wants, 1500, deadline);
+      // Suggestions come from the server a second or two after typing (Wipro, 2026-12-16).
+      hit = await waitOption(input, wants, 4000, deadline);
       if (words.length <= 4 && q === text) break;
     }
     // 3. The arrow button beside it.
@@ -1649,6 +1657,7 @@
 
   // What the form-filler sees right now, field by field (the Easy Apply bot saves it before
   // every button it presses, next to a screenshot, to find what it misread or missed).
+  window.__jabGroupOf = (el) => { try { return groupOf(el); } catch (e) { return ''; } };
   window.__jabFieldsNow = () => {
     const out = [];
     for (const [ref, r] of refs) {
