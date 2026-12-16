@@ -1513,7 +1513,13 @@
       case 'multiselect': return [...el.selectedOptions].map((o) => clean(o.text));
       case 'radio': { const c = r.els.find((e) => e.checked); return c ? optionLabel(c) : ''; }
       case 'checkbox_group': return r.els.filter((e) => e.checked).map(optionLabel);
-      case 'checkbox': return el.checked ? 'Yes' : '';
+      case 'checkbox': {
+        // A UI5 checkbox (SuccessFactors, HCLTech): its own "checked" is the truth; the input inside
+        // its shadow root is not kept in step (2026-12-16: ticked, read empty, jobs skipped).
+        const h = rootOf(el).host;
+        if (h && /^UI5-CHECKBOX/.test(h.tagName)) return h.checked || h.hasAttribute('checked') ? 'Yes' : '';
+        return el.checked ? 'Yes' : '';
+      }
       case 'ariacheck': return ariaChecked(el) ? 'Yes' : '';
       case 'ariaradio': { const c = r.radios.find(ariaChecked); return c ? optText(c) : ''; }
       case 'ariachecks': return r.chips.filter(ariaChecked).map((c) => optText(c));

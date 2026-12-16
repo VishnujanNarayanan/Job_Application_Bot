@@ -1407,6 +1407,16 @@ def _sf_enter(page, url: str = "") -> str:
         page.locator("input[name=username], #username").first.fill(email)
         page.locator("input[type=password]").first.fill(password)
         page.locator("input[type=password]").first.press("Enter")
+        # Enter does not always send the sign-in (HCLTech, 2026-12-16: the page stayed on Sign In):
+        # still there after a few seconds, its own "Sign In" button is clicked.
+        if _sf_wait(page, ("form",), 8) is None and page.evaluate(_SF_LOGIN_JS):
+            for loc in (page.get_by_role("button", name=re.compile(r"^\s*sign in\s*$", re.I)),
+                        page.locator("input[type=submit][value*='Sign' i], button[type=submit]")):
+                try:
+                    loc.first.click(timeout=4000)
+                    break
+                except Exception:  # noqa: BLE001 - covered (a cookie banner) or not there: the next way
+                    pass
         if _sf_wait(page, ("form",), 45) is None:
             return "login"  # wrong password, or a code by email: the operator's call
     _sf_unstick(page)
