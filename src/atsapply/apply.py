@@ -1068,9 +1068,15 @@ def _sf_pick_value(page, box, f: dict, value) -> bool:
     page.evaluate(_SF_CLICK_ROW_JS, [f["list"], j])
     for _ in range(10):
         time.sleep(0.2)
-        if norm(box.input_value()) == norm(rows[j]):
+        if norm(box.input_value(timeout=2000)) == norm(rows[j]):
             return True
     return False
+
+
+def _still_empty(asks: dict[str, dict], boxes: list[dict]) -> dict[str, dict]:
+    """The questions whose box is still empty (a filled-but-unsure answer is kept to confirm)."""
+    now = {g["label"].rstrip(" *"): g["value"] for g in boxes}
+    return {k: a for k, a in asks.items() if a.get("doubt") or not now.get(k)}
 
 
 def _sf_picklists(page, job_id: str, log=None) -> dict[str, dict]:
@@ -1124,6 +1130,13 @@ def _sf_picklists(page, job_id: str, log=None) -> dict[str, dict]:
         elif ok and action == "review":
             asks[label] = {"question": label, "answer": value if isinstance(value, list) else str(value),
                            "type": "select", "options": options[:40], "doubt": True}
+    # The page redraws a box while it is read (a new box, a new id): the new one is filled on a
+    # later pass, and a question kept for the old one would be asked though answered (Wipro
+    # 220937, 2026-12-17: "legally authorized?" filled Yes, and asked).
+    try:
+        asks = _still_empty(asks, page.evaluate(_SF_PICKLISTS_JS))
+    except Exception:  # noqa: BLE001 - redrawing: the questions stand
+        pass
     return asks
 
 

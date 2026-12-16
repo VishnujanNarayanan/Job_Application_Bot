@@ -47,3 +47,12 @@ def test_resume_from_an_earlier_day_is_not_the_tailored_one():
     assert not A.stale_resume(text.replace("12/16", "16/12"), stem, date(2026, 12, 16))  # day first
     assert not A.stale_resume("Resume/CV Vishnujan_Narayanan_Resume.pdf uploaded", stem, date(2026, 12, 17))
     assert not A.stale_resume("no resume here", stem, date(2026, 12, 17))
+
+
+def test_a_question_is_dropped_once_its_redrawn_box_was_filled():
+    asks = {"Are you legally authorized?": {"question": "Are you legally authorized?", "answer": None},
+            "Visa Status": {"question": "Visa Status", "answer": None},
+            "Citizenship": {"question": "Citizenship", "answer": "Indian", "doubt": True}}
+    boxes = [{"label": "Are you legally authorized? *", "value": "Yes"}, {"label": "Visa Status", "value": ""},
+             {"label": "Citizenship", "value": "Indian"}]
+    assert sorted(A._still_empty(asks, boxes)) == ["Citizenship", "Visa Status"]
