@@ -150,15 +150,40 @@ def ensure_edge(start_url: str | None = None, wait_s: float = 25.0) -> None:
 HOME = "https://www.linkedin.com/feed/"
 
 
+#: Where a window found off-screen is put back (top-left of the main screen).
+ONSCREEN_AT = (40, 40)
+
+
+def offscreen(bounds: dict) -> bool:
+    """A window placed where no screen is: the old --window-position=-32000,-32000 launches left
+    every bot profile remembering -26214,-26214 (2026-12-16), so Edge kept reopening there."""
+    left, top = bounds.get("left", 0), bounds.get("top", 0)
+    return left < -2000 or top < -2000 or left > 20000 or top > 20000
+
+
+def _bring_onscreen(cdp, wid: int, bounds: dict) -> None:
+    """Move an off-screen window into the visible area. A minimised or maximised window can't be
+    moved, so it is made normal first; Edge saves the new place in the profile, so it stays fixed."""
+    if bounds.get("windowState") != "normal":
+        cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "normal"}})
+    cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {
+        "left": ONSCREEN_AT[0], "top": ONSCREEN_AT[1],
+        "width": min(int(bounds.get("width") or 1200), 1400), "height": min(int(bounds.get("height") or 850), 900)}})
+
+
 def minimize(page) -> None:
     """Minimise the Job Bot Edge window (it stays open; pages keep working, see the launch
-    flags), so a run never pops up in front of what the operator is doing."""
-    if not bool(_cfg().get("start_minimized", True)):
-        return
+    flags), so a run never pops up in front of what the operator is doing. A window found
+    off-screen is first moved into the visible area (operator, 2026-12-16), so bringing it up
+    from the taskbar always shows it."""
     try:
         cdp = page.context.new_cdp_session(page)
         wid = cdp.send("Browser.getWindowForTarget")["windowId"]
-        if cdp.send("Browser.getWindowBounds", {"windowId": wid})["bounds"].get("windowState") != "minimized":
+        bounds = cdp.send("Browser.getWindowBounds", {"windowId": wid})["bounds"]
+        if offscreen(bounds):
+            _bring_onscreen(cdp, wid, bounds)
+            bounds = dict(bounds, windowState="normal")
+        if bool(_cfg().get("start_minimized", True)) and bounds.get("windowState") != "minimized":
             cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "minimized"}})
         cdp.detach()
     except Exception:  # noqa: BLE001 - a nicety; the run goes on either way
