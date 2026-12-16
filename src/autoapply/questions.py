@@ -270,6 +270,19 @@ def _edited_message(q: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return text, {"inline_keyboard": rows}
 
 
+def _who(q: dict[str, Any]) -> dict[str, Any]:
+    """The company and role a question was asked for: its own, else its waiting job's (questions
+    asked before they were stored showed "Asked by ?", 2026-12-16)."""
+    job = {"company": q.get("company"), "role": q.get("role")}
+    if not (job["company"] and job["role"]):
+        for jid in q.get("jobs") or []:
+            w = _job_of(jid)
+            if w:
+                job = {"company": job["company"] or w.get("company"), "role": job["role"] or w.get("role")}
+                break
+    return {"company": job["company"] or "?", "role": job["role"] or "?"}
+
+
 def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
     if q.get("doubt") and not is_multi(q):
         return _doubt_message(q, job)
@@ -278,7 +291,9 @@ def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any
             f"until you answer; the answer is kept for every later form.")
     if q.get("note"):
         text += f"\n{q['note']}. What should it enter?"
-    if q.get("guess"):
+    # The old word-rule guess, only while there is no suggestion: beside one it only confused
+    # ("Its guess would have been: 2" under an essay, 2026-12-16).
+    if q.get("guess") and not (q.get("draft") or {}).get("answer"):
         text += f"\n(Its guess would have been: {q['guess']})"
     opts = [o for o in q.get("options") or [] if o and not o.lower().startswith("select")]
     if opts:
@@ -431,7 +446,7 @@ def suggest_open(only: list[str] | None = None) -> int:
                 q["role"] = m["role"]
             if is_multi(q):
                 q["picked"] = [o for o in q.get("options") or [] if o in (m["draft"]["answer"] or [])]
-            text, markup = _message(q, {"company": q.get("company") or "?", "role": q.get("role") or "?"})
+            text, markup = _message(q, _who(q))
             if not (len(text) <= 1024 and _show(chat, q.get("message_id"), text, markup)):
                 sent = _call("sendMessage", chat_id=chat, text=text, reply_markup=markup)
                 if sent and sent.get("message_id"):
@@ -698,7 +713,7 @@ def poll(wait: int = 0) -> int:
                         # ✖️ Leave it: the edit is dropped and the question waits as it was.
                         q.pop("edited", None)
                         q.pop("editing", None)
-                        text, markup = _message(q, {"company": q.get("company") or "?", "role": q.get("role") or "?"})
+                        text, markup = _message(q, _who(q))
                         _show(chat, mid, text, markup, photo)
                     continue
                 if len(parts) == 2 and parts[0] == "qe" and by_id.get(parts[1]) is not None \
