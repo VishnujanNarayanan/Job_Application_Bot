@@ -42,7 +42,17 @@ import structlog
 import yaml
 
 from src.autofill.facts import ANSWERS_PATH, LEARNED_PATH, LEAVE_EMPTY, load_answers_file, load_learned
-from src.autofill.matcher import LIKELY, SAME, _content, ats_of, is_generic, is_place_filter, norm, question_score
+from src.autofill.matcher import (
+    LIKELY,
+    SAME,
+    _content,
+    ats_of,
+    company_scope_key,
+    is_generic,
+    is_place_filter,
+    norm,
+    question_score,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -235,6 +245,10 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
             # answered once answers "employed by Envoy before?" too. A per-job prompt that names
             # the company ("Why do you want to join JustMarkets?") is that company's own.
             scope = (_essay_scope(question, job, site) if f.get("asked") else company_scope(question, job, site))
+            if f.get("company_only"):
+                # "Use mine for this company only, don't save" (#330): a company's own board
+                # ("lever/acme") is that company; a shared host (LinkedIn) adds the company's name.
+                scope = site if "/" in site or not job.get("company") else company_scope_key(site, str(job["company"]))
             replaces = source if source.startswith(_TRUST_SOURCES) else None
             if replaces is None and scope is None:
                 # An answer the operator typed for this wording is kept for this wording: it joins
@@ -265,6 +279,8 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
                     row["company_name"] = str(job["company"])
                 if f.get("asked"):
                     row["asked"] = True  # answered by the operator when asked: wins for this wording
+                if f.get("by"):
+                    row["by"] = f["by"]  # the suggestion (llm / bullet), taken as it was (#330)
                 rows.append(row)
                 by_id[row["id"]] = row
                 counts["added"] += 1

@@ -84,6 +84,14 @@ def _isolated_status_queue(tmp_path, monkeypatch):
     monkeypatch.setattr(status_queue, "_FLUSH_LOCK_PATH", tmp_path / "status_queue.flush.lock")
 
 
+@pytest.fixture(autouse=True)
+def _no_question_drafts(monkeypatch):
+    """No test asks an LLM for a suggested answer (#330) unless it switches drafts back on."""
+    from src.autoapply import questions
+
+    monkeypatch.setattr(questions, "drafts_on", lambda: False)
+
+
 def pytest_collection_modifyitems(config, items) -> None:
     """CI runs the suite in parallel parts: TEST_SHARD of TEST_SHARDS (1-based), each on its own
     machine at once. A whole file stays in one part (its fixtures are shared); files go, biggest

@@ -1087,6 +1087,7 @@ autoapply:
   find_jobs_in: edge        # edge: search LinkedIn in the Job Bot Edge (no 429s); pipeline: JobSpy scrape
   max_found_per_run: 40     # job pages read per run at most
   ignore_applicants: true   # the bot's runs: applicant count neither skips nor marks down a job
+  question_drafts: true     # the questions bot comes with a suggested answer to take or edit (#330); false: plain questions
   schedule: [fresh, backlog] # in turn every every_minutes: fresh = posted in the last hour (so every hour),
                             # backlog = any age, same search and filters, in the half-hours between
   backlog_terms: [data engineer, backend developer, python developer, machine learning engineer, AI engineer, data scientist, data analyst]
