@@ -385,16 +385,8 @@ def _results(done: list[dict]) -> list[dict]:
 def run_site(kind: str, *, dry: bool, limit: int = 0) -> list[dict]:
     """One ATS's recent matches, in its own Edge, one after another until none is left. Each
     pick is made afresh, so matches that arrive meanwhile and answered questions join the line."""
-    from src.autoapply import edge
-
     use_ats_edge(kind)
-    try:
-        return _work(lambda: _site_queue(kind, dry), dry=dry, limit=limit, who=kind)
-    finally:
-        # Queue empty (or stopped): its Edge is closed, as its X would, until the next job. The
-        # sign-ins stay in the profile (operator, 2026-12-16: idle Edges heated the laptop).
-        if bool(cfg().get("close_edge_when_idle", True)):
-            edge.close()
+    return _work(lambda: _site_queue(kind, dry), dry=dry, limit=limit, who=kind)
 
 
 def _cli(*args: str) -> list[str]:
