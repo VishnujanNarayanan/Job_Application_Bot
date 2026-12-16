@@ -1,0 +1,19 @@
+name: workday-browser-probe
+# #313: does Workday answer a real Edge on a GitHub runner, or block the runner's IP?
+on:
+  push:
+    branches: [workday-browser-probe]
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install playwright==1.*
+      - run: which microsoft-edge || npx --yes playwright install msedge
+      - run: curl -s -o /dev/null -w "bare request, jobs list: %{http_code}\n" -X POST -H "Content-Type: application/json" -d '{"appliedFacets":{},"limit":1,"offset":0,"searchText":""}' https://workday.wd5.myworkdayjobs.com/wday/cxs/workday/Workday/jobs
+      - run: xvfb-run -a python tools/workday_browser_probe.py https://workday.wd5.myworkdayjobs.com/Workday
