@@ -427,6 +427,12 @@ def ats_of(url: str) -> str:
     return host
 
 
+def company_scope_key(site: str, company: str) -> str:
+    """Where a host serves many companies (LinkedIn), one company's own answer is kept under
+    "<host>|<company>" (#330: "use mine for this company only")."""
+    return f"{site}|{norm(company)}"
+
+
 def digits_only(f: dict[str, Any]) -> bool:
     """A box that takes only a number: type=number, or LinkedIn's "...-numeric" text boxes."""
     return (f.get("type") or "") == "number" or "numeric" in f"{f.get('id') or ''} {f.get('name') or ''}".lower()
@@ -782,7 +788,8 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             continue
         if _yes_no_into_box(entry, question, options):
             continue
-        if entry.get("company") and entry["company"] != site:
+        if entry.get("company") and entry["company"] != site \
+                and entry["company"] not in {company_scope_key(site, c) for c in companies}:
             continue  # an answer kept for one company (a "why join us?" naming it) stays there
         if pay_q and entry.get("asked"):
             # A salary the operator picked from a list holds for that same list only; a box

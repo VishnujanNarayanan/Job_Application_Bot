@@ -237,10 +237,36 @@ def _empty_row(q: dict[str, Any]) -> list[list[dict[str, str]]]:
     return [[{"text": "⬜ Leave it empty", "callback_data": f"qe:{q['id']}"}]] if q.get("optional") else []
 
 
+def _suggested(q: dict[str, Any]) -> str:
+    d = q.get("draft") or {}
+    return f"\n\n🤖 Suggested: {_shown(d.get('answer'))}\n(from {d.get('source') or 'the profile'})" if d else ""
+
+
+def _draft_rows(q: dict[str, Any]) -> list[list[dict[str, str]]]:
+    """✅ Use & save, and for a typed answer ✏️ Edit (a list's other answers are its own buttons)."""
+    if not q.get("draft"):
+        return []
+    rows = [[{"text": "✅ Use & save", "callback_data": f"qu:{q['id']}"}]]
+    if not [o for o in q.get("options") or [] if o]:
+        rows.append([{"text": "✏️ Edit", "callback_data": f"qx:{q['id']}"}])
+    return rows
+
+
+def _edited_message(q: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The operator's edit, shown with the suggestion: which one goes in, and is it kept."""
+    text = (f"✏️ {q['question']}\n\nYour version: {q['edited']}\n\nSuggested: {_shown((q.get('draft') or {}).get('answer'))}")
+    rows = [[{"text": "💾 Save & use mine", "callback_data": f"qs:{q['id']}"}],
+            [{"text": "↩️ Use the suggested one (and save)", "callback_data": f"qu:{q['id']}"}],
+            [{"text": f"📌 Use mine for {str(q.get('company') or 'this company')[:30]} only, don't save",
+              "callback_data": f"qo:{q['id']}"}],
+            [{"text": "✖️ Leave it", "callback_data": f"ql:{q['id']}"}]]
+    return text, {"inline_keyboard": rows}
+
+
 def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
     if q.get("doubt") and not is_multi(q):
         return _doubt_message(q, job)
-    text = (f"❓ {q['question']}\n\n"
+    text = (f"❓ {q['question']}{_suggested(q)}\n\n"
             f"Asked by {job.get('company', '?')} — {job.get('role', '?')}. That job waits, unapplied, "
             f"until you answer; the answer is kept for every later form.")
     if q.get("note"):
@@ -254,21 +280,22 @@ def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any
         q["options"] = opts
         if is_multi(q):
             text += "\n\nSeveral answers allowed: tick each that applies, then Done."
-            return text, {"inline_keyboard": _multi_rows(q, opts) + _empty_row(q)}
-        rows = [[{"text": o[:60], "callback_data": f"qa:{q['id']}:{i}"}] for i, o in enumerate(opts[:12])]
+            return text, {"inline_keyboard": _draft_rows(q) + _multi_rows(q, opts) + _empty_row(q)}
+        rows = _draft_rows(q) + [[{"text": o[:60], "callback_data": f"qa:{q['id']}:{i}"}] for i, o in enumerate(opts[:12])]
         if len(opts) > 12:
             text += f"\n\n{len(opts)} options, only the first 12 shown: type yours if it isn't here."
             rows.append([{"text": "✍️ Type my own answer", "callback_data": f"qr:{q['id']}"}])
         return text, {"inline_keyboard": rows + _empty_row(q)}
     # An inline button, never force_reply: Telegram cannot edit a message sent with a forced-reply
     # prompt ("message can't be edited"), and the answered question must turn to a ✅ in place.
-    return text, {"inline_keyboard": [[{"text": "✍️ Type my own answer", "callback_data": f"qr:{q['id']}"}]]
-                  + _empty_row(q)}
+    return text, {"inline_keyboard": _draft_rows(q)
+                  + [[{"text": "✍️ Type my own answer", "callback_data": f"qr:{q['id']}"}]] + _empty_row(q)}
 
 
 def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
     """Record a job's unanswerable questions and send the new ones. Returns their ids."""
     ids = []
+    pre = _drafts_for(asks, job)
     with _locked():
         state = load()
         for a in asks:
@@ -292,16 +319,24 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
                     q["picked"] = [o for o in q["options"] if o in g]
                 if a.get("required") is False:
                     q["optional"] = True  # offered "Leave it empty"
+                if pre.get(key) and not q.get("doubt"):
+                    q["draft"] = pre[key]
+                    if is_multi(q):  # the suggested ticks come ticked, to keep or change
+                        q["picked"] = [o for o in q["options"] if o in (pre[key]["answer"] or [])]
                 # Where it was asked: the answer is saved as that company's and site's, so the
                 # company's name in another company's question reads as the same question (#290).
                 if job.get("company"):
                     q["company"] = str(job["company"])
+                if job.get("role"):
+                    q["role"] = str(job["role"])
                 if job.get("apply_url") or job.get("url"):
                     q["url"] = str(job.get("apply_url") or job.get("url"))
                 state["next"] += 1
                 state["questions"].append(q)
                 text, markup = _message(q, job)
-                sent = _send_photo(a.get("shot"), text, markup) if a.get("shot") else None
+                # A caption holds 1,024 characters: a long suggestion goes as text, never cut.
+                shot = a.get("shot") if len(text) <= 1000 else None
+                sent = _send_photo(shot, text, markup) if shot else None
                 if sent is None:  # no picture (or it failed): the question as text
                     sent = _call("sendMessage", chat_id=_chat(), text=text, reply_markup=markup)
                 q["message_id"] = sent.get("message_id") if sent else None
@@ -311,6 +346,89 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
         save(state)
     log.info("questions_asked", job_id=job.get("job_id"), questions=ids)
     return ids
+
+
+def drafts_on() -> bool:
+    """``autoapply.question_drafts`` (default on): suggested answers on the questions bot (#330)."""
+    try:
+        import yaml
+
+        cfg = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(encoding="utf-8")) or {}
+        return bool((cfg.get("autoapply") or {}).get("question_drafts", True))
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _drafts_for(asks: list[dict[str, Any]], job: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Suggestions for the asks not already open (an open one keeps its own), by question key."""
+    if not asks or not drafts_on():
+        return {}
+    from src.autoapply import drafts
+
+    open_keys = {q["key"] for q in load()["questions"] if q.get("answer") is None}
+    out: dict[str, dict[str, Any]] = {}
+    for a in asks:
+        question = (a.get("question") or "").strip()
+        key = _norm(question) if question else ""
+        if not key or key in open_keys or key in out or a.get("doubt"):
+            continue
+        q = {"id": "new", "question": question, "options": [str(o) for o in a.get("options") or []],
+             "type": a.get("type") or "", "note": a.get("note"), "company": job.get("company"),
+             "jobs": [job["job_id"]] if job.get("job_id") else []}
+        d = drafts.draft(q, job)
+        if d:
+            out[key] = d
+            log.info("questions_drafted", question=question[:120], by=d.get("by"), source=str(d.get("source"))[:80])
+    return out
+
+
+def _job_of(jid: str) -> dict[str, Any]:
+    """A waiting job's company and role, from either bot's state."""
+    for path in (ROOT / "data" / "atsapply" / "state.json", ROOT / "data" / "autoapply" / "state.json"):
+        try:
+            w = (json.loads(path.read_text()).get("waiting") or {}).get(jid)
+        except (FileNotFoundError, ValueError):
+            continue
+        if w and w.get("job"):
+            return w["job"]
+    return {}
+
+
+def suggest_open(only: list[str] | None = None) -> int:
+    """Suggestions for questions already waiting (asked before #330): each message is rewritten
+    with its suggestion and buttons. Returns how many got one."""
+    from src.autoapply import drafts
+
+    todo = [q for q in load()["questions"] if q.get("answer") is None and not q.get("draft")
+            and not q.get("doubt") and not q.get("changing") and (only is None or q["id"] in only)]
+    made: dict[str, dict[str, Any]] = {}
+    for q in todo:  # the LLM calls, outside the lock
+        job = next((j for j in (_job_of(x) for x in q.get("jobs") or []) if j), {})
+        d = drafts.draft(q, {**job, "company": job.get("company") or q.get("company")})
+        if d:
+            made[q["id"]] = {"draft": d, "role": job.get("role")}
+            log.info("questions_drafted", id=q["id"], by=d.get("by"), source=str(d.get("source"))[:80])
+    if not made:
+        return 0
+    chat = _chat()
+    with _locked():
+        state = load()
+        for q in state["questions"]:
+            m = made.get(q["id"])
+            if not m or q.get("answer") is not None or q.get("draft"):
+                continue
+            q["draft"] = m["draft"]
+            if m.get("role") and not q.get("role"):
+                q["role"] = m["role"]
+            if is_multi(q):
+                q["picked"] = [o for o in q.get("options") or [] if o in (m["draft"]["answer"] or [])]
+            text, markup = _message(q, {"company": q.get("company") or "?", "role": q.get("role") or "?"})
+            if not (len(text) <= 1024 and _show(chat, q.get("message_id"), text, markup)):
+                sent = _call("sendMessage", chat_id=chat, text=text, reply_markup=markup)
+                if sent and sent.get("message_id"):
+                    q["message_id"] = sent["message_id"]
+        save(state)
+    return len(made)
 
 
 def answered_before(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
@@ -352,16 +470,23 @@ def clean_answer(text: str, q: dict[str, Any]) -> str:
     return "\n".join(lines).strip() or (text or "").strip()
 
 
-def _keep(q: dict[str, Any], answer: str) -> None:
-    """Save the answer with the learned ones: every later form asking this gets it."""
+def _keep(q: dict[str, Any], answer: str, *, by: str | None = None, company_only: bool = False) -> None:
+    """Save the answer with the learned ones: every later form asking this gets it.
+    ``company_only``: kept for the company that asked (its site) and no other ("don't save").
+    ``by``: "llm" or "bullet" when the operator took the suggestion as it was."""
     from src.autofill.learn import record_submission
 
     q["answer"] = answer
     q["answered_at"] = datetime.now().isoformat(timespec="seconds")
     q.pop("changing", None)
+    q.pop("editing", None)
+    if by:
+        q["by"] = by
+    if company_only:
+        q["company_only"] = True
     record_submission([{"question": q["question"], "value": answer, "options": q.get("options") or [],
                         "type": q.get("type") or ("radio" if q.get("options") else "text"),
-                        "source": "", "filled": None, "asked": True}],
+                        "source": "", "filled": None, "asked": True, "by": by, "company_only": company_only}],
                       q.get("url") or "https://www.linkedin.com/jobs/",
                       job={"company": q["company"]} if q.get("company") else None)
     log.info("questions_answered", id=q["id"], question=q["question"][:120], answer=_shown(answer)[:120])
@@ -467,7 +592,7 @@ def poll(wait: int = 0) -> int:
     for u in updates:  # feedback first, before any saving
         cq = u.get("callback_query")
         if cq and str(cq.get("message", {}).get("chat", {}).get("id")) == chat:
-            if (cq.get("data") or "").startswith(("qr:", "qc:", "qm:")):  # reply box / choices / a tick
+            if (cq.get("data") or "").startswith(("qr:", "qc:", "qm:", "qx:", "ql:")):  # reply box / choices / a tick / edit
                 _call("answerCallbackQuery", callback_query_id=cq["id"])
             else:
                 _call("answerCallbackQuery", callback_query_id=cq["id"], text="Got it, saving…")
@@ -527,6 +652,46 @@ def poll(wait: int = 0) -> int:
                         q["prompt_id"] = sent["message_id"]
                         by_msg[sent["message_id"]] = q
                     continue
+                q = by_id.get(parts[1]) if len(parts) == 2 else None
+                if q is not None and q.get("answer") is None and parts[0] in ("qu", "qx", "qs", "qo", "ql"):
+                    mid, photo = cq["message"]["message_id"], bool(cq["message"].get("photo"))
+                    d = q.get("draft") or {}
+                    if parts[0] == "qu" and d.get("answer") not in (None, "", []):
+                        # The suggestion as it was (or "use the suggested one" after an edit).
+                        answer = d["answer"]
+                        q.pop("edited", None)
+                        q.pop("picked", None)
+                        _keep(q, answer, by=d.get("by") or "llm")
+                        saved += 1
+                        done = (f"✅ {q['question']}\n→ {_shown(answer)}\n\nThe suggestion, saved; "
+                                "the waiting job is applied on the next run.")
+                        _show(chat, mid, done, _change_markup(q), photo)
+                    elif parts[0] == "qx" and d:
+                        # ✏️ Edit: the suggestion comes back as text to copy (tap it), change and send.
+                        import html
+
+                        sent = _call("sendMessage", chat_id=chat, reply_to_message_id=mid, parse_mode="HTML",
+                                     text=("✏️ Tap the text to copy it, change it, and send it as your reply:\n\n"
+                                           f"<code>{html.escape(_shown(d.get('answer')))[:3500]}</code>"),
+                                     reply_markup={"force_reply": True, "input_field_placeholder": "Your version"})
+                        if sent and sent.get("message_id"):
+                            q["prompt_id"], q["editing"] = sent["message_id"], True
+                            by_msg[sent["message_id"]] = q
+                    elif parts[0] in ("qs", "qo") and q.get("edited"):
+                        mine = q.pop("edited")
+                        _keep(q, mine, company_only=parts[0] == "qo")
+                        saved += 1
+                        where = (f"for {q.get('company') or 'this company'} only, not for other companies"
+                                 if parts[0] == "qo" else "for every later form")
+                        done = f"✅ {q['question']}\n→ {mine}\n\nYour version, saved {where}; the waiting job is applied on the next run."
+                        _show(chat, mid, done, _change_markup(q), photo)
+                    elif parts[0] == "ql":
+                        # ✖️ Leave it: the edit is dropped and the question waits as it was.
+                        q.pop("edited", None)
+                        q.pop("editing", None)
+                        text, markup = _message(q, {"company": q.get("company") or "?", "role": q.get("role") or "?"})
+                        _show(chat, mid, text, markup, photo)
+                    continue
                 if len(parts) == 2 and parts[0] == "qe" and by_id.get(parts[1]) is not None \
                         and by_id[parts[1]].get("answer") is None:
                     from src.autofill.facts import LEAVE_EMPTY
@@ -580,6 +745,15 @@ def poll(wait: int = 0) -> int:
                       text=("Not saved: reply to the question this answers (swipe left on it, or "
                             "long-press → Reply), so it goes to the right one.") if open_qs else
                       "No question is waiting for an answer.")
+                continue
+            if q.get("editing") and q.get("prompt_id") and reply == q["prompt_id"] and q.get("answer") is None:
+                # Their edit of the suggestion: not saved yet; they choose what goes in, and whether it's kept.
+                q["edited"] = clean_answer(text, q)
+                q.pop("editing", None)
+                _call("deleteMessage", chat_id=chat, message_id=reply)
+                etext, emarkup = _edited_message(q)
+                if not _show(chat, q.get("message_id"), etext, emarkup):
+                    _call("sendMessage", chat_id=chat, text=etext, reply_markup=emarkup)
                 continue
             _keep(q, clean_answer(text, q))
             saved += 1
