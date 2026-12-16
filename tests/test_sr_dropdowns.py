@@ -72,3 +72,25 @@ def test_a_pick_that_never_takes_closes_its_list(monkeypatch) -> None:
 
     assert A._sr_choose(page, box, Dead(box, ["A"], True), 0, "A") is False
     assert page.keyboard.pressed[-1] == "Escape"  # never left open over the next fields
+
+
+def test_a_box_already_ticked_is_not_clicked_off_again(monkeypatch) -> None:
+    monkeypatch.setattr(A.time, "sleep", lambda s: None)
+    clicks = []
+
+    class Checked:
+        def count(self):
+            return 1
+
+    class Host:
+        def get_attribute(self, name):
+            return "true"
+
+        def locator(self, sel):
+            return Checked()
+
+        def click(self, timeout=None):
+            clicks.append(1)
+
+    f = {"label": "You declare that you have read the privacy notice", "type": "checkbox", "options": []}
+    assert A._sr_fill(Page(), Host(), f, True) is True and clicks == []

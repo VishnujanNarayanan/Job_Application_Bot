@@ -753,9 +753,19 @@ def _sr_fill(page, host, f: dict, value, log=None) -> bool:
             host.locator("spl-radio").nth(j).click(timeout=3000)
             return True
         if f["type"] == "checkbox":
-            if str(value).lower() in ("true", "yes", "1", "checked", "on") or value is True:
-                host.click(timeout=3000)
-            return True
+            if not (str(value).lower() in ("true", "yes", "1", "checked", "on") or value is True):
+                return True
+            # Only when not ticked yet: the userscript ticks a required consent on its own (#331), and
+            # a second click took it off again (NielsenIQ's privacy box, 2026-12-16). Then checked.
+            def ticked() -> bool:
+                return (host.get_attribute("value") or "") == "true" or host.locator("input:checked").count() > 0
+            if ticked():
+                return True
+            host.click(timeout=3000)
+            time.sleep(0.4)
+            if not ticked():
+                host.locator("input").first.check(timeout=3000, force=True)
+            return ticked() or why("the box would not stay ticked")
         if f["type"] == "multiselect":
             return _sr_multi(page, host, value) or why("not every pick took")
         if f["type"] == "select":
