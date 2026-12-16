@@ -97,17 +97,31 @@ def _inject(page, job_id: str) -> None:
     page.evaluate(script)
 
 
+#: Every value on the page, web components' inner boxes too: what a pass of the userscript changes.
+_VALUES_SIG_JS = """() => { const roots=[document]; for (let i=0;i<roots.length;i++) for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
+  return roots.flatMap(r => [...r.querySelectorAll('input, select, textarea')]).map(e => e.type === 'checkbox' || e.type === 'radio' ? (e.checked ? 1 : 0)
+    : e.type === 'file' ? (e.files ? e.files.length : 0) : (e.value || '').length + ':' + (e.value || '').slice(0, 8)).join('|'); }"""
+
+
 def wait_filled(page, limit_s: float | None = None, quiet_s: float = 2.5) -> None:
-    """Until the userscript has filled the page: at least one pass, then no new pass for
-    ``quiet_s`` (a filled field can reveal another; an upload takes a moment)."""
+    """Until the userscript has filled the page: at least one pass, then nothing on the page changing
+    for ``quiet_s`` (a filled field can reveal another; an upload takes a moment). Passes that change
+    nothing don't count: on a field it can't answer the userscript tries again every ~2 s, and
+    waiting for those to stop sat out the whole limit on every page (HCLTech, 2026-12-16)."""
     limit_s = float(limit_s if limit_s is not None else cfg().get("fill_wait_seconds", 45))
     start = time.monotonic()
-    last, since = -1, time.monotonic()
+    last, since = None, time.monotonic()
     while time.monotonic() - start < limit_s:
-        busy, passes = page.evaluate("() => [!!window.__jabBusy, window.__jabPasses || 0]")
-        if busy or passes != last:
-            last, since = passes, time.monotonic()
-        elif passes >= 1 and time.monotonic() - since >= quiet_s:
+        try:
+            busy, passes = page.evaluate("() => [!!window.__jabBusy, window.__jabPasses || 0]")
+            sig = page.evaluate(_VALUES_SIG_JS)
+        except Exception:  # noqa: BLE001 - the page is navigating
+            busy, passes, sig = True, 0, None
+        if sig != last:
+            last, since = sig, time.monotonic()
+        # Settled: nothing changed for quiet_s after a pass; a userscript still "busy" (waiting on a
+        # list that never opens) holds it only 6 s more.
+        elif passes >= 1 and time.monotonic() - since >= quiet_s + (6 if busy else 0):
             return
         time.sleep(0.25)
 
@@ -232,19 +246,36 @@ def captcha(page) -> bool:
 _UI5_STYLE = re.compile(r"\s+(emphasized|transparent|default|positive|negative|attention|accept|reject)$", re.I)
 
 
+#: Every clickable control on the page (shadow roots too), read in one call: its text, label, value,
+#: and whether it is shown and enabled. One by one this took ~20 s on a SuccessFactors page with
+#: hundreds of links (2026-12-16).
+_CONTROLS_JS = """() => { const roots=[document]; for (let i=0;i<roots.length;i++) for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
+  window.__jabCtl = roots.flatMap(r => [...r.querySelectorAll('button, input[type=submit], input[type=button], a[role=button], [role=button], a')]);
+  return window.__jabCtl.map(e => { const shown = !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length)
+      && getComputedStyle(e).visibility !== 'hidden';
+    const off = !!e.disabled || e.getAttribute('aria-disabled') === 'true';
+    return [shown, off, !!e.closest('#jab-panel'), (e.innerText || '').trim().slice(0, 80), e.getAttribute('aria-label') || '', e.getAttribute('value') || '']; }); }"""
+
+
+def _controls(page, pattern: re.Pattern) -> list[tuple[int, bool]]:
+    """(index, disabled) of the shown controls whose words match ``pattern``."""
+    try:
+        rows = page.evaluate(_CONTROLS_JS)
+    except Exception:  # noqa: BLE001 - navigating
+        return []
+    out = []
+    for k, (shown, off, ours, *words) in enumerate(rows):
+        if not shown or ours:
+            continue
+        if any(w and pattern.match(_UI5_STYLE.sub("", w.strip())) for w in words):
+            out.append((k, off))
+    return out
+
+
 def find_button(page, pattern: re.Pattern):
     """The visible, enabled control whose text, label or value matches (the last one: Submit sits at the end)."""
-    found = None
-    for b in page.query_selector_all("button, input[type=submit], input[type=button], a[role=button], [role=button], a"):
-        try:
-            if not b.is_visible() or not b.is_enabled() or b.evaluate("e => !!e.closest('#jab-panel')"):
-                continue
-            words = [_UI5_STYLE.sub("", (w or "").strip()) for w in
-                     (b.inner_text(), b.get_attribute("aria-label"), b.get_attribute("value"))]
-            if any(w and pattern.match(w) for w in words):
-                found = b
-        except Exception:  # noqa: BLE001 - detached while looking
-            continue
+    hits = [k for k, off in _controls(page, pattern) if not off]
+    found = page.evaluate_handle("k => window.__jabCtl[k]", hits[-1]).as_element() if hits else None
     if found is None:
         # A web component's button takes its word from a slot (SmartRecruiters' <spl-button><span>Submit
         # </span></spl-button>): the shadow <button> has no text of its own, only an accessible name.
@@ -262,17 +293,7 @@ def find_button(page, pattern: re.Pattern):
 
 def _disabled_button(page, pattern: re.Pattern) -> bool:
     """A matching control is on the page but greyed out (Rippling greys "Apply" while it reads the resume)."""
-    for b in page.query_selector_all("button, input[type=submit], [role=button]"):
-        try:
-            if not b.is_visible() or b.is_enabled() and b.get_attribute("aria-disabled") != "true":
-                continue
-            words = [_UI5_STYLE.sub("", (w or "").strip()) for w in
-                     (b.inner_text(), b.get_attribute("aria-label"), b.get_attribute("value"))]
-            if any(w and pattern.match(w) for w in words):
-                return True
-        except Exception:  # noqa: BLE001
-            continue
-    return False
+    return any(off for _k, off in _controls(page, pattern))
 
 
 def wait_for_button(page, pattern: re.Pattern, limit_s: float = 90):
@@ -715,7 +736,22 @@ _UI5_ASK_TYPE = {"valuehelp": "select", "combobox": "select", "date": "text"}
 
 
 def _ui5(page, i: int):
-    return page.evaluate_handle("i => window.__jabUi5[i]", i).as_element()
+    return page.evaluate_handle("i => (window.__jabUi5 || [])[i] || null", i).as_element()
+
+
+def _ui5_refind(page, label: str, wait_s: float = 15):
+    """A field again after the page redrew itself (a step re-rendered: every handle gone): (index,
+    element) once the field with this label is back, else (None, None)."""
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        try:
+            for g in page.evaluate(_UI5_SCAN_JS):
+                if g["label"] == label:
+                    return g["i"], _ui5(page, g["i"])
+        except Exception:  # noqa: BLE001 - navigating
+            pass
+        time.sleep(0.5)
+    return None, None
 
 
 def _ui5_value(page, i: int) -> str:
@@ -767,14 +803,19 @@ def _ui5_open(page, i: int, el) -> list:
         el.click(timeout=4000)
         time.sleep(0.8)
         return []
-    if not any(_ui5_rows(el)):
-        btn.click(timeout=4000)
-    rows: list = []
-    for _ in range(20):  # the rows are drawn a moment after the list opens (State: after a fetch)
-        rows = _ui5_rows(el)
+    rows: list = _ui5_rows(el)
+    for _attempt in range(2):  # a first open can be swallowed while the page is still busy: once more
         if any(rows):
             break
-        time.sleep(0.2)
+        try:
+            btn.click(timeout=2500)
+        except Exception:  # noqa: BLE001 - covered (the cookie manager's layer): the arrow's own click
+            el.evaluate("e => { const b = [...e.children].find(c => /^UI5-BUTTON/.test(c.tagName)); b && b.click(); }")
+        for _ in range(25):  # the rows are drawn a moment after the list opens (State: after a fetch)
+            rows = _ui5_rows(el)
+            if any(rows):
+                break
+            time.sleep(0.2)
     return rows
 
 
@@ -793,8 +834,21 @@ def _ui5_pick_row(el, k: int) -> None:
     row = el.evaluate_handle(
         "(el, k) => { const it = [...el.querySelectorAll('*')].filter(x => /^UI5-SUGGESTION-ITEM/.test(x.tagName))[k];"
         " return it && it.shadowRoot && it.shadowRoot.querySelector('li[role=option]'); }", k).as_element()
-    row.scroll_into_view_if_needed(timeout=3000)
-    row.click(timeout=4000)
+    try:
+        row.scroll_into_view_if_needed(timeout=3000)
+        row.click(timeout=3000)
+    except Exception:  # noqa: BLE001 - covered (the cookie manager's layer): the row's own click
+        row.evaluate("li => li.click()")
+
+
+def _country_of(countries: list[str], demonym) -> int | None:
+    """A nationality list that holds countries (HCLTech): "Indian" is India, "Nigerian" Nigeria,
+    the longest country the answer starts with."""
+    from src.autofill.matcher import norm
+
+    w = norm(str(demonym or ""))
+    hits = [(len(norm(c)), j) for j, c in enumerate(countries) if len(norm(c)) >= 4 and w.startswith(norm(c))]
+    return max(hits)[1] if hits else None
 
 
 #: A bachelor's degree as written on a resume (B.Tech, BE, B.Sc, BCA, Bachelor of ...).
@@ -838,16 +892,24 @@ def _ui5_fill(page, f: dict, value, log=None) -> bool:
     want = value[0] if isinstance(value, list) and value else value
     try:
         el = _ui5(page, i)
+        if el is None or not el.evaluate("e => e.isConnected"):
+            i, el = _ui5_refind(page, f["label"])
+            if el is None:
+                return False
+            f = dict(f, i=i)
         if kind == "valuehelp":
             # Opened by its arrow, the real rows read, the matching row clicked: never typed into
             # (operator, 2026-12-16: "it doesn't open the dropdown, it types values instead").
             rows = _ui5_open(page, i, el)
             shown = [r or "" for r in rows]
-            j = _sr_pick(shown, value) if any(shown) else None
+            j = None
+            if any(shown) and re.search(r"education|qualification|degree", f["label"], re.I):
+                # A degree level first: the matcher reads B.Tech as "Bachelor(EU)" (HCLTech, 2026-12-16).
+                j = _degree_level(shown, want)
+            if j is None and any(shown):
+                j = _sr_pick(shown, value)
             if j is None and any(shown) and re.search(r"nationality|citizenship", f["label"], re.I):
                 j = _country_of(shown, want)
-            if j is None and any(shown) and re.search(r"education|qualification|degree", f["label"], re.I):
-                j = _degree_level(shown, want)
             if j is None:
                 if log:
                     log.info("atsapply_ui5_no_match", question=f["label"][:80], value=str(value)[:60], options=[r for r in shown if r][:12])
@@ -881,7 +943,9 @@ def _ui5_fill(page, f: dict, value, log=None) -> bool:
             return norm(_ui5_value(page, i)) == norm(target)
         if kind == "date":
             text = _ui5_date(str(want), f.get("format") or "")
-            inner = el.evaluate_handle("e => e.shadowRoot && e.shadowRoot.querySelector('input')").as_element()
+            # The real box is two shadows down (ui5-date-picker > ui5-input > input): Playwright's
+            # query pierces them (a fill on the picker itself is refused, 2026-12-16).
+            inner = el.query_selector("input")
             (inner or el).fill(text)
             (inner or el).press("Enter")
             time.sleep(0.5)
@@ -890,7 +954,7 @@ def _ui5_fill(page, f: dict, value, log=None) -> bool:
             if _ui5_value(page, i) != "true":
                 el.click(timeout=4000)
             return _ui5_value(page, i) == "true"
-        inner = el.evaluate_handle("e => e.shadowRoot && e.shadowRoot.querySelector('input, textarea')").as_element()
+        inner = el.query_selector("input, textarea")
         (inner or el).fill(str(want))
         (inner or el).press("Tab")
         time.sleep(0.3)
@@ -928,7 +992,12 @@ def successfactors_questions(page, job_id: str, log=None) -> list[dict]:
         el = _ui5(page, f["i"])
         options = f["options"]
         if f["kind"] == "valuehelp":
-            options = [r for r in _ui5_open(page, f["i"], el) if r]  # left open: the answer is clicked next
+            try:
+                options = [r for r in _ui5_open(page, f["i"], el) if r]  # left open: the answer is clicked next
+            except Exception as exc:  # noqa: BLE001 - one field never ends the job: it is asked
+                if log:
+                    log.info("atsapply_ui5_open_failed", question=label[:80], error=str(exc)[:200])
+                options = []
         elif f["kind"] in ("select", "combobox", "multiselect") and not options:
             options = _ui5_options(page, f)
         f["read_options"] = options
@@ -942,6 +1011,16 @@ def successfactors_questions(page, job_id: str, log=None) -> list[dict]:
         ask_type = _UI5_ASK_TYPE.get(f["kind"], f["kind"])
         if action not in ("fill", "review") or value in (None, "", []):
             _ui5_close(page, f["i"], el)
+            if f["invalid"] and f["value"] and not f["required"]:
+                # A wrong value someone put in (the userscript's "Yes" in a date box): emptied, as it
+                # was; the site refuses Next while it is there.
+                try:
+                    box = el.query_selector("input, textarea")
+                    if box is not None:
+                        box.fill("")
+                        box.press("Tab")
+                except Exception:  # noqa: BLE001
+                    pass
             if f["required"] and action != "skip":
                 asks[label] = {"question": label, "answer": None, "type": ask_type, "options": options[:40]}
             continue
@@ -1183,11 +1262,13 @@ _SF_BUSY_JS = ("() => [...document.querySelectorAll('*')].some(e => e.offsetWidt
                "/^\\s*Loading\\.*\\s*$/.test(e.textContent || '') && e.children.length < 3)")
 
 
-def _sf_unstick(page, seconds: float = 30) -> None:
+def _sf_unstick(page, seconds: float = 8) -> None:
     """SuccessFactors shows "Loading..." over the whole page until its hidden frames (a company's
     cookie-settings frame) have loaded. With the bot attached, Edge sometimes holds such a frame
     paused, waiting for a go that never comes (2026-12-16: the same page loaded at once in a tab
-    with nothing attached). Each frame gets its go; then the page is waited for."""
+    with nothing attached). Each frame gets its go at once; then the page is waited for a few seconds
+    only: the "Loading..." line can stay up for good while the form under it works (2026-12-16: the
+    bot sat 30 s on it before every step)."""
     deadline = time.monotonic() + seconds
     nudged = False
     while time.monotonic() < deadline:
@@ -1196,7 +1277,7 @@ def _sf_unstick(page, seconds: float = 30) -> None:
                 return
         except Exception:  # noqa: BLE001 - navigating
             pass
-        if not nudged and time.monotonic() > deadline - seconds + 4:
+        if not nudged:
             for f in page.frames[1:]:
                 try:
                     page.context.new_cdp_session(f).send("Runtime.runIfWaitingForDebugger")
@@ -1412,10 +1493,20 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             _upload_resume(page, job["job_id"])
         if step == 0 and resume_attached(page, settings.resume_filename) is False:
             return _fail(page, job, "resume", "skipped", "the tailored resume did not upload")
-        submit = wait_for_button(page, site.submit)
+        nxt = None
+        if sites.kind(job["site"]) == "successfactors":
+            # The step can redraw itself after a choice (a skeleton for a few seconds): Next is
+            # looked for until it is back, rather than taking its absence for the last step.
+            for _ in range(20):
+                nxt = find_next(page)
+                if nxt is not None or find_button(page, site.submit) is not None:
+                    break
+                time.sleep(0.75)
+        # A SuccessFactors step with "Next" is not the last: no waiting for a Submit it doesn't have.
+        submit = wait_for_button(page, site.submit) if nxt is None else None
         if submit is not None:
             break
-        nxt = find_next(page)
+        nxt = nxt or find_next(page)
         if nxt is None:
             break
         url_before, fields_before = page.url, page.evaluate(_FIELDS_SIG_JS)
