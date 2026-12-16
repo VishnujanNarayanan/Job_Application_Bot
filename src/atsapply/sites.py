@@ -50,7 +50,8 @@ SITES: dict[str, Site] = {
     # SAP SuccessFactors (Wipro, HCLTech, #329): the application page's own button is "Apply"
     # (beside "Save", which only keeps the profile).
     "successfactors": Site("successfactors", re.compile(SUBMIT.pattern + r"|^\s*apply\s*$", re.I),
-                           re.compile(GENERIC_SUCCESS.pattern + r"|you have (successfully )?applied|application.{0,20}complete", re.I)),
+                           re.compile(GENERIC_SUCCESS.pattern + r"|you have (successfully )?applied|application.{0,20}complete"
+                                      r"|your application for .{1,160}? has been submitted", re.I)),
 }
 
 #: The job is gone: the site says so, or sends us to its list of openings.

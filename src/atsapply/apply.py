@@ -85,6 +85,23 @@ def _text(page, limit: int = 20000) -> str:
         return ""
 
 
+#: The page's text plus the text inside open shadow roots: a SuccessFactors (UI5) "Success" popup
+#: lives in one, so body.innerText never shows it (HCLTech, 2026-12-16: submitted, read "unconfirmed").
+_DEEP_TEXT_JS = """(limit) => { const out = [document.body && document.body.innerText || ''];
+  const walk = r => { for (const e of r.querySelectorAll('*')) if (e.shadowRoot) {
+      const t = [...e.shadowRoot.childNodes].map(n => n.innerText || (n.nodeType === 3 ? n.textContent : '')).join(' ').trim();
+      if (t) out.push(t); walk(e.shadowRoot); } };
+  walk(document); return out.join('\\n').replace(/[ \\t]+/g, ' ').slice(0, limit); }"""
+
+
+def _deep_text(page, limit: int = 40000) -> str:
+    """``_text`` with what open shadow roots show (popups drawn by web components)."""
+    try:
+        return page.evaluate(_DEEP_TEXT_JS, limit)
+    except Exception:  # noqa: BLE001 - mid-navigation
+        return _text(page, limit)
+
+
 def _inject(page, job_id: str) -> None:
     """The userscript, over the whole page, uploading the tailored resume itself."""
     script = (SCRIPT.read_text(encoding="utf-8").replace("__JAB_ENDPOINT__", ENDPOINT)
@@ -1536,7 +1553,7 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         submit.scroll_into_view_if_needed()
         return Outcome("dry_run", "filled; stopped before Submit", _shot(page, job_id, "ready-to-submit"),
                        review=review, review_text=review_text)
-    first = _text(page)
+    first = _deep_text(page)
     before, said_before, code_before = page.url, bool(site.success.search(first)), bool(sites.EMAIL_CODE.search(first))
     submit.click()
     log.info("atsapply_submitted", job_id=job_id)
@@ -1555,7 +1572,7 @@ def _after_submit(page, job: dict, site: sites.Site, before: str, said_before: b
     deadline = time.monotonic() + CONFIRM_WAIT_S
     while time.monotonic() < deadline:
         time.sleep(0.8)
-        text = _text(page)
+        text = _deep_text(page)
         # The site's words count only if they are new, or the form has gone (an advert can say
         # "thank you for your interest" before anything is sent).
         if site.success.search(page.url) or (site.success.search(text) and (

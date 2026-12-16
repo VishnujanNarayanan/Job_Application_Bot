@@ -1,0 +1,28 @@
+"""SuccessFactors confirmation (HCLTech, 2026-12-16): the "Success" popup after Apply sits in a UI5
+shadow root and names the job, so it was read as "unconfirmed"."""
+import pytest
+
+from src.atsapply import apply as A, sites
+
+POPUP = "Your application for Senior Technical Lead has been submitted. Additionally, your profile has been updated with this information."
+
+
+def test_successfactors_success_words_name_the_job():
+    assert sites.SITES["successfactors"].success.search(POPUP)
+
+
+def test_deep_text_reads_a_popup_inside_a_shadow_root():
+    pw = pytest.importorskip("playwright.sync_api")
+    try:
+        with pw.sync_playwright() as p:
+            b = p.chromium.launch()
+            page = b.new_page()
+            page.set_content("<p>Review</p><x-dialog></x-dialog><script>"
+                             "const h = document.querySelector('x-dialog').attachShadow({mode: 'open'});"
+                             f"h.innerHTML = '<div role=dialog><b>Success</b><p>{POPUP}</p></div>';</script>")
+            assert "has been submitted" not in A._text(page)
+            deep = A._deep_text(page)
+            b.close()
+    except Exception as exc:  # noqa: BLE001 - no browser installed here
+        pytest.skip(f"no browser: {exc}")
+    assert "Review" in deep and sites.SITES["successfactors"].success.search(deep)
