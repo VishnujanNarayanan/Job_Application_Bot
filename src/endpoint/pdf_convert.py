@@ -7,6 +7,7 @@ It must be installed on the Oracle VM: ``apt install libreoffice-writer``.
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
 import subprocess
@@ -16,6 +17,9 @@ from pathlib import Path
 import structlog
 
 log = structlog.get_logger(__name__)
+
+
+_LOCK = Path(tempfile.gettempdir()) / "jab-libreoffice.lock"
 
 
 class ConversionError(RuntimeError):
@@ -51,9 +55,17 @@ def to_pdf(docx_path: str | Path, output_dir: str | Path) -> Path:
 
     cmd = [lo, "--headless", "--convert-to", "pdf", "--outdir", str(output_dir), str(docx_path)]
     log.debug("pdf_convert_start", cmd=cmd)
-    result = subprocess.run(
-        cmd, capture_output=True, text=True, timeout=120, env=_env()
-    )
+    # One conversion at a time, across processes: LibreOffice runs one instance per user profile,
+    # and a second started meanwhile exits 1 with no message (two HCLTech resumes built in the
+    # same second, 2026-12-16: one 500). Each takes ~2 s.
+    with open(_LOCK, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=120, env=_env()
+            )
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
     if result.returncode != 0:
         log.error(

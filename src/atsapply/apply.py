@@ -1459,6 +1459,11 @@ def _sf_unstick(page, seconds: float = 8) -> None:
         time.sleep(0.5)
 
 
+#: HCLTech's first step, "1. Getting Started", alone: never the words in a job's description
+#: ("Getting started with ADK" in 201571's read as the form: Apply was never clicked, 2026-12-16).
+_SF_FIRST_STEP = re.compile(r"^\s*(\d+\.\s*)?getting started\s*$", re.I)
+
+
 def _sf_wait(page, wanted: tuple[str, ...], seconds: float) -> str | None:
     """Which SuccessFactors page this is, once it is one of ``wanted``: the company's job page
     ("job"), the application ("form") or the sign-in ("login"); None after ``seconds``."""
@@ -1471,7 +1476,7 @@ def _sf_wait(page, wanted: tuple[str, ...], seconds: float) -> str | None:
             # A step-by-step application started before reopens at the step it stopped on: its
             # "Job Application" heading is on every step.
             if "form" in wanted and (page.get_by_text("Expand all sections").count()
-                                     or page.get_by_text("Getting Started").count()
+                                     or page.get_by_text(_SF_FIRST_STEP).count()
                                      or page.get_by_text("Job Application", exact=True).count()):
                 return "form"
             if "login" in wanted and page.evaluate(_SF_LOGIN_JS):
