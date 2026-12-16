@@ -572,7 +572,7 @@ def _sr_drop_dateless_entry(page, log=None) -> bool:
 
 #: SmartRecruiters' own questions (a later step): web components whose words are slotted in, out of
 #: the userscript's reach. Each host holds its question as its text; its options are its items.
-_SR_HOSTS = ("spl-autocomplete[id^=question_], spl-radio-group, spl-checkbox, "
+_SR_HOSTS = ("spl-autocomplete[id^=question_], spl-multiselect-autocomplete[id^=question_], spl-radio-group, spl-checkbox, "
              "spl-textarea[id^=question_], spl-input[id^=question_]:not([ariarole=combobox])")
 
 
@@ -609,6 +609,9 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
             required = h.get_attribute("required") is not None
             if tag == "spl-autocomplete":
                 kind, options = "select", _sr_items(page, h)
+            elif tag == "spl-multiselect-autocomplete":
+                # Several picks, each a chip ("What technologies are you proficient in?", Tieto).
+                kind, options = "multiselect", _sr_items(page, h)
             elif tag == "spl-radio-group":
                 radios = h.locator("spl-radio")
                 kind, options = "radio", [radios.nth(j).get_attribute("label") or "" for j in range(radios.count())]
@@ -669,6 +672,71 @@ def _sr_pick(texts: list[str], value) -> int | None:
     return None
 
 
+def _sr_choose(page, box, items, j: int, text: str) -> bool:
+    """Pick option ``j`` of an open SmartRecruiters list, and check the box shows it.
+
+    The list's options never hold still (Tieto, 2026-12-16: "element is not stable" on every
+    pick), so a plain click waits for nothing and fails, and the list left open then covers the
+    next fields ("intercepts pointer events"): one bad pick took three answers with it. The
+    option is clicked anyway once it has had a moment; if the box still doesn't show it, the
+    option is typed and taken with the keyboard. A list is never left open."""
+    from src.autofill.matcher import norm
+
+    def took() -> bool:
+        time.sleep(0.5)
+        try:
+            return norm(box.input_value() or "") == norm(text)
+        except Exception:  # noqa: BLE001
+            return False
+
+    for force in (False, True):
+        try:
+            items.nth(j).click(timeout=1500, force=force)
+            if took():
+                return True
+        except Exception:  # noqa: BLE001 - the next way is tried
+            pass
+    try:
+        box.fill(text[:40])
+        time.sleep(1.0)
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Enter")
+        if took():
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    page.keyboard.press("Escape")
+    return False
+
+
+def _sr_multi(page, host, value) -> bool:
+    """Each answer of a multi-select picked from its list in turn; each must show as a chip."""
+    from src.autofill.matcher import norm
+
+    box, items = host.locator("input").first, page.locator("spl-dropdown-item:visible")
+    ok = True
+    for v in (value if isinstance(value, list) else [value]):
+        box.click(timeout=3000)
+        time.sleep(1.0)
+        texts = [re.sub(r"\s+", " ", items.nth(k).text_content() or "").strip() for k in range(min(items.count(), 300))]
+        j = _sr_pick(texts, v)
+        if j is None:
+            page.keyboard.press("Escape")
+            ok = False
+            continue
+        for force in (False, True):
+            try:
+                items.nth(j).click(timeout=1500, force=force)
+                break
+            except Exception:  # noqa: BLE001 - the options never hold still (see _sr_choose)
+                continue
+        time.sleep(0.5)
+        page.keyboard.press("Escape")
+        time.sleep(0.3)
+        ok = ok and norm(texts[j]) in norm(re.sub(r"\s+", " ", host.text_content() or ""))
+    return ok
+
+
 def _sr_fill(page, host, f: dict, value, log=None) -> bool:
     """Fill one SmartRecruiters component. A failure is logged with why (the list seen, the error),
     so a field that never fills can be fixed from the log (NielsenIQ, Tieto, 2026-12-14)."""
@@ -685,9 +753,21 @@ def _sr_fill(page, host, f: dict, value, log=None) -> bool:
             host.locator("spl-radio").nth(j).click(timeout=3000)
             return True
         if f["type"] == "checkbox":
-            if str(value).lower() in ("true", "yes", "1", "checked", "on") or value is True:
-                host.click(timeout=3000)
-            return True
+            if not (str(value).lower() in ("true", "yes", "1", "checked", "on") or value is True):
+                return True
+            # Only when not ticked yet: the userscript ticks a required consent on its own (#331), and
+            # a second click took it off again (NielsenIQ's privacy box, 2026-12-16). Then checked.
+            def ticked() -> bool:
+                return (host.get_attribute("value") or "") == "true" or host.locator("input:checked").count() > 0
+            if ticked():
+                return True
+            host.click(timeout=3000)
+            time.sleep(0.4)
+            if not ticked():
+                host.locator("input").first.check(timeout=3000, force=True)
+            return ticked() or why("the box would not stay ticked")
+        if f["type"] == "multiselect":
+            return _sr_multi(page, host, value) or why("not every pick took")
         if f["type"] == "select":
             box = host.locator("input").first
             items = page.locator("spl-dropdown-item:visible")
@@ -708,15 +788,17 @@ def _sr_fill(page, host, f: dict, value, log=None) -> bool:
                 page.keyboard.press("Escape")
                 return why("no listed option matches the value" if texts else "the list never opened",
                            listed=[t[:40] for t in texts[:12]])
-            items.nth(j).click(timeout=3000)
-            time.sleep(0.5)
-            return True
+            return _sr_choose(page, box, items, j, texts[j]) or why("the option would not take", listed=[texts[j][:40]])
         box = host.locator("input, textarea").first
         box.click(timeout=3000)
         box.fill(str(value))
         box.press("Tab")
         return True
     except Exception as exc:  # noqa: BLE001
+        try:
+            page.keyboard.press("Escape")  # an open list would cover the fields after it
+        except Exception:  # noqa: BLE001
+            pass
         return why("error: " + str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__)
 
 
