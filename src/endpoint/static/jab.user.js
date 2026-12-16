@@ -688,6 +688,11 @@
       if (handled.has(el) || el.closest('#' + PANEL_ID) || inPopup(el)) continue;
       if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
       if (el.readOnly && !looksPicker(el)) continue;
+      // The box inside a SuccessFactors value-help field (UI5-INPUT with a list behind its arrow:
+      // HCLTech's Title, Country, Highest Education): never typed into here; the bot opens its
+      // arrow and picks from the real list (operator, 2026-12-16: "it types values instead").
+      const host = rootOf(el).host;
+      if (host && /^UI5-INPUT/.test(host.tagName) && host.hasAttribute('show-suggestions')) continue;
       const type = (el.getAttribute('type') || el.type || '').toLowerCase();
       // A listbox button (Workday's dropdowns) is a question, though its type is "button".
       if (NATIVE.test(el.tagName) && el.tagName !== 'BUTTON' && SKIP_TYPES.includes(type)) continue;

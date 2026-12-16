@@ -723,45 +723,96 @@ def _ui5_value(page, i: int) -> str:
         || (/^UI5-CHECKBOX/.test(el.tagName) ? (el.checked ? 'true' : '') : el.value) || '').trim(); }""", i)
 
 
-def _ui5_list_items(page) -> list:
-    """The items of the list that is open now (UI5 draws it in a popover outside the field)."""
+_UI5_ROWS_JS = """el => [...el.querySelectorAll('*')].filter(x => /^UI5-SUGGESTION-ITEM/.test(x.tagName)).map(x => {
+    const li = x.shadowRoot && x.shadowRoot.querySelector('li[role=option]');
+    return li && li.getBoundingClientRect().height > 0 ? (li.textContent || '').replace(/\\s+/g, ' ').trim() : null; })"""
+
+
+def _ui5_rows(el) -> list:
+    """A value-help field's list as shown now: one text per row (None for a row not drawn), read in
+    one call (251 countries one by one took minutes, 2026-12-16)."""
+    try:
+        return el.evaluate(_UI5_ROWS_JS) or []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _ui5_list_items(page, el=None) -> list:
+    """The rows of a list open now, drawn outside the field (UI5-SELECT / COMBOBOX popovers)."""
     items = page.locator("ui5-li:visible, ui5-li-custom:visible, [role=option]:visible")
     return [items.nth(k) for k in range(min(items.count(), 400))]
 
 
 def _ui5_options(page, f: dict) -> list[str]:
     """A list's real options: its own items, or (filled on opening: State after Country) the items its
-    popover shows once opened."""
+    list shows once opened by its arrow."""
     if f["options"] and f["kind"] != "valuehelp":
         return f["options"]
     try:
         el = _ui5(page, f["i"])
         _ui5_open(page, f["i"], el)
-        time.sleep(1.5)
-        out = [re.sub(r"\s+", " ", it.text_content() or "").strip() for it in _ui5_list_items(page)]
-        page.keyboard.press("Escape")
-        time.sleep(0.3)
+        out = [re.sub(r"\s+", " ", it.text_content() or "").strip() for it in _ui5_list_items(page, el)]
+        _ui5_close(page, f["i"], el)
         return [o for o in out if o]
     except Exception:  # noqa: BLE001
         return []
 
 
-def _ui5_open(page, i: int, el) -> None:
-    """Open a field's list: a value-help box by its own arrow button, anything else by a click."""
-    arrow = page.evaluate_handle("i => [...window.__jabUi5[i].children].find(c => /^UI5-BUTTON/.test(c.tagName)) || null", i).as_element()
-    (arrow or el).click(timeout=4000)
-    time.sleep(1.5)
+def _ui5_open(page, i: int, el) -> list:
+    """Open a field's list and return its rows. A value-help box (HCLTech) opens only by a real click
+    on the button inside its arrow (ui5-button[slot=icon] > button.ui5-button-root); clicking the
+    box, F4 or Alt+Down open nothing (inspected 2026-12-16). Anything else opens by a click on itself."""
+    btn = el.query_selector("[slot=icon] button.ui5-button-root") if el is not None else None
+    if btn is None:
+        el.click(timeout=4000)
+        time.sleep(0.8)
+        return []
+    if not any(_ui5_rows(el)):
+        btn.click(timeout=4000)
+    rows: list = []
+    for _ in range(20):  # the rows are drawn a moment after the list opens (State: after a fetch)
+        rows = _ui5_rows(el)
+        if any(rows):
+            break
+        time.sleep(0.2)
+    return rows
 
 
-def _ui5_pick_item(page, target: str) -> bool:
-    from src.autofill.matcher import norm
+def _ui5_close(page, i: int, el) -> None:
+    """Shut a list left open without a pick."""
+    try:
+        if any(_ui5_rows(el)):
+            page.keyboard.press("Escape")
+            time.sleep(0.2)
+    except Exception:  # noqa: BLE001
+        pass
 
-    hit = next((it for it in _ui5_list_items(page) if norm(it.text_content() or "") == norm(target)), None)
-    if hit is None:
-        return False
-    hit.click(timeout=4000)
-    time.sleep(1.0)
-    return True
+
+def _ui5_pick_row(el, k: int) -> None:
+    """Click row ``k`` of a value-help field's open list (scrolled into view first: India is row 100)."""
+    row = el.evaluate_handle(
+        "(el, k) => { const it = [...el.querySelectorAll('*')].filter(x => /^UI5-SUGGESTION-ITEM/.test(x.tagName))[k];"
+        " return it && it.shadowRoot && it.shadowRoot.querySelector('li[role=option]'); }", k).as_element()
+    row.scroll_into_view_if_needed(timeout=3000)
+    row.click(timeout=4000)
+
+
+#: A bachelor's degree as written on a resume (B.Tech, BE, B.Sc, BCA, Bachelor of ...).
+_BACHELOR = re.compile(r"^\s*(b\.?\s?(tech|e|sc|s|a|com|ca|ba|eng)\b|bachelor)", re.I)
+
+
+def _degree_level(options: list[str], degree) -> int | None:
+    """A degree answered on a list of levels (HCLTech: no B.Tech, but Graduation): a bachelor's
+    picks "Bachelor..." (not an EU-only one) if listed, else "Graduation" / "Graduate"; never
+    "Undergraduate" (in India that reads as still studying)."""
+    if not _BACHELOR.search(str(degree or "")):
+        return None
+    texts = [str(o).strip() for o in options]
+    for pat in (r"^bachelor(?!.*\(eu\))", r"^graduation$", r"^graduate( degree)?$"):
+        j = next((k for k, t in enumerate(texts) if re.search(pat, t, re.I)), None)
+        if j is not None:
+            return j
+    return None
 
 
 def _ui5_date(value: str, fmt: str) -> str:
@@ -788,31 +839,26 @@ def _ui5_fill(page, f: dict, value, log=None) -> bool:
     try:
         el = _ui5(page, i)
         if kind == "valuehelp":
-            # Its real list, read on opening; a long one (countries) is narrowed by typing the answer,
-            # then read again: only an item it shows is picked.
-            opts = f.get("read_options") or []
-            j = _sr_pick(opts, value) if opts else None
-            _ui5_open(page, i, el)
+            # Opened by its arrow, the real rows read, the matching row clicked: never typed into
+            # (operator, 2026-12-16: "it doesn't open the dropdown, it types values instead").
+            rows = _ui5_open(page, i, el)
+            shown = [r or "" for r in rows]
+            j = _sr_pick(shown, value) if any(shown) else None
+            if j is None and any(shown) and re.search(r"nationality|citizenship", f["label"], re.I):
+                j = _country_of(shown, want)
+            if j is None and any(shown) and re.search(r"education|qualification|degree", f["label"], re.I):
+                j = _degree_level(shown, want)
             if j is None:
-                inner = el.evaluate_handle("e => e.shadowRoot && e.shadowRoot.querySelector('input')").as_element()
-                if inner is None:
-                    page.keyboard.press("Escape")
-                    return False
-                inner.fill(str(want)[:40])
-                time.sleep(1.5)
-                shown = [re.sub(r"\s+", " ", it.text_content() or "").strip() for it in _ui5_list_items(page)]
-                j2 = _sr_pick(shown, value)
-                if j2 is None:
-                    inner.fill("")
-                    page.keyboard.press("Escape")
-                    return False
-                target = shown[j2]
-            else:
-                target = opts[j]
-            if not _ui5_pick_item(page, target):
-                page.keyboard.press("Escape")
+                if log:
+                    log.info("atsapply_ui5_no_match", question=f["label"][:80], value=str(value)[:60], options=[r for r in shown if r][:12])
+                _ui5_close(page, i, el)
                 return False
-            return norm(_ui5_value(page, i)) == norm(target)
+            _ui5_pick_row(el, j)
+            for _ in range(10):
+                time.sleep(0.2)
+                if norm(_ui5_value(page, i)) == norm(shown[j]):
+                    return True
+            return False
         if kind in ("select", "combobox"):
             opts = f.get("read_options") or []
             j = _sr_pick(opts, value) if opts else None
@@ -860,51 +906,53 @@ def _ui5_fill(page, f: dict, value, log=None) -> bool:
 
 
 def successfactors_questions(page, job_id: str, log=None) -> list[dict]:
-    """Read, match and fill this step's UI5 fields; again after each pass, for fields a choice unlocks
-    (City after State). Returns what must be asked on Telegram, with the real options."""
+    """This step's UI5 fields, one at a time in page order, the way a person does it: a list is
+    opened, read, its answer clicked and checked, then the next field (operator, 2026-12-16: "go in
+    the order the page gives; it opens and doesn't click"). The page is read again after each field:
+    a choice redraws or unlocks the ones after it (State after Country, City after State).
+    Returns what must be asked on Telegram, with the real options."""
     asks: dict[str, dict] = {}
-    tried: set[str] = set()
+    done: set[str] = set()
     # SAP's own cookie banner sits over the lower fields (2026-12-16): cleared first, like the job page's.
     try:
         page.get_by_role("button", name=re.compile(r"^\s*accept all( cookies)?\s*$", re.I)).first.click(timeout=1500)
-        time.sleep(0.5)
     except Exception:  # noqa: BLE001 - no banner
         pass
-    for _ in range(3):
-        fields = [f for f in page.evaluate(_UI5_SCAN_JS) if f["label"] and not f["disabled"] and (not f["value"] or f["invalid"])
-                  and f["label"] not in tried]
-        if not fields:
+    for _ in range(60):
+        f = next((g for g in page.evaluate(_UI5_SCAN_JS) if g["label"] and not g["disabled"]
+                  and (not g["value"] or g["invalid"]) and g["label"] not in done), None)
+        if f is None:
             break
-        for f in fields:
-            if f["kind"] in ("select", "combobox", "multiselect", "valuehelp"):
-                f["read_options"] = _ui5_options(page, f)
+        done.add(f["label"])
+        label = f["label"].rstrip(" *")
+        el = _ui5(page, f["i"])
+        options = f["options"]
+        if f["kind"] == "valuehelp":
+            options = [r for r in _ui5_open(page, f["i"], el) if r]  # left open: the answer is clicked next
+        elif f["kind"] in ("select", "combobox", "multiselect") and not options:
+            options = _ui5_options(page, f)
+        f["read_options"] = options
+        kind = {"combobox": "select", "valuehelp": "select", "multiselect": "multiselect"}.get(f["kind"], f["kind"])
         body = {"url": page.url, "job_id": job_id, "auto": True,
-                "fields": [{"ref": f"u{f['i']}", "label": f["label"].rstrip(" *"),
-                            "type": {"combobox": "select", "valuehelp": "select", "multiselect": "multiselect"}.get(f["kind"], f["kind"]),
-                            "options": f.get("read_options") or [], "required": f["required"]} for f in fields]}
+                "fields": [{"ref": "u0", "label": label, "type": kind, "options": options, "required": f["required"]}]}
         r = _forward_ats({"url": f"{ENDPOINT}/autofill/match", "method": "POST",
                           "headers": {"Content-Type": "application/json", "X-JAB": "1"}, "data": json.dumps(body)})
-        decisions = {d["ref"]: d for d in json.loads(r.get("text") or "{}").get("decisions", [])}
-        for f in fields:
-            tried.add(f["label"])
-            d = decisions.get(f"u{f['i']}") or {}
-            action, value = d.get("action"), d.get("value")
-            label = f["label"].rstrip(" *")
-            if action == "skip":
-                continue
-            if action not in ("fill", "review") or value in (None, "", []):
-                if f["required"]:
-                    asks[label] = {"question": label, "answer": None, "type": _UI5_ASK_TYPE.get(f["kind"], f["kind"]), "options": (f.get("read_options") or [])[:40]}
-                continue
-            ok = _ui5_fill(page, f, value, log)
-            if log:
-                log.info("atsapply_ui5_field", question=label[:80], kind=f["kind"], value=str(value)[:60], filled=ok)
-            if not ok and f["required"]:
-                asks[label] = {"question": label, "answer": None, "type": _UI5_ASK_TYPE.get(f["kind"], f["kind"]), "options": (f.get("read_options") or [])[:40]}
-            elif ok and action == "review":
-                asks[label] = {"question": label, "answer": value if isinstance(value, list) else str(value),
-                               "type": _UI5_ASK_TYPE.get(f["kind"], f["kind"]), "options": (f.get("read_options") or [])[:40], "doubt": True}
-        time.sleep(1.0)  # a choice may unlock another field (City after State)
+        d = next(iter(json.loads(r.get("text") or "{}").get("decisions", [])), {}) or {}
+        action, value = d.get("action"), d.get("value")
+        ask_type = _UI5_ASK_TYPE.get(f["kind"], f["kind"])
+        if action not in ("fill", "review") or value in (None, "", []):
+            _ui5_close(page, f["i"], el)
+            if f["required"] and action != "skip":
+                asks[label] = {"question": label, "answer": None, "type": ask_type, "options": options[:40]}
+            continue
+        ok = _ui5_fill(page, f, value, log)
+        if log:
+            log.info("atsapply_ui5_field", question=label[:80], kind=f["kind"], value=str(value)[:60], filled=ok)
+        if not ok and f["required"]:
+            asks[label] = {"question": label, "answer": None, "type": ask_type, "options": options[:40]}
+        elif ok and action == "review":
+            asks[label] = {"question": label, "answer": value if isinstance(value, list) else str(value),
+                           "type": ask_type, "options": options[:40], "doubt": True}
     return list(asks.values())
 
 
