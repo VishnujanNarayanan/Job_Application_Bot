@@ -50,14 +50,18 @@ def wsl_path(windows_path: str) -> str:
 
 
 RELAY_PS1 = r"""# Job Bot: lets WSL reach the Job Bot Edge's DevTools port (see src/autoapply/edge.py).
+# A second copy on a port already taken exits at once: it used to spin on the failed listener for
+# good, a CPU core each (2026-12-16: seven such copies, ~3.5 cores). Finished connections are closed.
 param([int]$Listen, [int]$Target)
 $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Listen)
-$l.Start()
+try { $l.Start() } catch { exit 1 }
+$open = [System.Collections.ArrayList]::new()
 while ($true) {
-  $c = $l.AcceptTcpClient()
+  try { $c = $l.AcceptTcpClient() } catch { exit 1 }
+  foreach ($p in @($open)) { if ($p[2].IsCompleted -or $p[3].IsCompleted) { $p[0].Close(); $p[1].Close(); $open.Remove($p) } }
   try { $u = [System.Net.Sockets.TcpClient]::new('127.0.0.1', $Target) } catch { $c.Close(); continue }
   $a = $c.GetStream(); $b = $u.GetStream()
-  $null = $a.CopyToAsync($b); $null = $b.CopyToAsync($a)
+  $null = $open.Add(@($c, $u, $a.CopyToAsync($b), $b.CopyToAsync($a)))
 }
 """
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
