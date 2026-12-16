@@ -55,3 +55,11 @@ def test_offscreen_test():
     assert edge.offscreen({"left": -26214, "top": -26214})
     assert not edge.offscreen({"left": -8, "top": -8})  # a maximised window's normal edge
     assert not edge.offscreen({"left": 1920, "top": 0})  # a second screen
+
+
+def test_a_second_relay_on_a_taken_port_exits_instead_of_spinning():
+    # 2026-12-16: duplicates looped on a listener that never started, a CPU core each.
+    from src.autoapply.edge import RELAY_PS1
+    assert "try { $l.Start() } catch { exit 1 }" in RELAY_PS1
+    assert "try { $c = $l.AcceptTcpClient() } catch { exit 1 }" in RELAY_PS1
+    assert ".Close()" in RELAY_PS1.split("AcceptTcpClient")[1]
