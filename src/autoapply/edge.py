@@ -184,7 +184,9 @@ def release(page) -> None:
 
 
 def rest() -> None:
-    """Leave the Job Bot Edge between runs as a person would: one tab, on the LinkedIn home page."""
+    """Leave the Job Bot Edge between runs: one tab, on a blank page. The LinkedIn feed it rested
+    on kept ~30% of a CPU busy all day and heated the laptop (operator, 2026-12-16); a blank page
+    costs nothing. Edge itself stays open: starting it again takes the keyboard focus for a moment."""
     if not is_running():
         return
     try:
@@ -194,8 +196,8 @@ def rest() -> None:
             minimize(keep)
             for p in pages[1:]:
                 p.close()
-            if not keep.url.startswith(HOME):
-                keep.goto(HOME, wait_until="domcontentloaded", timeout=40000)
+            if keep.url != "about:blank":
+                keep.goto("about:blank", wait_until="commit", timeout=40000)
     except Exception:  # noqa: BLE001 - a nicety; the next run copes either way
         pass
 
