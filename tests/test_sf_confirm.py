@@ -36,3 +36,9 @@ def test_held_boards_are_left_out_of_the_queue(monkeypatch):
     monkeypatch.setattr(R, "retry_failed", lambda *a: [])
     monkeypatch.setattr(R, "cfg", lambda: {"hold_boards": ["careers.wipro.com"]})
     assert [j["job_id"] for j in R.queue({}, False)] == ["successfactors-careers.hcltech.com-2"]
+
+
+def test_getting_started_in_a_job_description_is_not_the_form():
+    assert A._SF_FIRST_STEP.search("1. Getting Started")
+    assert A._SF_FIRST_STEP.search("Getting Started")
+    assert not A._SF_FIRST_STEP.search("Getting started with ADK: https://www.skills.google/catalog_lab/32017")
