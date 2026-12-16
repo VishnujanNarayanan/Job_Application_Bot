@@ -63,3 +63,44 @@ def test_a_second_relay_on_a_taken_port_exits_instead_of_spinning():
     assert "try { $l.Start() } catch { exit 1 }" in RELAY_PS1
     assert "try { $c = $l.AcceptTcpClient() } catch { exit 1 }" in RELAY_PS1
     assert ".Close()" in RELAY_PS1.split("AcceptTcpClient")[1]
+
+
+def test_a_stuck_connect_closes_stray_tabs_then_retries(monkeypatch):
+    # 2026-12-16: a paused stray tab made connect_over_cdp hang; the SuccessFactors bot sat idle.
+    from src.autoapply import edge
+    calls, cleared, restarted = [], [], []
+
+    class Chromium:
+        def connect_over_cdp(self, url, timeout=None):
+            calls.append(url)
+            if len(calls) == 1:
+                raise TimeoutError("BrowserType.connect_over_cdp: Timeout 30000ms exceeded.")
+            return "browser"
+
+    class P:
+        chromium = Chromium()
+
+    monkeypatch.setattr(edge, "clear_tabs", lambda port=None: cleared.append(1) or 2)
+    monkeypatch.setattr(edge, "restart", lambda: restarted.append(1))
+    assert edge._connect(P()) == "browser"
+    assert len(calls) == 2 and cleared == [1] and restarted == []
+
+
+def test_clear_tabs_keeps_one_blank_tab(monkeypatch):
+    import io, json
+    from src.autoapply import edge
+    closed = []
+    tabs = [{"id": "a", "type": "page", "url": "about:blank"}, {"id": "b", "type": "page", "url": "https://x"},
+            {"id": "c", "type": "other", "url": "edge://newtab/"}]
+
+    def fake(req, timeout=None):
+        url = req if isinstance(req, str) else req.full_url
+        if url.endswith("/json/list"):
+            return io.BytesIO(json.dumps(tabs).encode())
+        if "/json/close/" in url:
+            closed.append(url.rsplit("/", 1)[1])
+        return io.BytesIO(b"{}")
+
+    monkeypatch.setattr(edge.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(edge, "devtools_url", lambda port=None: "http://127.0.0.1:1")
+    assert edge.clear_tabs() == 1 and closed == ["b"]
