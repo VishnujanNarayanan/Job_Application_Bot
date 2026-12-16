@@ -207,9 +207,32 @@ def _upload_resume(page, job_id: str) -> None:
         log.warning("atsapply_direct_upload_failed", job_id=job_id, error=str(exc)[:200])
 
 
+def stale_resume(text: str, stem: str, today=None) -> bool:
+    """The resume shown is an older upload: every place the file's name is shown carries a date
+    (SuccessFactors keeps the profile's last resume: "Name_Resume.pdf (12/16/2026)", Wipro) and
+    none is today. The tailored PDF has the same name, so the name alone can't tell them apart."""
+    today = today or datetime.now().date()
+    dates = []
+    for m in re.finditer(re.escape(stem), text or ""):
+        d = re.match(r"[^\d()]{0,20}\(\s*(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\s*\)", text[m.end():])
+        if d is None:
+            return False  # shown without a date: nothing to tell
+        a, b, y = (int(x) for x in d.groups())
+        dates.append({(y, a, b), (y, b, a)})  # month first or day first
+    mine = (today.year, today.month, today.day)
+    return bool(dates) and not any(mine in pair for pair in dates)
+
+
 def resume_attached(page, filename: str) -> bool | None:
     """Did the tailored PDF go up? True / False, or None when the page asks for no file at all."""
     stem = filename.rsplit(".", 1)[0]
+    found = _resume_shown(page, stem)
+    if found and stem and stale_resume(_deep_text(page), stem):
+        return False
+    return found
+
+
+def _resume_shown(page, stem: str) -> bool | None:
     # Web components too (SmartRecruiters keeps its upload boxes and the file's name in shadow roots).
     return page.evaluate("""(stem) => {
         const roots = [document];
@@ -745,7 +768,10 @@ _UI5_SCAN_JS = """() => { const roots=[document]; for (let i=0;i<roots.length;i+
     // A text box with a list behind an arrow (HCLTech: Title, State, Nationality; data-testid=value-help-input)
     // is a dropdown: opened and picked from, never typed into.
     const kind = base(el) === 'UI5-INPUT' && el.hasAttribute('show-suggestions') ? 'valuehelp' : kinds[base(el)];
-    return {i, kind, label, value, options: opts, required: !!(el.required || (l && l.hasAttribute('required'))),
+    // Its section ("Work Experience 1", "Education 1"), read as the userscript reads it: a bare
+    // "Start Date" is that job's or that school's, never the availability date (Wipro, 2026-12-16).
+    const group = window.__jabGroupOf ? (window.__jabGroupOf(el) || '') : '';
+    return {i, kind, label, value, group, options: opts, required: !!(el.required || (l && l.hasAttribute('required'))),
             disabled: !!(el.disabled || el.readonly), invalid: /^(Error|Negative)$/.test(el.valueState || el.getAttribute('value-state') || ''), format: el.getAttribute('format-pattern') || el.getAttribute('placeholder') || ''}; }); }"""
 
 
@@ -772,7 +798,7 @@ def _ui5_refind(page, label: str, wait_s: float = 15):
 
 
 def _ui5_value(page, i: int) -> str:
-    return page.evaluate("""i => { const el = window.__jabUi5[i]; return String((el.selectedOption && el.selectedOption.textContent)
+    return page.evaluate("""i => { const el = (window.__jabUi5 || [])[i]; if (!el) return ''; return String((el.selectedOption && el.selectedOption.textContent)
         || (/^UI5-CHECKBOX/.test(el.tagName) ? (el.checked ? 'true' : '') : el.value) || '').trim(); }""", i)
 
 
@@ -966,7 +992,9 @@ def _ui5_fill(page, f: dict, value, log=None) -> bool:
             (inner or el).fill(text)
             (inner or el).press("Enter")
             time.sleep(0.5)
-            return bool(_ui5_value(page, i)) and page.evaluate("i => window.__jabUi5[i].valueState !== 'Error' && window.__jabUi5[i].valueState !== 'Negative'", i)
+            # Read back from the box itself: the page's list of boxes can be gone by now (Wipro,
+            # 2026-12-16: "reading '2' of undefined" after a good fill, and the date was asked).
+            return bool(el.evaluate("e => !!e.value && e.valueState !== 'Error' && e.valueState !== 'Negative'"))
         if kind == "checkbox":
             if _ui5_value(page, i) != "true":
                 el.click(timeout=4000)
@@ -986,13 +1014,124 @@ def _ui5_fill(page, f: dict, value, log=None) -> bool:
         return False
 
 
+#: SuccessFactors' own picklists on its one-page form (Wipro): a text box that opens a list of 100
+#: at a time, narrows it as letters are typed, and on losing focus takes its first suggestion
+#: (2026-12-16: "India" typed, left: "British Indian Ocean Territory"). Driven here, one at a time.
+_SF_PICKLISTS_JS = """() => { window.__jabPick = [...document.querySelectorAll('input.rcmpaginatedselectinput[role=combobox]')]
+    .filter(e => e.offsetWidth || e.offsetHeight);
+  return window.__jabPick.map((e, i) => ({i, id: e.id, list: e.getAttribute('aria-controls') || '',
+    label: (e.getAttribute('aria-label') || e.title || '').replace(/\\s+/g, ' ').trim(), value: (e.value || '').trim(),
+    required: e.getAttribute('aria-required') === 'true',
+    group: window.__jabGroupOf ? (window.__jabGroupOf(e) || '') : '', disabled: !!(e.disabled || e.readOnly)})); }"""
+_SF_LIST_JS = """(id) => { const l = document.getElementById(id); if (!l || !(l.offsetWidth || l.offsetHeight)) return null;
+  return [...l.querySelectorAll('[role=option]')].filter(o => o.offsetWidth || o.offsetHeight).map(o => (o.textContent || '').replace(/\\s+/g, ' ').trim()); }"""
+_SF_PRESS_JS = """(e) => { for (const t of ['mousedown', 'mouseup', 'click']) e.dispatchEvent(new MouseEvent(t, {bubbles: true})); }"""
+_SF_TYPE_JS = """(e, text) => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  e.focus(); set.call(e, text); e.dispatchEvent(new Event('input', {bubbles: true}));
+  e.dispatchEvent(new KeyboardEvent('keyup', {key: text.slice(-1) || 'Backspace', bubbles: true})); }"""
+_SF_CLICK_ROW_JS = """([id, k]) => { const l = document.getElementById(id);
+  const o = l && [...l.querySelectorAll('[role=option]')].filter(x => x.offsetWidth || x.offsetHeight)[k];
+  if (!o) return false; for (const t of ['mousedown', 'mouseup', 'click']) o.dispatchEvent(new MouseEvent(t, {bubbles: true})); return true; }"""
+
+
+def _sf_rows(page, list_id: str, wait_s: float) -> list[str]:
+    """The picklist's rows once drawn (it redraws after each search: gone for a moment)."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        rows = page.evaluate(_SF_LIST_JS, list_id)
+        if rows:
+            return rows
+        if time.monotonic() >= deadline:
+            return []
+        time.sleep(0.25)
+
+
+def _sf_pick_value(page, box, f: dict, value) -> bool:
+    """Choose ``value`` in one picklist: from its first page, else typed and picked from what it
+    narrows to (the exact row, never a longer one that holds the letters); read back."""
+    from src.autofill.matcher import norm
+
+    want = value[0] if isinstance(value, list) and value else value
+    rows = _sf_rows(page, f["list"], 0.5)
+    j = _sr_pick(rows, value) if rows else None
+    if j is None:
+        box.evaluate(_SF_TYPE_JS, str(want))
+        deadline = time.monotonic() + 8
+        while j is None and time.monotonic() < deadline:
+            time.sleep(0.4)
+            rows = page.evaluate(_SF_LIST_JS, f["list"]) or []
+            j = _sr_pick(rows, value) if rows else None
+    if j is None:
+        box.evaluate(_SF_TYPE_JS, "")  # emptied first: left typed, losing focus takes the first row
+        page.keyboard.press("Escape")
+        return False
+    page.evaluate(_SF_CLICK_ROW_JS, [f["list"], j])
+    for _ in range(10):
+        time.sleep(0.2)
+        if norm(box.input_value()) == norm(rows[j]):
+            return True
+    return False
+
+
+def _sf_picklists(page, job_id: str, log=None) -> dict[str, dict]:
+    """Every empty SuccessFactors picklist, in page order: its options read, its answer asked of
+    the matcher, then chosen. Returns the required ones it could not answer (asked)."""
+    asks: dict[str, dict] = {}
+    done: set[str] = set()
+    for _ in range(60):
+        try:
+            f = next((g for g in page.evaluate(_SF_PICKLISTS_JS) if g["label"] and not g["disabled"]
+                      and not g["value"] and g["id"] not in done), None)
+        except Exception:  # noqa: BLE001 - redrawing
+            time.sleep(0.5)
+            continue
+        if f is None:
+            break
+        done.add(f["id"])
+        label = f["label"].rstrip(" *")
+        box = page.locator(f"[id='{f['id']}']").first
+        try:
+            box.evaluate(_SF_PRESS_JS)
+            options = _sf_rows(page, f["list"], 3)
+            body = {"url": page.url, "job_id": job_id, "auto": True,
+                    "fields": [{"ref": "p0", "label": label, "type": "combobox", "options": options,
+                                "required": f["required"], "group": f["group"]}]}
+            r = _forward_ats({"url": f"{ENDPOINT}/autofill/match", "method": "POST",
+                              "headers": {"Content-Type": "application/json", "X-JAB": "1"}, "data": json.dumps(body)})
+            d = next(iter(json.loads(r.get("text") or "{}").get("decisions", [])), {}) or {}
+            action, value = d.get("action"), d.get("value")
+            ok = False
+            if action in ("fill", "review") and value not in (None, "", []):
+                ok = _sf_pick_value(page, box, f, value)
+            else:
+                page.keyboard.press("Escape")
+        except Exception as exc:  # noqa: BLE001 - one field never ends the job: it is asked
+            ok, action, value, options = False, "error", None, []
+            if log:
+                log.info("atsapply_sf_picklist_failed", question=label[:80], error=str(exc)[:200])
+        if log:
+            log.info("atsapply_sf_picklist", question=label[:80], value=str(value)[:60], filled=ok)
+        if f["required"] and not ok and action != "skip":
+            asks[label] = {"question": label, "answer": None, "type": "select", "options": options[:40]}
+        elif ok and action == "review":
+            asks[label] = {"question": label, "answer": value if isinstance(value, list) else str(value),
+                           "type": "select", "options": options[:40], "doubt": True}
+    return asks
+
+
+def norm_opt(text: str) -> bool:
+    """A real row (not the "No Selection" placeholder)."""
+    return bool(text) and text.strip().lower() not in ("no selection", "select", "please select")
+
+
 def successfactors_questions(page, job_id: str, log=None) -> list[dict]:
     """This step's UI5 fields, one at a time in page order, the way a person does it: a list is
     opened, read, its answer clicked and checked, then the next field (operator, 2026-12-16: "go in
     the order the page gives; it opens and doesn't click"). The page is read again after each field:
     a choice redraws or unlocks the ones after it (State after Country, City after State).
     Returns what must be asked on Telegram, with the real options."""
-    asks: dict[str, dict] = {}
+    # Its one-page form's picklists first (Wipro), in page order.
+    asks: dict[str, dict] = _sf_picklists(page, job_id, log)
     done: set[str] = set()
     # SAP's own cookie banner sits over the lower fields (2026-12-16): cleared first, like the job page's.
     try:
@@ -1020,7 +1159,8 @@ def successfactors_questions(page, job_id: str, log=None) -> list[dict]:
         f["read_options"] = options
         kind = {"combobox": "select", "valuehelp": "select", "multiselect": "multiselect"}.get(f["kind"], f["kind"])
         body = {"url": page.url, "job_id": job_id, "auto": True,
-                "fields": [{"ref": "u0", "label": label, "type": kind, "options": options, "required": f["required"]}]}
+                "fields": [{"ref": "u0", "label": label, "type": kind, "options": options, "required": f["required"],
+                            "group": f.get("group") or ""}]}
         r = _forward_ats({"url": f"{ENDPOINT}/autofill/match", "method": "POST",
                           "headers": {"Content-Type": "application/json", "X-JAB": "1"}, "data": json.dumps(body)})
         d = next(iter(json.loads(r.get("text") or "{}").get("decisions", [])), {}) or {}

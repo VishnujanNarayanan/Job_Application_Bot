@@ -480,6 +480,12 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "salutation_fact"
     if re.fullmatch(r"(your )?(nationality|citizenship|country of citizenship)", glab):
         return "nationality_fact"
+    # "Work Authorization Country" (Wipro): a country, not the yes/no "are you authorised" (2026-12-16).
+    if re.fullmatch(r"(work |employment )?authori[sz]ation country|country of (work |employment )?authori[sz]ation", glab):
+        return "country"
+    # "Education Type" offering College / ITI / Polytechnic (Wipro): the kind of school of the degree.
+    if re.fullmatch(r"(education|institution|institute|school) type|type of (education|institution|institute)", glab):
+        return "education_type_fact"
     if _GENDER_ASK.search(glab) and not _NOT_GENDER.search(glab) and (f.get("type") or "") != "file":
         return "gender_fact"
     # A salary box whose long instructions name "negotiable" as an answer they refuse ("Please enter
@@ -1058,7 +1064,10 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
     if idx >= len(rows):
         return None
     w = rows[idx]
-    if "currently" in words or ("current" in words and words & {"work", "position", "job", "role", "employer"}):
+    # "Do you currently work here?" / "Current job?" ticks: yes/no. "Current Employer" / "Current
+    # Title" (Wipro, 2026-12-16: answered "Yes") name the company or the title, read below.
+    if "currently" in words or ("current" in words and words & {"work", "position", "job", "role"}
+                                and not words & {"title", "employer", "company", "organization", "organisation", "designation"}):
         return ("Yes" if w["current"] else "No"), "fill"
     if "description" in words or "responsibilities" in words:
         return None
@@ -1425,6 +1434,14 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
     v = facts.values
     label = question_text(f)
     ftype = f.get("type") or ""
+    if key == "education_type_fact":
+        # A degree from a university: "University" if offered, else "College" (Wipro: College, ITI,
+        # Institute, Polytechnic, ...); never a diploma school.
+        opts = [str(o) for o in f.get("options") or []]
+        pick = next((o for w in ("university", "college", "graduation", "degree") for o in opts if norm(o) == w), None)
+        if pick or not opts:
+            return (pick or "College"), "fill"
+        return None, "unknown"
     if key == "salutation_fact":
         # Mr. / Ms. from the operator's gender (the gender fact's own source).
         entry = next((a for a in facts.answers if a.get("key") == "gender"), None)
@@ -1534,6 +1551,27 @@ def _number(value: Any) -> str | None:
     return m.group() if m else None
 
 
+#: A dropdown that showed this many options may hold more than it drew (it draws more on scrolling).
+_PARTIAL_LIST = 100
+#: The operator's own country's three-letter code, for code lists written "IND (+91)".
+_ISO3 = {"india": "IND", "united states": "USA", "united kingdom": "GBR", "united arab emirates": "ARE",
+         "singapore": "SGP", "canada": "CAN", "australia": "AUS", "germany": "DEU"}
+
+
+def _typed_answer(key: str | None, wanted: list[Any], options: list[str], facts: Facts) -> str | None:
+    """What to type into a long list's search when the answer is past what it drew."""
+    if key == "phone_country_code":
+        code = str(facts.values.get("phone_country_code") or "").strip()
+        iso = _ISO3.get(norm(str(facts.values.get("country") or "")))
+        if code and iso and any(re.fullmatch(r"[A-Z]{3} \(\+\d+\)", o.strip()) for o in options):
+            return f"{iso} ({code})"
+        return code or None
+    if key in ("country", "nationality_fact", "state"):
+        first = next((str(w) for w in wanted if w and isinstance(w, str)), None)
+        return first
+    return None
+
+
 def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str, key: str | None,
            facts: Facts) -> bool:
     """Put ``value`` into ``decision`` as this field takes it. False: it doesn't fit."""
@@ -1561,6 +1599,10 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
             # "How many years of X?" offered only Yes / No (Graphient): the form means "any
             # experience of X?", and the years rule never answers under 2, so Yes (#290).
             pick = pick_option(options, ["Yes"])
+        if pick is None and ftype == "combobox" and len(options) >= _PARTIAL_LIST:
+            # A long list drawn in part (Wipro's countries stop before India at 100): the answer
+            # is typed into its search and the suggestion it shows is picked (2026-12-16).
+            pick = _typed_answer(key, wanted, options, facts)
         if pick is None:
             decision.update(action="unknown", reason="the answer is not among the options")
             return False
