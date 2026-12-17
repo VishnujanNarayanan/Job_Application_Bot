@@ -510,7 +510,13 @@
     return null;
   }
 
-  const ariaChecked = (el) => el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true';
+  // A UI5 checkbox (SuccessFactors, HCLTech) is read by its own "checked": the role=checkbox box in
+  // its shadow root takes aria-checked only on UI5's next render, a frame later, and a minimised
+  // Edge leaves it stale for seconds (2026-12-17: ticked, read empty, every HCLTech job skipped once;
+  // and pressed, read unticked, clicked again: untick).
+  const ui5Box = (el) => { const h = rootOf(el).host; return h && /^UI5-CHECKBOX/.test(h.tagName) ? h : null; };
+  const ariaChecked = (el) => { const h = ui5Box(el); if (h) return !!h.checked;
+    return el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true'; };
   const richText = (el) => !NATIVE.test(el.tagName) && (el.isContentEditable || el.getAttribute('role') === 'textbox');
 
   let siteExtra = [];  // selectors of controls learned on this site (fields you filled that the scan missed)
@@ -1524,8 +1530,8 @@
       case 'checkbox': {
         // A UI5 checkbox (SuccessFactors, HCLTech): its own "checked" is the truth; the input inside
         // its shadow root is not kept in step (2026-12-16: ticked, read empty, jobs skipped).
-        const h = rootOf(el).host;
-        if (h && /^UI5-CHECKBOX/.test(h.tagName)) return h.checked || h.hasAttribute('checked') ? 'Yes' : '';
+        const h = ui5Box(el);
+        if (h) return h.checked ? 'Yes' : '';
         return el.checked ? 'Yes' : '';
       }
       case 'ariacheck': return ariaChecked(el) ? 'Yes' : '';

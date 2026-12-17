@@ -1,0 +1,24 @@
+<!doctype html><html><head><title>Apply</title></head><body><h2>Personal Information</h2>
+<!-- HCLTech-shaped (SuccessFactors, SAP UI5 v2): a required declaration checkbox. Its "checked" changes
+     on the click; the role=checkbox box in its shadow root takes aria-checked only on UI5's next render,
+     which a minimised Edge holds back for seconds (2026-12-17). Here it lags 4 s. -->
+<ui5-label-xweb-dynamic-content required>I declare that the my First Name, Last Name &amp; Date Of Birth are as per Aadhar.</ui5-label-xweb-dynamic-content>
+<ui5-checkbox-xweb-dynamic-content id="aadhar" required accessible-name="I declare that the my First Name, Last Name &amp; Date Of Birth are as per Aadhar."></ui5-checkbox-xweb-dynamic-content>
+<script>
+customElements.define('ui5-checkbox-xweb-dynamic-content', class extends HTMLElement {
+  connectedCallback() {
+    const name = this.getAttribute('accessible-name');
+    const root = this.attachShadow({ mode: 'open' });
+    root.innerHTML = '<div class="ui5-checkbox-root" role="checkbox" aria-checked="false" aria-required="true" tabindex="0" style="width:20px;height:20px;border:1px solid #888"></div>'
+      + '<input type="checkbox" tabindex="-1" aria-hidden="true" data-sap-no-tab-ref="true">';
+    const box = root.querySelector('[role=checkbox]');
+    box.setAttribute('aria-label', name);
+    this.checked = false;
+    box.addEventListener('click', () => {
+      window.__clicks = (window.__clicks || 0) + 1; this.checked = !this.checked;
+      const now = this.checked;
+      setTimeout(() => box.setAttribute('aria-checked', String(now)), 4000);  // the late render
+    });
+  }
+});
+</script></body></html>

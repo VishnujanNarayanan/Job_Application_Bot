@@ -84,6 +84,20 @@ def test_successfactors(zoo) -> None:
     no_errors(page)
 
 
+def test_hcltech_ui5_checkbox_with_a_late_aria_checked(zoo) -> None:
+    """HCLTech's declaration box: ticked once (not pressed, then clicked back off while its
+    aria-checked still lags) and read as ticked at once, so the job is not skipped as unanswered."""
+    page = zoo.open("https://careers.hcltech.com/job/x/1-en_US/apply", "hcltech_ui5_checkbox.html",
+                    auto={"jobId": "job-1", "noFiles": True})
+    state = page.evaluate("""() => { const h = document.getElementById('aadhar');
+        const f = window.__jabFieldsNow().find(x => /aadhar/i.test(x.question));
+        return [h.checked, window.__clicks, h.shadowRoot.querySelector('[role=checkbox]').getAttribute('aria-checked'), f && f.value, f && f.required]; }""")
+    assert state[:2] == [True, 1], state  # ticked once, and left ticked
+    assert state[3] == "Yes", state       # read from the box's own "checked", aria-checked or not
+    assert state[4] is True, state
+    no_errors(page)
+
+
 # ---------------------------------------------------------------------------
 # IBM
 # ---------------------------------------------------------------------------
