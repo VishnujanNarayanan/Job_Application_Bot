@@ -135,7 +135,7 @@ class Zoo:
 
             job = _with_source(dict(self.job), body.get("url", ""))
             decisions = match_form(body["fields"], self.facts(), job, site=ats_of(body["url"]),
-                                   prefilled=body.get("prefilled"))
+                                   prefilled=body.get("prefilled"), auto=bool(body.get("auto")))
             resume = ({"url": ENDPOINT + "/resume/job.pdf", "filename": RESUME_NAME}
                       if body.get("job_id") and self.give_resume else None)
             out = {"decisions": decisions, "resume": resume, "job": self.job, "new_questions": 0}
@@ -160,8 +160,10 @@ class Zoo:
         self.context.route(url.split("#")[0].split("?")[0] + "*",
                            lambda r, q: r.fulfill(status=200, content_type="text/html", body=html))
 
-    def open(self, url: str, page_file: str | None = None, tag: str | None = "job-1", wait_ms: int = 0):
-        """Load a page, then run the userscript on it as Violentmonkey would."""
+    def open(self, url: str, page_file: str | None = None, tag: str | None = "job-1", wait_ms: int = 0,
+             auto: dict | None = None):
+        """Load a page, then run the userscript on it as Violentmonkey would (or as the apply bots
+        do, given ``auto``: their window.__jabAutoApply)."""
         if page_file:
             self.serve(url, page_file)
         page = self.context.new_page()
@@ -169,6 +171,8 @@ class Zoo:
         page.on("pageerror", lambda e: page.errors.append(str(e)))
         page.goto(url + (f"#jab={tag}" if tag else ""))
         page.evaluate("(s) => { window.__gm = s; }", self.store)
+        if auto is not None:
+            page.evaluate("(a) => { window.__jabAutoApply = a; }", auto)
         page.evaluate(GM_SHIM)
         page.evaluate(self.script)
         self.settle(page, wait_ms)
