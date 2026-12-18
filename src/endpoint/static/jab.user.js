@@ -1422,7 +1422,7 @@
   async function choosePrompt(el, wants) {
     // Longer than one field's usual budget: a saved answer from another company's list is tried,
     // then the rule's choices down to "Not Listed" (Accenture, 2026-12-18), each a search.
-    const deadline = Date.now() + 4 * FIELD_BUDGET_MS;
+    const deadline = Date.now() + 6 * FIELD_BUDGET_MS;
     const box = promptBox(el);
     const chosen = () => !!(box && box.querySelector('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li'));
     // What the list shows with nothing searched: a search Workday finds nothing for shows it again
@@ -1452,7 +1452,7 @@
         const until = Math.min(deadline, Date.now() + 3000);
         while (!hit && Date.now() < until && !chosen()) {  // one match: Workday picks it on Enter
           // Still the unfiltered list a moment after the search: nothing by that name.
-          if (level === 0 && unfiltered && Date.now() - searched > 1500 && listNow() === unfiltered) break;
+          if (level === 0 && unfiltered && Date.now() - searched > 1100 && listNow() === unfiltered) break;
           const opts = [...document.querySelectorAll(PROMPT_OPTS)].filter((o) => visible(o) && !o.closest('#' + PANEL_ID));
           hit = level === 0 && listNow() === unfiltered ? null : bestOption(opts, [want]);
           if (!hit && promptEmpty()) break;  // nothing by that name: the next choice at once
