@@ -1859,6 +1859,15 @@ def _wd_account(page) -> str:
             tried.add("create-link")
             link.first.click(timeout=5000, force=True)
             continue
+        if not create_box.count() and not signin_box.count():
+            # Nothing to act on: after a sign-in Workday is loading the form (a blank page for
+            # seconds, Crowe 2026-12-18 was judged "login" on it). The form is waited for.
+            _wd_wait(page, f"{next_btn}, {WD_SIGNIN}, {WD_CREATE}", 40)
+            if page.locator(next_btn).count():
+                return "form"
+            if page.locator(f"{WD_SIGNIN}, {WD_CREATE}").count() and "waited" not in tried:
+                tried.add("waited")
+                continue
         break
     return "form" if page.locator(next_btn).count() else "login"
 
