@@ -11,9 +11,14 @@ def test_school_names_go_plain_short_full_then_other() -> None:
 
 
 def test_an_education_entry_school_box_gets_every_name() -> None:
+    import pytest
+
+    facts = load_facts()
+    if not (facts.values or {}).get("university"):
+        pytest.skip("no profile here (CI)")
     # As Accenture's page sends it: a search box inside "Education 1".
     f = {"ref": "f7", "label": "School or University *", "context": "Minimized", "type": "prompt", "options": [],
          "placeholder": "Search", "group": "Education 1", "field_id": "formField-school", "id": "education-11--school",
          "automation_id": "searchBox", "required": True}
-    d = match_form([f], load_facts(), {"company": "Acme"}, auto=True)[0]
+    d = match_form([f], facts, {"company": "Acme"}, auto=True)[0]
     assert d["action"] == "fill" and "UPES" in (d.get("alts") or []), d
