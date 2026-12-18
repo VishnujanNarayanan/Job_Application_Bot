@@ -1154,6 +1154,7 @@ atsapply:
   idle_minutes: 5           # nothing to apply to: look again after this long
   ask_unknown: true         # a question with no saved answer: the job waits; asked on the questions bot
   ask_doubts: true          # an answer it is unsure of (yellow): asked once ("keep" or yours), then remembered
+  ai_answers: true          # every question but an essay: answered by the AI itself, kept, never asked (operator, 2026-12-18)
   never_skip: true          # the userscript records each unknown question instead of leaving it
   fill_wait_seconds: 45     # longest wait for the userscript to fill a page (uploads included)
   start_minimized: true

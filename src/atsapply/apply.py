@@ -2050,6 +2050,48 @@ def wd_resume(page, job_id: str, log) -> None:
     log.warning("atsapply_workday_resume_not_listed", job_id=job_id)
 
 
+def _is_essay(d: dict) -> bool:
+    from src.autoapply import drafts
+
+    q = {"question": d.get("question") or "", "options": d.get("options") or [], "type": d.get("type") or ""}
+    return drafts.kind(q) == "essay"
+
+
+def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
+    """Each ask but an essay answered by the AI (drafts.draft: saved answers, profile, resume;
+    one of the form's options) and kept with the saved answers, so the userscript fills it on its
+    next pass. A doubt (an answer already filled, not yet trusted) is kept as it stands. Returns
+    the asks answered."""
+    from src.autoapply import drafts
+    from src.autofill.learn import record_submission
+
+    done, rows = [], []
+    for d in asks:
+        question = (d.get("question") or "").strip()
+        if not question:
+            continue
+        q = {"question": question, "options": [str(o) for o in d.get("options") or []], "type": d.get("type") or "",
+             "company": job.get("company"), "jobs": [job["job_id"]]}
+        k = drafts.kind(q)
+        if k == "essay":
+            continue  # the operator's own words (bullets)
+        if d.get("doubt") and d.get("answer") not in (None, "", []):
+            answer = d["answer"]
+        else:
+            got = drafts.draft(q, job) if k else None
+            answer = got.get("answer") if got else None
+        if answer in (None, "", []):
+            continue
+        rows.append({"question": question, "value": answer, "options": q["options"],
+                     "type": q["type"] or ("radio" if q["options"] else "text"), "source": "", "filled": None,
+                     "asked": True, "by": "llm", "company_only": False})
+        done.append(d)
+        log.info("atsapply_ai_answered", job_id=job["job_id"], question=question[:120], answer=str(answer)[:80])
+    if rows:
+        record_submission(rows, url, job={"company": job.get("company")} if job.get("company") else None)
+    return done
+
+
 #: Most pages a form in steps may have before its Submit.
 MAX_STEPS = 5
 NEXT = re.compile(r"^\s*(next|continue|next step|save and continue|save & continue|proceed)\s*$", re.I)
@@ -2157,6 +2199,24 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             return Outcome("ineligible", "needs a US security clearance or US citizenship",
                            _shot(page, job_id, "ineligible"), [clearance[:200]])
         asks = (fallbacks if bool(cfg().get("ask_unknown", True)) else []) + doubts
+        if asks and bool(cfg().get("ai_answers", True)):
+            # The AI answers every question but an essay itself (operator, 2026-12-18: "other
+            # questions should be answered by AI on its own ... that's the whole point"): from the
+            # saved answers, the profile and the resume, one of the form's own options. Kept with
+            # the saved answers (by "llm"), filled, and never asked. Essays still go to Telegram.
+            answered = ai_answer(asks, job, page.url, log)
+            if answered:
+                done = page.evaluate("() => window.__jabPasses || 0")
+                page.evaluate("() => window.__jabRescan && window.__jabRescan()")
+                wait_filled(page, after=done)
+                doubts = [d for d in doubts if not _is_essay(d)]
+                fallbacks = [d for d in page.evaluate("() => window.__jabFallbacks || []")
+                             if (d.get("question") or "").strip()] if sites.kind(job["site"]) not in (
+                                 "smartrecruiters", "successfactors") else [d for d in fallbacks if d not in answered]
+                asks = [d for d in (fallbacks if bool(cfg().get("ask_unknown", True)) else []) + doubts
+                        if (d.get("question") or "").strip().lower() not in {(x.get("question") or "").strip().lower() for x in answered}]
+            else:
+                asks = [d for d in asks if not d.get("doubt") or _is_essay(d)]
         if asks:
             # Unknown questions and unconfirmed answers: never sent. The job waits for the operator.
             for d in asks:
