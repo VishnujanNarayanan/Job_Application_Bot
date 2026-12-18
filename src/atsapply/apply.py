@@ -2089,6 +2089,8 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
             got = drafts.draft(q, job) if k else None
             answer = got.get("answer") if got else None
         if answer in (None, "", []):
+            log.info("atsapply_ai_skipped", job_id=job["job_id"], question=question[:120], kind=k,
+                     options=q["options"][:12], type=q["type"])
             continue
         rows.append({"question": question, "value": answer, "options": q["options"],
                      "type": q["type"] or ("radio" if q["options"] else "text"), "source": "", "filled": None,
