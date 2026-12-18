@@ -1805,6 +1805,18 @@ def _wd_fill(page, auto_id: str, value: str) -> None:
     box.fill(value)
 
 
+def _safe_click(loc) -> None:
+    """A click that never stops the run: Workday redraws as it is pressed (Amgen's Sign In link
+    timed out at 5 s and the job ended, 2026-12-18); then it is clicked from inside the page."""
+    try:
+        loc.click(timeout=5000, force=True, no_wait_after=True)
+    except Exception:  # noqa: BLE001
+        try:
+            loc.evaluate("e => e.click()", timeout=3000)
+        except Exception:  # noqa: BLE001 - the next round looks again
+            pass
+
+
 def _wd_account(page) -> str:
     """Workday's own account, for a company without Google sign-in: created with the operator's
     email and WORKDAY_PASSWORD (its privacy consent ticked), or signed in to when it exists.
@@ -1830,7 +1842,7 @@ def _wd_account(page) -> str:
         signin_box = page.locator(WD_SIGNIN)
         if WD_EXISTS.search(text) and page.locator("[data-automation-id=signInLink]").count() and "exists" not in tried:
             tried.add("exists")  # made before: sign in instead
-            page.locator("[data-automation-id=signInLink]").first.click(timeout=5000, force=True)
+            _safe_click(page.locator("[data-automation-id=signInLink]").first)
             continue
         if create_box.count() and create_box.first.is_visible() and "create" not in tried:
             tried.add("create")
@@ -1840,24 +1852,24 @@ def _wd_account(page) -> str:
             tick = page.locator("input[data-automation-id=createAccountCheckbox]")
             if tick.count() and not tick.first.is_checked():
                 tick.first.check(timeout=5000, force=True)
-            create_box.first.click(timeout=8000, force=True)
+            _safe_click(create_box.first)
             continue
         if create_box.count() and "create" in tried and "signin-link" not in tried \
                 and page.locator("[data-automation-id=signInLink]").count():
             tried.add("signin-link")  # creating didn't take (the account exists): sign in
-            page.locator("[data-automation-id=signInLink]").first.click(timeout=5000, force=True)
+            _safe_click(page.locator("[data-automation-id=signInLink]").first)
             continue
         if signin_box.count() and "signin" not in tried:
             tried.add("signin")
             _wd_fill(page, "email", email)
             _wd_fill(page, "password", password)
-            signin_box.first.click(timeout=8000, force=True)
+            _safe_click(signin_box.first)
             continue
         # Sign-in refused and the page offers an account: none here yet (LSEG), so one is made.
         link = page.locator("[data-automation-id=createAccountLink]")
         if signin_box.count() and link.count() and "create" not in tried and "create-link" not in tried:
             tried.add("create-link")
-            link.first.click(timeout=5000, force=True)
+            _safe_click(link.first)
             continue
         if not create_box.count() and not signin_box.count():
             # Nothing to act on: after a sign-in Workday is loading the form (a blank page for
