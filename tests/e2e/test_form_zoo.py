@@ -68,6 +68,20 @@ def test_workday(zoo) -> None:
     no_errors(page)
 
 
+def test_workday_questionnaire_and_one_resume(zoo) -> None:
+    """Accenture's Workday (2026-12-18): the question is the fieldset's legend, not the dropdown's
+    aria-label " Select One Required"; and one Resume/CV box (drop zone, "Select files", file
+    input) gets one copy, even as the script scans the page again."""
+    zoo.job = {"found": True, "company": "Acme", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+    page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_questions.html")
+    assert (zoo.value(page, "#q1"), zoo.value(page, "#q2")) == ("Yes", "Yes")
+    page.wait_for_timeout(4000)                                   # later scans of the same page
+    page.evaluate(zoo.script)                                     # and a second run of the script
+    zoo.settle(page, 3000)
+    assert page.evaluate("window.__uploads") == 1
+    no_errors(page)
+
+
 # ---------------------------------------------------------------------------
 # SuccessFactors (HSBC, Yash)
 # ---------------------------------------------------------------------------

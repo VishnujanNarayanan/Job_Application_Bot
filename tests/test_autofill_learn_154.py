@@ -411,3 +411,28 @@ def test_an_asked_answer_is_kept_for_its_own_wording(files) -> None:
     assert _learn(files, [field])["added"] == 1  # its own row, not a correction of the other
     d = _one(load_facts(*files), q, "radio", options=["Yes", "No"])
     assert _fill(d) == ("fill", "Yes")
+
+
+# ---------------------------------------------------------------------------
+# Workday (Accenture), 2026-12-18: the walk-through's real labels
+# ---------------------------------------------------------------------------
+
+def test_address_line_3_is_left_empty(facts) -> None:
+    """Workday's Address Line 3 got the whole address (it matched "address")."""
+    assert _fill(_one(facts, "Address Line 1")) == ("fill", "1 Example Road")
+    for label in ("Address Line 3", "Address Line 4", "Address 3"):
+        assert _one(facts, label)["action"] != "fill" or _one(facts, label)["value"] != "1 Example Road, Pune, Maharashtra, India, 411001"
+
+
+ACCENTURE = {"company": "Accenture", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+
+
+@pytest.mark.parametrize("question,expected", [
+    ("All individuals employed by Accenture must possess valid and current authorization to work in the country "
+     "of employment. As such, are you currently legally authorized to work in the country where this job is located?", "Yes"),
+    ("Accenture is committed to not hiring employees who are not of the minimum legal age to work. For individuals "
+     "under the age of 18 we have to confirm that they are legally entitled to work. Are you at least 18 years of age?", "Yes"),
+])
+def test_accenture_workday_questions(facts, question, expected) -> None:
+    d = _one(facts, question, "select", job=ACCENTURE, options=["Select One", "Yes", "No"])
+    assert _fill(d) == ("fill", expected)

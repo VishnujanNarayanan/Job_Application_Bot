@@ -60,8 +60,8 @@ fields:
   address:
     asks: ["address", "current address", "residential address", "full address", "postal address", "mailing address",
            "permanent address", "home address", "correspondence address", "communication address"]
-    not: ["email", "e mail", "web", "ip", "url", "line 1", "line 2", "street", "city", "zip", "postal code",
-          "pin", "website", "wallet"]
+    not: ["email", "e mail", "web", "ip", "url", "line 1", "line 2", "line 3", "line 4", "address 3", "address3",
+          "street", "city", "zip", "postal code", "pin", "website", "wallet"]
     attrs: ["address", "full address"]
   address_line1:
     asks: ["address line 1", "address line one", "address 1", "street address", "street", "address1",

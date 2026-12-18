@@ -375,6 +375,13 @@
       if (l && textOf(l)) return textOf(l);
     }
     const aria = el.getAttribute('aria-label');
+    if (aria && !PLACEHOLDER.test(aria)) return clean(aria);
+    // A placeholder for a name (Workday's questionnaire dropdowns: aria-label " Select One
+    // Required"): the question is the legend of the fieldset around it, often longer than
+    // labelNear takes (Accenture's run to 230 characters, 2026-12-18).
+    const fs = aria && el.closest('fieldset');
+    const legend = fs && fs.querySelector(':scope > legend');
+    if (legend && textOf(legend)) return textOf(legend).replace(/\s*[*✱]+\s*$/, '').trim();
     if (aria) return clean(aria);
     // Not a tooltip this script wrote itself.
     const title = /^Job Bot/.test(el.getAttribute('title') || '') ? '' : el.getAttribute('title');
@@ -1454,6 +1461,18 @@
     }
   }
 
+  // The resume is already on the page: its file name shown in the upload area (or anywhere on
+  // the page beside "uploaded"/"successfully"), as an upload list does once it has the file.
+  function resumeListed(el, filename) {
+    const stem = n(filename.replace(/\.pdf$/i, ''));
+    let area = el;
+    for (let d = 0; area && d < 6; d++, area = area.parentElement) {
+      const t = n(textOf(area));
+      if (t.includes(stem) && /\b(uploaded|successfully|attached|remove|delete)\b/.test(t)) return true;
+    }
+    return false;
+  }
+
   // Did the page take the file? Its name, "uploaded", or a progress bar appears near it.
   async function uploadShows(area, filename, before, pageBefore) {
     const stem = n(filename.replace(/\.pdf$/i, ''));
@@ -1850,6 +1869,12 @@
       // and "Apply" greyed for good (every Rippling job ended "no Submit button", #328).
       const once = location.pathname + '|' + (decision.question || decision.ref);
       if (resumeSent.has(once)) { totals.resume = totals.resume || 'resume attached'; return; }
+      // One resume box can show up as three fields (Workday: the file input, "Drop files here"
+      // and "Select files"): a page that already lists the file gets no second copy. Workday
+      // kept each one, 3 copies of the PDF in one application (2026-12-18).
+      if (resume && resumeListed(el, resume.filename)) {
+        resumeSent.add(once); totals.resume = totals.resume || 'resume attached'; return;
+      }
       if (!resume) {
         totals.resume = 'resume: attach it yourself (no match tag)';
         return mark(decision.ref, 'jab-missing', 'attach your resume');

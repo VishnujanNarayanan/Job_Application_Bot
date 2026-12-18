@@ -1,0 +1,39 @@
+<!doctype html><html><head><title>Careers at Acme</title></head><body>
+<!-- Workday as Accenture draws it (inspected 2026-12-18): a questionnaire dropdown whose own
+     aria-label is only " Select One Required", the question in the fieldset's legend (230
+     characters); and the Resume/CV box: a drop zone, a "Select files" button and a hidden file
+     input, each upload adding a row to the list (Workday keeps every copy). -->
+<h2>Application Questions</h2>
+<div data-automation-id="formField-96dcdb45855401212037d8e3d000bab9"><fieldset><legend><div id="rich-label1"><div data-automation-id="richText"><p><b>All individuals employed by Acme must possess valid and current authorization to work in the country of employment. As such, are you currently legally authorized to work in the country where this job is located?</b><abbr title="required">*</abbr></p></div></div></legend>
+  <div><button aria-haspopup="listbox" type="button" value="" aria-label=" Select One Required" name="q1" id="q1" data-opts="Select One|Yes|No">Select One</button><input type="text" value="" style="display:none"></div></fieldset></div>
+<div data-automation-id="formField-96dcdb4585540110922bdee3d000c0b9"><fieldset><legend><div id="rich-label2"><div data-automation-id="richText"><p><b>Acme is committed to not hiring employees who are not of the minimum legal age to work. For individuals under the age of 18 we have to confirm that they are legally entitled to work. Are you at least 18 years of age?</b><abbr title="required">*</abbr></p></div></div></legend>
+  <div><button aria-haspopup="listbox" type="button" value="" aria-label=" Select One Required" name="q2" id="q2" data-opts="Select One|Yes|No">Select One</button><input type="text" value="" style="display:none"></div></fieldset></div>
+<div role="group" aria-labelledby="Resume/CV-section"><h4 id="Resume/CV-section">Resume/CV</h4>
+  <div data-automation-id="formField-"><label id="label48"><span>Upload a file (5MB max)<abbr aria-hidden="true">*</abbr></span></label>
+    <div data-automation-id="attachments-FileUpload" aria-labelledby="label48"><div>
+      <div data-automation-id="file-upload-drop-zone"><div>Drop files here</div><div><div>or</div>
+        <button type="button" data-automation-id="select-files" id="resumeAttachments--attachments"><span>Select files</span></button></div></div>
+      <input data-automation-id="file-upload-input-ref" type="file" multiple="" style="display:none"></div>
+      <div id="list"></div></div></div></div>
+<script>
+window.__uploads = 0;
+const list = document.getElementById('list');
+const add = (name) => { window.__uploads++; const d = document.createElement('div'); d.setAttribute('data-automation-id', 'file-upload-item');
+  d.innerHTML = '<div>' + name + '</div><div>80.53 KB</div><div>Successfully Uploaded!</div><button aria-label="Delete">x</button>'; list.appendChild(d); };
+const input = document.querySelector('[data-automation-id=file-upload-input-ref]');
+// Workday empties its input once it has read the file: the list keeps it.
+input.addEventListener('change', () => { for (const f of input.files) add(f.name); setTimeout(() => { input.value = ''; }, 50); });
+const zone = document.querySelector('[data-automation-id=file-upload-drop-zone]');
+zone.addEventListener('dragover', (e) => e.preventDefault());
+zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dataTransfer.files) add(f.name); });
+document.querySelectorAll('button[aria-haspopup=listbox]').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('ul[role=listbox]').forEach((u) => u.remove());
+  const ul = document.createElement('ul'); ul.setAttribute('role', 'listbox');
+  for (const t of b.dataset.opts.split('|')) {
+    const li = document.createElement('li'); li.setAttribute('role', 'option'); li.textContent = t;
+    li.addEventListener('click', () => { b.textContent = t; ul.remove(); });
+    ul.appendChild(li);
+  }
+  document.body.appendChild(ul);
+}));
+</script></body></html>
