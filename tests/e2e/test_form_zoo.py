@@ -369,3 +369,18 @@ def test_how_did_you_hear_picks_inside_a_named_category(zoo) -> None:
                     "workday_questions.html")
     chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
     assert chips == ["JLL Careers"]
+
+
+def test_a_draft_answer_that_goes_empty_is_filled_on_a_retry(zoo) -> None:
+    """JLL (2026-12-18): a saved application showed How Did You Hear answered, so it was left; Workday
+    then held it empty and refused the step. The bot's retry looks at every required field that is
+    empty now, even one first taken as answered."""
+    zoo.job = {"found": True, "company": "Acme", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+    page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually?tree=jll&draft=1",
+                    "workday_questions.html")
+    chips = lambda: page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
+    page.wait_for_timeout(3500)
+    assert chips() == []                                           # dropped, and left as it was
+    page.evaluate("() => window.__jabRescan(true)")
+    zoo.settle(page, 6000)
+    assert chips() == ["JLL Careers"]

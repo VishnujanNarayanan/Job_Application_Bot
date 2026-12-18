@@ -58,6 +58,8 @@ zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dat
       row.addEventListener('click', () => setTimeout(() => kids ? show(kids.map((k) => [k, null])) : pick(t), 120)); list.appendChild(row); }
     document.body.appendChild(list); };
   const top = () => show(Object.entries(tree));
+  // ?draft=1: a saved application shows its old answer, which Workday then drops (JLL 2026-12-18).
+  if (/draft=1/.test(location.search)) { pick('Stale Answer'); setTimeout(() => { const ul = box.querySelector('ul'); if (ul) ul.remove(); }, 2500); }
   input.addEventListener('click', top);
   input.addEventListener('keydown', (e) => { if (e.key === 'Escape') return close(); if (e.key !== 'Enter') return;
     const q = input.value.trim().toLowerCase(); const leaves = Object.values(tree).flat().filter((l) => l.toLowerCase().includes(q));

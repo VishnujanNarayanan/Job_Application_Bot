@@ -2285,7 +2285,7 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
                 # Refused for a field (a draft's How Did You Hear looked answered and was left; JLL
                 # 2026-12-18): Workday draws it again with its error, a pass fills it, Next again.
                 done = page.evaluate("() => window.__jabPasses || 0")
-                page.evaluate("() => window.__jabRescan && window.__jabRescan()")
+                page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
                 wait_filled(page, after=done)
                 log.info("atsapply_next_again", job_id=job_id, step=step + 1, why=problems(page)[:3])
                 btn = page.locator("[data-automation-id=pageFooterNextButton]")

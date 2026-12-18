@@ -539,6 +539,7 @@
 
   let siteExtra = [];  // selectors of controls learned on this site (fields you filled that the scan missed)
   const handled = new WeakSet();
+  const keptAsHad = [];  // fields left alone as already answered (see __jabRescan)
   const prefilled = new Set();  // labels of fields already answered (the phone code Workday pre-selects)
   let refSeq = 0;
   const refs = new Map();
@@ -871,7 +872,7 @@
       const redo = /myworkday(jobs|site)?\.com$/.test(location.hostname)
         && el.matches('button[aria-haspopup="listbox"]') && !!el.closest('fieldset');
       const had = hasValue(el) && !isFile && !redo;
-      if (had && !OVERWRITE) { handled.add(el); prefilled.add(labelOf(el)); continue; }
+      if (had && !OVERWRITE) { handled.add(el); prefilled.add(labelOf(el)); keptAsHad.push(el); continue; }
       if (isFile && hasValue(el)) { handled.add(el); continue; }
 
       let label = labelOf(el);
@@ -2319,7 +2320,24 @@
   });
 
   // The bot asks for a pass over a step drawn in place (Workday's pages).
-  window.__jabRescan = () => { clearTimeout(timer); timer = setTimeout(pass, 600); };
+  // ``empties``: every required field still empty is looked at again, even one taken as done
+  // (a draft's How Did You Hear looked answered; Workday refused the step, JLL 2026-12-18).
+  window.__jabRescan = (empties) => {
+    if (empties) {
+      // Taken as answered when first seen: looked at again if it is empty now.
+      for (let i = keptAsHad.length - 1; i >= 0; i--) {
+        const x = keptAsHad[i];
+        if (!x.isConnected || !hasValue(x)) { handled.delete(x); keptAsHad.splice(i, 1); }
+      }
+      for (const r of refs.values()) {
+        if (!r.required || !r.els.some((x) => x.isConnected)) continue;
+        let v = '';
+        try { v = readValue(r); } catch (e) { v = ''; }
+        if (isEmpty(v)) r.els.forEach((x) => handled.delete(x));
+      }
+    }
+    clearTimeout(timer); timer = setTimeout(pass, 600);
+  };
 
   function run() {
     active = true;
