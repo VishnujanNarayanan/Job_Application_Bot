@@ -77,6 +77,8 @@ def test_workday_questionnaire_and_one_resume(zoo) -> None:
     # A draft's wrong "No" is answered again; and a "No" right after a "Yes" goes into its own
     # question, not the one above whose list is still on screen (Accenture, 2026-12-18).
     assert (zoo.value(page, "#q1"), zoo.value(page, "#q2"), zoo.value(page, "#q3")) == ("Yes", "Yes", "No")
+    # PUMA's salary box: the whole legend is its question, so the amount, never the currency "INR".
+    assert zoo.value(page, "#sal").isdigit(), zoo.value(page, "#sal")
     # No "Company website" in this tree: a search for it shows the categories again, so the
     # choices go on down to "Not Listed", which Workday picks on Enter (Accenture).
     chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")

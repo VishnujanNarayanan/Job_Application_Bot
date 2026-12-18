@@ -384,7 +384,13 @@
     // A placeholder for a name (Workday's questionnaire dropdowns: aria-label " Select One
     // Required"): the question is the legend of the fieldset around it, often longer than
     // labelNear takes (Accenture's run to 230 characters, 2026-12-18).
-    const fs = aria && el.closest('fieldset');
+    // A box with no label of its own, alone in a fieldset (Workday's questions: "What are your
+    // salary expectations? Please add the annual value in the currency ..." read as its last
+    // sentence alone, and answered "INR", PUMA, 2026-12-18): the whole legend is its question.
+    const ownFs = el.closest('fieldset');
+    const alone = ownFs && [...ownFs.querySelectorAll('input:not([type=hidden]), select, textarea, button[aria-haspopup]')]
+      .filter((x) => visible(x) && !(x.tagName === 'INPUT' && x.closest('div') && x.previousElementSibling && x.previousElementSibling.matches('button[aria-haspopup]'))).length === 1;
+    const fs = (aria || alone) && ownFs;
     const legend = fs && fs.querySelector(':scope > legend');
     if (legend && textOf(legend)) return textOf(legend).replace(/\s*[*✱]+\s*$/, '').trim();
     if (aria) return clean(aria);
