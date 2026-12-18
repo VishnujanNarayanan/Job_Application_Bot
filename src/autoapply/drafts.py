@@ -312,6 +312,11 @@ def _one_of(value: str, options: list[str]) -> str | None:
             return o
     nv = norm(value or "")
     hits = [o for o in options if nv and norm(o) == nv]
+    if len(hits) == 1:
+        return hits[0]
+    # The answer is how one option begins ("Yes" for JLL's "Yes, I consent to the use of AI on
+    # this job application", 2026-12-18: the answer was dropped and the question asked).
+    hits = [o for o in options if nv and norm(o).startswith(nv + " ")]
     return hits[0] if len(hits) == 1 else None
 
 
