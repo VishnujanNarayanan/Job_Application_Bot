@@ -979,6 +979,15 @@ def _company_names(company: str) -> list[str]:
     return names
 
 
+def school_answer(full: str) -> "Answer":
+    """A school list is searched by name: the plain name, its short form, the name as written, then
+    a list's own "Other" (Accenture's Workday knew no "... (UPES), Dehradun", 2026-12-18)."""
+    plain = re.sub(r"\s*\([^)]*\)", "", full).split(",")[0].strip()
+    short = re.findall(r"\(([A-Za-z.&]{2,10})\)", full)
+    alts = [x for x in dict.fromkeys([plain, *short, full, "Other", "Not Listed", "Others"]) if x]
+    return Answer(alts[0], alts)
+
+
 _HEARD_DEFAULTS = ["Company website", "Corporate website", "Company careers page", "Corporate careers site", "Careers page", "Career site", "Careers website",
                    "Company site", "Website", "Job board", "Online", "Internet", "Other"]
 
@@ -1480,11 +1489,7 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
     if key == "university" and v.get("university"):
         # A school list is searched by name: the plain name, its short form, the name as written,
         # then a list's own "Other" (Accenture's Workday knew no "... (UPES), Dehradun", 2026-12-18).
-        full = str(v["university"])
-        plain = re.sub(r"\s*\([^)]*\)", "", full).split(",")[0].strip()
-        short = re.findall(r"\(([A-Za-z.&]{2,10})\)", full)
-        alts = list(dict.fromkeys([plain, *short, full, "Other", "Not Listed", "Others"]))
-        return Answer(alts[0], alts), "fill"
+        return school_answer(str(v["university"])), "fill"
     if key == "willing_to_relocate" and norm(str(v.get(key) or "")) == "yes":
         return Answer("Yes, I'm open to relocating.", ["Yes"]), "fill"
     return None
@@ -1877,6 +1882,8 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                     value.choose = seen
         elif grouped is not None:
             (value, action), source = grouped, "fact:profile"
+            if key == "university" and action == "fill" and isinstance(value, str) and value:
+                value = school_answer(value)  # an education entry's school: searched by its other names too
             if action == "skip":
                 out.append({"ref": ref, "key": key, "question": question, "source": source, "action": "skip"})
                 continue
