@@ -1423,8 +1423,7 @@ def _open_form(page, site: sites.Site, url: str) -> str:
     if site.name == "successfactors":
         # Its first step may hold a single upload box: the form, however few fields it shows.
         return _sf_enter(page, url)
-    created = False
-    for attempt in range(3):
+    for attempt in range(2):
         fields = page.evaluate(_FIELDS_JS)
         text = _text(page, 6000)
         if page.query_selector("input[type=password]") and fields < 6 or sites.LOGIN.search(text):
@@ -1815,7 +1814,8 @@ def _wd_account(page) -> str:
     email, password = str((load_facts().values or {}).get("email") or ""), wd_password()
     if not email or not password:
         return "login"
-    for attempt in range(2):
+    created = False
+    for attempt in range(3):
         if page.locator(WD_CREATE).count() and page.locator(WD_CREATE).first.is_visible():
             _wd_fill(page, "email", email)
             _wd_fill(page, "password", password)
