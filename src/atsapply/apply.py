@@ -1708,9 +1708,12 @@ def _wd_click(page, selector: str) -> None:
     notice, the bot's panel: 'intercepts pointer events', Accenture's Google button, 2026-12-18)."""
     loc = page.locator(selector).first
     try:
-        loc.click(timeout=4000)
+        loc.click(timeout=4000, no_wait_after=True)
     except Exception:  # noqa: BLE001
-        loc.evaluate("e => e.click()")
+        try:
+            loc.evaluate("e => e.click()", timeout=3000)
+        except Exception:  # noqa: BLE001 - gone: the click already took the page elsewhere (Google sign-in)
+            pass
 
 
 def _wd_cookies(page) -> None:
