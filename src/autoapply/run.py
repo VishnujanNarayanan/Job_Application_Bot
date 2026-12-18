@@ -424,6 +424,46 @@ def prefetch_resumes(job_ids: list[str]) -> dict:
     return ready
 
 
+def posted_time(posted_at: datetime | None, scraped_at: datetime | None, built_at: datetime | None) -> datetime | None:
+    """When a match was posted, as near as known. LinkedIn gives a date only (stored as midnight,
+    2026-12-18: every one "9-11 h old" when found): then when the bot first saw it, which a fresh
+    search does within its window of the posting."""
+    if posted_at is not None and (posted_at.hour, posted_at.minute, posted_at.second) != (0, 0, 0):
+        return posted_at
+    return scraped_at or built_at or posted_at
+
+
+def fresh_queue_hours() -> float:
+    """``autoapply.fresh_queue_hours``: fresh matches wait in one queue, newest posting first, until
+    applied or this old (operator, 2026-12-18: 30 fresh applications a day, the newest first). 0: off,
+    each fresh run applies only its own matches."""
+    return float(cfg().get("fresh_queue_hours") or 0)
+
+
+def merge_fresh_queue(queue: list[dict], new: list[dict], skip: set[str], now: datetime,
+                      hours: float) -> list[dict]:
+    """The fresh queue with this search's matches added: none tried or waiting, none posted more than
+    ``hours`` ago, newest posting first (score breaks a tie)."""
+    seen: dict[str, dict] = {}
+    for j in [*queue, *new]:
+        if j["job_id"] in skip:
+            continue
+        seen[j["job_id"]] = {**seen.get(j["job_id"], {}), **j}
+    keep = []
+    for j in seen.values():
+        try:
+            posted = datetime.fromisoformat(j.get("posted") or "")
+        except ValueError:
+            posted = None
+        if posted is not None and posted.tzinfo is None:
+            posted = posted.replace(tzinfo=timezone.utc)
+        if posted is not None and now - posted > timedelta(hours=hours):
+            continue  # too old now: newer postings are the better chance
+        keep.append((posted or now, float(j.get("score") or 0), j))
+    keep.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    return [j for *_k, j in keep]
+
+
 def candidates(tried: dict, since: datetime | None = None, ids: set[str] | None = None) -> list[dict]:
     """LinkedIn matches built since ``since`` (this run's scrape of the search term), or --
     a backlog run -- the matches among ``ids`` (what its search found) whenever built;
@@ -438,7 +478,7 @@ def candidates(tried: dict, since: datetime | None = None, ids: set[str] | None 
     with session_scope() as s:
         rows = s.execute(
             select(Applied.job_id, Applied.final_score, Applied.built_at, AllJobs.role, AllJobs.company,
-                   AllJobs.job_url, AllJobs.site, AllJobs.location)
+                   AllJobs.job_url, AllJobs.site, AllJobs.location, AllJobs.posted_at, AllJobs.scraped_at)
             .join(AllJobs, AllJobs.job_id == Applied.job_id)
             .where(AllJobs.site == "linkedin", Applied.user_status == "pending",
                    Applied.job_id.in_(sorted(ids)) if ids is not None else Applied.built_at >= since)
@@ -454,8 +494,9 @@ def candidates(tried: dict, since: datetime | None = None, ids: set[str] | None 
 
         if in_china(getattr(r, "location", None)):
             continue  # jobs in mainland China are skipped (operator, 2026-12-10)
+        posted = posted_time(r.posted_at, r.scraped_at, r.built_at)
         out.append({"job_id": r.job_id, "role": r.role, "company": r.company, "url": r.job_url,
-                    "score": r.final_score})
+                    "score": r.final_score, "posted": posted.isoformat() if posted else None})
     return out
 
 
@@ -526,6 +567,8 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
     if mode == "backlog" and state.get("backlog_queue"):
         mode = "resume"
     deadline = None
+    queued = mode == "fresh" and fresh_queue_hours() > 0
+    yielded = False
     if mode in ("backlog", "resume"):
         deadline = rhythm.next_fresh_at(state, c) if rhythm.enabled(c) else next_fresh_start()
 
@@ -589,6 +632,15 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     jobs = candidates(tried, since=since, ids=found_ids)
                 # Jobs that waited for answers come first once every question of theirs is answered.
                 waiting = state.setdefault("waiting", {})
+                if queued:
+                    # One queue across fresh searches, newest posting first: a search's matches not
+                    # reached before the next search wait, instead of being dropped (2026-12-18).
+                    jobs = merge_fresh_queue(state.get("fresh_queue", []), jobs, set(tried) | set(waiting),
+                                             datetime.now(timezone.utc), fresh_queue_hours())
+                    state["fresh_queue"] = jobs
+                    save_state(state)
+                    if rhythm.enabled(c):
+                        deadline = rhythm.next_fresh_at(state, c)
                 ready_again = [w["job"] for j, w in waiting.items()
                                if not questions.unanswered(w["questions"]) and j not in tried]
                 # Jobs a bot failure stopped (since fixed, often) are tried again: 3 tries, within a day.
@@ -596,7 +648,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                 first = ready_again + retry
                 jobs = first + [j for j in jobs if j["job_id"] not in {r["job_id"] for r in first}
                                 and j["job_id"] not in waiting]
-                if rhythm.enabled(c) and mode != "resume":
+                if rhythm.enabled(c) and mode != "resume" and not queued:
                     # Best first, but close scores in random order: not the same order every time.
                     jobs = first + rhythm.shuffle_close_scores(jobs[len(first):], c)
                 log.info("autoapply_candidates", matched=len(jobs), answered_waiting=len(ready_again),
@@ -614,8 +666,16 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                         time.sleep(wait)
                     if deadline and datetime.now().timestamp() >= deadline:
                         # The hourly (fresh) run is due: the backlog yields between applications,
-                        # never inside one, and keeps the rest for right after it.
-                        state["backlog_queue"] = [j for j in jobs[n:] if j["job_id"] not in done_ids(done)]
+                        # never inside one, and keeps the rest for right after it. A queued fresh
+                        # run yields too: the next search's newer postings go ahead of the rest.
+                        left = [j for j in jobs[n:] if j["job_id"] not in done_ids(done)]
+                        if queued:
+                            state["fresh_queue"] = left
+                            yielded = True
+                            save_state(state)
+                            log.info("autoapply_fresh_yields", left=len(left))
+                            break
+                        state["backlog_queue"] = left
                         save_state(state)
                         log.info("autoapply_backlog_yields", left=len(state["backlog_queue"]))
                         break
@@ -709,7 +769,12 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     save_state(state)
             finally:
                 edge.release(page)
-        return {"ran": True, "mode": mode, "dry_run": dry,
+                if queued:
+                    # Whatever this run reached leaves the queue (an offline stop keeps its job).
+                    gone = {d["job_id"] for d in done if d.get("status") != "offline"}
+                    state["fresh_queue"] = [j for j in state.get("fresh_queue", []) if j["job_id"] not in gone]
+                    save_state(state)
+        return {"ran": True, "mode": mode, "dry_run": dry, "yielded": yielded,
                 "results": [{k: d[k] for k in ("job_id", "status", "detail")} for d in done]}
     finally:
         if bool(c.get("close_edge_after_run", False)):

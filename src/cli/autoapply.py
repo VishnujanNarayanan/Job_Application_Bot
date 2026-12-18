@@ -68,6 +68,11 @@ def _loop() -> int:
         try:
             result = runner.run_once()
             print(time.strftime("%H:%M"), json.dumps(result)[:300], flush=True)
+            # A queued fresh run that stopped for the next search: that search at once, no gap,
+            # its newer postings put ahead of the rest of the queue (2026-12-18).
+            while result.get("yielded"):
+                result = runner.run_once()
+                print(time.strftime("%H:%M"), "(next fresh search)", json.dumps(result)[:300], flush=True)
             # The hourly run is done: the backlog it interrupted carries on at once.
             if result.get("mode") == "fresh" and runner.load_state().get("backlog_queue"):
                 result = runner.run_once(mode="resume")
