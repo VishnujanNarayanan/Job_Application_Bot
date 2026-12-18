@@ -456,3 +456,19 @@ def test_a_former_employees_email_is_neither_the_email_nor_the_linkedin_url(path
     d = _match(paths, "Please provide your LinkedIn or Microsoft full email address, if applicable.")
     assert d.get("key") not in ("email", "linkedin")
     assert _match(paths, "LinkedIn Profile").get("key") == "linkedin"
+
+
+def test_a_saved_phrase_with_filler_words_between_is_the_same_question() -> None:
+    """"working from office" is asked in "... working from the office?" (6sense, 2026-12-17)."""
+    from src.autofill.matcher import SAME, question_score
+
+    q = "Would you be comfortable working in a hybrid mode, with 2–3 days a week working from the office?"
+    assert question_score(q, "working from office") >= SAME
+    # A whole saved question is no phrase: it never fills a different question about the same thing.
+    assert question_score("If you are currently serving your notice period, when would be your last working day?",
+                          "Are you serving notice period?") < SAME
+    # Nor does a phrase decide a paragraph of terms.
+    long_q = ("The below are requirements for work-at-home experience: your work area must be quiet and secure, "
+              "the monitor not visible to others, a hard-wired Internet connection with 10 MBPS upload is "
+              "required, Wi-fi and satellite connections are not compatible. Can you meet these requirements?")
+    assert question_score(long_q, "work from home") < SAME
