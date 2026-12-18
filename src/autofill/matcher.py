@@ -1702,6 +1702,13 @@ _EMPLOYED_HERE = re.compile(
     r"( (at|for|with|by|in|of))? (the )?company\b")
 
 
+#: The same without its name: "Did you work here before?" (Littelfuse's Workday, 2026-12-18),
+#: "Have you ever worked for us?", "Are you a former employee of this company?".
+_EMPLOYED_HERE_PRONOUN = re.compile(
+    r"^(are|have|were|do|did) you (currently |ever |previously |presently |now |already )?(been )?"
+    r"(employed|working|work|worked|an employee|a current employee|a former employee|an ex employee|a former|an ex)"
+    r"( (at|for|with|by|in|of))? (here|us|this company|our company|this organi[sz]ation|our organi[sz]ation|this firm|our firm)\b")
+
 #: A question only for someone who is or was the hiring company's employee ("company" is its name, masked).
 _EMPLOYED_FOLLOWUP = re.compile(
     r"\bif (yes|so|applicable)?,? ?you (are |were |have |had )?(currently |ever |previously |formerly )?"
@@ -1789,6 +1796,8 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         # employment type": a follow-up to a No -- left empty, or its "None" / "Not applicable" option.
         matched = [(f, "employed_here_followup" if _EMPLOYED_FOLLOWUP.search(norm(mask_company(question_text(f), names)))
                     and _named_company(question_text(f), names) else k) for f, k in matched]
+    matched = [(f, "employed_here" if k in (None, "skill_experience", "current_company")
+                and _EMPLOYED_HERE_PRONOUN.match(norm(question_text(f))) else k) for f, k in matched]
     # "If Yes, then provide your employee ID, else enter N/A" after "Have you worked with HCL in the
     # past?" (HCLTech, 2026-12-16): the same follow-up, though it doesn't name the company, and it may
     # come alone (each field is sent by itself). The operator never worked at a company applied to.

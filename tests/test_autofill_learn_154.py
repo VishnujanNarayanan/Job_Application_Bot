@@ -481,3 +481,11 @@ def test_work_authorisation_with_a_word_between(facts, question) -> None:
     """Crowe's Workday (2026-12-18): "authorized to lawfully work" was asked on Telegram."""
     d = _one(facts, question, "select", job=ACCENTURE, options=["Select One", "Yes", "No"])
     assert _fill(d) == ("fill", "Yes")
+
+
+@pytest.mark.parametrize("question", ["Did you work here before?", "Have you ever worked for us?",
+                                      "Are you a former employee of this company?"])
+def test_worked_here_before_without_the_name_is_no(facts, question) -> None:
+    """Littelfuse's Workday (2026-12-18): "Did you work here before?" was asked on Telegram."""
+    d = _one(facts, question, "radio", job={"company": "Littelfuse"}, options=["Yes", "No"])
+    assert _fill(d) == ("fill", "No")
