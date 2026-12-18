@@ -91,7 +91,12 @@ fields:
   work_authorization:
     asks: ["authorized to work", "authorised to work", "legally authorized", "legally authorised", "eligible to work",
            "right to work", "work authorization", "work authorisation", "legally eligible", "legal right to work",
-           "permitted to work", "work permit", "authorization to work", "authorisation to work"]
+           "permitted to work", "work permit", "authorization to work", "authorisation to work",
+           # A word between ("authorized to lawfully work in India", Crowe's Workday, 2026-12-18)
+           "authorized to lawfully work", "authorised to lawfully work", "authorized to legally work",
+           "authorised to legally work", "lawfully authorized", "lawfully authorised", "eligible to lawfully work",
+           "eligible to legally work", "legally able to work", "lawfully work", "legally entitled to work",
+           "entitled to work", "allowed to work", "legally allowed to work"]
     not: ["relocat*"]
   sponsorship:
     asks: ["sponsorship", "visa sponsorship", "require sponsorship", "need sponsorship", "sponsor", "require a visa",

@@ -472,3 +472,12 @@ def test_a_fact_to_confirm_is_not_a_consent(facts) -> None:
     d = match_form([{"ref": "f1", "label": "I confirm that I have 10 years of experience in SAP", "type": "select",
                      "options": ["Yes", "No"], "required": True}], facts, None, auto=True, today=TODAY)[0]
     assert d.get("key") != "consent_box"
+
+
+@pytest.mark.parametrize("question", ["Are you authorized to lawfully work in India?",
+                                      "Are you legally entitled to work in India?",
+                                      "Are you legally allowed to work in the country of this role?"])
+def test_work_authorisation_with_a_word_between(facts, question) -> None:
+    """Crowe's Workday (2026-12-18): "authorized to lawfully work" was asked on Telegram."""
+    d = _one(facts, question, "select", job=ACCENTURE, options=["Select One", "Yes", "No"])
+    assert _fill(d) == ("fill", "Yes")
