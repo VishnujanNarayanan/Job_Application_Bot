@@ -1899,6 +1899,41 @@ def _wd_enter(page, url: str) -> str:
     return "form" if page.locator(WD_FORM).count() else "none"
 
 
+_WD_STEP_JS = """() => {
+    const step = document.querySelector('[data-automation-id^="applyFlow"][data-automation-id$="Page"]');
+    if (!step || !step.offsetWidth) return null;
+    const fields = step.querySelectorAll('input, button, textarea, select, [role=listbox], fieldset').length;
+    return [step.getAttribute('data-automation-id'), fields, (step.innerText || '').length].join(':');
+}"""
+
+
+def wd_settle(page, limit_s: float = 25) -> None:
+    """Until Workday's step has drawn: its own section (applyFlow...Page) shown, holding fields or
+    text, and unchanged for 1.5 s. Its grey skeleton first (Accenture's Application Questions,
+    2026-12-18: read while loading, the bot found no button and gave up)."""
+    end = time.monotonic() + limit_s
+    last, since = None, time.monotonic()
+    while time.monotonic() < end:
+        try:
+            sig = page.evaluate(_WD_STEP_JS)
+        except Exception:  # noqa: BLE001 - navigating
+            sig = None
+        if sig != last:
+            last, since = sig, time.monotonic()
+        elif sig and not sig.endswith(":0") and time.monotonic() - since >= 1.5:
+            return
+        time.sleep(0.25)
+
+
+def wd_footer(page, site):
+    """Workday's own footer button: Submit on the last step, else Next (Save and Continue)."""
+    btn = page.locator("[data-automation-id=pageFooterNextButton]:visible")
+    if not btn.count():
+        return None, None
+    text = (btn.first.inner_text() or "").strip()
+    return (btn.first, None) if site.submit.search(text) else (None, btn.first)
+
+
 def wd_resume(page, job_id: str, log) -> None:
     """Workday's Resume/CV box (on My Experience): the tailored PDF, once. The bot puts it in the
     box's own file input; Workday lists each upload ("Successfully Uploaded!") and keeps every copy,
@@ -1988,6 +2023,7 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             smartrecruiters_finish(page, log)
             wait_filled(page, limit_s=15, quiet_s=3)
         if workday:
+            wd_settle(page)
             wd_resume(page, job_id, log)
         if problems(page) + empty_required(page):
             # A form that redraws itself after the upload (Workable reads the resume, Greenhouse
@@ -2046,6 +2082,11 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
                 if nxt is not None or find_button(page, site.submit) is not None:
                     break
                 time.sleep(0.75)
+        if workday:
+            wd_settle(page, limit_s=10)
+            submit, nxt = wd_footer(page, site)
+            if submit is not None:
+                break
         # A SuccessFactors step with "Next" is not the last: no waiting for a Submit it doesn't have.
         submit = wait_for_button(page, site.submit) if nxt is None else None
         if submit is not None:
@@ -2077,6 +2118,8 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             # The same document, the next step drawn in it (Workday): a pass over this step, and
             # the wait is for that pass, not one from the step before (Accenture's "I accept." box
             # was left as the wait ended at once on page 4, 2026-12-18).
+            if workday:
+                wd_settle(page)
             done = page.evaluate("() => window.__jabPasses || 0")
             page.evaluate("() => window.__jabRescan && window.__jabRescan()")
             wait_filled(page, after=done)
