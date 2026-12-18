@@ -1088,8 +1088,11 @@ autoapply:
   max_found_per_run: 40     # job pages read per run at most
   ignore_applicants: true   # the bot's runs: applicant count neither skips nor marks down a job
   question_drafts: true     # the questions bot comes with a suggested answer to take or edit (#330); false: plain questions
-  schedule: [fresh, backlog] # in turn every every_minutes: fresh = posted in the last hour (so every hour),
-                            # backlog = any age, same search and filters, in the half-hours between
+  schedule: [fresh]         # fresh only (operator, 2026-12-18): the newest postings, never older ones.
+                            # [fresh, backlog] also runs the any-age backlog between fresh searches
+  fresh_queue_hours: 6      # fresh matches wait in one queue, newest posting first, until applied or posted
+                            # this many hours ago (2026-12-18: none dropped when a search finds more than
+                            # one run gets through); 0: each fresh run applies only its own matches
   backlog_terms: [data engineer, backend developer, python developer, machine learning engineer, AI engineer, data scientist, data analyst]
                             # the backlog's main terms, in turn: one that runs out rests until tomorrow
   backlog_new_per_run: 20   # new (never seen) jobs a backlog run looks for, paging deeper and on to the next term
@@ -1106,7 +1109,7 @@ autoapply:
   rhythm:                   # #252: no two days alike (src/autoapply/rhythm.py); a plan drawn each morning
     enabled: true
     start: ["09:00", "10:30"]        # the day's first run, somewhere in this span
-    end: ["16:30", "18:00"]          # and its last
+    end: ["22:00", "23:00"]          # and its last: late, so the day's 30 are reached (2026-12-18; was 16:30-18:00)
     lunch: ["12:30", "14:00"]        # a lunch break starts in this span ...
     lunch_minutes: [40, 75]          # ... and lasts this long
     extra_breaks: [1, 2]             # short breaks besides lunch
@@ -1119,10 +1122,10 @@ autoapply:
     fresh_margin_minutes: 10         # it looks back to the last one plus this, so a break misses nothing
     first_fresh_window_minutes: 240  # the day's first looks back this far
     max_fresh_window_minutes: 240
-    pause_between_seconds: [60, 300] # between two applications in a run
+    pause_between_seconds: [30, 90]  # between two applications in a run (2026-12-18; was 60-300: too few a day)
     score_band: 0.05                 # matches this close in score are taken in random order
   days: [mon, tue, wed, thu, fri, sat, sun]   # every day the laptop is on (the operator's call)
-  hours: [9, 18]            # from 09:00 to before 18:00
+  hours: [9, 23]            # from 09:00 to before 23:00 (2026-12-18; was 18:00)
   timezone: Asia/Kolkata
   max_match_age_hours: 1    # with run --no-pipeline: matches built this recently
   edge_exe: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"

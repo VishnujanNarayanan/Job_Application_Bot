@@ -14,11 +14,11 @@ IST = ZoneInfo("Asia/Kolkata")
 
 @pytest.mark.parametrize("when,expected", [
     (datetime(2026, 11, 30, 9, 0, tzinfo=IST), True),     # Monday 09:00
-    (datetime(2026, 11, 30, 17, 59, tzinfo=IST), True),
-    (datetime(2026, 11, 30, 18, 0, tzinfo=IST), False),   # 18:00 is outside
+    (datetime(2026, 11, 30, 22, 59, tzinfo=IST), True),   # late, so the day's 30 are reached (2026-12-18)
+    (datetime(2026, 11, 30, 23, 0, tzinfo=IST), False),   # 23:00 is outside
     (datetime(2026, 11, 30, 8, 59, tzinfo=IST), False),
     (datetime(2026, 11, 28, 11, 0, tzinfo=IST), True),    # Saturday: every day, the operator's call
-    (datetime(2026, 11, 29, 20, 0, tzinfo=IST), False),   # Sunday evening: still 9-18 only
+    (datetime(2026, 11, 29, 20, 0, tzinfo=IST), True),    # Sunday evening: 9-23
 ])
 def test_working_hours(when, expected) -> None:
     assert run.in_window(when) is expected
@@ -236,3 +236,49 @@ def test_offline_and_closed_browser_errors_are_not_the_jobs_fault() -> None:
         assert run.not_the_jobs_fault(detail), detail
     for detail in ("LinkedIn rejected every form of an answer", "no Easy Apply button", "", None):
         assert not run.not_the_jobs_fault(detail), detail
+
+
+def _job(n: int, hours_ago: float, score: float = 0.8, now=None) -> dict:
+    from datetime import timezone
+
+    now = now or datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    return {"job_id": f"linkedin-li-{n}", "url": f"u{n}", "role": "DE", "company": "C", "score": score,
+            "posted": (now - timedelta(hours=hours_ago)).isoformat()}
+
+
+def test_the_fresh_queue_is_newest_first_and_drops_old_tried_and_waiting_jobs() -> None:
+    """2026-12-18: 30 fresh applications a day, the newest posting first; none older than 6 hours."""
+    from datetime import timezone
+
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    queue = [_job(1, 3.0), _job(2, 7.0), _job(3, 0.5, score=0.7)]    # 2 is too old now
+    new = [_job(4, 0.2), _job(5, 0.5, score=0.9), _job(1, 3.0), _job(6, 1.0)]
+    out = run.merge_fresh_queue(queue, new, skip={"linkedin-li-6"}, now=now, hours=6)
+    # newest first; the same minute: the better score first; no duplicate, none old, none tried
+    assert [j["job_id"] for j in out] == ["linkedin-li-4", "linkedin-li-5", "linkedin-li-3", "linkedin-li-1"]
+
+
+def test_a_queued_fresh_run_that_stops_for_the_next_search_searches_again_at_once(monkeypatch) -> None:
+    from src.cli import autoapply as cli
+
+    calls = []
+    results = iter([{"ran": True, "mode": "fresh", "yielded": True},
+                    {"ran": True, "mode": "fresh", "yielded": True},
+                    {"ran": True, "mode": "fresh", "yielded": False}])
+    monkeypatch.setattr(cli.runner, "run_once", lambda **kw: calls.append(kw) or next(results))
+    monkeypatch.setattr(cli.runner, "load_state", lambda: {})
+    monkeypatch.setattr(cli.rhythm, "enabled", lambda c: True)
+    monkeypatch.setattr(cli, "_wait_seconds", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
+    with pytest.raises(KeyboardInterrupt):
+        cli._loop()
+    assert len(calls) == 3   # two yields: two searches straight after, then the normal gap
+
+
+def test_a_date_only_posting_counts_from_when_it_was_first_seen() -> None:
+    from datetime import timezone
+
+    day = datetime(2026, 12, 18, 0, 0, tzinfo=timezone.utc)
+    seen = datetime(2026, 12, 18, 7, 23, tzinfo=timezone.utc)
+    assert run.posted_time(day, seen, seen + timedelta(minutes=2)) == seen     # LinkedIn: a date only
+    exact = datetime(2026, 12, 18, 6, 50, tzinfo=timezone.utc)
+    assert run.posted_time(exact, seen, seen) == exact                         # a real time is kept
