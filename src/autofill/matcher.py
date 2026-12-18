@@ -1882,8 +1882,8 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                     value.choose = seen
         elif grouped is not None:
             (value, action), source = grouped, "fact:profile"
-            if key == "university" and action == "fill" and isinstance(value, str) and value:
-                value = school_answer(value)  # an education entry's school: searched by its other names too
+            if key == "university" and action == "fill" and value:
+                value = school_answer(value.text if isinstance(value, Answer) else str(value))  # an education entry's school: searched by its other names too
             if action == "skip":
                 out.append({"ref": ref, "key": key, "question": question, "source": source, "action": "skip"})
                 continue
