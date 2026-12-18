@@ -1674,7 +1674,13 @@ def _sf_enter_once(page, url: str = "") -> str:
 #: Workday's steps: My Information, My Experience, Application Questions, Voluntary
 #: Disclosures, (Self Identify,) Review: Next up to 7 times.
 WD_MAX_STEPS = 8
-WD_FORM = "[data-automation-id=progressBar], [data-automation-id=pageFooterNextButton], [data-automation-id=applyFlowPage]"
+#: The form itself: its "Save and Continue" (the progress bar shows on the sign-in step too, which
+#: was taken for the form and never signed in to, 2026-12-18).
+WD_FORM = "[data-automation-id=pageFooterNextButton]"
+#: Anything the apply flow may show next: the form, or one of the ways in.
+WD_NEXT = ("[data-automation-id=pageFooterNextButton], [data-automation-id=GoogleSignInButton], "
+           "[data-automation-id=SignInWithEmailButton], [data-automation-id=createAccountSubmitButton], "
+           "[data-automation-id=signInSubmitButton]")
 #: Already applied: Workday says so on the job page or instead of the form.
 WD_APPLIED = re.compile(r"you.ve already applied|you have already applied|already (been )?submitted an application", re.I)
 #: The company has moved its applications off Workday (Kraft Heinz, 2026-12-18: "Applications through
@@ -1811,7 +1817,7 @@ def _wd_enter(page, url: str) -> str:
     resp = page.goto(wd_english(url), wait_until="domcontentloaded", timeout=60000)
     if resp is not None and resp.status in (404, 410):
         return "closed"
-    _wd_wait(page, "[data-automation-id=adventureButton], " + WD_FORM + ", [data-automation-id=errorMessage]", 25)
+    _wd_wait(page, "[data-automation-id=adventureButton], " + WD_NEXT + ", [data-automation-id=errorMessage]", 25)
     _wd_language(page)
     text = _text(page, 8000)
     if WD_APPLIED.search(text):
@@ -1824,8 +1830,7 @@ def _wd_enter(page, url: str) -> str:
     if not apply_btn.count():
         return "closed" if sites.CLOSED.search(text) or "doesn't exist" in text else "none"
     apply_btn.first.click(timeout=10000)
-    _wd_wait(page, "[data-automation-id=applyManually], [data-automation-id=GoogleSignInButton], "
-                   "[data-automation-id=SignInWithEmailButton], " + WD_FORM, 20)
+    _wd_wait(page, "[data-automation-id=applyManually], " + WD_NEXT, 20)
     manual = page.locator("[data-automation-id=applyManually]")
     if manual.count():
         # A link to .../apply/applyManually: opened by its address, not clicked (the dialog still
@@ -1835,7 +1840,7 @@ def _wd_enter(page, url: str) -> str:
             page.goto(href, wait_until="domcontentloaded", timeout=60000)
         else:
             manual.first.click(timeout=10000, force=True)
-        _wd_wait(page, "[data-automation-id=GoogleSignInButton], [data-automation-id=SignInWithEmailButton], " + WD_FORM, 25)
+        _wd_wait(page, WD_NEXT, 30)
     if WD_APPLIED.search(_text(page, 8000)):
         return "applied"
     if page.locator("[data-automation-id=GoogleSignInButton]").count():
