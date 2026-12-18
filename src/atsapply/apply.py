@@ -1743,6 +1743,65 @@ def _wd_google(page) -> bool:
     return not page.locator("[data-automation-id=GoogleSignInButton]").count() and "myworkday" in page.url
 
 
+#: Workday's own account pages (a company without "Sign in with Google": PUMA, 2026-12-18).
+WD_CREATE = "[data-automation-id=createAccountSubmitButton]"
+WD_SIGNIN = "[data-automation-id=signInSubmitButton]"
+WD_VERIFY = re.compile(r"verify your (email|account)|verification (email|link)|check your (email|inbox)|confirm your email", re.I)
+WD_EXISTS = re.compile(r"already (exists|in use|registered)|an account (with this email|already)", re.I)
+
+
+def wd_password() -> str:
+    """One password for every company's Workday account: ``WORKDAY_PASSWORD``, only ever from .env."""
+    return os.environ.get("WORKDAY_PASSWORD", "")
+
+
+def _wd_fill(page, auto_id: str, value: str) -> None:
+    box = page.locator(f"input[data-automation-id={auto_id}]").first
+    box.click(timeout=5000)
+    box.fill(value)
+
+
+def _wd_account(page) -> str:
+    """Workday's own account, for a company without Google sign-in: created with the operator's
+    email and WORKDAY_PASSWORD (its privacy consent ticked), or signed in to when it exists.
+    Returns "form", "login" (no password, a wrong one, or a code by email: the operator's) ."""
+    from src.autofill.facts import load_facts
+
+    email, password = str((load_facts().values or {}).get("email") or ""), wd_password()
+    if not email or not password:
+        return "login"
+    for attempt in range(2):
+        if page.locator(WD_CREATE).count() and page.locator(WD_CREATE).first.is_visible():
+            _wd_fill(page, "email", email)
+            _wd_fill(page, "password", password)
+            _wd_fill(page, "verifyPassword", password)
+            tick = page.locator("input[data-automation-id=createAccountCheckbox]")
+            if tick.count() and not tick.first.is_checked():
+                tick.first.check(timeout=5000, force=True)
+            page.locator(WD_CREATE).first.click(timeout=8000, force=True)
+        elif page.locator(WD_SIGNIN).count():
+            _wd_fill(page, "email", email)
+            _wd_fill(page, "password", password)
+            page.locator(WD_SIGNIN).first.click(timeout=8000, force=True)
+        else:
+            break
+        _wd_wait(page, "[data-automation-id=pageFooterNextButton], [data-automation-id=errorMessage], " + WD_SIGNIN, 25)
+        time.sleep(2)
+        text = _text(page, 8000)
+        if page.locator("[data-automation-id=pageFooterNextButton]").count():
+            return "form"
+        if WD_VERIFY.search(text):
+            return "login"
+        if attempt == 0 and WD_EXISTS.search(text):
+            link = page.locator("[data-automation-id=signInLink]")
+            if link.count():
+                link.first.click(timeout=5000, force=True)
+                _wd_wait(page, WD_SIGNIN, 10)
+                continue
+        break
+    return "form" if page.locator("[data-automation-id=pageFooterNextButton]").count() else "login"
+
+
 def _wd_enter(page, url: str) -> str:
     """The job page in English, Apply, Apply Manually, signed in with Google: the form."""
     try:
@@ -1784,8 +1843,13 @@ def _wd_enter(page, url: str) -> str:
             return "login"
         _wd_wait(page, WD_FORM, 40)
         _wd_language(page)
-    elif page.locator("[data-automation-id=SignInWithEmailButton], [data-automation-id=createAccountLink]").count():
-        return "login"  # no Google sign-in here: an account by email is the operator's call for now
+    elif page.locator("[data-automation-id=SignInWithEmailButton]").count():
+        page.locator("[data-automation-id=SignInWithEmailButton]").first.click(timeout=8000)
+        _wd_wait(page, WD_SIGNIN + ", " + WD_CREATE, 15)
+    if page.locator(WD_CREATE + ", " + WD_SIGNIN).count():
+        if _wd_account(page) != "form":
+            return "login"
+        _wd_language(page)
     _wd_wait(page, WD_FORM, 25)
     if WD_APPLIED.search(_text(page, 8000)):
         return "applied"

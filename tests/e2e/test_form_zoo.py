@@ -82,6 +82,15 @@ def test_workday_questionnaire_and_one_resume(zoo) -> None:
     no_errors(page)
 
 
+def test_a_box_for_robots_is_never_filled(zoo) -> None:
+    """Workday's "beecatcher" (PUMA's Create Account): filling it marks the applicant a robot.
+    The email beside it, in the same form, is still filled."""
+    page = zoo.open("https://puma.wd502.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_honeypot.html")
+    assert zoo.value(page, "#em") == "test@example.com"
+    assert (zoo.value(page, "#web"), zoo.value(page, "#site2")) == ("", "")
+    no_errors(page)
+
+
 # ---------------------------------------------------------------------------
 # SuccessFactors (HSBC, Yash)
 # ---------------------------------------------------------------------------

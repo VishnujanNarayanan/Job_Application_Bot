@@ -697,6 +697,15 @@
     return boxKeys.get(box);
   }
 
+  const HONEYPOT_WORDS = /for robots only|if you.?re (a )?human|leave (this )?(field )?(blank|empty)|do not (fill|enter|complete) (this|if)/i;
+  function honeypot(el) {
+    if (/beecatcher|honeypot|hpot/i.test((el.getAttribute('data-automation-id') || '') + ' ' + (el.className || '') + ' ' + (el.id || ''))) return true;
+    // Only the field's own small box: a whole form holding the trap's words is not a trap.
+    const box = el.closest('[data-automation-id^="formField"]') || el.parentElement;
+    const own = box && textOf(box).length <= 250 ? textOf(box) : '';
+    return HONEYPOT_WORDS.test((el.getAttribute('aria-label') || '') + ' ' + (el.labels && el.labels[0] ? textOf(el.labels[0]) : '') + ' ' + own);
+  }
+
   function scan() {
     const fields = [];
     const groups = new Map();
@@ -717,6 +726,10 @@
       // A listbox button (Workday's dropdowns) is a question, though its type is "button".
       if (NATIVE.test(el.tagName) && el.tagName !== 'BUTTON' && SKIP_TYPES.includes(type)) continue;
       if (/captcha/i.test((el.name || '') + (el.id || '') + (el.className || ''))) continue;
+      // A trap for bots (a honeypot): never filled, or the application reads as a robot's.
+      // Workday's "beecatcher" ("Enter website. This input is for robots only, do not enter if
+      // you're human", PUMA's Create Account, 2026-12-18), and any box that says so.
+      if (honeypot(el)) { handled.add(el); continue; }
       // A date picker's own parts are no question: its wrapper around the real box
       // (SmartRecruiters' trigger holds the From box, and its text is the month list
       // "Jan Feb Mar ... Dec"), and the calendar's month grid and year spinner (#290).
