@@ -330,3 +330,17 @@ def test_ashby_autofill_helper_is_no_question_and_group_titles_say_required(zoo)
     assert heard["options"] == ["Recruiter", "Referral", "Website", "Linkedin", "Job alerts email"]
     assert zoo.value(page, "#h3") is True                                                 # "Company website" -> Website
 
+
+
+def test_workday_dropdown_options_are_read_by_the_bot(zoo) -> None:
+    """JLL's Workday (2026-12-18): a question's dropdown went to the rules (and to Telegram) with no
+    options, so an acknowledgement-only list ("I Acknowledge") was asked instead of ticked. The bot
+    opens each one first and reads its options."""
+    page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_questions.html",
+                    auto={"jobId": "job-1", "noFiles": True})
+    sent = [f for name, body in zoo.calls if name == "/autofill/match" for f in body.get("fields", [])
+            if "artificial intelligence" in (f.get("label") or "")]
+    assert sent and "I Acknowledge" in sent[-1].get("options", []), sent
+    page.wait_for_timeout(3000)
+    assert zoo.value(page, "#ai") == "I Acknowledge"
+    assert (zoo.value(page, "#q1"), zoo.value(page, "#q3")) == ("Yes", "No")

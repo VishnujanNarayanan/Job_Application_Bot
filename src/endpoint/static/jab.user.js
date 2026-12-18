@@ -1242,7 +1242,7 @@
     const box = input.closest('[class*="control" i]') || input.parentElement;
     const now = () => deepAll('[role="option"]').filter((o) => visible(o) && !o.closest('#' + PANEL_ID));
     const before = new Set(now());
-    const tries = [
+    const tries = el.tagName === 'BUTTON' ? [() => pressOn(el)] : [
       () => pressOn(box || input),
       () => { input.focus(); input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, bubbles: true })); },
       () => { const b = input.parentElement && input.parentElement.querySelector('button'); if (b) pressOn(b); },
@@ -1280,6 +1280,12 @@
     }
     peekOptions.last = key(list);
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+    // A button's list that Escape leaves open (Workday): the button pressed again shuts it.
+    if (el.tagName === 'BUTTON') {
+      await sleep(120);
+      if (el.getAttribute('aria-expanded') === 'true' || read().length) pressOn(el);
+      for (let i = 0; i < 10 && read().length; i++) await sleep(100);
+    }
     if (input.blur) input.blur();
     await sleep(80);
     return list.slice(0, 300);
@@ -1294,7 +1300,11 @@
       if (f.type !== 'combobox' || (f.options && f.options.length)) continue;
       const r = refs.get(f.ref);
       const el = r && r.els[0];
-      if (!el || el.tagName === 'BUTTON' || !visible(el)) continue;
+      // A button that opens a list is read too when it is a form's question (Workday's: their
+      // options went to the rules and to Telegram as none, 2026-12-18); never a header menu.
+      const formButton = el.tagName === 'BUTTON' && el.getAttribute('aria-haspopup') === 'listbox'
+        && !el.closest('header, [data-automation-id="utilityMenuButton"]') && !!el.closest('fieldset, [data-automation-id^="formField"]');
+      if (!el || (el.tagName === 'BUTTON' && !formButton) || !visible(el)) continue;
       // A location / city box only ever offers what is typed.
       // So does a school or employer box: its list is a few hundred of thousands, read by typing.
       // Only a box NAMED so: "How did you hear about our company?" is an ordinary list.
