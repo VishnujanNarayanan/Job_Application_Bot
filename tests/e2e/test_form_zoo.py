@@ -344,3 +344,18 @@ def test_workday_dropdown_options_are_read_by_the_bot(zoo) -> None:
     page.wait_for_timeout(3000)
     assert zoo.value(page, "#ai") == "I Acknowledge"
     assert (zoo.value(page, "#q1"), zoo.value(page, "#q3")) == ("Yes", "No")
+
+
+def test_dropdowns_not_read_in_one_pass_are_read_in_the_next(zoo) -> None:
+    """JLL's Workday (2026-12-18): a page of many dropdowns ran out of the 15 s for reading them, and
+    the last two went to Telegram with no options. Those left are read, and answered, in a pass of
+    their own (here with a budget so small that each pass reads only one or two)."""
+    page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_questions.html",
+                    auto={"jobId": "job-1", "noFiles": True, "readBudgetMs": 1})
+    page.wait_for_timeout(6000)
+    sent = [f for name, body in zoo.calls if name == "/autofill/match" for f in body.get("fields", [])
+            if f.get("type") == "combobox" and f.get("label")]
+    assert sent and all(f.get("options") or f.get("typeahead") for f in sent), [
+        (f["label"][:40], f.get("options")) for f in sent if not f.get("options")]
+    assert zoo.value(page, "#ai") == "I Acknowledge"
+    assert (zoo.value(page, "#q1"), zoo.value(page, "#q3")) == ("Yes", "No")

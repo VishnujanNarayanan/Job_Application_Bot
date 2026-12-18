@@ -1275,7 +1275,9 @@
     for (let i = 0; i < 20 && list.length; i++) {
       await sleep(100);
       const again = texts(read());
-      if (key(again) === key(list) && (key(list) !== peekOptions.last || i >= 15)) break;
+      // A button's list is only ever options that came with its own press (``before``): the same
+      // Yes / No as the last one is its own, read at once (JLL's twelve took the whole budget).
+      if (key(again) === key(list) && (el.tagName === 'BUTTON' || key(list) !== peekOptions.last || i >= 15)) break;
       list = again;
     }
     peekOptions.last = key(list);
@@ -1294,12 +1296,15 @@
   // Each dropdown of this pass with no options read yet: its options (or that it is a typeahead).
   // Within a time budget, so a page of many lists still fills.
   async function readDropdowns(fields) {
-    const until = Date.now() + 15000;
+    const until = Date.now() + ((AUTO && AUTO.readBudgetMs) || 15000);  // tests set a small one
     for (const f of fields) {
-      if (Date.now() > until) break;
       if (f.type !== 'combobox' || (f.options && f.options.length)) continue;
       const r = refs.get(f.ref);
       const el = r && r.els[0];
+      // Read in an earlier pass: kept on a question's button (a fixed list; never a State that
+      // follows its Country).
+      if (el && el.__jabOptions) { f.options = el.__jabOptions; continue; }
+      if (Date.now() > until) { readLeft = true; f.later = true; continue; }  // the rest in the next pass
       // A button that opens a list is read too when it is a form's question (Workday's: their
       // options went to the rules and to Telegram as none, 2026-12-18); never a header menu.
       const formButton = el.tagName === 'BUTTON' && el.getAttribute('aria-haspopup') === 'listbox'
@@ -1311,7 +1316,7 @@
       if ((f.label || '').length < 50 && /^(your |current |previous |most recent )?(location|city|address|town|school|university|college|institut\w*|employer|company)( name)?\b/i.test(f.label || '')) { f.typeahead = true; continue; }
       try {
         const opts = await peekOptions(el);
-        if (opts.length) { f.options = opts; r.options = opts; } else f.typeahead = true;
+        if (opts.length) { f.options = opts; r.options = opts; if (formButton && el.closest('fieldset')) el.__jabOptions = opts; } else f.typeahead = true;
       } catch (e) { /* left as it was */ }
     }
   }
@@ -1554,6 +1559,7 @@
       // Not all read yet: the next pass goes on (an early pick could miss a better choice).
       trace('tree read in part: ' + read.tree.length + ' options so far');
       readLeft = true;  // the pass that ends now starts the next one itself (JLL 2026-12-18: none came)
+      retryEls.push(el);  // and scans this box again
       close();
       return false;
     }
@@ -2231,6 +2237,13 @@
       // The bots only: they answer unattended, so a list is read before anything is chosen.
       // By hand, the operator sees the list, and filling stays as quick as it was.
       if (AUTO) await readDropdowns(fields);
+      // A list not read yet waits for the next pass: answered now, it would go out with no options.
+      for (let i = fields.length - 1; i >= 0; i--) {
+        if (!fields[i].later) continue;
+        const r = refs.get(fields[i].ref);
+        if (r) r.els.forEach((x) => retryEls.push(x));
+        fields.splice(i, 1);
+      }
       fields.forEach((f) => {
         const r = refs.get(f.ref);
         Object.assign(r, { required: f.required, ftype: f.type, options: f.options });
@@ -2269,6 +2282,12 @@
       say(summary());
     } finally {
       busy = false;
+      // Boxes left for a later pass are scanned again: each field's every element let go.
+      if (retryEls.length) {
+        const left = new Set(retryEls);
+        retryEls.length = 0;
+        for (const r of refs.values()) if (r.els.some((x) => left.has(x))) r.els.forEach((x) => handled.delete(x));
+      }
       window.__jabPasses = (window.__jabPasses || 0) + 1;
       // A list read only in part goes on in a pass of its own (at most 8 in a row). The bot sees
       // the page busy meanwhile, so it does not go on to Next with the field still empty.
@@ -2280,6 +2299,7 @@
   }
   let again = false;
   let readLeft = false;
+  const retryEls = [];
   let readRuns = 0;
 
   // Workday and other single-page forms swap in each step without a reload.
