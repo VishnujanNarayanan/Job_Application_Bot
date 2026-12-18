@@ -1415,8 +1415,14 @@
   // list, which is searched again.
   const PROMPT_OPTS = '[data-automation-id="promptOption"], [data-automation-id="promptLeafNode"], [role="option"]';
 
+  // A search that found nothing: Workday says "No Items." in the list it opens.
+  const promptEmpty = () => [...document.querySelectorAll('[data-automation-id="activeListContainer"], [role="listbox"]')]
+    .some((l) => visible(l) && /^\s*no (items|results|matches)\b/i.test(textOf(l)));
+
   async function choosePrompt(el, wants) {
-    const deadline = Date.now() + FIELD_BUDGET_MS;
+    // Longer than one field's usual budget: a saved answer from another company's list is tried,
+    // then the rule's choices down to "Not Listed" (Accenture, 2026-12-18), each a search.
+    const deadline = Date.now() + 4 * FIELD_BUDGET_MS;
     const box = promptBox(el);
     const chosen = () => !!(box && box.querySelector('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li'));
     for (const want of wants) {
@@ -1433,6 +1439,7 @@
         while (!hit && Date.now() < until) {
           const opts = [...document.querySelectorAll(PROMPT_OPTS)].filter((o) => visible(o) && !o.closest('#' + PANEL_ID));
           hit = bestOption(opts, [want]);
+          if (!hit && promptEmpty()) break;  // nothing by that name: the next choice at once
           if (!hit) await sleep(POLL_MS);
         }
         if (!hit) break;
