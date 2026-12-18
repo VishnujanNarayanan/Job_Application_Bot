@@ -1419,60 +1419,115 @@
   const promptEmpty = () => [...document.querySelectorAll('[data-automation-id="activeListContainer"], [role="listbox"]')]
     .some((l) => visible(l) && /^\s*no (items|results|matches)\b/i.test(textOf(l)));
 
+  // Workday's search-and-pick list, read whole: a click shows its top level, where a category
+  // (a chevron, no tick box) opens its own options in place (Accenture's How Did You Hear: nine
+  // categories, "Not Listed" under Other). Every option with its category, read once per field.
+  const PROMPT_ITEM = '[data-automation-id="activeListContainer"] [data-automation-id="menuItem"]';
+  const itemLabel = (it) => {
+    const o = it.querySelector('[data-automation-id="promptOption"]');
+    return ((o && (o.getAttribute('data-automation-label') || o.textContent)) || it.textContent || '').trim();
+  };
+  const isCategory = (it) => !it.querySelector('input') && !!it.querySelector('svg');
+  const shownItems = () => [...document.querySelectorAll(PROMPT_ITEM)].filter(visible);
+
+  async function promptTree(el, listNow, deadline) {
+    const until = async (test, ms) => {
+      const end = Math.min(deadline, Date.now() + ms);
+      while (Date.now() < end) { if (test()) return true; await sleep(50); }
+      return test();
+    };
+    const top = shownItems().map((it) => ({ label: itemLabel(it), category: isCategory(it) }));
+    const tree = top.filter((t) => !t.category).map((t) => ({ label: t.label, path: [] }));
+    for (const cat of top.filter((t) => t.category)) {
+      if (Date.now() >= deadline) return null;
+      const item = shownItems().find((it) => itemLabel(it) === cat.label);
+      if (!item) return null;
+      const before = listNow();
+      pressOn(item.querySelector('[data-automation-id="promptOption"]') || item);
+      if (!await until(() => listNow() && listNow() !== before, 2000)) return null;
+      for (const it of shownItems()) tree.push({ label: itemLabel(it), path: [cat.label] });
+      // Back to the top level: closed and opened again.
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await sleep(80);
+      el.focus();
+      pressOn(el);
+      if (!await until(() => shownItems().some((it) => itemLabel(it) === top[0].label), 2000)) return null;
+    }
+    return tree;
+  }
+
+  // The first of ``wants`` the list has: the same name, else a name holding it or held by it.
+  function pickFromTree(tree, wants) {
+    for (const want of wants) {
+      const w = n(String(want));
+      const hit = tree.find((t) => n(t.label) === w)
+        || (w.length >= 4 && tree.find((t) => n(t.label).includes(w) || (n(t.label).length >= 4 && w.includes(n(t.label)))));
+      if (hit) return { want, hit };
+    }
+    return null;
+  }
+
   async function choosePrompt(el, wants) {
-    // Longer than one field's usual budget: a saved answer from another company's list is tried,
-    // then the rule's choices down to "Not Listed" (Accenture, 2026-12-18), each a search.
-    const deadline = Date.now() + 6 * FIELD_BUDGET_MS;
+    const deadline = Date.now() + FIELD_BUDGET_MS;
     const box = promptBox(el);
     const chosen = () => !!(box && box.querySelector('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li'));
-    // What the list shows with nothing searched: a search Workday finds nothing for shows it again
-    // (Accenture's categories, not "No Items"), so that list after a search = no such choice.
-    // Its whole shown text: textOf leaves controls out, and this list is nothing but options (it
-    // read "" on every search, so a search that found nothing waited 3 s each, Accenture).
+    // The list's whole shown text (textOf leaves controls out, and this list is all options).
     const listNow = () => [...document.querySelectorAll('[data-automation-id="activeListContainer"]')]
       .filter(visible).map((l) => (l.innerText || '').trim()).join('|');
+    const trace = (m) => { if (window.__jabTrace) console.log('[jab prompt] ' + m); };
+    const close = () => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     el.focus();
     pressOn(el);
-    await sleep(900);
-    const unfiltered = listNow();
-    const trace = (m) => { if (window.__jabTrace) console.log('[jab prompt] ' + m); };
-    trace('start; unfiltered=' + JSON.stringify(unfiltered.slice(0, 60)) + ' wants=' + JSON.stringify(wants));
+    for (let t = 0; t < 12 && !shownItems().length; t++) await sleep(POLL_MS);
+    // Read whole only a list of categories: a flat one (a Field of Study's hundreds) is searched.
+    const tree = el.__jabTree || (shownItems().some(isCategory) ? await promptTree(el, listNow, deadline) : null);
+    if (tree && tree.length) {
+      el.__jabTree = tree;
+      const found = pickFromTree(tree, wants);
+      trace('tree of ' + tree.length + ' options; pick ' + JSON.stringify(found && [found.want, found.hit.path, found.hit.label]));
+      if (!found) { close(); return false; }
+      for (const step of [...found.hit.path, found.hit.label]) {
+        let item = null;
+        for (let t = 0; t < 30 && !item; t++) {
+          item = shownItems().find((it) => itemLabel(it) === step);
+          if (!item) await sleep(POLL_MS);
+        }
+        if (!item) { trace('lost ' + step); close(); return false; }
+        const tickBox = item.querySelector('input[type="checkbox"], input[type="radio"]');
+        pressOn(tickBox || item.querySelector('[data-automation-id="promptOption"]') || item);
+        await sleep(300);
+      }
+      for (let t = 0; t < 20 && !chosen(); t++) await sleep(POLL_MS);
+      close();
+      return chosen();
+    }
+    // No list to read (a box that lists only what is typed): each choice searched in turn.
     for (const want of wants) {
-      if (Date.now() >= deadline) { trace('out of time before ' + want); break; }
-      trace('try ' + want + ' at ' + (deadline - Date.now()) + 'ms left');
+      if (Date.now() >= deadline) break;
       el.focus();
       setNative(el, String(want));
       fire(el, 'input');
       for (const t of ['keydown', 'keypress', 'keyup']) {
         el.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
       }
-      const searched = Date.now();
-      for (let level = 0; level < 3 && !chosen(); level++) {
-        let hit = null;
-        const until = Math.min(deadline, Date.now() + 3000);
-        while (!hit && Date.now() < until && !chosen()) {  // one match: Workday picks it on Enter
-          // Still the unfiltered list a moment after the search: nothing by that name.
-          if (level === 0 && unfiltered && Date.now() - searched > 1100 && listNow() === unfiltered) break;
-          const opts = [...document.querySelectorAll(PROMPT_OPTS)].filter((o) => visible(o) && !o.closest('#' + PANEL_ID));
-          hit = level === 0 && listNow() === unfiltered ? null : bestOption(opts, [want]);
-          if (!hit && promptEmpty()) break;  // nothing by that name: the next choice at once
-          if (!hit) await sleep(POLL_MS);
-        }
-        if (!hit) break;
+      let hit = null;
+      const until = Math.min(deadline, Date.now() + 1500);  // then the next choice
+      while (!hit && Date.now() < until && !chosen()) {  // one match: Workday picks it on Enter
+        const opts = [...document.querySelectorAll(PROMPT_OPTS)].filter((o) => visible(o) && !o.closest('#' + PANEL_ID));
+        hit = bestOption(opts, [want]);
+        if (!hit && promptEmpty()) break;
+        if (!hit) await sleep(POLL_MS);
+      }
+      if (hit && !chosen()) {
         const tickBox = hit.querySelector('input[type="checkbox"], input[type="radio"]');
         pressOn(tickBox || hit);
         await sleep(500);
       }
-      if (chosen()) {
-        trace('chosen with ' + want);
-        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        return true;
-      }
-      trace('no ' + want + '; list now ' + JSON.stringify(listNow().slice(0, 60)));
+      if (chosen()) { close(); return true; }
       setNative(el, '');
       fire(el, 'input');
     }
-    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    close();
     return false;
   }
 
