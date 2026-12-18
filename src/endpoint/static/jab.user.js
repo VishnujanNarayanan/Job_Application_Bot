@@ -1485,30 +1485,39 @@
   const isCategory = (it) => !it.querySelector('input') && !!it.querySelector('svg');
   const shownItems = () => [...document.querySelectorAll(PROMPT_ITEM)].filter(visible);
 
+  // Read in parts when one field's 8 s are not enough (Accenture's nine categories): what was read
+  // is kept for the page, and the next pass goes on from the next category.
+  const promptTrees = new Map();
   async function promptTree(el, listNow, deadline) {
     const until = async (test, ms) => {
       const end = Math.min(deadline, Date.now() + ms);
       while (Date.now() < end) { if (test()) return true; await sleep(50); }
       return test();
     };
-    const top = shownItems().map((it) => ({ label: itemLabel(it), category: isCategory(it) }));
-    const tree = top.filter((t) => !t.category).map((t) => ({ label: t.label, path: [] }));
-    for (const cat of top.filter((t) => t.category)) {
-      if (Date.now() >= deadline) return null;
+    const key = location.pathname + '|' + (labelOf(el) || el.id || '');
+    const st = promptTrees.get(key) || { tree: null, done: new Set(), top: null };
+    promptTrees.set(key, st);
+    if (!st.top) {
+      st.top = shownItems().map((it) => ({ label: itemLabel(it), category: isCategory(it) }));
+      st.tree = st.top.filter((t) => !t.category).map((t) => ({ label: t.label, path: [] }));
+    }
+    for (const cat of st.top.filter((t) => t.category && !st.done.has(t.label))) {
+      if (Date.now() >= deadline - 600) return { tree: st.tree, whole: false };
       const item = shownItems().find((it) => itemLabel(it) === cat.label);
-      if (!item) return null;
+      if (!item) return { tree: st.tree, whole: false };
       const before = listNow();
       pressOn(item.querySelector('[data-automation-id="promptOption"]') || item);
-      if (!await until(() => listNow() && listNow() !== before, 2000)) return null;
-      for (const it of shownItems()) tree.push({ label: itemLabel(it), path: [cat.label] });
+      if (!await until(() => listNow() && listNow() !== before, 2000)) return { tree: st.tree, whole: false };
+      for (const it of shownItems()) st.tree.push({ label: itemLabel(it), path: [cat.label] });
+      st.done.add(cat.label);
       // Back to the top level: closed and opened again.
       el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await sleep(80);
       el.focus();
       pressOn(el);
-      if (!await until(() => shownItems().some((it) => itemLabel(it) === top[0].label), 2000)) return null;
+      if (!await until(() => shownItems().some((it) => itemLabel(it) === st.top[0].label), 2000)) return { tree: st.tree, whole: false };
     }
-    return tree;
+    return { tree: st.tree, whole: true };
   }
 
   // The first of ``wants`` the list has: the same name, else a name holding it or held by it.
@@ -1533,9 +1542,21 @@
     const close = () => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     el.focus();
     pressOn(el);
-    for (let t = 0; t < 12 && !shownItems().length; t++) await sleep(POLL_MS);
+    for (let t = 0; t < 25 && !shownItems().length; t++) await sleep(POLL_MS);
+    if (!shownItems().length) {  // a press on the box didn't open it (Ingram Micro): its list icon
+      const icon = (promptBox(el) || el.parentElement || document).querySelector('[data-automation-id="promptIcon"]');
+      if (icon) { pressOn(icon); for (let t = 0; t < 15 && !shownItems().length; t++) await sleep(POLL_MS); }
+    }
     // Read whole only a list of categories: a flat one (a Field of Study's hundreds) is searched.
-    const tree = el.__jabTree || (shownItems().some(isCategory) ? await promptTree(el, listNow, deadline) : null);
+    const read = el.__jabTree ? { tree: el.__jabTree, whole: true }
+      : (shownItems().some(isCategory) ? await promptTree(el, listNow, deadline) : null);
+    if (read && !read.whole) {
+      // Not all read yet: the next pass goes on (an early pick could miss a better choice).
+      trace('tree read in part: ' + read.tree.length + ' options so far');
+      close();
+      return false;
+    }
+    const tree = read && read.tree;
     if (tree && tree.length) {
       el.__jabTree = tree;
       const found = pickFromTree(tree, wants);

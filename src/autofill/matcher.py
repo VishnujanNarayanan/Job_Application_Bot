@@ -979,7 +979,7 @@ def _company_names(company: str) -> list[str]:
     return names
 
 
-_HEARD_DEFAULTS = ["Company website", "Company careers page", "Careers page", "Career site", "Careers website",
+_HEARD_DEFAULTS = ["Company website", "Corporate website", "Company careers page", "Corporate careers site", "Careers page", "Career site", "Careers website",
                    "Company site", "Website", "Job board", "Online", "Internet", "Other"]
 
 
