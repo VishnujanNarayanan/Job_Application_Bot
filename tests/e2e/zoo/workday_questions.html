@@ -13,7 +13,9 @@
 <div data-automation-id="formField-96dcdb45855401212037d8e3d000bab9"><fieldset><legend><div id="rich-label1"><div data-automation-id="richText"><p><b>All individuals employed by Acme must possess valid and current authorization to work in the country of employment. As such, are you currently legally authorized to work in the country where this job is located?</b><abbr title="required">*</abbr></p></div></div></legend>
   <div><button aria-haspopup="listbox" type="button" value="" aria-label=" Select One Required" name="q1" id="q1" data-opts="Select One|Yes|No">Select One</button><input type="text" value="" style="display:none"></div></fieldset></div>
 <div data-automation-id="formField-96dcdb4585540110922bdee3d000c0b9"><fieldset><legend><div id="rich-label2"><div data-automation-id="richText"><p><b>Acme is committed to not hiring employees who are not of the minimum legal age to work. For individuals under the age of 18 we have to confirm that they are legally entitled to work. Are you at least 18 years of age?</b><abbr title="required">*</abbr></p></div></div></legend>
-  <div><button aria-haspopup="listbox" type="button" value="" aria-label=" Select One Required" name="q2" id="q2" data-opts="Select One|Yes|No">Select One</button><input type="text" value="" style="display:none"></div></fieldset></div>
+  <div><button aria-haspopup="listbox" type="button" value="" aria-label="No Required" name="q2" id="q2" data-opts="Select One|Yes|No">No</button><input type="text" value="" style="display:none"></div></fieldset></div>
+<div data-automation-id="formField-q3"><fieldset><legend><div data-automation-id="richText"><p><b>Will you now or in the future require visa sponsorship to work in the country where this job is located?</b></p></div></legend>
+  <div><button aria-haspopup="listbox" type="button" value="" aria-label=" Select One Required" name="q3" id="q3" data-opts="Select One|Yes|No">Select One</button><input type="text" value="" style="display:none"></div></fieldset></div>
 <div role="group" aria-labelledby="Resume/CV-section"><h4 id="Resume/CV-section">Resume/CV</h4>
   <div data-automation-id="formField-"><label id="label48"><span>Upload a file (5MB max)<abbr aria-hidden="true">*</abbr></span></label>
     <div data-automation-id="attachments-FileUpload" aria-labelledby="label48"><div>
@@ -55,13 +57,14 @@ zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dat
     top(); });
 })();
 document.querySelectorAll('button[aria-haspopup=listbox]').forEach((b) => b.addEventListener('click', () => {
-  document.querySelectorAll('ul[role=listbox]').forEach((u) => u.remove());
+  // As Workday's: the last list is still on screen a moment after its pick (2026-12-18).
   const ul = document.createElement('ul'); ul.setAttribute('role', 'listbox');
   for (const t of b.dataset.opts.split('|')) {
     const li = document.createElement('li'); li.setAttribute('role', 'option'); li.textContent = t;
-    li.addEventListener('click', () => { b.textContent = t; ul.remove(); });
+    li.addEventListener('click', () => { b.textContent = t; b.setAttribute('aria-label', t + ' Required'); setTimeout(() => ul.remove(), 1500); });
     ul.appendChild(li);
   }
   document.body.appendChild(ul);
 }));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('ul[role=listbox]').forEach((u) => u.remove()); });
 </script></body></html>

@@ -74,7 +74,9 @@ def test_workday_questionnaire_and_one_resume(zoo) -> None:
     input) gets one copy, even as the script scans the page again."""
     zoo.job = {"found": True, "company": "Acme", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
     page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_questions.html")
-    assert (zoo.value(page, "#q1"), zoo.value(page, "#q2")) == ("Yes", "Yes")
+    # A draft's wrong "No" is answered again; and a "No" right after a "Yes" goes into its own
+    # question, not the one above whose list is still on screen (Accenture, 2026-12-18).
+    assert (zoo.value(page, "#q1"), zoo.value(page, "#q2"), zoo.value(page, "#q3")) == ("Yes", "Yes", "No")
     # No "Company website" in this tree: a search for it shows the categories again, so the
     # choices go on down to "Not Listed", which Workday picks on Enter (Accenture).
     chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")

@@ -375,7 +375,12 @@
       if (l && textOf(l)) return textOf(l);
     }
     const aria = el.getAttribute('aria-label');
-    if (aria && !PLACEHOLDER.test(aria)) return clean(aria);
+    // A dropdown button whose aria-label is its own value ("No Required", "Select One Required",
+    // Workday): the question is the fieldset's legend, whatever is chosen (a draft's "No" read as
+    // the question "No Required" was left alone, Accenture's work authorisation, 2026-12-18).
+    const ownValue = aria && el.getAttribute('aria-haspopup') === 'listbox'
+      && /\brequired\s*$/i.test(aria) && n(aria.replace(/\s*required\s*$/i, '')) === n(textOf(el));
+    if (aria && !PLACEHOLDER.test(aria) && !ownValue) return clean(aria);
     // A placeholder for a name (Workday's questionnaire dropdowns: aria-label " Select One
     // Required"): the question is the legend of the fieldset around it, often longer than
     // labelNear takes (Accenture's run to 230 characters, 2026-12-18).
@@ -855,7 +860,11 @@
         groups.get(key).els.push(el);
         continue;
       }
-      const had = hasValue(el) && !isFile;
+      // A Workday question's dropdown is answered again even when a saved application holds a value:
+      // the draft can hold a wrong one (Accenture's work authorisation read "No", 2026-12-18).
+      const redo = /myworkday(jobs|site)?\.com$/.test(location.hostname)
+        && el.matches('button[aria-haspopup="listbox"]') && !!el.closest('fieldset');
+      const had = hasValue(el) && !isFile && !redo;
       if (had && !OVERWRITE) { handled.add(el); prefilled.add(labelOf(el)); continue; }
       if (isFile && hasValue(el)) { handled.add(el); continue; }
 
@@ -1299,6 +1308,19 @@
     // 1. Open it: a click shows the whole list on most pick-lists (SuccessFactors, Workday).
     // react-select opens from its control box, not from the input inside it (Greenhouse's School).
     const control = input && input.closest('[class*="select__control"], [class*="-control"]');
+    // A dropdown that names no list of its own (Workday's question buttons): the list still open
+    // from the one before is closed first, or its options are taken for this one's (Accenture,
+    // 2026-12-18: the non-compete's "No" went into the work-authorisation question above it).
+    const ownsList = (input || el).getAttribute('aria-controls') || (input || el).getAttribute('aria-owns');
+    if (!ownsList && el.tagName === 'BUTTON') {
+      const stale = () => deepAll('[role="listbox"]').filter((l) => visible(l) && !l.closest('#' + PANEL_ID)
+        && !l.matches('[data-automation-id="selectedItemList"]') && !l.contains(el));
+      for (let t = 0; t < 15 && stale().length; t++) {
+        (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+        await sleep(100);
+      }
+      if (stale().length) return false;
+    }
     // Already open (a search before this one left it so): a press would close it.
     if ((input || el).getAttribute('aria-expanded') !== 'true') pressOn(control && control.contains(input) ? control : (input || el));
     let hit = await waitOption(input || el, wants, 800, deadline);
@@ -1335,8 +1357,14 @@
     }
     if (hit) {
       const inner = hit.querySelector('a, [role="menuitem"]');
+      const hitText = n(textOf(hit) || hit.textContent || '');
       pressOn(inner || hit);
       await sleep(200);
+      // A button shows what was chosen: it must be this one that changed.
+      if (!ownsList && el.tagName === 'BUTTON') {
+        for (let t = 0; t < 10 && n(textOf(el) || el.textContent || '') !== hitText; t++) await sleep(100);
+        if (n(textOf(el) || el.textContent || '') !== hitText) return false;
+      }
       return true;
     }
     // Close the list without choosing. Escape never submits. Emptied first: clearing the search
