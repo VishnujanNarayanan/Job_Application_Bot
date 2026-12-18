@@ -66,6 +66,16 @@ def _content(text: str) -> frozenset[str]:
     return frozenset(w for w in norm(text).split() if w not in _STOP)
 
 
+def _content_seq(text: str) -> list[str]:
+    return [w for w in norm(text).split() if w not in _STOP]
+
+
+def _in_order(words: list[str], part: list[str]) -> bool:
+    """``part`` side by side inside ``words``."""
+    n = len(part)
+    return n > 0 and any(words[i:i + n] == part for i in range(len(words) - n + 1))
+
+
 def _has_phrase(label: str, phrase: str) -> bool:
     """Whole-word phrase in a normalised label; a trailing ``*`` matches a word prefix, a
     leading ``^`` only the label's start ("^have you": a yes/no question, not "where have you")."""
@@ -642,6 +652,17 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
     if qc and ac:
         score = len(qc & ac) / len(qc | ac)
         if score < SAME and len(a.split()) >= 2 and _has_phrase(q, ask):
+            score = SAME + len(a) / 1000
+        # The same phrase with filler words between ("working from office" in "... working from the
+        # office?", 6sense 2026-12-17: a saved answer missed, the question asked): its content words
+        # in order, side by side among the question's. Only a short phrase (2-4 words, a word of
+        # substance at each end: "work from office"), never a whole saved question ("Are you serving
+        # notice period?" inside "If you are serving notice, your last working day?"), and in a
+        # question, not a paragraph of terms ("work-at-home" in a home-office checklist).
+        words = a.split()
+        if score < SAME and len(ac) >= 2 and len(words) <= 4 and "?" not in ask and len(qc) <= 15 \
+                and words[0] not in _STOP and words[-1] not in _STOP \
+                and _in_order(_content_seq(question), _content_seq(ask)):
             score = SAME + len(a) / 1000
         small, big = sorted((qc, ac), key=len)
         # A bare "No" / "Yes" (an option read as a question) is inside every question with that

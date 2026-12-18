@@ -301,11 +301,18 @@ def _multi(q: dict[str, Any]) -> bool:
 
 
 def _one_of(value: str, options: list[str]) -> str | None:
+    """The option the answer names, as the form wrote it. Exact first, then by its words: a
+    list may dress its options ("- Yes" / "- No", Greenhouse 2026-12-17: the LLM's "Yes" was
+    dropped and the question came without a suggestion)."""
+    from src.autofill.matcher import norm
+
     v = (value or "").strip().lower()
     for o in options:
         if o.strip().lower() == v:
             return o
-    return None
+    nv = norm(value or "")
+    hits = [o for o in options if nv and norm(o) == nv]
+    return hits[0] if len(hits) == 1 else None
 
 
 def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | None:

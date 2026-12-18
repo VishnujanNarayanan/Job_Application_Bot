@@ -92,6 +92,19 @@ def test_a_list_answer_must_be_one_of_its_options(monkeypatch) -> None:
     assert drafts.draft(q) is None
 
 
+def test_a_dressed_option_takes_the_answer_that_names_it(monkeypatch) -> None:
+    """Greenhouse's "- Yes" / "- No" (6sense, 2026-12-17): the LLM's "Yes" is that option, not dropped."""
+    import src.llm.client as client
+
+    monkeypatch.setattr(drafts, "advert", lambda ids: "")
+    q = {"question": "Would you be comfortable working in a hybrid mode?", "options": ["- Yes", "- No"], "type": "combobox"}
+    monkeypatch.setattr(client, "complete", lambda model, prompt, system=None: drafts.Draft(
+        can_answer=True, answer="Yes", source="saved answers"))
+    assert drafts.draft(q) == {"answer": "- Yes", "source": "saved answers", "by": "llm"}
+    # Two options alike once dressing is gone: neither is guessed.
+    assert drafts._one_of("30 days", ["<30 days", ">30 days"]) is None
+
+
 def test_the_prompt_carries_the_options_and_no_private_facts(monkeypatch) -> None:
     from src.autofill.facts import Facts, Salary
 
