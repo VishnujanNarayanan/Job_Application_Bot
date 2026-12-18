@@ -1930,6 +1930,39 @@ def wd_settle(page, limit_s: float = 25) -> None:
         time.sleep(0.25)
 
 
+def _wd_step_name(page) -> str:
+    try:
+        return " ".join(page.locator("[data-automation-id=progressBarActiveStep]").all_inner_texts()).strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _wd_moved(page, before: str, limit_s: float = 40) -> bool:
+    """After Next: True once the active step changes; False on an error shown, or the button
+    enabled again for 4 s with no move."""
+    end = time.monotonic() + limit_s
+    idle_since = None
+    while time.monotonic() < end:
+        time.sleep(0.5)
+        now = _wd_step_name(page)
+        if now and now != before:
+            return True
+        try:
+            if page.locator("[data-automation-id=errorMessage]:visible, [data-automation-id=errorBanner]:visible").count():
+                return False
+            btn = page.locator("[data-automation-id=pageFooterNextButton]:visible")
+            ready = btn.count() and btn.first.is_enabled() and not btn.first.get_attribute("aria-disabled") == "true"
+        except Exception:  # noqa: BLE001 - redrawing
+            ready = False
+        if ready:
+            idle_since = idle_since or time.monotonic()
+            if time.monotonic() - idle_since >= 4:
+                return _wd_step_name(page) != before
+        else:
+            idle_since = None
+    return _wd_step_name(page) != before
+
+
 def wd_footer(page, site):
     """Workday's own footer button: Submit on the last step, else Next (Save and Continue)."""
     btn = page.locator("[data-automation-id=pageFooterNextButton]:visible")
@@ -2100,6 +2133,7 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         if nxt is None:
             break
         url_before, fields_before = page.url, page.evaluate(_FIELDS_SIG_JS)
+        step_before = _wd_step_name(page) if workday else None
         if sites.kind(job["site"]) == "successfactors":
             _sf_unstick(page)
         try:
@@ -2107,12 +2141,20 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         except Exception:  # noqa: BLE001 - covered (a busy layer, the bot's own panel): clicked from inside
             nxt.evaluate("e => e.click()")
         log.info("atsapply_next_page", job_id=job_id, step=step + 1)
+        if workday:
+            # Workday saves the step first (its button greyed): moved on once the progress bar
+            # shows the next step; refused only on its error, or the button back with no move
+            # (Accenture, 2026-12-18: judged at 2.5 s, mid-save, as "refused").
+            moved = _wd_moved(page, step_before)
+            if not moved:
+                return _fail(page, job, "next-refused", "skipped", "the site refused the form",
+                             problems(page) + empty_required(page))
         time.sleep(2.5)
         try:
             page.wait_for_load_state("networkidle", timeout=10000)
         except Exception:  # noqa: BLE001
             pass
-        if page.url == url_before and page.evaluate(_FIELDS_SIG_JS) == fields_before:
+        if not workday and page.url == url_before and page.evaluate(_FIELDS_SIG_JS) == fields_before:
             # Still the same page: it refused to move on (a box it wants is empty).
             return _fail(page, job, "next-refused", "skipped", "the site refused the form",
                          problems(page) + empty_required(page))
