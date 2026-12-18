@@ -1389,6 +1389,8 @@ def _open_form(page, site: sites.Site, url: str) -> str:
         pass
     if site.name == "successfactors":
         _sf_switch(page, url)
+    if site.name == "workday":
+        return _wd_enter(page, url)
     try:
         resp = page.goto(url, wait_until="domcontentloaded", timeout=60000)
     except Exception as exc:  # noqa: BLE001
@@ -1663,6 +1665,122 @@ def _sf_enter_once(page, url: str = "") -> str:
     return "form"
 
 
+# ---------------------------------------------------------------------------
+# Workday (#343): signed in with Google once in the bot's own Edge (AtsProfile-workday); each
+# company's "Sign in with Google" is then a click on the operator's account. Inspected on
+# Accenture, 2026-12-18 (tools/ats_inspect.py).
+# ---------------------------------------------------------------------------
+
+#: Workday's steps: My Information, My Experience, Application Questions, Voluntary
+#: Disclosures, (Self Identify,) Review: Next up to 7 times.
+WD_MAX_STEPS = 8
+WD_FORM = "[data-automation-id=progressBar], [data-automation-id=pageFooterNextButton], [data-automation-id=applyFlowPage]"
+#: Already applied: Workday says so on the job page or instead of the form.
+WD_APPLIED = re.compile(r"you.ve already applied|you have already applied|already (been )?submitted an application", re.I)
+
+
+def wd_english(url: str) -> str:
+    """The job in English: Workday follows the browser's (or the account's) language otherwise."""
+    m = re.match(r"(https://[^/]+)/(?:[a-z]{2}-[A-Z]{2}/)?(.*)", url)
+    return f"{m.group(1)}/en-US/{m.group(2)}" if m and "myworkday" in m.group(1) else url
+
+
+def _wd_wait(page, selector: str, seconds: float) -> bool:
+    try:
+        page.wait_for_selector(selector, timeout=seconds * 1000, state="visible")
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _wd_language(page) -> None:
+    """Back to English through Workday's own language menu (a page reload)."""
+    if "/en-US/" in page.url:
+        return
+    try:
+        page.locator("[data-automation-id=utilityMenuButton]").first.click(timeout=5000)
+        time.sleep(1)
+        page.locator("[role=menuitem], [role=option], [data-automation-id*=menuItem]").filter(
+            has_text=re.compile(r"^English( \(United States\))?$")).first.click(timeout=5000)
+        page.wait_for_load_state("domcontentloaded")
+        time.sleep(3)
+    except Exception:  # noqa: BLE001 - the form is still tried in whatever language
+        pass
+
+
+def _wd_google(page) -> bool:
+    """Workday's "Sign in with Google": Google opens in the same tab (or a popup) and shows the
+    operator's account, signed in once in this Edge. A password or a code asked = the operator's."""
+    context = page.context
+    before = set(context.pages)
+    page.locator("[data-automation-id=GoogleSignInButton]").first.click(timeout=8000)
+    for _ in range(40):  # up to ~40 s: Google's pages, then back on Workday
+        time.sleep(1)
+        pages = [p for p in context.pages if p not in before and not p.is_closed()]
+        g = pages[0] if pages else page
+        if "accounts.google" not in g.url:
+            if g is page and "myworkday" in page.url and not page.locator("[data-automation-id=GoogleSignInButton]").count():
+                return True
+            continue
+        if g.locator("input[type=password], input[type=tel], input[name=totpPin]").count():
+            return False  # Google wants the operator
+        acct = g.locator("[data-identifier], div[data-email], li div[data-authuser]")
+        if acct.count():
+            try:
+                acct.first.click(timeout=3000)
+            except Exception:  # noqa: BLE001
+                pass
+            continue
+        cont = g.get_by_role("button", name=re.compile(r"^(continue|allow|confirm)$", re.I))
+        if cont.count():
+            try:
+                cont.first.click(timeout=3000)
+            except Exception:  # noqa: BLE001
+                pass
+    return not page.locator("[data-automation-id=GoogleSignInButton]").count() and "myworkday" in page.url
+
+
+def _wd_enter(page, url: str) -> str:
+    """The job page in English, Apply, Apply Manually, signed in with Google: the form."""
+    try:
+        page.set_extra_http_headers({"Accept-Language": "en-US,en;q=0.9"})
+    except Exception:  # noqa: BLE001
+        pass
+    resp = page.goto(wd_english(url), wait_until="domcontentloaded", timeout=60000)
+    if resp is not None and resp.status in (404, 410):
+        return "closed"
+    _wd_wait(page, "[data-automation-id=adventureButton], " + WD_FORM + ", [data-automation-id=errorMessage]", 25)
+    _wd_language(page)
+    text = _text(page, 8000)
+    if WD_APPLIED.search(text):
+        return "applied"
+    if page.locator(WD_FORM).count():
+        return "form"  # a saved application, opened at its step
+    apply_btn = page.locator("[data-automation-id=adventureButton]")
+    if not apply_btn.count():
+        return "closed" if sites.CLOSED.search(text) or "doesn't exist" in text else "none"
+    apply_btn.first.click(timeout=10000)
+    _wd_wait(page, "[data-automation-id=applyManually], [data-automation-id=GoogleSignInButton], "
+                   "[data-automation-id=SignInWithEmailButton], " + WD_FORM, 20)
+    manual = page.locator("[data-automation-id=applyManually]")
+    if manual.count():
+        manual.first.click(timeout=10000)
+        _wd_wait(page, "[data-automation-id=GoogleSignInButton], [data-automation-id=SignInWithEmailButton], " + WD_FORM, 25)
+    if WD_APPLIED.search(_text(page, 8000)):
+        return "applied"
+    if page.locator("[data-automation-id=GoogleSignInButton]").count():
+        if not _wd_google(page):
+            return "login"
+        _wd_wait(page, WD_FORM, 40)
+        _wd_language(page)
+    elif page.locator("[data-automation-id=SignInWithEmailButton], [data-automation-id=createAccountLink]").count():
+        return "login"  # no Google sign-in here: an account by email is the operator's call for now
+    _wd_wait(page, WD_FORM, 25)
+    if WD_APPLIED.search(_text(page, 8000)):
+        return "applied"
+    return "form" if page.locator(WD_FORM).count() else "none"
+
+
 #: Most pages a form in steps may have before its Submit.
 MAX_STEPS = 5
 NEXT = re.compile(r"^\s*(next|continue|next step|save and continue|save & continue|proceed)\s*$", re.I)
@@ -1696,6 +1814,8 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
     state = _open_form(page, site, job["apply_url"])
     if state == "closed":
         return Outcome("closed", "the site says the job is closed", _shot(page, job_id, "closed"))
+    if state == "applied":
+        return Outcome("applied", "the site says this job was already applied for", _shot(page, job_id, "already-applied"))
     if state == "login":
         return Outcome("login", "the site wants an account before applying", _shot(page, job_id, "login"))
     if state == "none":
@@ -1718,7 +1838,7 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
     wait_filled(page)
     # A form in steps (SmartRecruiters: details, then the company's questions): each page is filled
     # and checked like a one-page form, then "Next"; Submit only on the last one.
-    for step in range(MAX_STEPS):
+    for step in range(WD_MAX_STEPS if sites.kind(job["site"]) == "workday" else MAX_STEPS):
         lever_location(page, log)
         if step == 0 and sites.kind(job["site"]) == "smartrecruiters":
             time.sleep(3)  # the resume is read, its entries opened
