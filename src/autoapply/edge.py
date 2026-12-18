@@ -162,21 +162,33 @@ HOME = "https://www.linkedin.com/feed/"
 ONSCREEN_AT = (40, 40)
 
 
-def offscreen(bounds: dict) -> bool:
+def offscreen(bounds: dict, screen: tuple | None = None) -> bool:
     """A window placed where no screen is: the old --window-position=-32000,-32000 launches left
-    every bot profile remembering -26214,-26214 (2026-12-16), so Edge kept reopening there."""
+    every bot profile remembering -26214,-26214 (2026-12-16), so Edge kept reopening there.
+    Given the screen it is on (``window.screen``: left, top, width, height), also one mostly off
+    its edge: under 60 % of its width on the screen, or its title bar off it (a window at -1037 on
+    a 1536-wide screen, 2026-12-18)."""
     left, top = bounds.get("left", 0), bounds.get("top", 0)
-    return left < -2000 or top < -2000 or left > 20000 or top > 20000
+    if left < -2000 or top < -2000 or left > 20000 or top > 20000:
+        return True
+    if not screen:
+        return False
+    x, y, w, h = screen
+    width = int(bounds.get("width") or 1000)
+    shown = min(left + width, x + w) - max(left, x)
+    return shown < 0.6 * min(width, w) or top < y - 20 or top > y + h - 80
 
 
-def _bring_onscreen(cdp, wid: int, bounds: dict) -> None:
+def _bring_onscreen(cdp, wid: int, bounds: dict, screen: tuple | None = None) -> None:
     """Move an off-screen window into the visible area. A minimised or maximised window can't be
     moved, so it is made normal first; Edge saves the new place in the profile, so it stays fixed."""
     if bounds.get("windowState") != "normal":
         cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "normal"}})
+    x, y, w, h = screen or (0, 0, 1400 + ONSCREEN_AT[0], 900 + ONSCREEN_AT[1])
     cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {
-        "left": ONSCREEN_AT[0], "top": ONSCREEN_AT[1],
-        "width": min(int(bounds.get("width") or 1200), 1400), "height": min(int(bounds.get("height") or 850), 900)}})
+        "left": x + ONSCREEN_AT[0], "top": y + ONSCREEN_AT[1],
+        "width": min(int(bounds.get("width") or 1200), 1400, w - ONSCREEN_AT[0]),
+        "height": min(int(bounds.get("height") or 850), 900, h - ONSCREEN_AT[1])}})
 
 
 def minimize(page) -> None:
@@ -188,8 +200,12 @@ def minimize(page) -> None:
         cdp = page.context.new_cdp_session(page)
         wid = cdp.send("Browser.getWindowForTarget")["windowId"]
         bounds = cdp.send("Browser.getWindowBounds", {"windowId": wid})["bounds"]
-        if offscreen(bounds):
-            _bring_onscreen(cdp, wid, bounds)
+        try:
+            screen = tuple(page.evaluate("[screen.availLeft || 0, screen.availTop || 0, screen.availWidth, screen.availHeight]"))
+        except Exception:  # noqa: BLE001 - no page to ask: the far-away test alone
+            screen = None
+        if offscreen(bounds, screen):
+            _bring_onscreen(cdp, wid, bounds, screen)
             bounds = dict(bounds, windowState="normal")
         if bool(_cfg().get("start_minimized", True)) and bounds.get("windowState") != "minimized":
             cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "minimized"}})

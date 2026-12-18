@@ -51,6 +51,29 @@ def test_moved_even_when_not_minimising(monkeypatch):
     assert len(sets) == 1 and (sets[0]["left"], sets[0]["top"]) == edge.ONSCREEN_AT
 
 
+def test_a_window_mostly_off_its_screen_is_offscreen():
+    """2026-12-18: a bot window at left -1037 on a 1536 x 912 screen, out of the operator's sight."""
+    screen = (0, 0, 1536, 912)
+    assert edge.offscreen({"left": -1037, "top": 0, "width": 1070}, screen)
+    assert edge.offscreen({"left": 1300, "top": 40, "width": 1070}, screen)
+    assert edge.offscreen({"left": 40, "top": 880, "width": 1070}, screen)
+    assert not edge.offscreen({"left": 40, "top": 40, "width": 1070}, screen)
+    assert not edge.offscreen({"left": -8, "top": -8, "width": 1552}, screen)  # maximised
+    assert not edge.offscreen({"left": 1940, "top": 0, "width": 1070}, (1920, 0, 1920, 1080))  # its own second screen
+
+
+def test_a_window_off_its_screen_is_put_back_inside_it(monkeypatch):
+    cdp = FakeCdp({"left": -1037, "top": 0, "width": 1070, "height": 908, "windowState": "normal"})
+    page = FakePage(cdp)
+    page.evaluate = lambda _js: [0, 0, 1536, 912]
+    monkeypatch.setattr(edge, "_cfg", lambda: {"start_minimized": True})
+    edge.minimize(page)
+    sets = [p["bounds"] for m, p in cdp.calls if m == "Browser.setWindowBounds"]
+    moved = next(b for b in sets if "left" in b)
+    assert (moved["left"], moved["top"]) == edge.ONSCREEN_AT and moved["left"] + moved["width"] <= 1536
+    assert sets[-1] == {"windowState": "minimized"}
+
+
 def test_offscreen_test():
     assert edge.offscreen({"left": -26214, "top": -26214})
     assert not edge.offscreen({"left": -8, "top": -8})  # a maximised window's normal edge
