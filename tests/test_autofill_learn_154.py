@@ -411,3 +411,11 @@ def test_an_asked_answer_is_kept_for_its_own_wording(files) -> None:
     assert _learn(files, [field])["added"] == 1  # its own row, not a correction of the other
     d = _one(load_facts(*files), q, "radio", options=["Yes", "No"])
     assert _fill(d) == ("fill", "Yes")
+
+
+@pytest.mark.parametrize("question", ["When would you be available if an offer was accepted?", "How soon can you join?"])
+def test_notice_against_ranges_goes_by_days(facts, question) -> None:
+    """Micron's Workday (2026-12-18): a learned "15" took "More than 2 months"; 15 days is within 1 month."""
+    facts.values["notice_days"] = 15
+    d = _one(facts, question, "select", options=MICRON_START)
+    assert _fill(d) == ("fill", "Within 1 month after offer acceptance")
