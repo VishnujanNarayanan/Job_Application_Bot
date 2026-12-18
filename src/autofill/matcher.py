@@ -1478,7 +1478,13 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
     if key == "field_of_study" and v.get("field_of_study"):
         return _study_answer(str(v["field_of_study"])), "fill"
     if key == "university" and v.get("university"):
-        return Answer(str(v["university"]), [str(v["university"])]), "fill"
+        # A school list is searched by name: the plain name, its short form, the name as written,
+        # then a list's own "Other" (Accenture's Workday knew no "... (UPES), Dehradun", 2026-12-18).
+        full = str(v["university"])
+        plain = re.sub(r"\s*\([^)]*\)", "", full).split(",")[0].strip()
+        short = re.findall(r"\(([A-Za-z.&]{2,10})\)", full)
+        alts = list(dict.fromkeys([plain, *short, full, "Other", "Not Listed", "Others"]))
+        return Answer(alts[0], alts), "fill"
     if key == "willing_to_relocate" and norm(str(v.get(key) or "")) == "yes":
         return Answer("Yes, I'm open to relocating.", ["Yes"]), "fill"
     return None
