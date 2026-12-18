@@ -1842,7 +1842,8 @@ def _wd_enter(page, url: str) -> str:
     resp = page.goto(wd_english(url), wait_until="domcontentloaded", timeout=60000)
     if resp is not None and resp.status in (404, 410):
         return "closed"
-    _wd_wait(page, "[data-automation-id=adventureButton], " + WD_NEXT + ", [data-automation-id=errorMessage]", 25)
+    _wd_wait(page, "[data-automation-id=adventureButton], [data-automation-id=continueButton], " + WD_NEXT
+             + ", [data-automation-id=errorMessage]", 25)
     _wd_cookies(page)
     _wd_language(page)
     text = _text(page, 8000)
@@ -1852,11 +1853,22 @@ def _wd_enter(page, url: str) -> str:
         return "moved"
     if page.locator(WD_FORM).count():
         return "form"  # a saved application, opened at its step
+    # An application started before: "Continue Application" in place of Apply, a link to its form
+    # (Accenture, 2026-12-18: the bot found no Apply and gave up on its own draft).
+    resume = page.locator("[data-automation-id=continueButton]")
     apply_btn = page.locator("[data-automation-id=adventureButton]")
-    if not apply_btn.count():
+    if resume.count():
+        href = resume.first.get_attribute("href") or ""
+        if href.startswith("http"):
+            page.goto(href, wait_until="domcontentloaded", timeout=60000)
+        else:
+            _wd_click(page, "[data-automation-id=continueButton]")
+        _wd_wait(page, WD_NEXT, 30)
+    elif not apply_btn.count():
         return "closed" if sites.CLOSED.search(text) or "doesn't exist" in text else "none"
-    _wd_click(page, "[data-automation-id=adventureButton]")
-    _wd_wait(page, "[data-automation-id=applyManually], " + WD_NEXT, 20)
+    else:
+        _wd_click(page, "[data-automation-id=adventureButton]")
+        _wd_wait(page, "[data-automation-id=applyManually], " + WD_NEXT, 20)
     manual = page.locator("[data-automation-id=applyManually]")
     if manual.count():
         # A link to .../apply/applyManually: opened by its address, not clicked (the dialog still
