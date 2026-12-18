@@ -1427,14 +1427,19 @@
     const chosen = () => !!(box && box.querySelector('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li'));
     // What the list shows with nothing searched: a search Workday finds nothing for shows it again
     // (Accenture's categories, not "No Items"), so that list after a search = no such choice.
+    // Its whole shown text: textOf leaves controls out, and this list is nothing but options (it
+    // read "" on every search, so a search that found nothing waited 3 s each, Accenture).
     const listNow = () => [...document.querySelectorAll('[data-automation-id="activeListContainer"]')]
-      .filter(visible).map((l) => textOf(l)).join('|');
+      .filter(visible).map((l) => (l.innerText || '').trim()).join('|');
     el.focus();
     pressOn(el);
     await sleep(900);
     const unfiltered = listNow();
+    const trace = (m) => { if (window.__jabTrace) console.log('[jab prompt] ' + m); };
+    trace('start; unfiltered=' + JSON.stringify(unfiltered.slice(0, 60)) + ' wants=' + JSON.stringify(wants));
     for (const want of wants) {
-      if (Date.now() >= deadline) break;
+      if (Date.now() >= deadline) { trace('out of time before ' + want); break; }
+      trace('try ' + want + ' at ' + (deadline - Date.now()) + 'ms left');
       el.focus();
       setNative(el, String(want));
       fire(el, 'input');
@@ -1459,9 +1464,11 @@
         await sleep(500);
       }
       if (chosen()) {
+        trace('chosen with ' + want);
         el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         return true;
       }
+      trace('no ' + want + '; list now ' + JSON.stringify(listNow().slice(0, 60)));
       setNative(el, '');
       fire(el, 'input');
     }
