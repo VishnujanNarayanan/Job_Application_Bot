@@ -1615,6 +1615,9 @@
         pressOn(tickBox || hit);
         await sleep(500);
       }
+      trace('search ' + JSON.stringify(want) + ': ' + (hit ? 'hit ' + JSON.stringify(clean(hit.textContent)) : 'none')
+        + ', shown ' + JSON.stringify([...document.querySelectorAll(PROMPT_OPTS)].filter(visible).map((o) => clean(o.textContent)).slice(0, 6))
+        + (promptEmpty() ? ' (empty)' : '') + ', chosen ' + chosen());
       if (chosen()) { close(); return true; }
       setNative(el, '');
       fire(el, 'input');
