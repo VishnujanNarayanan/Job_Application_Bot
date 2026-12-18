@@ -1677,6 +1677,9 @@ WD_MAX_STEPS = 8
 WD_FORM = "[data-automation-id=progressBar], [data-automation-id=pageFooterNextButton], [data-automation-id=applyFlowPage]"
 #: Already applied: Workday says so on the job page or instead of the form.
 WD_APPLIED = re.compile(r"you.ve already applied|you have already applied|already (been )?submitted an application", re.I)
+#: The company has moved its applications off Workday (Kraft Heinz, 2026-12-18: "Applications through
+#: Workday are no longer accepted. Please Apply through Eightfold."): the form here must not be used.
+WD_MOVED = re.compile(r"applications? (through|via|on) workday (are|is) no longer accepted|no longer accept(ing)? applications (through|via|on) workday", re.I)
 
 
 def wd_english(url: str) -> str:
@@ -1754,6 +1757,8 @@ def _wd_enter(page, url: str) -> str:
     text = _text(page, 8000)
     if WD_APPLIED.search(text):
         return "applied"
+    if WD_MOVED.search(text):
+        return "moved"
     if page.locator(WD_FORM).count():
         return "form"  # a saved application, opened at its step
     apply_btn = page.locator("[data-automation-id=adventureButton]")
@@ -1764,7 +1769,13 @@ def _wd_enter(page, url: str) -> str:
                    "[data-automation-id=SignInWithEmailButton], " + WD_FORM, 20)
     manual = page.locator("[data-automation-id=applyManually]")
     if manual.count():
-        manual.first.click(timeout=10000)
+        # A link to .../apply/applyManually: opened by its address, not clicked (the dialog still
+        # sliding in held the click 10 s, "not stable", on Kraft Heinz).
+        href = manual.first.get_attribute("href") or ""
+        if href.startswith("http"):
+            page.goto(href, wait_until="domcontentloaded", timeout=60000)
+        else:
+            manual.first.click(timeout=10000, force=True)
         _wd_wait(page, "[data-automation-id=GoogleSignInButton], [data-automation-id=SignInWithEmailButton], " + WD_FORM, 25)
     if WD_APPLIED.search(_text(page, 8000)):
         return "applied"
@@ -1816,6 +1827,9 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         return Outcome("closed", "the site says the job is closed", _shot(page, job_id, "closed"))
     if state == "applied":
         return Outcome("applied", "the site says this job was already applied for", _shot(page, job_id, "already-applied"))
+    if state == "moved":
+        return Outcome("closed", "the company takes applications elsewhere now, not on this Workday site",
+                       _shot(page, job_id, "moved"))
     if state == "login":
         return Outcome("login", "the site wants an account before applying", _shot(page, job_id, "login"))
     if state == "none":
