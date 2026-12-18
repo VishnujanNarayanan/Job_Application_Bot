@@ -224,6 +224,17 @@ def rules_from(cfg, *, now: datetime | None = None) -> dict:
 
 # --- Collect: poll + front stages ------------------------------------------------------
 
+def slow_lanes(lanes: dict, slow) -> None:
+    """``ats_poll.slow``: ATSes read through one lane at their own pace ({ats: seconds between
+    requests}), whatever ``delay_seconds`` and ``parallel_hosts`` say. Workday throttled eight lanes at
+    two requests a second (2026-12-03) and is back at one lane, one request every few seconds."""
+    for name in (slow or {}):
+        lane = lanes.get(name) or ats_poller.Lane(name, float(slow[name]))
+        lane.delay = float(slow[name])
+        lane.single = True
+        lanes[name] = lane
+
+
 def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=None) -> list:
     """Poll due boards and run stages A-G; return the new jobs as AllJobs."""
     log = log or structlog.get_logger()
@@ -232,6 +243,7 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
     stats = stats if stats is not None else ats_poller.PollStats()
     lanes = lanes if lanes is not None else {}
     delay = float(a.get("delay_seconds", 0.5))
+    slow_lanes(lanes, a.get("slow") or {})
     rules = rules_from(cfg, now=now)
     # The config section is a wrapper, not a dict: read the keys it has.
     tiers = a.get("tier_hours") or {}

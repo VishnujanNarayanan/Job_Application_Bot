@@ -93,6 +93,8 @@ class Lane:
         self.bytes = 0
         self.throttled = 0
         self._last = 0.0
+        # One lane only, never split across hosts (``ats_poll.slow``: Workday, 2026-12-18).
+        self.single = False
         if get is None or post is None:
             session = requests.Session()
             session.headers["User-Agent"] = UA
@@ -598,7 +600,7 @@ def split_by_host(work: dict[str, list], lanes: dict[str, Lane], *, parallel: in
         return work
     out: dict[str, list] = {}
     for name, items in work.items():
-        if name not in PER_HOST:
+        if name not in PER_HOST or (name in lanes and lanes[name].single):
             out[name] = items
             continue
         pace = lanes[name].delay if name in lanes else delay
