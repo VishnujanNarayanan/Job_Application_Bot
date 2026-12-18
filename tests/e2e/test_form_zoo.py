@@ -75,6 +75,10 @@ def test_workday_questionnaire_and_one_resume(zoo) -> None:
     zoo.job = {"found": True, "company": "Acme", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
     page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_questions.html")
     assert (zoo.value(page, "#q1"), zoo.value(page, "#q2")) == ("Yes", "Yes")
+    # No "Company website" in this tree: a search for it shows the categories again, so the
+    # choices go on down to "Not Listed", which Workday picks on Enter (Accenture).
+    chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
+    assert chips == ["Not Listed"]
     page.wait_for_timeout(4000)                                   # later scans of the same page
     page.evaluate(zoo.script)                                     # and a second run of the script
     zoo.settle(page, 3000)

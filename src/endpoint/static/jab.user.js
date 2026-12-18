@@ -1425,6 +1425,14 @@
     const deadline = Date.now() + 4 * FIELD_BUDGET_MS;
     const box = promptBox(el);
     const chosen = () => !!(box && box.querySelector('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li'));
+    // What the list shows with nothing searched: a search Workday finds nothing for shows it again
+    // (Accenture's categories, not "No Items"), so that list after a search = no such choice.
+    const listNow = () => [...document.querySelectorAll('[data-automation-id="activeListContainer"]')]
+      .filter(visible).map((l) => textOf(l)).join('|');
+    el.focus();
+    pressOn(el);
+    await sleep(900);
+    const unfiltered = listNow();
     for (const want of wants) {
       if (Date.now() >= deadline) break;
       el.focus();
@@ -1433,12 +1441,15 @@
       for (const t of ['keydown', 'keypress', 'keyup']) {
         el.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
       }
+      const searched = Date.now();
       for (let level = 0; level < 3 && !chosen(); level++) {
         let hit = null;
         const until = Math.min(deadline, Date.now() + 3000);
-        while (!hit && Date.now() < until) {
+        while (!hit && Date.now() < until && !chosen()) {  // one match: Workday picks it on Enter
+          // Still the unfiltered list a moment after the search: nothing by that name.
+          if (level === 0 && unfiltered && Date.now() - searched > 1500 && listNow() === unfiltered) break;
           const opts = [...document.querySelectorAll(PROMPT_OPTS)].filter((o) => visible(o) && !o.closest('#' + PANEL_ID));
-          hit = bestOption(opts, [want]);
+          hit = level === 0 && listNow() === unfiltered ? null : bestOption(opts, [want]);
           if (!hit && promptEmpty()) break;  // nothing by that name: the next choice at once
           if (!hit) await sleep(POLL_MS);
         }

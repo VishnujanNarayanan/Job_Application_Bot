@@ -3,6 +3,12 @@
      aria-label is only " Select One Required", the question in the fieldset's legend (230
      characters); and the Resume/CV box: a drop zone, a "Select files" button and a hidden file
      input, each upload adding a row to the list (Workday keeps every copy). -->
+<h2>My Information</h2>
+<!-- Accenture's How Did You Hear (2026-12-18): a click shows the categories; a search with no match
+     shows them again (no "No Items"); a search with one match picks it on Enter, as a chip. -->
+<div data-automation-id="formField-source"><label for="source--source"><span>How Did You Hear About Us?<abbr>*</abbr></span></label>
+  <div data-automation-id="multiSelectContainer"><div data-automation-id="multiselectInputContainer" id="srcbox">
+    <div><input id="source--source" placeholder="Search" autocomplete="off" aria-required="true"></div></div></div></div>
 <h2>Application Questions</h2>
 <div data-automation-id="formField-96dcdb45855401212037d8e3d000bab9"><fieldset><legend><div id="rich-label1"><div data-automation-id="richText"><p><b>All individuals employed by Acme must possess valid and current authorization to work in the country of employment. As such, are you currently legally authorized to work in the country where this job is located?</b><abbr title="required">*</abbr></p></div></div></legend>
   <div><button aria-haspopup="listbox" type="button" value="" aria-label=" Select One Required" name="q1" id="q1" data-opts="Select One|Yes|No">Select One</button><input type="text" value="" style="display:none"></div></fieldset></div>
@@ -26,6 +32,25 @@ input.addEventListener('change', () => { for (const f of input.files) add(f.name
 const zone = document.querySelector('[data-automation-id=file-upload-drop-zone]');
 zone.addEventListener('dragover', (e) => e.preventDefault());
 zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dataTransfer.files) add(f.name); });
+(() => {
+  const tree = {"Advertising & Marketing": ["Ad on Website", "Email"], "Job Boards": ["51job", "LinkedIn", "Naukri"],
+                "Other": ["Acquisition or Accenture Affiliate", "Not Listed"], "Social Media": ["Facebook", "Twitter"]};
+  const input = document.getElementById('source--source'), box = document.getElementById('srcbox');
+  const pick = (t) => { let ul = box.querySelector('ul'); if (!ul) { ul = document.createElement('ul'); ul.setAttribute('data-automation-id', 'selectedItemList'); box.appendChild(ul); }
+    const li = document.createElement('li'); li.innerHTML = '<div role="option" data-automation-id="selectedItem"><p data-automation-id="promptOption">' + t + '</p></div>'; ul.appendChild(li); close(); input.value = ''; };
+  const close = () => document.querySelectorAll('[data-automation-id="activeListContainer"]').forEach((l) => l.remove());
+  const show = (items) => { close(); const list = document.createElement('div'); list.setAttribute('data-automation-id', 'activeListContainer'); list.setAttribute('role', 'listbox');
+    for (const [t, kids] of items) { const o = document.createElement('div'); o.setAttribute('data-automation-id', 'promptOption'); o.textContent = t;
+      o.addEventListener('click', () => kids ? show(kids.map((k) => [k, null])) : pick(t)); list.appendChild(o); }
+    document.body.appendChild(list); };
+  const top = () => show(Object.entries(tree));
+  input.addEventListener('click', top);
+  input.addEventListener('keydown', (e) => { if (e.key !== 'Enter') return;
+    const q = input.value.trim().toLowerCase(); const leaves = Object.values(tree).flat().filter((l) => l.toLowerCase().includes(q));
+    if (q && leaves.length === 1) return pick(leaves[0]);
+    if (q && leaves.length > 1) return show(leaves.map((l) => [l, null]));
+    top(); });
+})();
 document.querySelectorAll('button[aria-haspopup=listbox]').forEach((b) => b.addEventListener('click', () => {
   document.querySelectorAll('ul[role=listbox]').forEach((u) => u.remove());
   const ul = document.createElement('ul'); ul.setAttribute('role', 'listbox');
