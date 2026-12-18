@@ -2229,6 +2229,10 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             # Unknown questions and unconfirmed answers: never sent. The job waits for the operator.
             for d in asks:
                 d["shot"] = question_shot(page, job_id, d.get("question") or "")
+            blind = [d.get("question") or "" for d in asks
+                     if (d.get("type") or "") in ("combobox", "select") and not d.get("options")]
+            if blind:  # a list whose options weren't read: the page kept, to fix the reading
+                record_failure(page, job_id, "options-unread", "a list's options were not read", blind, job.get("job_url") or "")
             return Outcome("waiting", f"{len(asks)} question(s) need your answer on Telegram",
                            _shot(page, job_id, "waiting"), [d.get("question") or "" for d in asks],
                            [f"{(d.get('question') or '')[:90]} → {d.get('answer') if d.get('answer') is not None else '(no guess)'}" for d in asks], asks=asks)

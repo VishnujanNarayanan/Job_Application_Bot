@@ -1553,6 +1553,7 @@
     if (read && !read.whole) {
       // Not all read yet: the next pass goes on (an early pick could miss a better choice).
       trace('tree read in part: ' + read.tree.length + ' options so far');
+      readLeft = true;  // the pass that ends now starts the next one itself (JLL 2026-12-18: none came)
       close();
       return false;
     }
@@ -2268,12 +2269,18 @@
       say(summary());
     } finally {
       busy = false;
-      window.__jabBusy = false;
       window.__jabPasses = (window.__jabPasses || 0) + 1;
+      // A list read only in part goes on in a pass of its own (at most 8 in a row). The bot sees
+      // the page busy meanwhile, so it does not go on to Next with the field still empty.
+      if (readLeft && readRuns < 8) { readRuns += 1; again = true; } else if (!readLeft) readRuns = 0;
+      readLeft = false;
+      window.__jabBusy = again;
       if (again) { again = false; setTimeout(pass, 300); }
     }
   }
   let again = false;
+  let readLeft = false;
+  let readRuns = 0;
 
   // Workday and other single-page forms swap in each step without a reload.
   let timer = null;
