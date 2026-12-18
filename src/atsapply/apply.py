@@ -1702,6 +1702,27 @@ def _wd_wait(page, selector: str, seconds: float) -> bool:
         return False
 
 
+def _wd_click(page, selector: str) -> None:
+    """Workday's own button: clicked, or from inside the page if a layer covers it (the cookie
+    notice, the bot's panel: 'intercepts pointer events', Accenture's Google button, 2026-12-18)."""
+    loc = page.locator(selector).first
+    try:
+        loc.click(timeout=4000)
+    except Exception:  # noqa: BLE001
+        loc.evaluate("e => e.click()")
+
+
+def _wd_cookies(page) -> None:
+    """Workday's cookie notice, across the bottom of every page until answered: accepted."""
+    btn = page.locator("[data-automation-id=legalNoticeAcceptButton]")
+    try:
+        if btn.count() and btn.first.is_visible():
+            btn.first.click(timeout=3000)
+            time.sleep(0.8)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _wd_language(page) -> None:
     """Back to English through Workday's own language menu (a page reload)."""
     if "/en-US/" in page.url:
@@ -1722,7 +1743,7 @@ def _wd_google(page) -> bool:
     operator's account, signed in once in this Edge. A password or a code asked = the operator's."""
     context = page.context
     before = set(context.pages)
-    page.locator("[data-automation-id=GoogleSignInButton]").first.click(timeout=8000)
+    _wd_click(page, "[data-automation-id=GoogleSignInButton]")
     for _ in range(40):  # up to ~40 s: Google's pages, then back on Workday
         time.sleep(1)
         pages = [p for p in context.pages if p not in before and not p.is_closed()]
@@ -1818,6 +1839,7 @@ def _wd_enter(page, url: str) -> str:
     if resp is not None and resp.status in (404, 410):
         return "closed"
     _wd_wait(page, "[data-automation-id=adventureButton], " + WD_NEXT + ", [data-automation-id=errorMessage]", 25)
+    _wd_cookies(page)
     _wd_language(page)
     text = _text(page, 8000)
     if WD_APPLIED.search(text):
@@ -1829,7 +1851,7 @@ def _wd_enter(page, url: str) -> str:
     apply_btn = page.locator("[data-automation-id=adventureButton]")
     if not apply_btn.count():
         return "closed" if sites.CLOSED.search(text) or "doesn't exist" in text else "none"
-    apply_btn.first.click(timeout=10000)
+    _wd_click(page, "[data-automation-id=adventureButton]")
     _wd_wait(page, "[data-automation-id=applyManually], " + WD_NEXT, 20)
     manual = page.locator("[data-automation-id=applyManually]")
     if manual.count():
@@ -1849,7 +1871,7 @@ def _wd_enter(page, url: str) -> str:
         _wd_wait(page, WD_FORM, 40)
         _wd_language(page)
     elif page.locator("[data-automation-id=SignInWithEmailButton]").count():
-        page.locator("[data-automation-id=SignInWithEmailButton]").first.click(timeout=8000)
+        _wd_click(page, "[data-automation-id=SignInWithEmailButton]")
         _wd_wait(page, WD_SIGNIN + ", " + WD_CREATE, 15)
     if page.locator(WD_CREATE + ", " + WD_SIGNIN).count():
         if _wd_account(page) != "form":
