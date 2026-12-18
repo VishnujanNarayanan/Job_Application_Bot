@@ -22,3 +22,13 @@ def test_an_education_entry_school_box_gets_every_name() -> None:
          "automation_id": "searchBox", "required": True}
     d = match_form([f], facts, {"company": "Acme"}, auto=True)[0]
     assert d["action"] == "fill" and "UPES" in (d.get("alts") or []), d
+
+
+def test_a_placeholder_option_does_not_make_two_questions_one() -> None:
+    """JLL (2026-12-18): both lists "Select One / Yes / No"; the relatives question got the background
+    check's Yes."""
+    from src.autofill.matcher import question_score, SAME
+
+    o = ["Select One", "Yes", "No"]
+    assert question_score("Are you related to a current company employee?",
+                          "Are you willing to submit background checks required by company or our clients?", o, o) < SAME

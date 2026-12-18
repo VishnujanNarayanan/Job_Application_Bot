@@ -646,8 +646,13 @@ _COMMON_OPTIONS = frozenset({"yes", "no", "other", "prefer not to say", "decline
                              "i don t wish to answer", "i do not wish to answer", "n a", "none"})
 
 
+# A list's placeholder is no option: "Select One / Yes / No" is a Yes / No list (JLL 2026-12-18:
+# "related to a JLL employee?" got the background check's saved Yes, both lists "Select One").
+_PLACEHOLDER_OPTION = re.compile(r"^(select( one| an option)?|please select|choose( one| an option)?|none selected|-+)$")
+
+
 def _option_set(options: Any) -> frozenset[str]:
-    return frozenset(n for n in (norm(str(o)) for o in options or []) if n)
+    return frozenset(n for n in (norm(str(o)) for o in options or []) if n and not _PLACEHOLDER_OPTION.match(n))
 
 
 _BARE_WORDS = frozenset({"yes", "no", "y", "n", "none", "na", "nil", "other", "others", "not"})
