@@ -396,10 +396,22 @@ def record_review(page, job_id: str, max_shots: int = 8) -> tuple[list[str], str
     text = ""
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        text = review_lines(page)
+        try:
+            text = review_lines(page)
+        except Exception:  # noqa: BLE001
+            text = ""
+        if not text.strip():
+            # A review page of plain text, no boxes (Workday's Review step): its words as shown.
+            text = page.evaluate("""() => { const r = document.querySelector('[data-automation-id^="applyFlow"][data-automation-id$="Page"]')
+                || document.querySelector('main') || document.body; return (r.innerText || '').trim(); }""")
         (folder / "review.txt").write_text(text)
         # The Job Bot's own panel would cover the form in the pictures.
         page.evaluate("() => { const p = document.getElementById('jab-panel'); if (p) p.style.display = 'none'; window.scrollTo(0, 0); }")
+        try:  # the whole page in one picture, as well
+            page.screenshot(path=str(folder / "review-full.png"), full_page=True, timeout=15000)
+            shots.append(str(folder / "review-full.png"))
+        except Exception:  # noqa: BLE001
+            pass
         for n in range(max_shots):
             time.sleep(0.3)
             path = folder / f"review-{n + 1}.png"
