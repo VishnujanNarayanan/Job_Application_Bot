@@ -480,6 +480,14 @@ _GENDER_ASK = re.compile(r"\b(gender|sex)\b")
 _NOT_GENDER = re.compile(r"\b(transgender|trans|lgbt\w*|queer|pronouns?|orientation|sexual|assigned at birth|same as)\b")
 
 
+#: Keys whose answer is a name (an employer, a job title), never a yes or no.
+_NAME_KEYS = frozenset({"current_company", "current_title"})
+#: A question asked of the person ("are you ...", "have you ..."), wherever it starts.
+#: "Where have you most recently worked?": a question word first asks for the name itself.
+_WH_ASK = re.compile(r"(where|what|which|who|whom|whose|how|when|name|list|enter|please)\b")
+_YES_NO_ASK = re.compile(r"\b(are|have|do|did|were|was) you\b|^(is|has|does|did) your\b")
+
+
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
         return None
@@ -568,6 +576,11 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         texts = [f.get("context") or ""]
     for t in texts:
         key, _ = _match_spec(norm(t), extra)
+        # "At your current employer, are you working on a project with Accenture?": a yes/no
+        # question that names the employer, not a box for its name (it was answered "Citesert",
+        # Accenture's Workday, 2026-12-18).
+        if key in _NAME_KEYS and _YES_NO_ASK.search(norm(t)) and not _WH_ASK.match(norm(t)):
+            key = None
         if key in ("current_ctc", "expected_ctc"):
             # The words decide, not the longest phrase: "CTC expected", "your CTC (expected)",
             # "current CTC" -- expected and current are never swapped.

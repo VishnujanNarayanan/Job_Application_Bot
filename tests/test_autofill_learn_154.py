@@ -436,3 +436,20 @@ ACCENTURE = {"company": "Accenture", "role": "Data Engineer", "location": "Pune,
 def test_accenture_workday_questions(facts, question, expected) -> None:
     d = _one(facts, question, "select", job=ACCENTURE, options=["Select One", "Yes", "No"])
     assert _fill(d) == ("fill", expected)
+
+
+@pytest.mark.parametrize("question", [
+    "At your current employer, are you currently working on a project with Accenture or have you worked on a "
+    "project with Accenture in the past 24 months?",
+    "Is your current employer a client of ours?",
+])
+def test_a_yes_no_question_naming_the_employer_is_not_its_name(facts, question) -> None:
+    """Accenture's Workday (2026-12-18): this was answered "Citesert" off the current-employer rule."""
+    for kind, opts in (("select", ["Select One", "Yes", "No"]), ("text", [])):
+        d = _one(facts, question, kind, job=ACCENTURE, options=opts)
+        assert d.get("key") != "current_company", d
+
+
+@pytest.mark.parametrize("label", ["Current Employer", "Current company name", "Your current employer"])
+def test_the_employer_box_still_gets_its_name(facts, label) -> None:
+    assert _one(facts, label)["key"] == "current_company"
