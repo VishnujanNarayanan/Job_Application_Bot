@@ -76,6 +76,8 @@ def test_workday_questionnaire_and_one_resume(zoo) -> None:
     page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_questions.html")
     # A draft's wrong "No" is answered again; and a "No" right after a "Yes" goes into its own
     # question, not the one above whose list is still on screen (Accenture, 2026-12-18).
+    # GE Vernova: a Country list that won't close on Escape doesn't stop the dropdowns after it.
+    assert zoo.value(page, "#ctry") == "India"
     assert (zoo.value(page, "#q1"), zoo.value(page, "#q2"), zoo.value(page, "#q3")) == ("Yes", "Yes", "No")
     # PUMA's salary box: the whole legend is its question, so the amount, never the currency "INR".
     assert zoo.value(page, "#sal").isdigit(), zoo.value(page, "#sal")

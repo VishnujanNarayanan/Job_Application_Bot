@@ -1321,9 +1321,20 @@
     if (!ownsList && el.tagName === 'BUTTON') {
       const stale = () => deepAll('[role="listbox"]').filter((l) => visible(l) && !l.closest('#' + PANEL_ID)
         && !l.matches('[data-automation-id="selectedItemList"]') && !l.contains(el));
+      const esc = (t) => t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
       for (let t = 0; t < 15 && stale().length; t++) {
-        (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
-        await sleep(100);
+        esc(document.activeElement || document.body);
+        stale().forEach(esc);
+        // Escape doesn't close every list (GE Vernova's Country stayed open and every dropdown
+        // after it was given up, 2026-12-18): its own button pressed again shuts it, else a press
+        // beside the form.
+        if (t === 3 || t === 8) {
+          document.querySelectorAll('button[aria-haspopup="listbox"][aria-expanded="true"]').forEach((b) => {
+            if (b !== el && !b.closest('header, [data-automation-id="utilityMenuButton"]')) pressOn(b);
+          });
+        }
+        if (t === 6 || t === 11) pressOn(document.querySelector('h2, h3, [data-automation-id="pageFooter"]') || document.body);
+        await sleep(120);
       }
       if (stale().length) return false;
     }

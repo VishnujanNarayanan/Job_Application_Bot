@@ -9,6 +9,8 @@
 <div data-automation-id="formField-source"><label for="source--source"><span>How Did You Hear About Us?<abbr>*</abbr></span></label>
   <div data-automation-id="multiSelectContainer"><div data-automation-id="multiselectInputContainer" id="srcbox">
     <div><input id="source--source" placeholder="Search" autocomplete="off" aria-required="true"></div></div></div></div>
+<div data-automation-id="formField-country"><label for="ctry">Country / Territory<abbr>*</abbr></label>
+  <button aria-haspopup="listbox" type="button" value="" aria-label="Country / Territory Select One Required" id="ctry" data-sticky="1" data-opts="Select One|India|Germany">Select One</button></div>
 <h2>Application Questions</h2>
 <div data-automation-id="formField-96dcdb45855401212037d8e3d000bab9"><fieldset><legend><div id="rich-label1"><div data-automation-id="richText"><p><b>All individuals employed by Acme must possess valid and current authorization to work in the country of employment. As such, are you currently legally authorized to work in the country where this job is located?</b><abbr title="required">*</abbr></p></div></div></legend>
   <div><button aria-haspopup="listbox" type="button" value="" aria-label=" Select One Required" name="q1" id="q1" data-opts="Select One|Yes|No">Select One</button><input type="text" value="" style="display:none"></div></fieldset></div>
@@ -59,14 +61,20 @@ zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dat
     top(); });
 })();
 document.querySelectorAll('button[aria-haspopup=listbox]').forEach((b) => b.addEventListener('click', () => {
+  // GE Vernova's Country (2026-12-18): its list ignores Escape, stays after a pick, and shuts only
+  // when its own button is pressed again.
+  if (b.dataset.sticky && b.getAttribute('aria-expanded') === 'true') {
+    document.getElementById(b.getAttribute('aria-controls')).remove(); b.setAttribute('aria-expanded', 'false'); return;
+  }
   // As Workday's: the last list is still on screen a moment after its pick (2026-12-18).
   const ul = document.createElement('ul'); ul.setAttribute('role', 'listbox');
+  if (b.dataset.sticky) { ul.id = 'sticky-' + b.id; ul.dataset.sticky = '1'; b.setAttribute('aria-controls', ul.id); b.setAttribute('aria-expanded', 'true'); }
   for (const t of b.dataset.opts.split('|')) {
     const li = document.createElement('li'); li.setAttribute('role', 'option'); li.textContent = t;
-    li.addEventListener('click', () => { b.textContent = t; b.setAttribute('aria-label', t + ' Required'); setTimeout(() => ul.remove(), 1500); });
+    li.addEventListener('click', () => { b.textContent = t; b.setAttribute('aria-label', t + ' Required'); if (!b.dataset.sticky) setTimeout(() => ul.remove(), 1500); });
     ul.appendChild(li);
   }
   document.body.appendChild(ul);
 }));
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('ul[role=listbox]').forEach((u) => u.remove()); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('ul[role=listbox]:not([data-sticky])').forEach((u) => u.remove()); });
 </script></body></html>
