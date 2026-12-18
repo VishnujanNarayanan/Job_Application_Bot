@@ -1650,6 +1650,17 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
                 return False
             decision.update(action=action, value=picks)
             return True
+        # A notice / start answer against ranges: by its days, never by its digits (a learned "15"
+        # took "More than 2 months after offer acceptance" from Micron's list, 2026-12-18).
+        if key in ("notice_period", "start_date"):
+            for t in text:
+                days = _as_days(str(t))
+                if days is None and re.fullmatch(r"\s*\d+(\.\d+)?\s*", str(t)):
+                    days = float(str(t))
+                fit = _duration_option(options, days) if days is not None else None
+                if fit:
+                    wanted = [fit] + wanted
+                    break
         pick = pick_option(options, wanted)
         if pick is None and key == "years_experience" and {norm(o) for o in options} <= {"yes", "no"}:
             # "How many years of X?" offered only Yes / No (Graphient): the form means "any

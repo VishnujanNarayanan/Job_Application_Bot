@@ -505,3 +505,15 @@ def test_a_question_about_a_fact_is_not_a_policy(facts) -> None:
     d = match_form([{"ref": "f1", "label": "Do you agree to relocate to Pune?", "type": "radio", "options": ["Yes", "No"],
                      "required": True}], facts, None, auto=True, today=TODAY)[0]
     assert d.get("key") != "consent_box"
+
+
+MICRON_START = ["Immediately after offer acceptance", "Within 1 month after offer acceptance",
+                "Within 2 months after offer acceptance", "More than 2 months after offer acceptance"]
+
+
+@pytest.mark.parametrize("question", ["When would you be available if an offer was accepted?", "How soon can you join?"])
+def test_notice_against_ranges_goes_by_days(facts, question) -> None:
+    """Micron's Workday (2026-12-18): a learned "15" took "More than 2 months"; 15 days is within 1 month."""
+    facts.values["notice_days"] = 15
+    d = _one(facts, question, "select", options=MICRON_START)
+    assert _fill(d) == ("fill", "Within 1 month after offer acceptance")
