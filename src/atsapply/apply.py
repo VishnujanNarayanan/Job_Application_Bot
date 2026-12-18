@@ -1423,7 +1423,8 @@ def _open_form(page, site: sites.Site, url: str) -> str:
     if site.name == "successfactors":
         # Its first step may hold a single upload box: the form, however few fields it shows.
         return _sf_enter(page, url)
-    for attempt in range(2):
+    created = False
+    for attempt in range(3):
         fields = page.evaluate(_FIELDS_JS)
         text = _text(page, 6000)
         if page.query_selector("input[type=password]") and fields < 6 or sites.LOGIN.search(text):
@@ -1842,6 +1843,14 @@ def _wd_account(page) -> str:
                 link.first.click(timeout=5000, force=True)
                 _wd_wait(page, WD_SIGNIN, 10)
                 continue
+        # Sign-in refused and the page offers an account: none here yet (LSEG, 2026-12-18), so one
+        # is made, once.
+        create = page.locator("[data-automation-id=createAccountLink]")
+        if not created and page.locator(WD_SIGNIN).count() and create.count():
+            created = True
+            create.first.click(timeout=5000, force=True)
+            _wd_wait(page, WD_CREATE, 10)
+            continue
         break
     return "form" if page.locator("[data-automation-id=pageFooterNextButton]").count() else "login"
 
