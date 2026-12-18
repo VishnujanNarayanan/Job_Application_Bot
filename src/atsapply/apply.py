@@ -1994,36 +1994,53 @@ def wd_footer(page, site):
 
 
 def wd_open_sections(page, log, job_id: str) -> bool:
-    """Workday's My Experience shows Education only as an "Add" button: no degree was sent at all
-    (Accenture's review read "Education: No Response", 2026-12-18). An empty Education section gets
-    one entry opened for the userscript to fill. True when one was opened."""
-    group = page.locator('[role=group][aria-labelledby="Education-section"]')
-    if not group.count() or group.locator('[role=group][aria-labelledby^="Education-"][aria-labelledby$="-panel"]').count():
-        return False
-    add = group.locator("[data-automation-id=add-button]:visible")
-    if not add.count():
-        return False
-    try:
-        add.first.click(timeout=5000)
-    except Exception:  # noqa: BLE001
-        add.first.evaluate("e => e.click()")
-    _wd_wait(page, '[role=group][aria-labelledby="Education-section"] input', 8)
-    log.info("atsapply_workday_education_opened", job_id=job_id)
-    return True
+    """Workday's My Experience shows Work Experience and Education only as an "Add" button when
+    empty: nothing was sent (PUMA's review: "Work Experience: No Response"; Accenture's
+    "Education: No Response", 2026-12-18). Each empty one gets one entry opened for the userscript
+    to fill. True when one was opened."""
+    opened = False
+    for title in ("Work Experience", "Education"):
+        group = page.locator("[role=group][aria-labelledby]").filter(
+            has=page.locator("h4", has_text=re.compile(rf"^\s*{title}\s*$", re.I)))
+        if not group.count():
+            continue
+        group = group.first
+        if group.locator("[role=group][aria-labelledby$='-panel']").count():
+            continue  # it has an entry already
+        add = group.locator("[data-automation-id=add-button]:visible")
+        if not add.count():
+            continue
+        try:
+            add.first.click(timeout=5000)
+        except Exception:  # noqa: BLE001
+            add.first.evaluate("e => e.click()")
+        try:
+            group.locator("input").first.wait_for(timeout=8000)
+        except Exception:  # noqa: BLE001
+            pass
+        log.info("atsapply_workday_section_opened", job_id=job_id, section=title)
+        opened = True
+    return opened
 
 
 def wd_resume(page, job_id: str, log) -> None:
     """Workday's Resume/CV box (on My Experience): the tailored PDF, once. The bot puts it in the
     box's own file input; Workday lists each upload ("Successfully Uploaded!") and keeps every copy,
     so a page already listing it gets none (3 copies in one Accenture application, 2026-12-18)."""
-    box = page.locator("input[data-automation-id=file-upload-input-ref]")
+    # Only the Resume/CV section's box: PUMA's questions page has a second one ("cover letter or
+    # other documents"), which got the resume as well (2026-12-18).
+    section = page.locator('[role=group][aria-labelledby="Resume/CV-section"], [data-automation-id=formField-resume], '
+                           '[role=group][aria-labelledby*="Resume" i]')
+    box = section.locator("input[data-automation-id=file-upload-input-ref]")
     if not box.count():
         return
     stem = settings.resume_filename.rsplit(".", 1)[0]
     listed = page.locator("[data-automation-id=file-upload-item]").filter(has_text=stem)
     if listed.count():
         return
-    _upload_resume(page, job_id, selector="input[data-automation-id=file-upload-input-ref]")
+    _upload_resume(page, job_id, selector='[role=group][aria-labelledby="Resume/CV-section"] input[data-automation-id=file-upload-input-ref], '
+                   '[data-automation-id=formField-resume] input[data-automation-id=file-upload-input-ref], '
+                   '[role=group][aria-labelledby*="Resume" i] input[data-automation-id=file-upload-input-ref]')
     for _ in range(30):
         if page.locator("[data-automation-id=file-upload-item]").filter(has_text=stem).filter(
                 has_text=re.compile(r"successfully uploaded", re.I)).count():

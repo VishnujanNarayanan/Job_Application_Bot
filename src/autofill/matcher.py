@@ -547,6 +547,11 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if not opt_in and (f.get("type") or "") in ("select", "combobox", "radio", "button") \
             and _AGREE_STATEMENT.match(norm(f.get("label") or "")) and opts_n <= {"yes", "no"}:
         return "consent_box"
+    # The same asked as a question about a policy or terms ("Have you read the Littelfuse Privacy
+    # Policy?", "Do you agree to the terms in our Privacy Policy?", 2026-12-18): Yes.
+    if not opt_in and (f.get("type") or "") in ("select", "combobox", "radio", "button") and opts_n <= {"yes", "no"} \
+            and _AGREE_ASK.match(norm(f.get("label") or "")) and _POLICY.search(norm(f.get("label") or "")):
+        return "consent_box"
     # A texting / marketing opt-in offered as a choice ("Yes - I consent to receiving text messages" /
     # "No - I do not consent"): always the refusal. Rippling greys "Apply" until it has an answer,
     # though it is not marked required: every Rippling job stopped at "no Submit button" (#328).
@@ -1139,6 +1144,9 @@ _BUDGET = re.compile(r"\b(ectc|ctc|salary|budget|compensation|package|pay)\b.*\b
 
 _CONSENT = re.compile(r"\b(consent|privacy|agree|declare|declaration|acknowledg\w*|terms|accept|authori[sz]e|certify|attest|"
                       r"confirm that|true and (correct|accurate|complete)|best of my knowledge|i understand)\b", re.I)
+_AGREE_ASK = re.compile(r"(have you (read|reviewed|understood)|do you (agree|accept|consent|acknowledge|understand)|"
+                        r"did you (read|review)|will you (agree|accept))\b")
+_POLICY = re.compile(r"\b(privacy|policy|policies|notice|terms|conditions|statement|data protection|gdpr)\b")
 _AGREE_STATEMENT = re.compile(r"(i |we )?(hereby )?(agree|consent|acknowledge|accept|authori[sz]e|give (my )?consent)\b")
 _CONSENT_OPTION = re.compile(r"\b(i )?(consent|agree|accept|acknowledge|confirm|declare|yes|authori[sz]e)\b", re.I)
 _REFUSE = re.compile(r"\b(not|don.t|do not|disagree|decline|no)\b", re.I)

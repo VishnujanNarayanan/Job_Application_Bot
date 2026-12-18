@@ -489,3 +489,19 @@ def test_worked_here_before_without_the_name_is_no(facts, question) -> None:
     """Littelfuse's Workday (2026-12-18): "Did you work here before?" was asked on Telegram."""
     d = _one(facts, question, "radio", job={"company": "Littelfuse"}, options=["Yes", "No"])
     assert _fill(d) == ("fill", "No")
+
+
+@pytest.mark.parametrize("question", [
+    "Have you read the Littelfuse Privacy Policy? https://www.littelfuse.com/about-us/privacy-policy.aspx",
+    "Do you agree to the terms in our Privacy Policy?"])
+def test_a_policy_asked_as_a_question_is_agreed(facts, question) -> None:
+    """Littelfuse's Workday (2026-12-18): both were asked on Telegram."""
+    d = match_form([{"ref": "f1", "label": question, "type": "radio", "options": ["Yes", "No"], "required": True}],
+                   facts, None, auto=True, today=TODAY)[0]
+    assert d["action"] == "fill" and str(d["value"]) == "Yes"
+
+
+def test_a_question_about_a_fact_is_not_a_policy(facts) -> None:
+    d = match_form([{"ref": "f1", "label": "Do you agree to relocate to Pune?", "type": "radio", "options": ["Yes", "No"],
+                     "required": True}], facts, None, auto=True, today=TODAY)[0]
+    assert d.get("key") != "consent_box"
