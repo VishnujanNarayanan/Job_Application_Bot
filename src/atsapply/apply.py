@@ -102,12 +102,13 @@ def _deep_text(page, limit: int = 40000) -> str:
         return _text(page, limit)
 
 
-def _inject(page, job_id: str) -> None:
-    """The userscript, over the whole page, uploading the tailored resume itself."""
+def _inject(page, job_id: str, no_files: bool = False) -> None:
+    """The userscript, over the whole page, uploading the tailored resume itself (unless
+    ``no_files``: the bot uploads it, as on Workday)."""
     script = (SCRIPT.read_text(encoding="utf-8").replace("__JAB_ENDPOINT__", ENDPOINT)
               .replace("__JAB_HOST__", "localhost"))
     page.evaluate("(a) => { window.__jabAutoApply = a; window.__jabPasses = 0; }",
-                  {"jobId": job_id, "scope": None, "overwrite": False, "noFiles": False,
+                  {"jobId": job_id, "scope": None, "overwrite": False, "noFiles": bool(no_files),
                    "neverSkip": bool(cfg().get("never_skip", True)),
                    "years": math.ceil(float(settings.operator.get("years_experience") or 1))})
     page.evaluate(GM_SHIM)
@@ -183,7 +184,7 @@ def empty_required(page) -> list[str]:
             if f.get("required") and f.get("kind") != "file" and not f.get("value")]
 
 
-def _upload_resume(page, job_id: str) -> None:
+def _upload_resume(page, job_id: str, selector: str = "input[type=file]") -> None:
     """The tailored PDF put in the page's first upload box by the bot itself: SuccessFactors' step-by-
     step application (HCLTech) keeps its box inside web components the userscript does not reach;
     Playwright's selectors do."""
@@ -195,7 +196,7 @@ def _upload_resume(page, job_id: str) -> None:
             data = r.read()
         path = Path(tempfile.mkdtemp()) / settings.resume_filename
         path.write_bytes(data)
-        page.locator("input[type=file]").first.set_input_files(str(path), timeout=10000)
+        page.locator(selector).first.set_input_files(str(path), timeout=10000)
         time.sleep(2)
         # An application started before asks first: "Uploading your resume again will overwrite the
         # prefilled data... proceed?" Yes: this job's tailored resume is the one to use.
@@ -1883,6 +1884,27 @@ def _wd_enter(page, url: str) -> str:
     return "form" if page.locator(WD_FORM).count() else "none"
 
 
+def wd_resume(page, job_id: str, log) -> None:
+    """Workday's Resume/CV box (on My Experience): the tailored PDF, once. The bot puts it in the
+    box's own file input; Workday lists each upload ("Successfully Uploaded!") and keeps every copy,
+    so a page already listing it gets none (3 copies in one Accenture application, 2026-12-18)."""
+    box = page.locator("input[data-automation-id=file-upload-input-ref]")
+    if not box.count():
+        return
+    stem = settings.resume_filename.rsplit(".", 1)[0]
+    listed = page.locator("[data-automation-id=file-upload-item]").filter(has_text=stem)
+    if listed.count():
+        return
+    _upload_resume(page, job_id, selector="input[data-automation-id=file-upload-input-ref]")
+    for _ in range(30):
+        if page.locator("[data-automation-id=file-upload-item]").filter(has_text=stem).filter(
+                has_text=re.compile(r"successfully uploaded", re.I)).count():
+            log.info("atsapply_workday_resume", job_id=job_id)
+            return
+        time.sleep(0.5)
+    log.warning("atsapply_workday_resume_not_listed", job_id=job_id)
+
+
 #: Most pages a form in steps may have before its Submit.
 MAX_STEPS = 5
 NEXT = re.compile(r"^\s*(next|continue|next step|save and continue|save & continue|proceed)\s*$", re.I)
@@ -1939,7 +1961,8 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         page.expose_function("__jabRequest", _forward_ats)
     except Exception:  # noqa: BLE001 - already exposed on this page
         pass
-    _inject(page, job_id)
+    workday = sites.kind(job["site"]) == "workday"
+    _inject(page, job_id, no_files=workday)
     wait_filled(page)
     # A form in steps (SmartRecruiters: details, then the company's questions): each page is filled
     # and checked like a one-page form, then "Next"; Submit only on the last one.
@@ -1949,6 +1972,8 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             time.sleep(3)  # the resume is read, its entries opened
             smartrecruiters_finish(page, log)
             wait_filled(page, limit_s=15, quiet_s=3)
+        if workday:
+            wd_resume(page, job_id, log)
         if problems(page) + empty_required(page):
             # A form that redraws itself after the upload (Workable reads the resume, Greenhouse
             # reveals follow-ups) can be caught mid-change: let the userscript's next pass settle
@@ -2031,7 +2056,7 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             return _fail(page, job, "next-refused", "skipped", "the site refused the form",
                          problems(page) + empty_required(page))
         if page.evaluate("() => !window.__jabAutoApply"):
-            _inject(page, job_id)  # a new document: the userscript again
+            _inject(page, job_id, no_files=workday)  # a new document: the userscript again
         wait_filled(page)
     if submit is None:
         return _fail(page, job, "no-submit", "error", "no Submit button found")
