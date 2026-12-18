@@ -2172,7 +2172,7 @@
   }
 
   async function pass() {
-    if (busy) return;
+    if (busy) { again = true; return; }  // one more pass once this one ends: the page changed under it
     busy = true;
     window.__jabBusy = true;
     try {
@@ -2222,8 +2222,10 @@
       busy = false;
       window.__jabBusy = false;
       window.__jabPasses = (window.__jabPasses || 0) + 1;
+      if (again) { again = false; setTimeout(pass, 300); }
     }
   }
+  let again = false;
 
   // Workday and other single-page forms swap in each step without a reload.
   let timer = null;
@@ -2232,6 +2234,9 @@
     clearTimeout(timer);
     timer = setTimeout(pass, 900);
   });
+
+  // The bot asks for a pass over a step drawn in place (Workday's pages).
+  window.__jabRescan = () => { clearTimeout(timer); timer = setTimeout(pass, 600); };
 
   function run() {
     active = true;

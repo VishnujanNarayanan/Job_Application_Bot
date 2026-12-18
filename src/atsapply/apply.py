@@ -121,7 +121,7 @@ _VALUES_SIG_JS = """() => { const roots=[document]; for (let i=0;i<roots.length;
     : e.type === 'file' ? (e.files ? e.files.length : 0) : (e.value || '').length + ':' + (e.value || '').slice(0, 8)).join('|'); }"""
 
 
-def wait_filled(page, limit_s: float | None = None, quiet_s: float = 2.5) -> None:
+def wait_filled(page, limit_s: float | None = None, quiet_s: float = 2.5, after: int = 0) -> None:
     """Until the userscript has filled the page: at least one pass, then nothing on the page changing
     for ``quiet_s`` (a filled field can reveal another; an upload takes a moment). Passes that change
     nothing don't count: on a field it can't answer the userscript tries again every ~2 s, and
@@ -139,7 +139,7 @@ def wait_filled(page, limit_s: float | None = None, quiet_s: float = 2.5) -> Non
             last, since = sig, time.monotonic()
         # Settled: nothing changed for quiet_s after a pass; a userscript still "busy" (waiting on a
         # list that never opens) holds it only 6 s more.
-        elif passes >= 1 and time.monotonic() - since >= quiet_s + (6 if busy else 0):
+        elif passes >= max(1, after + 1) and time.monotonic() - since >= quiet_s + (6 if busy else 0):
             return
         time.sleep(0.25)
 
@@ -2072,7 +2072,14 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
                          problems(page) + empty_required(page))
         if page.evaluate("() => !window.__jabAutoApply"):
             _inject(page, job_id, no_files=workday)  # a new document: the userscript again
-        wait_filled(page)
+            wait_filled(page)
+        else:
+            # The same document, the next step drawn in it (Workday): a pass over this step, and
+            # the wait is for that pass, not one from the step before (Accenture's "I accept." box
+            # was left as the wait ended at once on page 4, 2026-12-18).
+            done = page.evaluate("() => window.__jabPasses || 0")
+            page.evaluate("() => window.__jabRescan && window.__jabRescan()")
+            wait_filled(page, after=done)
     if submit is None:
         return _fail(page, job, "no-submit", "error", "no Submit button found")
     review, review_text = record_review(page, job_id)
