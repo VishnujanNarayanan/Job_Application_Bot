@@ -453,3 +453,22 @@ def test_a_yes_no_question_naming_the_employer_is_not_its_name(facts, question) 
 @pytest.mark.parametrize("label", ["Current Employer", "Current company name", "Your current employer"])
 def test_the_employer_box_still_gets_its_name(facts, label) -> None:
     assert _one(facts, label)["key"] == "current_company"
+
+
+PUMA_POOL = ("I agree that PUMA may transfer my candidate profile to a candidate pool (pipeline) where the P&O "
+             "department can access my candidate information. I am aware that I can request to withdraw my consent "
+             "to be placed in a candidate pool at any time by emailing careers@example.com.")
+
+
+@pytest.mark.parametrize("opts", [["Select One", "Yes", "No"], []])
+def test_a_consent_asked_as_yes_no_is_agreed(facts, opts) -> None:
+    """Workday (PUMA, 2026-12-18): a required consent as a Yes/No dropdown was asked on Telegram."""
+    d = match_form([{"ref": "f1", "label": PUMA_POOL, "type": "select", "options": opts, "required": True}],
+                   facts, None, auto=True, today=TODAY)[0]
+    assert d["action"] == "fill" and str(d["value"]) == "Yes"
+
+
+def test_a_fact_to_confirm_is_not_a_consent(facts) -> None:
+    d = match_form([{"ref": "f1", "label": "I confirm that I have 10 years of experience in SAP", "type": "select",
+                     "options": ["Yes", "No"], "required": True}], facts, None, auto=True, today=TODAY)[0]
+    assert d.get("key") != "consent_box"

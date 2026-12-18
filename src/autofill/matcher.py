@@ -540,6 +540,13 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     # "I acknowledge this"; Greenhouse's "Acknowledgment of Data Transfer": "Acknowledge / Confirm").
     if not opt_in and (f.get("type") or "") in ("select", "combobox", "radio") and _only_acknowledgement(f):
         return "consent_box"
+    # A consent asked as Yes / No ("I agree that PUMA may transfer my candidate profile to a
+    # candidate pool ...", Workday, 2026-12-18): agreed to, as a tick box would be. Only a statement
+    # of agreeing, never a fact to confirm ("I confirm I have 5 years ...").
+    opts_n = {norm(str(o)) for o in f.get("options") or []} - {"", "select one", "select", "please select"}
+    if not opt_in and (f.get("type") or "") in ("select", "combobox", "radio", "button") \
+            and _AGREE_STATEMENT.match(norm(f.get("label") or "")) and opts_n <= {"yes", "no"}:
+        return "consent_box"
     # A texting / marketing opt-in offered as a choice ("Yes - I consent to receiving text messages" /
     # "No - I do not consent"): always the refusal. Rippling greys "Apply" until it has an answer,
     # though it is not marked required: every Rippling job stopped at "no Submit button" (#328).
@@ -1132,6 +1139,7 @@ _BUDGET = re.compile(r"\b(ectc|ctc|salary|budget|compensation|package|pay)\b.*\b
 
 _CONSENT = re.compile(r"\b(consent|privacy|agree|declare|declaration|acknowledg\w*|terms|accept|authori[sz]e|certify|attest|"
                       r"confirm that|true and (correct|accurate|complete)|best of my knowledge|i understand)\b", re.I)
+_AGREE_STATEMENT = re.compile(r"(i |we )?(hereby )?(agree|consent|acknowledge|accept|authori[sz]e|give (my )?consent)\b")
 _CONSENT_OPTION = re.compile(r"\b(i )?(consent|agree|accept|acknowledge|confirm|declare|yes|authori[sz]e)\b", re.I)
 _REFUSE = re.compile(r"\b(not|don.t|do not|disagree|decline|no)\b", re.I)
 _ACK_WORD = re.compile(r"\b(acknowledg\w*|consent|agree|accept|confirm|understood|i understand)\b", re.I)
@@ -1394,7 +1402,9 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         picks = [o for o in opts if _CONSENT_OPTION.search(o) and not re.search(r"\b(not|don.t|do not|disagree|decline)\b", o, re.I)]
         if (f.get("type") or "") == "checkbox_group":
             return (Answer(picks, picks), "fill") if picks else (None, "unknown")
-        if (f.get("type") or "") in ("select", "combobox", "radio"):
+        if (f.get("type") or "") in ("select", "combobox", "radio", "button"):
+            if not opts:  # a dropdown read before it was opened: its Yes, once it shows
+                return Answer("Yes", ["Yes", "I agree", "Agree", "I Accept", "Accept"]), "fill"
             return (Answer(picks[0], picks), "fill") if picks else (None, "unknown")
         return True, "fill"
     if key == "fits_expectations":
