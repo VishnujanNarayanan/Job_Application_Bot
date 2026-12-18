@@ -2237,8 +2237,10 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             # the saved answers (by "llm"), filled, and never asked. Essays still go to Telegram.
             answered = ai_answer(asks, job, page.url, log)
             if answered:
+                # The boxes asked about were seen already: looked at again, now with an answer
+                # (JLL 2026-12-18: answered, saved, and left empty).
                 done = page.evaluate("() => window.__jabPasses || 0")
-                page.evaluate("() => window.__jabRescan && window.__jabRescan()")
+                page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
                 wait_filled(page, after=done)
                 doubts = [d for d in doubts if not _is_essay(d)]
                 fallbacks = [d for d in page.evaluate("() => window.__jabFallbacks || []")
