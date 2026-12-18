@@ -1335,7 +1335,11 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         for company in _company_names(str(job.get("company") or "")):
             prefs += [f"{company} careers page", f"{company} careers website", f"{company} career site",
                       f"{company} careers", f"{company} website"]
-        prefs += [h for h in _HEARD_DEFAULTS if h not in prefs]
+        # The careers-page kinds, then Workday's "Other > Not Listed" (Accenture's tree has no careers
+        # page), before the loose words: a bare "Website" matched Accenture's "Ad on Website".
+        loose = ("Website", "Online", "Internet")
+        prefs += [h for h in _HEARD_DEFAULTS if h not in prefs and h not in loose and h != "Other"]
+        prefs += [h for h in ("Not Listed", "Other", "Others", *loose) if h not in prefs]
         return Answer(prefs[0], prefs), "fill"
     if key == "phone_country_code" and v.get("phone_country_code"):
         code, country = str(v["phone_country_code"]), str(v.get("country") or "")
@@ -1803,6 +1807,17 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         if asked is not None and asked_score >= SAME:
             value = Answer(asked["answer"], asked.get("choose") or [], False)
             action, source = "fill", asked.get("source")
+            if key == "how_heard":
+                # One company's list ("Job Portal" from WNS's) is not every company's: Workday's
+                # search-and-pick shows no options to check it against, and Accenture's has no
+                # "Job Portal" (2026-12-18). The operator's answer first, then the rule's.
+                rule = _computed(key, f, facts.values, job or {}, today or date.today())
+                if rule is not None and isinstance(rule[0], Answer):
+                    seen: list[Any] = []
+                    for x in [*value.choose, asked["answer"], *rule[0].choose]:
+                        if x and x not in seen:
+                            seen.append(x)
+                    value.choose = seen
         elif grouped is not None:
             (value, action), source = grouped, "fact:profile"
             if action == "skip":
