@@ -18,6 +18,7 @@ import json
 import os
 import math
 import re
+import urllib.parse
 import time
 
 import structlog
@@ -1841,6 +1842,10 @@ def _wd_enter(page, url: str) -> str:
         pass
     resp = page.goto(wd_english(url), wait_until="domcontentloaded", timeout=60000)
     if resp is not None and resp.status in (404, 410):
+        return "closed"
+    # A posting taken down sends you to the company's own careers site (Accenture, 2026-12-18).
+    time.sleep(1.5)
+    if not re.search(r"(^|\.)myworkday(jobs|site)?\.com$", urllib.parse.urlparse(page.url).hostname or ""):
         return "closed"
     _wd_wait(page, "[data-automation-id=adventureButton], [data-automation-id=continueButton], " + WD_NEXT
              + ", [data-automation-id=errorMessage]", 25)
