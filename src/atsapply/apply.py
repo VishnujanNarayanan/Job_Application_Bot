@@ -1808,51 +1808,59 @@ def _wd_fill(page, auto_id: str, value: str) -> None:
 def _wd_account(page) -> str:
     """Workday's own account, for a company without Google sign-in: created with the operator's
     email and WORKDAY_PASSWORD (its privacy consent ticked), or signed in to when it exists.
-    Returns "form", "login" (no password, a wrong one, or a code by email: the operator's) ."""
+    Each round first waits for the page to settle on something to act on (after a click Workday
+    loads its login page; read mid-load it looked like nothing, Crowe 2026-12-18). Returns "form",
+    or "login" (no password, a wrong one, or a code by email: the operator's)."""
     from src.autofill.facts import load_facts
 
     email, password = str((load_facts().values or {}).get("email") or ""), wd_password()
     if not email or not password:
         return "login"
-    created = False
-    for attempt in range(3):
-        if page.locator(WD_CREATE).count() and page.locator(WD_CREATE).first.is_visible():
+    next_btn = "[data-automation-id=pageFooterNextButton]"
+    tried: set[str] = set()
+    for _ in range(6):
+        _wd_wait(page, f"{next_btn}, {WD_SIGNIN}, {WD_CREATE}, [data-automation-id=errorMessage]", 25)
+        time.sleep(1.5)
+        if page.locator(next_btn).count():
+            return "form"
+        text = _text(page, 8000)
+        if WD_VERIFY.search(text):
+            return "login"
+        create_box = page.locator(WD_CREATE)
+        signin_box = page.locator(WD_SIGNIN)
+        if WD_EXISTS.search(text) and page.locator("[data-automation-id=signInLink]").count() and "exists" not in tried:
+            tried.add("exists")  # made before: sign in instead
+            page.locator("[data-automation-id=signInLink]").first.click(timeout=5000, force=True)
+            continue
+        if create_box.count() and create_box.first.is_visible() and "create" not in tried:
+            tried.add("create")
             _wd_fill(page, "email", email)
             _wd_fill(page, "password", password)
             _wd_fill(page, "verifyPassword", password)
             tick = page.locator("input[data-automation-id=createAccountCheckbox]")
             if tick.count() and not tick.first.is_checked():
                 tick.first.check(timeout=5000, force=True)
-            page.locator(WD_CREATE).first.click(timeout=8000, force=True)
-        elif page.locator(WD_SIGNIN).count():
+            create_box.first.click(timeout=8000, force=True)
+            continue
+        if create_box.count() and "create" in tried and "signin-link" not in tried \
+                and page.locator("[data-automation-id=signInLink]").count():
+            tried.add("signin-link")  # creating didn't take (the account exists): sign in
+            page.locator("[data-automation-id=signInLink]").first.click(timeout=5000, force=True)
+            continue
+        if signin_box.count() and "signin" not in tried:
+            tried.add("signin")
             _wd_fill(page, "email", email)
             _wd_fill(page, "password", password)
-            page.locator(WD_SIGNIN).first.click(timeout=8000, force=True)
-        else:
-            break
-        _wd_wait(page, "[data-automation-id=pageFooterNextButton], [data-automation-id=errorMessage], " + WD_SIGNIN, 25)
-        time.sleep(2)
-        text = _text(page, 8000)
-        if page.locator("[data-automation-id=pageFooterNextButton]").count():
-            return "form"
-        if WD_VERIFY.search(text):
-            return "login"
-        if attempt == 0 and WD_EXISTS.search(text):
-            link = page.locator("[data-automation-id=signInLink]")
-            if link.count():
-                link.first.click(timeout=5000, force=True)
-                _wd_wait(page, WD_SIGNIN, 10)
-                continue
-        # Sign-in refused and the page offers an account: none here yet (LSEG, 2026-12-18), so one
-        # is made, once.
-        create = page.locator("[data-automation-id=createAccountLink]")
-        if not created and page.locator(WD_SIGNIN).count() and create.count():
-            created = True
-            create.first.click(timeout=5000, force=True)
-            _wd_wait(page, WD_CREATE, 10)
+            signin_box.first.click(timeout=8000, force=True)
+            continue
+        # Sign-in refused and the page offers an account: none here yet (LSEG), so one is made.
+        link = page.locator("[data-automation-id=createAccountLink]")
+        if signin_box.count() and link.count() and "create" not in tried and "create-link" not in tried:
+            tried.add("create-link")
+            link.first.click(timeout=5000, force=True)
             continue
         break
-    return "form" if page.locator("[data-automation-id=pageFooterNextButton]").count() else "login"
+    return "form" if page.locator(next_btn).count() else "login"
 
 
 def _wd_enter(page, url: str) -> str:
