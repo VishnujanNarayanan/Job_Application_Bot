@@ -1993,6 +1993,25 @@ def wd_footer(page, site):
     return (btn.first, None) if site.submit.search(text) else (None, btn.first)
 
 
+def wd_open_sections(page, log, job_id: str) -> bool:
+    """Workday's My Experience shows Education only as an "Add" button: no degree was sent at all
+    (Accenture's review read "Education: No Response", 2026-12-18). An empty Education section gets
+    one entry opened for the userscript to fill. True when one was opened."""
+    group = page.locator('[role=group][aria-labelledby="Education-section"]')
+    if not group.count() or group.locator('[role=group][aria-labelledby^="Education-"][aria-labelledby$="-panel"]').count():
+        return False
+    add = group.locator("[data-automation-id=add-button]:visible")
+    if not add.count():
+        return False
+    try:
+        add.first.click(timeout=5000)
+    except Exception:  # noqa: BLE001
+        add.first.evaluate("e => e.click()")
+    _wd_wait(page, '[role=group][aria-labelledby="Education-section"] input', 8)
+    log.info("atsapply_workday_education_opened", job_id=job_id)
+    return True
+
+
 def wd_resume(page, job_id: str, log) -> None:
     """Workday's Resume/CV box (on My Experience): the tailored PDF, once. The bot puts it in the
     box's own file input; Workday lists each upload ("Successfully Uploaded!") and keeps every copy,
@@ -2083,6 +2102,10 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             wait_filled(page, limit_s=15, quiet_s=3)
         if workday:
             wd_settle(page)
+            if wd_open_sections(page, log, job_id):
+                done = page.evaluate("() => window.__jabPasses || 0")
+                page.evaluate("() => window.__jabRescan && window.__jabRescan()")
+                wait_filled(page, after=done)
             wd_resume(page, job_id, log)
         if problems(page) + empty_required(page):
             # A form that redraws itself after the upload (Workable reads the resume, Greenhouse
