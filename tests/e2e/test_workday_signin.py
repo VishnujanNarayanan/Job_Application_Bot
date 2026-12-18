@@ -1,0 +1,75 @@
+"""Workday sign-in as one loop over the page's states (2026-12-18: Crowe judged "login" on a page
+still loading, LSEG's refused sign-in, Amgen's link timing out). A fake Workday login page plays
+each case; the routine must reach the form and remember the way in."""
+import json
+from types import SimpleNamespace
+
+import pytest
+from playwright.sync_api import sync_playwright
+
+from src.atsapply import apply as A
+from tests.e2e.harness import chromium_executable
+
+PAGE = """<!doctype html><body><div id=app></div><script>
+const mode = new URLSearchParams(location.search).get('mode');
+const app = document.getElementById('app');
+const show = (html, wait) => setTimeout(() => { app.innerHTML = html; wire(); }, wait || 0);
+const SIGNIN = '<input data-automation-id=email><input data-automation-id=password type=password>'
+  + '<button data-automation-id=signInSubmitButton>Sign In</button><button data-automation-id=createAccountLink>Create Account</button>';
+const CREATE = '<input data-automation-id=email><input data-automation-id=password type=password>'
+  + '<input data-automation-id=verifyPassword type=password><input type=checkbox data-automation-id=createAccountCheckbox>'
+  + '<button data-automation-id=createAccountSubmitButton>Create Account</button><button data-automation-id=signInLink>Sign In</button>';
+const FORM = '<h2>My Information</h2><button data-automation-id=pageFooterNextButton>Save and Continue</button>';
+window.events = [];
+function wire() {
+  const on = (id, f) => { const b = document.querySelector('[data-automation-id=' + id + ']'); if (b) b.onclick = f; };
+  on('signInSubmitButton', () => { events.push('signin');
+    if (mode === 'refused' && !window.made) show(SIGNIN + '<div data-automation-id=errorMessage>Wrong email or password</div>');
+    else show('', 0), show(FORM, 4000); });            // blank while the form loads
+  on('createAccountLink', () => { events.push('to-create'); show(CREATE, 500); });
+  on('signInLink', () => { events.push('to-signin'); show(SIGNIN, 500); });
+  on('createAccountSubmitButton', () => { events.push('create');
+    if (mode === 'exists') show(CREATE + '<div>An account with this email already exists</div>', 300);
+    else { window.made = true; show(FORM, 2000); } });
+}
+// The login page itself arrives late (Crowe: blank, then the page).
+if (mode === 'exists') show(CREATE, 3000); else show(SIGNIN, 3000);
+</script></body>"""
+
+
+class _Log:
+    def info(self, *a, **k):
+        print(k.get("state"), k.get("tries"))
+
+
+@pytest.fixture()
+def page(tmp_path, monkeypatch):
+    monkeypatch.setattr(A, "WD_ACCOUNTS", tmp_path / "accounts.json")
+    monkeypatch.setattr(A, "wd_password", lambda: "pw-for-tests")
+    import src.autofill.facts as F
+    monkeypatch.setattr(F, "load_facts", lambda: SimpleNamespace(values={"email": "me@example.com"}))
+    with sync_playwright() as pw:
+        b = pw.chromium.launch(executable_path=chromium_executable())
+        p = b.new_page()
+        p.route("https://acme.wd3.myworkdayjobs.com/**", lambda r: r.fulfill(body=PAGE, content_type="text/html"))
+        yield p
+        b.close()
+
+
+@pytest.mark.parametrize("mode,expected,how", [
+    ("slow", ["signin"], "email"),                              # signs in, waits through the blank load
+    ("refused", ["signin", "to-create", "create"], "email"),    # no account yet: one is made
+    ("exists", ["create", "to-signin", "signin"], "email"),     # made before: signs in instead
+])
+def test_sign_in_reaches_the_form(page, mode, expected, how):
+    page.goto(f"https://acme.wd3.myworkdayjobs.com/en-US/careers/login?mode={mode}")
+    assert A.wd_sign_in(page, page.url, _Log()) == "form"
+    assert page.evaluate("window.events") == expected
+    assert json.loads(A.WD_ACCOUNTS.read_text()) == {"acme.wd3/careers": how}
+
+
+def test_a_known_account_goes_straight_to_sign_in(page):
+    A.WD_ACCOUNTS.write_text(json.dumps({"acme.wd3/careers": "email"}))
+    page.goto("https://acme.wd3.myworkdayjobs.com/en-US/careers/login?mode=exists")
+    assert A.wd_sign_in(page, page.url, _Log()) == "form"
+    assert page.evaluate("window.events") == ["to-signin", "signin"]     # never tries to create again

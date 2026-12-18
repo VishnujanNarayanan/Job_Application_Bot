@@ -1817,71 +1817,145 @@ def _safe_click(loc) -> None:
             pass
 
 
-def _wd_account(page) -> str:
-    """Workday's own account, for a company without Google sign-in: created with the operator's
-    email and WORKDAY_PASSWORD (its privacy consent ticked), or signed in to when it exists.
-    Each round first waits for the page to settle on something to act on (after a click Workday
-    loads its login page; read mid-load it looked like nothing, Crowe 2026-12-18). Returns "form",
-    or "login" (no password, a wrong one, or a code by email: the operator's)."""
+#: How each company's Workday was got into last time ({"crowe.wd12/External_Careers": "email"}).
+WD_ACCOUNTS = BASE / "workday_accounts.json"
+#: Longest a sign-in may take, Google's pages and Workday's loading included.
+WD_SIGNIN_LIMIT_S = 150
+
+_WD_STATE_JS = """() => {
+    const shown = (sel) => [...document.querySelectorAll(sel)].some((e) => e.offsetWidth || e.offsetHeight);
+    if (shown('[data-automation-id=pageFooterNextButton]')) return 'form';
+    const text = (document.body && document.body.innerText) || '';
+    if (/verify your (email|account)|verification (email|link)|check your (email|inbox)|confirm your email/i.test(text)) return 'verify';
+    if (shown('[data-automation-id=createAccountSubmitButton]')) return 'create';
+    if (shown('[data-automation-id=signInSubmitButton]')) return 'signin';
+    if (shown('[data-automation-id=GoogleSignInButton]')) return 'google';
+    if (shown('[data-automation-id=SignInWithEmailButton]')) return 'choose';
+    return 'loading';
+}"""
+
+
+def _wd_tenant(url: str) -> str:
+    u = urllib.parse.urlparse(url)
+    site = [x for x in u.path.split("/") if x and not re.fullmatch(r"[a-z]{2}-[A-Z]{2}", x)][:1]
+    return (u.hostname or "").split(".myworkday")[0] + "/" + (site[0] if site else "")
+
+
+def _wd_known(tenant: str) -> str | None:
+    try:
+        return (json.loads(WD_ACCOUNTS.read_text()) or {}).get(tenant)
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def _wd_remember(tenant: str, how: str) -> None:
+    try:
+        known = json.loads(WD_ACCOUNTS.read_text()) or {}
+    except (FileNotFoundError, ValueError):
+        known = {}
+    if known.get(tenant) != how:
+        known[tenant] = how
+        WD_ACCOUNTS.parent.mkdir(parents=True, exist_ok=True)
+        WD_ACCOUNTS.write_text(json.dumps(known, indent=1, sort_keys=True))
+
+
+def _wd_state(page, wait_s: float = 20) -> str:
+    """What the page asks for now, once it shows something (a blank page while Workday loads, or
+    Google's pages in between, is waited through)."""
+    end = time.time() + wait_s
+    state = "loading"
+    while time.time() < end:
+        try:
+            state = page.evaluate(_WD_STATE_JS)
+        except Exception:  # noqa: BLE001 - mid-navigation
+            state = "loading"
+        if state != "loading":
+            return state
+        time.sleep(1)
+    return state
+
+
+def wd_sign_in(page, url: str, log=None) -> str:
+    """From the page after Apply to the form, however this company's Workday asks to be signed in
+    to: Google, or its own account (made with the operator's email and WORKDAY_PASSWORD, or signed
+    in to). One loop: each round the page's state is read and acted on; nothing tried is taken
+    for failed until the page says so, and a route that worked is kept for the company, so the
+    next job there goes straight to it. Returns "form", or "login" when it needs the operator
+    (a Google password or code, an email to verify, or no way in within the limit)."""
     from src.autofill.facts import load_facts
 
+    tenant = _wd_tenant(page.url or url)
+    known = _wd_known(tenant)
     email, password = str((load_facts().values or {}).get("email") or ""), wd_password()
-    if not email or not password:
-        return "login"
-    next_btn = "[data-automation-id=pageFooterNextButton]"
-    tried: set[str] = set()
-    for _ in range(6):
-        _wd_wait(page, f"{next_btn}, {WD_SIGNIN}, {WD_CREATE}, [data-automation-id=errorMessage]", 25)
-        time.sleep(1.5)
-        if page.locator(next_btn).count():
+    tries: dict[str, int] = {}
+    used = None
+    end = time.time() + WD_SIGNIN_LIMIT_S
+    while time.time() < end:
+        state = _wd_state(page)
+        if log:
+            log.info("atsapply_wd_signin", tenant=tenant, state=state, known=known, tries=dict(tries))
+        if state == "form":
+            if used:
+                _wd_remember(tenant, used)
             return "form"
-        text = _text(page, 8000)
-        if WD_VERIFY.search(text):
+        if state == "verify":
             return "login"
-        create_box = page.locator(WD_CREATE)
-        signin_box = page.locator(WD_SIGNIN)
-        if WD_EXISTS.search(text) and page.locator("[data-automation-id=signInLink]").count() and "exists" not in tried:
-            tried.add("exists")  # made before: sign in instead
-            _safe_click(page.locator("[data-automation-id=signInLink]").first)
+        n = tries.get(state, 0)
+        tries[state] = n + 1
+        google = page.locator("[data-automation-id=GoogleSignInButton]")
+        # Google first wherever it is offered (operator, 2026-12-18), unless this company's own
+        # account is the way in that worked before.
+        if google.count() and google.first.is_visible() and known != "email" and tries.get("google", 0) < 2:
+            tries["google"] = tries.get("google", 0) + 1
+            if not _wd_google(page):
+                return "login"  # Google wants the operator (a password, a code)
+            used = "google"
             continue
-        if create_box.count() and create_box.first.is_visible() and "create" not in tried:
-            tried.add("create")
+        if state == "google":
+            return "login"  # only Google here, tried twice, still not in
+        if state == "choose":
+            _safe_click(page.locator("[data-automation-id=SignInWithEmailButton]").first)
+            continue
+        if not email or not password:
+            return "login"
+        if state == "create":
+            if known == "email" or tries.get("signin-sent", 0) == 0 and n >= 1:
+                # The account exists here (known, or creating didn't take): sign in instead.
+                link = page.locator("[data-automation-id=signInLink]")
+                if link.count() and tries.get("to-signin", 0) < 2:
+                    tries["to-signin"] = tries.get("to-signin", 0) + 1
+                    _safe_click(link.first)
+                    continue
+            if n >= 2:
+                return "login"
             _wd_fill(page, "email", email)
             _wd_fill(page, "password", password)
             _wd_fill(page, "verifyPassword", password)
             tick = page.locator("input[data-automation-id=createAccountCheckbox]")
             if tick.count() and not tick.first.is_checked():
-                tick.first.check(timeout=5000, force=True)
-            _safe_click(create_box.first)
+                _safe_click(tick.first)
+            _safe_click(page.locator(WD_CREATE).first)
+            used = "email"
+            time.sleep(3)
             continue
-        if create_box.count() and "create" in tried and "signin-link" not in tried \
-                and page.locator("[data-automation-id=signInLink]").count():
-            tried.add("signin-link")  # creating didn't take (the account exists): sign in
-            _safe_click(page.locator("[data-automation-id=signInLink]").first)
-            continue
-        if signin_box.count() and "signin" not in tried:
-            tried.add("signin")
+        if state == "signin":
+            sent = tries.get("signin-sent", 0)
+            if sent >= 1 and known != "email" and tries.get("to-create", 0) == 0 \
+                    and page.locator("[data-automation-id=createAccountLink]").count():
+                # Signing in was refused and no account is known here: one is made (LSEG).
+                tries["to-create"] = 1
+                _safe_click(page.locator("[data-automation-id=createAccountLink]").first)
+                continue
+            if sent >= 2:
+                return "login"
+            tries["signin-sent"] = sent + 1
             _wd_fill(page, "email", email)
             _wd_fill(page, "password", password)
-            _safe_click(signin_box.first)
+            _safe_click(page.locator(WD_SIGNIN).first)
+            used = "email"
+            time.sleep(3)
             continue
-        # Sign-in refused and the page offers an account: none here yet (LSEG), so one is made.
-        link = page.locator("[data-automation-id=createAccountLink]")
-        if signin_box.count() and link.count() and "create" not in tried and "create-link" not in tried:
-            tried.add("create-link")
-            _safe_click(link.first)
-            continue
-        if not create_box.count() and not signin_box.count():
-            # Nothing to act on: after a sign-in Workday is loading the form (a blank page for
-            # seconds, Crowe 2026-12-18 was judged "login" on it). The form is waited for.
-            _wd_wait(page, f"{next_btn}, {WD_SIGNIN}, {WD_CREATE}", 40)
-            if page.locator(next_btn).count():
-                return "form"
-            if page.locator(f"{WD_SIGNIN}, {WD_CREATE}").count() and "waited" not in tried:
-                tried.add("waited")
-                continue
-        break
-    return "form" if page.locator(next_btn).count() else "login"
+    return "form" if page.locator(WD_FORM).count() else "login"
 
 
 def _wd_enter(page, url: str) -> str:
@@ -1936,16 +2010,8 @@ def _wd_enter(page, url: str) -> str:
         _wd_wait(page, WD_NEXT, 30)
     if WD_APPLIED.search(_text(page, 8000)):
         return "applied"
-    if page.locator("[data-automation-id=GoogleSignInButton]").count():
-        if not _wd_google(page):
-            return "login"
-        _wd_wait(page, WD_FORM, 40)
-        _wd_language(page)
-    elif page.locator("[data-automation-id=SignInWithEmailButton]").count():
-        _wd_click(page, "[data-automation-id=SignInWithEmailButton]")
-        _wd_wait(page, WD_SIGNIN + ", " + WD_CREATE, 15)
-    if page.locator(WD_CREATE + ", " + WD_SIGNIN).count():
-        if _wd_account(page) != "form":
+    if not page.locator(WD_FORM).count():
+        if wd_sign_in(page, url) != "form":
             return "login"
         _wd_language(page)
     _wd_wait(page, WD_FORM, 25)
