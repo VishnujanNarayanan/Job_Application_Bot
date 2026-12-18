@@ -41,8 +41,11 @@ const zone = document.querySelector('[data-automation-id=file-upload-drop-zone]'
 zone.addEventListener('dragover', (e) => e.preventDefault());
 zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dataTransfer.files) add(f.name); });
 (() => {
-  const tree = {"Advertising & Marketing": ["Ad on Website", "Email"], "Job Boards": ["51job", "LinkedIn", "Naukri"],
-                "Other": ["Acquisition or Accenture Affiliate", "Not Listed"], "Social Media": ["Facebook", "Twitter"]};
+  // ?tree=jll: JLL's (2026-12-18), its careers page under a "Company Website" category.
+  const tree = /tree=jll/.test(location.search)
+    ? {"Company Website": ["JLL Careers"], "Job Boards": ["LinkedIn", "Naukri"], "Referral": ["Employee Referral"]}
+    : {"Advertising & Marketing": ["Ad on Website", "Email"], "Job Boards": ["51job", "LinkedIn", "Naukri"],
+       "Other": ["Acquisition or Accenture Affiliate", "Not Listed"], "Social Media": ["Facebook", "Twitter"]};
   const input = document.getElementById('source--source'), box = document.getElementById('srcbox');
   const pick = (t) => { let ul = box.querySelector('ul'); if (!ul) { ul = document.createElement('ul'); ul.setAttribute('data-automation-id', 'selectedItemList'); box.appendChild(ul); }
     const li = document.createElement('li'); li.innerHTML = '<div role="option" data-automation-id="selectedItem"><p data-automation-id="promptOption">' + t + '</p></div>'; ul.appendChild(li); close(); input.value = ''; };

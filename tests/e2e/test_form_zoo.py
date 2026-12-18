@@ -359,3 +359,13 @@ def test_dropdowns_not_read_in_one_pass_are_read_in_the_next(zoo) -> None:
         (f["label"][:40], f.get("options")) for f in sent if not f.get("options")]
     assert zoo.value(page, "#ai") == "I Acknowledge"
     assert (zoo.value(page, "#q1"), zoo.value(page, "#q3")) == ("Yes", "No")
+
+
+def test_how_did_you_hear_picks_inside_a_named_category(zoo) -> None:
+    """JLL (2026-12-18): "Company website" is a category there, its one option "JLL Careers"; the
+    picker matched options only, chose nothing, and Next was refused."""
+    zoo.job = {"found": True, "company": "Acme", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+    page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually?tree=jll",
+                    "workday_questions.html")
+    chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
+    assert chips == ["JLL Careers"]

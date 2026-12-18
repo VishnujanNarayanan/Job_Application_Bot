@@ -2281,6 +2281,20 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             # shows the next step; refused only on its error, or the button back with no move
             # (Accenture, 2026-12-18: judged at 2.5 s, mid-save, as "refused").
             moved = _wd_moved(page, step_before)
+            if not moved and problems(page):
+                # Refused for a field (a draft's How Did You Hear looked answered and was left; JLL
+                # 2026-12-18): Workday draws it again with its error, a pass fills it, Next again.
+                done = page.evaluate("() => window.__jabPasses || 0")
+                page.evaluate("() => window.__jabRescan && window.__jabRescan()")
+                wait_filled(page, after=done)
+                log.info("atsapply_next_again", job_id=job_id, step=step + 1, why=problems(page)[:3])
+                btn = page.locator("[data-automation-id=pageFooterNextButton]")
+                if btn.count():
+                    try:
+                        btn.first.click(timeout=10000)
+                    except Exception:  # noqa: BLE001
+                        btn.first.evaluate("e => e.click()")
+                    moved = _wd_moved(page, step_before)
             if not moved:
                 return _fail(page, job, "next-refused", "skipped", "the site refused the form",
                              problems(page) + empty_required(page))

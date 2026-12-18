@@ -1533,6 +1533,14 @@
         || (w.length >= 4 && tree.find((t) => n(t.label).includes(w) || (n(t.label).length >= 4 && w.includes(n(t.label)))));
       if (hit) return { want, hit };
     }
+    // A choice that names a category ("Company website": JLL lists "JLL Careers" under "Company
+    // Website", 2026-12-18): its first option.
+    for (const want of wants) {
+      const w = n(String(want));
+      const hit = tree.find((t) => t.path.some((c) => n(c) === w))
+        || (w.length >= 4 && tree.find((t) => t.path.some((c) => n(c).length >= 4 && (n(c).includes(w) || w.includes(n(c))))));
+      if (hit) return { want, hit };
+    }
     return null;
   }
 
