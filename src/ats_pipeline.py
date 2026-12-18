@@ -228,9 +228,12 @@ def slow_lanes(lanes: dict, slow) -> None:
     """``ats_poll.slow``: ATSes read through one lane at their own pace ({ats: seconds between
     requests}), whatever ``delay_seconds`` and ``parallel_hosts`` say. Workday throttled eight lanes at
     two requests a second (2026-12-03) and is back at one lane, one request every few seconds."""
-    for name in (slow or {}):
-        lane = lanes.get(name) or ats_poller.Lane(name, float(slow[name]))
-        lane.delay = float(slow[name])
+    # The config section is a wrapper, not a dict (iterating it fails: KeyError 0, which stopped
+    # every poll on 2026-12-18): its plain dict.
+    slow = slow.as_dict() if hasattr(slow, "as_dict") else dict(slow or {})
+    for name, pace in slow.items():
+        lane = lanes.get(name) or ats_poller.Lane(name, float(pace))
+        lane.delay = float(pace)
         lane.single = True
         lanes[name] = lane
 

@@ -492,8 +492,10 @@ def test_a_slow_ats_keeps_one_lane_at_its_own_pace():
     """Workday back in the poll (2026-12-18): one lane, one request every 3 s, never split."""
     from src.ats_pipeline import slow_lanes
 
+    from src.config import Section
+
     lanes = {}
-    slow_lanes(lanes, {"workday": 3})
+    slow_lanes(lanes, Section({"workday": 3}))                      # as config.yaml gives it (not a dict)
     boards = [poller.Board("workday", f"t{i}/wd5/Ext") for i in range(40)] + \
              [poller.Board("oracle", f"o{i}/x") for i in range(20)]
     work = poller.split_by_host({"workday": boards[:40], "oracle": boards[40:]}, lanes, parallel=8, delay=0.5)
