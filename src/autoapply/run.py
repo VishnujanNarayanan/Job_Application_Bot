@@ -371,7 +371,8 @@ RETRY_STATUSES = ("skipped", "error")
 
 #: Errors that say nothing about the job: the laptop is offline, or Edge has closed.
 _NOT_THE_JOB = re.compile(r"net::ERR_(NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|NETWORK_CHANGED|NETWORK_IO_SUSPENDED|"
-                          r"ADDRESS_UNREACHABLE|CONNECTION_\w+|TIMED_OUT|PROXY_\w+)|has been closed|Connection closed")
+                          r"ADDRESS_UNREACHABLE|CONNECTION_\w+|TIMED_OUT|PROXY_\w+)|has been closed|Connection closed|"
+                          r"the site is down")
 
 
 def not_the_jobs_fault(detail: str | None) -> bool:

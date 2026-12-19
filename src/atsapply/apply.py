@@ -1695,6 +1695,10 @@ WD_FORM = "[data-automation-id=pageFooterNextButton]"
 WD_NEXT = ("[data-automation-id=pageFooterNextButton], [data-automation-id=GoogleSignInButton], "
            "[data-automation-id=SignInWithEmailButton], [data-automation-id=createAccountSubmitButton], "
            "[data-automation-id=signInSubmitButton]")
+#: Workday down for every company (its Saturday maintenance, 2026-12-19: "We are experiencing a
+#: service interruption"): no job's fault, never "closed"; the run stops and tries later.
+WD_DOWN = re.compile(r"experiencing a service interruption|service will be restored|scheduled maintenance|"
+                     r"(temporarily|currently) unavailable|down for maintenance", re.I)
 #: Already applied: Workday says so on the job page or instead of the form.
 WD_APPLIED = re.compile(r"you.ve already applied|you have already applied|already (been )?submitted an application", re.I)
 #: The company has moved its applications off Workday (Kraft Heinz, 2026-12-18: "Applications through
@@ -1986,6 +1990,10 @@ def _wd_enter(page, url: str) -> str:
     except Exception:  # noqa: BLE001
         pass
     resp = page.goto(wd_english(url), wait_until="domcontentloaded", timeout=60000)
+    time.sleep(1.5)
+    if "maintenance" in (page.url or "").lower() or WD_DOWN.search(_text(page, 3000)) \
+            or (resp is not None and resp.status in (502, 503, 504)):
+        return "down"
     if resp is not None and resp.status in (404, 410):
         return "closed"
     # A posting taken down sends you to the company's own careers site (Accenture, 2026-12-18).
@@ -2241,6 +2249,8 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
     if site is None:
         return Outcome("skipped", f"{job['site']} is not a site the ATS bot knows")
     state = _open_form(page, site, job["apply_url"])
+    if state == "down":
+        return Outcome("error", "the site is down (Workday service interruption); try later", _shot(page, job_id, "down"))
     if state == "closed":
         return Outcome("closed", "the site says the job is closed", _shot(page, job_id, "closed"))
     if state == "applied":

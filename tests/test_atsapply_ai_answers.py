@@ -33,3 +33,12 @@ def test_no_answer_from_the_ai_leaves_it_asked(monkeypatch):
     done = apply.ai_answer([{"question": "What is your passport number?", "options": [], "type": "text"}],
                            {"job_id": "j", "company": "X"}, "https://x", Log())
     assert done == []
+
+
+def test_workday_down_is_never_closed() -> None:
+    """2026-12-19: Workday's maintenance page ("service interruption") was read as every job closed."""
+    from src.autoapply.run import not_the_jobs_fault
+
+    assert apply.WD_DOWN.search("We are experiencing a service interruption. Your service will be restored as quickly as possible.")
+    assert not apply.WD_DOWN.search("This job posting is no longer available")
+    assert not_the_jobs_fault("the site is down (Workday service interruption); try later")
