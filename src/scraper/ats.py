@@ -510,6 +510,70 @@ def _successfactors(board_id: str, data: dict) -> list[Posting]:
     return out
 
 
+
+# Classic SuccessFactors career sites (#371): careers.ey.com, careers.sap.com,
+# careers.swissre.com. The JSON search above is off there (401 "Error retrieving
+# jobs" to everyone); the search page is HTML, one <tr class="data-row"> a job:
+# a jobTitle-link to /[brand/]job/{slug}/{id}/, a jobLocation ("Chennai, TN, IN,
+# 600113") and on most sites a jobDate ("18 Dec 2026"). Newest first, India by
+# the site's own location search; 25 a page, paged with startrow.
+
+_SFC_ROW = re.compile(r'<tr class="data-row[^"]*"[^>]*>(.*?)</tr>', re.S)
+_SFC_LINK = re.compile(r'<a\b[^>]*class="jobTitle-link"[^>]*>', re.S)
+_SFC_TEXT = re.compile(r'<a\b[^>]*class="jobTitle-link"[^>]*>(.*?)</a>', re.S)
+_SFC_LOC = re.compile(r'<span class="jobLocation"[^>]*>(.*?)</span>', re.S)
+_SFC_DATE = re.compile(r'<span class="jobDate[^"]*"[^>]*>(.*?)</span>', re.S)
+_SFC_TOTAL = re.compile(r'paginationLabel[^>]*>.*?of\s*<b>\s*([\d,.]+)\s*</b>', re.S)
+
+
+def sf_classic_url(board_id: str, startrow: int = 0) -> str:
+    return (f"https://{board_id}/search/?q=&locationsearch=India"
+            f"&sortColumn=referencedate&sortDirection=desc&startrow={startrow}")
+
+
+def _sfc_text(chunk: str) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", chunk)).split())
+
+
+def _sfc_date(text: str) -> datetime | None:
+    for fmt in ("%d %b %Y", "%b %d, %Y", "%d-%b-%Y", "%Y-%m-%d"):
+        try:
+            return _date_only(datetime.strptime(text, fmt))
+        except ValueError:
+            continue
+    return None
+
+
+def parse_sf_classic(board_id: str, page: str) -> list[Posting]:
+    """The jobs of one classic SuccessFactors search page."""
+    out, seen = [], set()
+    for row in _SFC_ROW.finditer(page):
+        chunk = row.group(1)
+        tag = _SFC_LINK.search(chunk)
+        href = re.search(r'href="([^"]+)"', tag.group(0)) if tag else None
+        pid = re.search(r"/(\d+)/?(?:[?#]|$)", href.group(1)) if href else None
+        if not pid or pid.group(1) in seen:
+            continue
+        seen.add(pid.group(1))
+        path = html.unescape(href.group(1))
+        url = path if path.startswith("http") else f"https://{board_id}{path}"
+        title = _sfc_text(_SFC_TEXT.search(chunk).group(1))
+        loc = _SFC_LOC.search(chunk)
+        location = _sfc_text(loc.group(1)) if loc else ""
+        date = _SFC_DATE.search(chunk)
+        out.append(Posting(
+            ats="successfactors", board_id=board_id, posting_id=pid.group(1), title=title, location=location,
+            country="IN" if in_india(location) else None,
+            posted_at=_sfc_date(_sfc_text(date.group(1))) if date else None, url=url, apply_url=url,
+        ))
+    return out
+
+
+def sf_classic_total(page: str) -> int:
+    m = _SFC_TOTAL.search(page)
+    return int(re.sub(r"\D", "", m.group(1))) if m else 0
+
+
 # --- Avature career portals (#160) --------------------------------------------------
 # usijobs.deloitte.com/en_US/careersUSI, jobs.siemens.com/en_US/externaljobs.
 # The search page is HTML: each result links to JobDetail/[slug/]{id}, and the
