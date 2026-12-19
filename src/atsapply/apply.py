@@ -1875,6 +1875,24 @@ def _wd_state(page, wait_s: float = 20) -> str:
     return state
 
 
+def _wd_settled_after(page, before: str, limit_s: float = 10) -> None:
+    """After an action: until the page shows another state, or an error, or ``limit_s`` passes
+    (a click acted on at once read the page before it changed and was done twice)."""
+    end = time.time() + limit_s
+    errors = "[data-automation-id=errorMessage], [role=alert]"
+    had = page.locator(errors).count()
+    while time.time() < end:
+        time.sleep(0.5)
+        try:
+            if page.evaluate(_WD_STATE_JS) != before or page.locator(errors).count() > had:
+                time.sleep(0.5)
+                return
+            if WD_EXISTS.search(_text(page, 8000)):
+                return
+        except Exception:  # noqa: BLE001 - mid-navigation: changing
+            return
+
+
 def wd_sign_in(page, url: str, log=None) -> str:
     """From the page after Apply to the form, however this company's Workday asks to be signed in
     to: Google, or its own account (made with the operator's email and WORKDAY_PASSWORD, or signed
@@ -1915,6 +1933,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
             return "login"  # only Google here, tried twice, still not in
         if state == "choose":
             _safe_click(page.locator("[data-automation-id=SignInWithEmailButton]").first)
+            _wd_settled_after(page, state)
             continue
         if not email or not password:
             return "login"
@@ -1925,6 +1944,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
                 if link.count() and tries.get("to-signin", 0) < 2:
                     tries["to-signin"] = tries.get("to-signin", 0) + 1
                     _safe_click(link.first)
+                    _wd_settled_after(page, state)
                     continue
             if n >= 2:
                 return "login"
@@ -1936,7 +1956,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
                 _safe_click(tick.first)
             _safe_click(page.locator(WD_CREATE).first)
             used = "email"
-            time.sleep(3)
+            _wd_settled_after(page, state)
             continue
         if state == "signin":
             sent = tries.get("signin-sent", 0)
@@ -1945,6 +1965,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
                 # Signing in was refused and no account is known here: one is made (LSEG).
                 tries["to-create"] = 1
                 _safe_click(page.locator("[data-automation-id=createAccountLink]").first)
+                _wd_settled_after(page, state)
                 continue
             if sent >= 2:
                 return "login"
@@ -1953,7 +1974,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
             _wd_fill(page, "password", password)
             _safe_click(page.locator(WD_SIGNIN).first)
             used = "email"
-            time.sleep(3)
+            _wd_settled_after(page, state)
             continue
     return "form" if page.locator(WD_FORM).count() else "login"
 

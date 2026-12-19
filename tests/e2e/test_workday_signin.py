@@ -37,7 +37,7 @@ if (mode === 'exists') show(CREATE, 3000); else show(SIGNIN, 3000);
 </script></body>"""
 
 
-class _Log:
+class _Log:  # prints each state seen (pytest -s)
     def info(self, *a, **k):
         print(k.get("state"), k.get("tries"))
 
