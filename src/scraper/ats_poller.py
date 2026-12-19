@@ -450,6 +450,8 @@ def _fetch_successfactors(lane: Lane, board: Board, res: BoardResult, *, max_pag
     oldest = datetime.now(timezone.utc) - timedelta(days=7)
     for page in range(max_pages):
         status, body, _ = lane.fetch(ats.list_url("successfactors", board.board_id), body=ats.sf_search_body(page))
+        if status == 401 and page == 0:   # a classic site: the JSON search is off (#371)
+            return _fetch_sf_classic(lane, board, res, max_pages=max_pages)
         if status != 200:
             res.error = f"HTTP {status}"
             return res
@@ -458,6 +460,34 @@ def _fetch_successfactors(lane: Lane, board: Board, res: BoardResult, *, max_pag
         dated = [p.posted_at for p in rows if p.posted_at]
         # Newest first: once a page reaches postings older than a week, stop.
         if not rows or (dated and min(dated) < oldest) or (page + 1) * ats.SF_PAGE >= ats.sf_total(json.loads(body)):
+            break
+    res.complete = False
+    return res
+
+
+SF_CLASSIC_UNDATED_PAGES = 8   # a site with no dates (EY): its newest 200 India jobs
+
+
+def _fetch_sf_classic(lane: Lane, board: Board, res: BoardResult, *, max_pages: int) -> BoardResult:
+    """A classic SuccessFactors career site (#371): the HTML search for India,
+    newest first, until postings are older than a week, the total, or the page
+    cap (8 pages when the site shows no dates). Never complete, like the JSON one."""
+    oldest = datetime.now(timezone.utc) - timedelta(days=7)
+    start = 0
+    for page in range(max_pages):
+        status, body = lane.get(ats.sf_classic_url(board.board_id, start))
+        if status != 200:
+            res.error = f"HTTP {status}"
+            return res
+        rows = ats.parse_sf_classic(board.board_id, body)
+        if page == 0 and not rows and "jobTitle-link" not in body and "data-row" not in body:
+            res.error = "not a SuccessFactors search page"
+            return res
+        res.postings += [p for p in rows if p.country == "IN" or ats.place(p) != "elsewhere"]
+        dated = [p.posted_at for p in rows if p.posted_at]
+        start += len(rows)
+        if (not rows or (dated and min(dated) < oldest) or start >= ats.sf_classic_total(body)
+                or (not dated and page + 1 >= SF_CLASSIC_UNDATED_PAGES)):
             break
     res.complete = False
     return res
