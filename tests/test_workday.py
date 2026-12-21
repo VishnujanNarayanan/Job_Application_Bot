@@ -169,7 +169,7 @@ def test_a_failed_canary_logs_what_came_back():
     """#381: on GitHub's runners the Workday canary failed 16 of 18 runs with no hint of the answer."""
     from structlog.testing import capture_logs
 
-    lane, _ = _lane((429, ""))
+    lane, _ = _lane((429, ""), (429, ""))  # the canary asks twice on a 429
     board = poller.Board("workday", BOARD, "Acme", "acme")
     with capture_logs() as logs:
         out = poller.fetch_lists([board], {"workday": lane}, budget_s=5)
