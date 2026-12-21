@@ -20,6 +20,14 @@ http = BrowserHttp()
 lane = ats_poller.Lane("workday", 3.0, get=http.get, post=http.post)
 lane.single = True
 t0 = time.monotonic()
+from src.scraper.browser_http import workday_page
+cu = ats.list_url("workday", f"{ats_poller.CANARY}/wd5/External")
+print("canary page:", workday_page(cu), flush=True)
+try:
+    r = http.post(cu, timeout=30, json=ats.workday_search())
+    print("canary direct:", r.status_code, r.text[:200], flush=True)
+except Exception as e:
+    print("canary direct raised:", repr(e)[:400], flush=True)
 print("canary_ok:", ats_poller.canary_ok(lane), "status:", getattr(lane, "last_status", None), flush=True)
 results = ats_poller.fetch_lists([ats_poller.Board("workday", b, b.split("/")[0], b.split("/")[0]) for b in BOARDS],
                                  {"workday": lane}, budget_s=15 * 60)
