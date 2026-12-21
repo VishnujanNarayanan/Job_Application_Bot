@@ -100,12 +100,17 @@ jobs:
             run-cache-${{ hashFiles('master_profile.yaml') }}-
             run-cache-
 
+      # Workday is read through real Edge (ats_poll.browser, #343/#381): GitHub's runners
+      # come with Microsoft Edge installed; Playwright drives it, under a virtual display.
+      - name: Playwright for the browser lanes
+        run: python -m pip install --quiet -r requirements-e2e.txt && which microsoft-edge
+
       - name: Poll ATS boards
         run: |
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            python -m src.ats_pipeline --dry-run
+            xvfb-run -a python -m src.ats_pipeline --dry-run
           else
-            python -m src.ats_pipeline
+            xvfb-run -a python -m src.ats_pipeline
           fi
 
       # The CSV index is deliberately NOT written here — this filesystem is
