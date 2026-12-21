@@ -19,6 +19,7 @@ factset/wd108/FactSetCareers crowe/wd1/External jll/wd1/jllcareers amgen/wd1/Car
 http = BrowserHttp()
 lane = ats_poller.Lane("workday", 3.0, get=http.get, post=http.post)
 lane.single = True
+lane.browser = True
 t0 = time.monotonic()
 from src.scraper.browser_http import workday_page
 cu = ats.list_url("workday", f"{ats_poller.CANARY}/wd5/External")
