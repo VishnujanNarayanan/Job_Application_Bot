@@ -31,5 +31,5 @@ for r in results:
 first = next((p for r in ok for p in r.postings), None)
 if first:
     det = ats_poller.fetch_details([first], {"workday": lane}, delay=3.0)
-    print("detail:", first.posting_id, "description chars:", len(det[0].description or "") if det else None, flush=True)
+    print("detail:", first.posting_id, det, "description chars:", len(first.description or ""), flush=True)
 http.close()
