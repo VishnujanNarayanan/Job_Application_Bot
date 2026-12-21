@@ -253,6 +253,12 @@ ats_poll:
   # ATSes read through one lane at their own pace, seconds between requests (not split
   # across parallel_hosts): Workday throttled 8 lanes at 0.5 s (2026-12-03).
   slow: {workday: 3}
+  # ATSes whose requests are made from inside a real Edge page (src/scraper/browser_http.py):
+  # Workday throttles plain HTTP from GitHub's runners (the canary failed 16 of 18 runs from
+  # 2026-12-18) but answered real Edge on the same runner for 23 of 25 boards, against 11 of 25
+  # for plain HTTP (probe, 2026-12-21; #343, #381). Needs Edge + Playwright + a display
+  # (xvfb-run) where the poll runs: the ats-poll workflow has them.
+  browser: [workday]
   # One request per ATS this far apart; ATSes run in parallel. 0.5 s = two
   # a second (#111: no 429 in 50,000+ requests at 1 s). A 429 slows that
   # ATS back to 1 s for the rest of the run.

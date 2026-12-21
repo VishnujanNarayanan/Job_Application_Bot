@@ -1,0 +1,158 @@
+"""Workday through a real browser page (#343, #381): the transport, with a fake page."""
+from __future__ import annotations
+
+import threading
+
+import pytest
+import requests
+
+from src.scraper import ats, ats_poller
+from src.scraper.browser_http import BrowserHttp, Response, workday_page
+
+
+class FakeResp:
+    def __init__(self, status):
+        self.status = status
+        self.headers = {"etag": "x"}
+
+
+class FakePage:
+    """Records where it stood and what it fetched; answers like Workday."""
+
+    def __init__(self, page_status=200, api=(200, '{"total": 3}', None)):
+        self.page_status = page_status
+        self.api = api
+        self.visits: list[str] = []
+        self.fetches: list[tuple] = []
+        self.threads: set[str] = set()
+
+    def goto(self, url, **_kw):
+        self.threads.add(threading.current_thread().name)
+        self.visits.append(url)
+        return FakeResp(self.page_status)
+
+    def content(self):
+        return "<html>careers</html>"
+
+    def evaluate(self, _js, args):
+        self.threads.add(threading.current_thread().name)
+        self.fetches.append(tuple(args[:3]))
+        return list(self.api)
+
+
+def _http(page) -> BrowserHttp:
+    closed = []
+    http = BrowserHttp(start=lambda: (page, lambda: closed.append(True)))
+    http.closed = closed
+    return http
+
+
+BOARD = "acme/wd5/AcmeCareers"
+
+
+def test_workday_page_for_an_api_call():
+    assert workday_page("https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/AcmeCareers/jobs") == \
+        "https://acme.wd5.myworkdayjobs.com/AcmeCareers"
+    assert workday_page("https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/AcmeCareers/job/India/x_JR1") == \
+        "https://acme.wd5.myworkdayjobs.com/AcmeCareers"
+    assert workday_page("https://wd1.myworkdaysite.com/wday/cxs/wf/WellsFargoJobs/jobs") == \
+        "https://wd1.myworkdaysite.com/recruiting/wf/WellsFargoJobs"
+    # The poller's own URLs map back to the board's public page.
+    assert workday_page(ats.list_url("workday", BOARD)) == ats.workday_public_base(BOARD)
+    assert workday_page("https://acme.wd5.myworkdayjobs.com/AcmeCareers") == \
+        "https://acme.wd5.myworkdayjobs.com/AcmeCareers"
+
+
+def test_a_post_is_fetched_from_the_boards_own_page_once_per_board():
+    page = FakePage()
+    http = _http(page)
+    url = ats.list_url("workday", BOARD)
+    r1 = http.post(url, timeout=5, json=ats.workday_search())
+    r2 = http.post(url, timeout=5, json=ats.workday_search(offset=20))
+    http.close()
+    assert (r1.status_code, r1.text) == (200, '{"total": 3}')
+    assert r2.status_code == 200
+    assert page.visits == [ats.workday_public_base(BOARD)]          # stood on the board once
+    assert [f[1] for f in page.fetches] == ["POST", "POST"]
+    assert '"offset": 20' in page.fetches[1][2]
+    assert page.threads == {"browser-http"}                           # one thread owns the browser
+    assert http.closed == [True]
+
+
+def test_a_429_on_the_page_itself_is_a_429_and_nothing_is_fetched():
+    page = FakePage(page_status=429)
+    http = _http(page)
+    r = http.post(ats.list_url("workday", BOARD), timeout=5, json=ats.workday_search())
+    http.close()
+    assert r.status_code == 429 and page.fetches == []
+
+
+def test_a_page_get_returns_the_page():
+    page = FakePage()
+    http = _http(page)
+    r = http.get("https://acme.wd5.myworkdayjobs.com/AcmeCareers", timeout=5)
+    http.close()
+    assert (r.status_code, r.text) == (200, "<html>careers</html>") and page.fetches == []
+
+
+def test_a_browser_that_does_not_start_fails_as_a_network_error():
+    def boom():
+        raise RuntimeError("no Edge here")
+
+    http = BrowserHttp(start=boom)
+    with pytest.raises(requests.ConnectionError):
+        http.get("https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/AcmeCareers/jobs")
+    http.close()
+    # ...which the lane reads as -1, like any network error.
+    lane = ats_poller.Lane("workday", 0.0, sleep=lambda _s: None, get=http.get, post=http.post)
+    assert lane.get("https://acme.wd5.myworkdayjobs.com/AcmeCareers", patient=False)[0] == -1
+    http.close()
+
+
+def test_calls_from_other_threads_are_handed_to_the_browser_thread():
+    page = FakePage()
+    http = _http(page)
+    out = []
+    ts = [threading.Thread(target=lambda: out.append(http.post(ats.list_url("workday", BOARD), timeout=5,
+                                                                json=ats.workday_search()).status_code))
+          for _ in range(3)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    http.close()
+    assert out == [200, 200, 200] and page.threads == {"browser-http"}
+
+
+def test_pipeline_puts_the_browser_under_the_listed_lanes_only():
+    from src import ats_pipeline
+
+    made = []
+
+    def make():
+        h = BrowserHttp(start=lambda: (FakePage(), lambda: None))
+        made.append(h)
+        return h
+
+    lanes: dict = {}
+    ats_pipeline.slow_lanes(lanes, {"workday": 3})
+    ats_pipeline.browser_lanes(lanes, ["workday"], make=make)
+    lane = lanes["workday"]
+    assert lane.delay == 3.0 and lane.single                  # pacing kept
+    assert lane._post == made[0].post and lane._get == made[0].get
+    assert "greenhouse" not in lanes
+    # The lane reads a board through it, paced and 429-checked as before.
+    status, body, _etag = lane.fetch(ats.list_url("workday", BOARD), body=ats.workday_search())
+    assert status == 200 and '"total"' in body
+    made[0].close()
+
+
+def test_config_reads_workday_through_the_browser():
+    from src.config import Settings
+
+    a = Settings().get("ats_poll")
+    assert list(a.get("browser")) == ["workday"]
+    assert "workday" in list(a.get("atses"))
+
+
+def test_response_shape():
+    r = Response(200, "x", {"ETag": "e"})
+    assert r.headers.get("ETag") == "e"

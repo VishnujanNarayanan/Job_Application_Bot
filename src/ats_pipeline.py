@@ -238,15 +238,35 @@ def slow_lanes(lanes: dict, slow) -> None:
         lanes[name] = lane
 
 
+def browser_lanes(lanes: dict, names, *, make=None) -> None:
+    """``ats_poll.browser``: ATSes whose requests are made from inside a real Edge page
+    (#343, #381). Workday throttles plain HTTP from GitHub's runners but answers real Edge
+    there (23 of 25 boards against 11 of 25, 2026-12-21). Pacing and 429 rules are the lane's own."""
+    import atexit
+
+    from src.scraper.browser_http import BrowserHttp
+
+    names = list(names or [])
+    for name in names:
+        http = (make or BrowserHttp)()
+        atexit.register(http.close)
+        lane = lanes.get(name) or ats_poller.Lane(name, 1.0)
+        lane._get, lane._post = http.get, http.post
+        lanes[name] = lane
+
+
 def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=None) -> list:
     """Poll due boards and run stages A-G; return the new jobs as AllJobs."""
     log = log or structlog.get_logger()
     a = cfg.get("ats_poll") or {}
     now = now or datetime.now(timezone.utc)
     stats = stats if stats is not None else ats_poller.PollStats()
+    own_lanes = lanes is None  # lanes passed in (tests, replays) keep their own transport
     lanes = lanes if lanes is not None else {}
     delay = float(a.get("delay_seconds", 0.5))
     slow_lanes(lanes, a.get("slow") or {})
+    if own_lanes:
+        browser_lanes(lanes, a.get("browser") or [])
     rules = rules_from(cfg, now=now)
     # The config section is a wrapper, not a dict: read the keys it has.
     tiers = a.get("tier_hours") or {}
