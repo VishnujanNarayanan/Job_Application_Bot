@@ -41,6 +41,11 @@ class Response:
     headers: dict = field(default_factory=dict)
 
 
+def _origin(url: str) -> str:
+    p = urlsplit(url)
+    return f"{p.scheme}://{p.netloc}".lower()
+
+
 def workday_page(url: str) -> str:
     """The careers page a Workday API call belongs to, for the browser to stand on:
     ``https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/Careers/jobs`` ->
@@ -143,6 +148,16 @@ class BrowserHttp:
                     if status == 429:
                         here = None  # stand on it again next time
                         done.put((True, Response(429, "")))
+                        continue
+                    landed = page.url
+                    if _origin(landed) != _origin(url):
+                        # Sent off the site (a tenant that does not exist, a retired board, or
+                        # Workday's maintenance page): a fetch from there to the board's host
+                        # fails ("Failed to fetch"). No such board, or the site is down.
+                        here = None
+                        down = "maintenance" in landed.lower()
+                        log.info("browser_http_left_site", url=want[:120], landed=landed[:120])
+                        done.put((True, Response(503 if down else 404, "")))
                         continue
                     if want == url and method == "GET":
                         done.put((True, Response(status, page.content(), dict(resp.headers) if resp else {})))

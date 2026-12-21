@@ -26,9 +26,13 @@ class FakePage:
         self.fetches: list[tuple] = []
         self.threads: set[str] = set()
 
+    landed: str | None = None  # where a goto ends up; None = where it was sent
+    url = ""
+
     def goto(self, url, **_kw):
         self.threads.add(threading.current_thread().name)
         self.visits.append(url)
+        self.url = self.landed or url
         return FakeResp(self.page_status)
 
     def content(self):
@@ -156,3 +160,36 @@ def test_config_reads_workday_through_the_browser():
 def test_response_shape():
     r = Response(200, "x", {"ETag": "e"})
     assert r.headers.get("ETag") == "e"
+
+
+@pytest.mark.parametrize("landed, status", [
+    ("https://www.workday.com/en-us/company/careers.html", 404),
+    ("https://static.community.workday.com/maintenance-page.html", 503),
+])
+def test_a_page_sent_off_the_site_answers_no_board_or_down_and_fetches_nothing(landed, status):
+    """Run 2026-12-21: the made-up canary tenant's page left the site and the fetch from there
+    failed ("Failed to fetch"), so the canary skipped Workday. Maintenance is "down", never gone."""
+    page = FakePage()
+    page.landed = landed
+    http = _http(page)
+    r = http.post(ats.list_url("workday", BOARD), timeout=5, json=ats.workday_search())
+    http.close()
+    assert r.status_code == status and page.fetches == []
+
+
+def test_the_workday_canary_asks_twice_on_a_first_429():
+    from tests.test_workday import _lane
+
+    lane, http = _lane((429, ""), (422, ""))
+    assert ats_poller.canary_ok(lane) and len(http.calls) == 2
+    lane, http = _lane((429, ""), (429, ""))
+    assert not ats_poller.canary_ok(lane) and len(http.calls) == 2
+
+
+def test_the_canary_through_a_browser_page_that_left_the_site_passes():
+    page = FakePage()
+    page.landed = "https://www.workday.com/"
+    http = _http(page)
+    lane = ats_poller.Lane("workday", 0.0, sleep=lambda _s: None, get=http.get, post=http.post)
+    assert ats_poller.canary_ok(lane)
+    http.close()
