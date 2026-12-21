@@ -1,0 +1,23 @@
+# Throwaway probe for #343/#381: do 25 Workday boards read through real Edge on a GitHub runner
+# hold up, where plain HTTP gets 429? Browser first (fresh runner IP), plain HTTP after as the
+# control. Runs only on pushes to its own branch; writes nothing.
+name: wd-browser-probe2
+on:
+  push:
+    branches: [wd-browser-probe2]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements-e2e.txt
+      - run: which microsoft-edge || python -m playwright install msedge
+      - name: real Edge
+        run: xvfb-run -a python tools/wd_browser_probe.py browser
+      - name: plain HTTP (control)
+        if: always()
+        run: python tools/wd_browser_probe.py plain
