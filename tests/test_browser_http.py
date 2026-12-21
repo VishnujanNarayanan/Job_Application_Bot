@@ -203,3 +203,70 @@ def test_the_browser_lanes_canary_asks_a_real_board_and_wants_its_job_list():
     lane.browser = True
     assert not ats_poller.canary_ok(lane)
     http.close()
+
+
+def _browser_lane(*answers):
+    from tests.test_workday import FakeHttp
+
+    http = FakeHttp(*answers)
+    slept = []
+    lane = ats_poller.Lane("workday", 0.0, sleep=slept.append, get=http, post=http)
+    lane.browser = True
+    return lane, slept
+
+
+def test_a_browser_lane_goes_on_through_scattered_429s():
+    """Runner probe 2026-12-21: 3 scattered 429s in 23 requests stopped the lane after 7 of 30
+    boards. The operator (2026-12-22): stop only when Edge is really blocked."""
+    lane, slept = _browser_lane((429, ""), (200, "a"), (429, ""), (200, "b"), (429, ""), (429, ""), (200, "c"))
+    url = "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/AcmeCareers/jobs"
+    assert [lane.get(url)[1] for _ in range(3)] == ["a", "b", "c"]
+    assert lane.throttled == 4 and lane.streak == 0
+    pauses = [x for x in slept if x >= 5]                 # the lane's 1 s pacing aside
+    assert pauses == [ats_poller.BROWSER_PAUSE_S] * 4     # short waits, not 120 s / 600 s
+
+
+def test_a_browser_lane_stops_on_429s_in_a_row():
+    lane, slept = _browser_lane(*[(429, "")] * ats_poller.BROWSER_STOP_AFTER)
+    with pytest.raises(ats_poller.LaneStopped):
+        lane.get("https://acme.wd5.myworkdayjobs.com/AcmeCareers")
+    assert [x for x in slept if x >= 5] == [ats_poller.BROWSER_PAUSE_S] * (ats_poller.BROWSER_STOP_AFTER - 1)
+
+
+def test_a_plain_lane_keeps_the_old_429_rule():
+    from tests.test_workday import FakeHttp
+
+    http = FakeHttp((429, ""), (200, "a"), (429, ""), (200, "b"), (429, ""))
+    slept = []
+    lane = ats_poller.Lane("greenhouse", 0.0, sleep=slept.append, get=http, post=http)
+    assert lane.get("u")[1] == "a" and lane.get("u")[1] == "b"
+    with pytest.raises(ats_poller.LaneStopped):
+        lane.get("u")
+    assert [x for x in slept if x >= 5] == list(ats_poller.PAUSES)
+
+
+def test_an_ats_can_have_a_list_window_of_its_own():
+    """Workday gets 40 minutes (operator, 2026-12-22); the others keep the common window."""
+    from src import ats_pipeline
+    from src.config import Settings
+
+    assert ats_pipeline.list_budgets(Settings().get("ats_poll").get("time_budget_minutes_by_ats")) == {"workday": 2400.0}
+    clock = [0.0]
+
+    def fn(_lane, item):
+        clock[0] += 60  # each item takes a minute
+        return item
+
+    lanes = {"workday#0": ats_poller.Lane("workday", 0), "greenhouse": ats_poller.Lane("greenhouse", 0)}
+    work = {"workday#0": list(range(10)), "greenhouse": list(range(10))}
+    import src.scraper.ats_poller as mod
+    real = mod.time.monotonic
+    mod.time.monotonic = lambda: clock[0]
+    try:
+        # One lane at a time, so the shared fake clock is only this lane's.
+        a = mod.run_lanes(lanes, {"greenhouse": work["greenhouse"]}, fn, 3 * 60, budgets={"workday": 6 * 60})
+        clock[0] = 0.0
+        b = mod.run_lanes(lanes, {"workday#0": work["workday#0"]}, fn, 3 * 60, budgets={"workday": 6 * 60})
+    finally:
+        mod.time.monotonic = real
+    assert len(a) == 4 and len(b) == 7   # reached while the clock was within each window

@@ -58,6 +58,11 @@ log = structlog.get_logger(__name__)
 
 UA = "Mozilla/5.0 (job-application-bot; personal use)"
 PAUSES = (120, 600)  # seconds after the 1st and 2nd 429; the 3rd stops the lane
+# A browser lane (ats_poll.browser) is throttled now and then, not blocked (runner probe,
+# 2026-12-21: 3 scattered 429s in 23 requests stopped it after 7 boards under PAUSES). It waits
+# a little and asks again, and stops only when that many 429s come in a row (operator, 2026-12-22).
+BROWSER_PAUSE_S = 30
+BROWSER_STOP_AFTER = 3
 SAFE_DELAY = 1.0  # a lane's delay after any 429
 TIMEOUT = 40
 TIER_HOURS = {"hot": 1.0, "active": 3.0, "quiet": 12.0}
@@ -95,6 +100,7 @@ class Lane:
         # Characters of response body read, to show what 304s save (#112).
         self.bytes = 0
         self.throttled = 0
+        self.streak = 0  # 429s in a row; any other answer resets it
         # The last answer's status (-1: network error), for the canary's log line (#381).
         self.last_status: int | None = None
         self._last = 0.0
@@ -142,11 +148,19 @@ class Lane:
             self.last_status = status
             self.bytes += len(body)
             if status != 429:
+                self.streak = 0
                 return status, body, (getattr(r, "headers", None) or {}).get("ETag")
             self.throttled += 1
+            self.streak += 1
             self.delay = max(self.delay, SAFE_DELAY)
             if not patient:
                 return status, body, None
+            if self.browser:
+                if self.streak >= BROWSER_STOP_AFTER:
+                    raise LaneStopped(self.name)
+                log.warning("ats_throttled", ats=self.name, pause_s=BROWSER_PAUSE_S, in_a_row=self.streak)
+                self.sleep(BROWSER_PAUSE_S)
+                continue
             if self.throttled > len(PAUSES):
                 raise LaneStopped(self.name)
             log.warning("ats_throttled", ats=self.name, pause_s=PAUSES[self.throttled - 1])
@@ -585,16 +599,19 @@ def fetch_detail(lane: Lane, posting: ats.Posting) -> bool:
     return True
 
 
-def run_lanes(lanes: dict[str, Lane], work: dict[str, list], fn: Callable, budget_s: float | None) -> list:
+def run_lanes(lanes: dict[str, Lane], work: dict[str, list], fn: Callable, budget_s: float | None,
+              budgets: dict[str, float] | None = None) -> list:
     """``fn(lane, item)`` over each ATS's items, one thread per ATS; returns
-    ``(item, result)`` pairs. Items a lane did not reach are left out."""
+    ``(item, result)`` pairs. Items a lane did not reach are left out.
+    ``budgets``: seconds for an ATS of its own ({"workday": 2400}), else ``budget_s``."""
     out: dict[str, list] = {name: [] for name in work}
     started = time.monotonic()
 
     def run(name: str) -> None:
         lane = lanes[name]
+        limit = (budgets or {}).get(name.split("#", 1)[0], budget_s)
         for item in work[name]:
-            if budget_s is not None and time.monotonic() - started > budget_s:
+            if limit is not None and time.monotonic() - started > limit:
                 log.info("ats_lane_budget_reached", ats=name, done=len(out[name]), of=len(work[name]))
                 break
             try:
@@ -701,7 +718,8 @@ def canary_ok(lane: Lane) -> bool:
 
 
 def fetch_lists(boards: list[Board], lanes: dict[str, Lane], *, budget_s: float,
-                sr_max_pages: int = 30, delay: float = 1.0, stats=None, parallel: int = 1) -> list[BoardResult]:
+                sr_max_pages: int = 30, delay: float = 1.0, stats=None, parallel: int = 1,
+                budgets: dict[str, float] | None = None) -> list[BoardResult]:
     """Each ATS's boards; an ATS whose canary fails is skipped for the run
     (its boards stay due)."""
     by_ats: dict[str, list] = {}
@@ -716,7 +734,8 @@ def fetch_lists(boards: list[Board], lanes: dict[str, Lane], *, budget_s: float,
                 stats.atses_skipped.append(name)
             del by_ats[name]
     work = split_by_host(by_ats, lanes, parallel=parallel, delay=delay)
-    pairs = run_lanes(lanes, work, lambda lane, b: fetch_board(lane, b, sr_max_pages=sr_max_pages), budget_s)
+    pairs = run_lanes(lanes, work, lambda lane, b: fetch_board(lane, b, sr_max_pages=sr_max_pages), budget_s,
+                      budgets=budgets)
     return [res for _b, res in pairs]
 
 
