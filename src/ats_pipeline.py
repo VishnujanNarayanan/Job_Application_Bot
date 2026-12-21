@@ -238,6 +238,12 @@ def slow_lanes(lanes: dict, slow) -> None:
         lanes[name] = lane
 
 
+def list_budgets(by_ats) -> dict[str, float]:
+    """``ats_poll.time_budget_minutes_by_ats`` in seconds: an ATS with a window of its own."""
+    by_ats = by_ats.as_dict() if hasattr(by_ats, "as_dict") else dict(by_ats or {})
+    return {name: 60 * float(m) for name, m in by_ats.items()}
+
+
 def browser_lanes(lanes: dict, names, *, make=None) -> None:
     """``ats_poll.browser``: ATSes whose requests are made from inside a real Edge page
     (#343, #381). Workday throttles plain HTTP from GitHub's runners but answers real Edge
@@ -290,7 +296,8 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
     log.info("ats_poll_started", due=len(boards))
     results = ats_poller.fetch_lists(boards, lanes, budget_s=60 * float(a.get("time_budget_minutes", 10)),
                                      sr_max_pages=int(a.get("sr_max_pages", 30)), delay=delay, stats=stats,
-                                     parallel=int(a.get("parallel_hosts", 1)))
+                                     parallel=int(a.get("parallel_hosts", 1)),
+                                     budgets=list_budgets(a.get("time_budget_minutes_by_ats") or {}))
 
     candidates: list[tuple[ats.Posting, ats_poller.Board]] = []
     ledger = ats_poller.Ledger.load(session, results, now, tier_hours)
