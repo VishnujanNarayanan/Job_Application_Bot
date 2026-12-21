@@ -252,6 +252,7 @@ def browser_lanes(lanes: dict, names, *, make=None) -> None:
         atexit.register(http.close)
         lane = lanes.get(name) or ats_poller.Lane(name, 1.0)
         lane._get, lane._post = http.get, http.post
+        lane.browser = True
         lanes[name] = lane
 
 

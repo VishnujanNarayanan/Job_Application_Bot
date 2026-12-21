@@ -141,7 +141,7 @@ def test_pipeline_puts_the_browser_under_the_listed_lanes_only():
     ats_pipeline.browser_lanes(lanes, ["workday"], make=make)
     lane = lanes["workday"]
     assert lane.delay == 3.0 and lane.single                  # pacing kept
-    assert lane._post == made[0].post and lane._get == made[0].get
+    assert lane._post == made[0].post and lane._get == made[0].get and lane.browser
     assert "greenhouse" not in lanes
     # The lane reads a board through it, paced and 429-checked as before.
     status, body, _etag = lane.fetch(ats.list_url("workday", BOARD), body=ats.workday_search())
@@ -186,10 +186,20 @@ def test_the_workday_canary_asks_twice_on_a_first_429():
     assert not ats_poller.canary_ok(lane) and len(http.calls) == 2
 
 
-def test_the_canary_through_a_browser_page_that_left_the_site_passes():
-    page = FakePage()
-    page.landed = "https://www.workday.com/"
+def test_the_browser_lanes_canary_asks_a_real_board_and_wants_its_job_list():
+    """Through a browser a made-up tenant lands on Workday's maintenance page, the same as an
+    outage (run 2026-12-21), so the browser lane asks Workday's own careers board instead."""
+    page = FakePage(api=(200, '{"total": 40, "jobPostings": []}', None))
     http = _http(page)
     lane = ats_poller.Lane("workday", 0.0, sleep=lambda _s: None, get=http.get, post=http.post)
+    lane.browser = True
     assert ats_poller.canary_ok(lane)
+    assert page.visits == [ats.workday_public_base(ats_poller.WORKDAY_REAL_CANARY)]
+    http.close()
+    down = FakePage()
+    down.landed = "https://community.workday.com/maintenance-page"
+    http = _http(down)
+    lane = ats_poller.Lane("workday", 0.0, sleep=lambda _s: None, get=http.get, post=http.post)
+    lane.browser = True
+    assert not ats_poller.canary_ok(lane)
     http.close()
