@@ -20,7 +20,7 @@ http = BrowserHttp()
 lane = ats_poller.Lane("workday", 3.0, get=http.get, post=http.post)
 lane.single = True
 t0 = time.monotonic()
-print("canary_ok:", ats_poller.canary_ok(lane), "status:", lane.last_status, flush=True)
+print("canary_ok:", ats_poller.canary_ok(lane), "status:", getattr(lane, "last_status", None), flush=True)
 results = ats_poller.fetch_lists([ats_poller.Board("workday", b, b.split("/")[0], b.split("/")[0]) for b in BOARDS],
                                  {"workday": lane}, budget_s=15 * 60)
 ok = [r for r in results if not r.error]
