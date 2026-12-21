@@ -75,6 +75,7 @@ EMPTY_ONCE = "empty list (held open once)"
 CANARY = "zzqx-no-such-board-7f3k"
 # Oracle's canary is a real site: Oracle's own careers site.
 ORACLE_CANARY = "eeho.fa.us2.oraclecloud.com/CX_45001"
+WORKDAY_CANARY_RETRY_S = 30  # wait before asking the Workday canary a second time after a 429
 
 
 class LaneStopped(Exception):
@@ -650,6 +651,12 @@ def canary_ok(lane: Lane) -> bool:
     if lane.name == "workday":
         board = f"{CANARY}/wd5/External"
         status, _body, _ = lane.fetch(ats.list_url("workday", board), patient=False, body=ats.workday_search())
+        if status == 429:
+            # A fresh runner's very first Workday request is often refused, the next ones
+            # answered (probes, 2026-12-21): ask once more before skipping Workday for the run.
+            lane.sleep(WORKDAY_CANARY_RETRY_S)
+            status, _body, _ = lane.fetch(ats.list_url("workday", board), patient=False, body=ats.workday_search())
+        # 404: the browser lane's answer when a made-up tenant sends the page off the site.
         return status in (404, 422)
     if lane.name in ("successfactors", "avature", "phenom", "xmlfeed", "goldman"):
         # Employer-hosted sites: no shared "no such board" answer to ask for.
