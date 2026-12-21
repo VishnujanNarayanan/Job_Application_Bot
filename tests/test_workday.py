@@ -163,3 +163,16 @@ def test_myworkdaysite_links_and_urls():
     assert ats.detail_url(p) == ("https://wd1.myworkdaysite.com/wday/cxs/wf/WellsFargoJobs"
                                  "/job/India-Bengaluru/Data-Engineer_JR7")
     assert p.job_id == "workday-wf_site.wd1_WellsFargoJobs-JR7"
+
+
+def test_a_failed_canary_logs_what_came_back():
+    """#381: on GitHub's runners the Workday canary failed 16 of 18 runs with no hint of the answer."""
+    from structlog.testing import capture_logs
+
+    lane, _ = _lane((429, ""))
+    board = poller.Board("workday", BOARD, "Acme", "acme")
+    with capture_logs() as logs:
+        out = poller.fetch_lists([board], {"workday": lane}, budget_s=5)
+    assert out == []
+    failed = [e for e in logs if e["event"] == "ats_canary_failed"]
+    assert failed and failed[0]["ats"] == "workday" and failed[0]["status"] == 429

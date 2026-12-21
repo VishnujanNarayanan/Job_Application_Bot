@@ -228,6 +228,22 @@ def _bucket_up(real: list[str], days: float) -> str | None:
     return best[1] if best else None
 
 
+def _bare_days_option(real: list[str], days: float) -> str | None:
+    """Options that are only numbers ("0", "15", "30"; Wipro's "Notice Period (in days)") are
+    days: the exact one, else the smallest above, never one picked by a shared digit (a saved
+    "0-15 days" took "0", 2026-12-21)."""
+    nums = []
+    placeholders = _table()[2]
+    for opt in real:
+        m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*", str(opt))
+        if m:
+            nums.append((float(m.group(1)), opt))
+        elif norm(opt) and norm(opt) not in placeholders:
+            return None  # a list that mixes in words is read by _duration_option / pick_option
+    above = sorted((n, o) for n, o in nums if n >= days)
+    return above[0][1] if above else None
+
+
 def _duration_option(real: list[str], days: float) -> str | None:
     """A duration against options in any unit: "15 days" picks "Less than 1 month"."""
     for opt in real:
@@ -1627,7 +1643,9 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
                 days = _as_days(str(t))
                 if days is None and re.fullmatch(r"\s*\d+(\.\d+)?\s*", str(t)):
                     days = float(str(t))
-                fit = _duration_option(options, days) if days is not None else None
+                fit = None
+                if days is not None:
+                    fit = _duration_option(options, days) or _bare_days_option(options, days)
                 if fit:
                     wanted = [fit] + wanted
                     break
