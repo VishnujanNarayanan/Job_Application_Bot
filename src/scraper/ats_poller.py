@@ -92,6 +92,8 @@ class Lane:
         # Characters of response body read, to show what 304s save (#112).
         self.bytes = 0
         self.throttled = 0
+        # The last answer's status (-1: network error), for the canary's log line (#381).
+        self.last_status: int | None = None
         self._last = 0.0
         # One lane only, never split across hosts (``ats_poll.slow``: Workday, 2026-12-18).
         self.single = False
@@ -130,7 +132,9 @@ class Lane:
                 r = send(url, timeout=TIMEOUT, **extra)
                 status, body = r.status_code, r.text
             except requests.RequestException:
+                self.last_status = -1
                 return -1, "", None
+            self.last_status = status
             self.bytes += len(body)
             if status != 429:
                 return status, body, (getattr(r, "headers", None) or {}).get("ETag")
@@ -690,7 +694,8 @@ def fetch_lists(boards: list[Board], lanes: dict[str, Lane], *, budget_s: float,
     for name in list(by_ats):
         lanes.setdefault(name, Lane(name, delay))
         if not canary_ok(lanes[name]):
-            log.error("ats_canary_failed", ats=name, boards_left_due=len(by_ats[name]))
+            log.error("ats_canary_failed", ats=name, boards_left_due=len(by_ats[name]),
+                      status=getattr(lanes[name], "last_status", None))
             if stats is not None:
                 stats.atses_skipped.append(name)
             del by_ats[name]
