@@ -588,3 +588,35 @@ def test_a_backlog_job_without_its_loaded_embedding_is_embedded_on_the_runner():
     unloaded = AllJobs(job_id="j3")
     make_transient_to_detached(unloaded)   # like a row loaded with defer(jd_embedding)
     assert pipe._needs_embedding(unloaded)
+
+
+# --- focus_titles (#373) ---------------------------------------------------------
+
+def _focus():
+    from src.config import settings
+
+    return pipe.rules_from(settings)["focus_titles"]
+
+
+@pytest.mark.parametrize("title", [
+    "Senior Data Engineer", "Analytics Engineer II", "ETL Developer", "DevOps Engineer",
+    "Site Reliability Engineer", "SRE - Payments", "Platform Engineer", "Cloud Engineer (AWS)",
+    "Azure Infrastructure Engineer", "Databricks Developer", "PySpark Developer", "Kubernetes Admin",
+    "Big Data Engineer", "DataOps Engineer", "Market Data Engineer", "DevSecOps Engineer",
+])
+def test_focus_keeps_data_devops_cloud_titles(title):
+    assert pipe.classify(_p(title=title), {**RULES, "focus_titles": _focus()}) is None
+
+
+@pytest.mark.parametrize("title", [
+    "Senior Backend Engineer", "React Frontend Developer", "Full Stack Developer", "Java Developer",
+    "Data Scientist", "Data Analyst", "Machine Learning Engineer", "QA Automation Engineer",
+    "Android Developer", "Software Engineer",
+])
+def test_focus_skips_other_tech_titles(title):
+    assert pipe.classify(_p(title=title), {**RULES, "focus_titles": _focus()}) == "role:off-focus"
+
+
+def test_focus_off_when_empty():
+    assert pipe.classify(_p(title="Senior Backend Engineer"), {**RULES, "focus_titles": []}) is None
+    assert pipe.classify(_p(title="Senior Backend Engineer"), RULES) is None

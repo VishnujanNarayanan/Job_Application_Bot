@@ -201,6 +201,25 @@ ats_poll:
   # on 2026-12-16 a GitHub runner got 200 for both a plain request and a real Edge, and the
   # operator has Workday's written OK. It runs slow (``slow`` below): one lane, one request
   # every few seconds; its canary skips it for the run on any refusal and a lane stops on 429s.
+  # A posting goes to the parser only if its title names one of these
+  # (case-insensitive regexes; any one is enough): the search is focused on
+  # data, DevOps and cloud roles (operator, 2026-12-22, #373). Other titles are
+  # recorded as skipped "role:off-focus". Empty list = no focus, any tech title.
+  focus_titles:
+    - '\bdata (engineer|engineering|platform|pipeline|infrastructure|integration|migration|operations|ops|warehous\w*|lake\w*)\b'
+    - '\b(etl|elt)\b'
+    - '\banalytics engineer'
+    - '\bbig data\b'
+    - '\bdataops\b'
+    - '\bmarket data\b'
+    - '\b(databricks|snowflake|py)?spark\b|\bdatabricks\b|\bsnowflake\b|\bkafka\b|\bairflow\b|\bdbt\b'
+    - '\bdev ?(sec)?ops\b'
+    - '\bsre\b|site reliability'
+    - '\bplatform engineer'
+    - '\binfrastructure\b'
+    - '\bcloud\b'
+    - '\b(aws|gcp|azure|google cloud)\b'
+    - '\b(kubernetes|terraform)\b'
   atses: [greenhouse, lever, ashby, smartrecruiters, recruitee, rippling, workable, bamboohr, eightfold, oracle, amazon, keka, successfactors, avature, phenom, xmlfeed, goldman, workday]
   # ATSes read through one lane at their own pace, seconds between requests (not split
   # across parallel_hosts): Workday throttled 8 lanes at 0.5 s (2026-12-03).
