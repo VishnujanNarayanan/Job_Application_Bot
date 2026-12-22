@@ -153,86 +153,38 @@ scraper:
   # postings are often titled that way and a plain search ranks them below
   # senior ones. The two are interleaved.
   search_terms:
-    - "backend engineer"
-    - "junior backend engineer"
-    - "backend developer"
-    - "junior backend developer"
-    - "software engineer python"
-    - "junior software engineer python"
-    - "platform engineer"
-    - "junior platform engineer"
-    - "API developer"
-    - "junior API developer"
+    # Focused on data, DevOps and cloud roles (operator, 2026-12-22, #373):
+    # backend, fullstack, data science/analyst, ML/AI/LLM, quant and business
+    # operations terms were dropped.
     - "data engineer"
     - "junior data engineer"
     - "analytics engineer"
     - "junior analytics engineer"
     - "data pipeline engineer"
     - "junior data pipeline engineer"
-    - "data scientist"
-    - "junior data scientist"
-    - "data analyst"
-    - "junior data analyst"
-    - "machine learning engineer"
-    - "junior machine learning engineer"
-    - "ML engineer"
-    - "junior ML engineer"
-    - "AI engineer"
-    - "junior AI engineer"
-    - "fullstack engineer"
-    - "junior fullstack engineer"
-    - "full stack developer"
-    - "junior full stack developer"
-    - "software engineer"
-    - "junior software engineer"
+    - "data platform engineer"
+    - "junior data platform engineer"
     - "devops engineer"
     - "junior devops engineer"
+    - "cloud engineer"
+    - "junior cloud engineer"
     - "SRE"
     - "junior SRE"
-    - "quant developer"
-    - "junior quant developer"
-    - "trading systems developer"
-    - "junior trading systems developer"
-    - "financial software engineer"
-    - "junior financial software engineer"
+    - "platform engineer"
+    - "junior platform engineer"
+    - "AWS engineer"
     - "market data engineer"
     - "junior market data engineer"
-    - "quantitative researcher"
-    - "junior quantitative researcher"
-    - "quantitative analyst"
-    - "junior quantitative analyst"
-    # AI-assisted development and LLM roles. No junior variant where nobody
-    # posts one: Claude Code specialist, AI prompt engineer, AI agent
-    # developer, agentic AI engineer.
-    - "Claude Code specialist"
-    - "prompt engineer"
-    - "junior prompt engineer"
-    - "AI prompt engineer"
-    - "LLM engineer"
-    - "junior LLM engineer"
-    - "generative AI engineer"
-    - "junior generative AI engineer"
-    - "GenAI developer"
-    - "junior GenAI developer"
-    - "AI agent developer"
-    - "agentic AI engineer"
-    - "AI automation engineer"
-    - "junior AI automation engineer"
-    # Infrastructure roles ("platform engineer" is already near the top).
     - "infrastructure engineer"
     - "junior infrastructure engineer"
     - "data infrastructure engineer"
     - "junior data infrastructure engineer"
     # Operations, data-ops and migration roles (operator, 2026-11-29). No
     # junior variants: these titles are rarely posted as junior.
-    - "technical operations engineer"
-    - "technical operator"
-    - "data operations engineer"
     - "DataOps engineer"
+    - "data operations engineer"
     - "data platform support engineer"
     - "data migration engineer"
-    - "business operations engineer"
-    - "BizOps engineer"
   # Every scraped job is re-parsed and re-scored each run unless already
   # notified, so jobs left without a verdict by an aborted run aren't later
   # dismissed as duplicates. true re-examines notified jobs too, so the same
@@ -1104,7 +1056,7 @@ autoapply:
   fresh_queue_hours: 6      # fresh matches wait in one queue, newest posting first, until applied or posted
                             # this many hours ago (2026-12-18: none dropped when a search finds more than
                             # one run gets through); 0: each fresh run applies only its own matches
-  backlog_terms: [data engineer, backend developer, python developer, machine learning engineer, AI engineer, data scientist, data analyst]
+  backlog_terms: [data engineer, devops engineer, cloud engineer, platform engineer, analytics engineer]  # focused, #373 (2026-12-22)
                             # the backlog's main terms, in turn: one that runs out rests until tomorrow
   backlog_new_per_run: 20   # new (never seen) jobs a backlog run looks for, paging deeper and on to the next term
   backlog_max_pages: 30     # list pages (10 jobs each) per term per run at most
