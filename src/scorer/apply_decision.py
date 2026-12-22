@@ -59,7 +59,8 @@ from src.config import settings
 from src.reasons import LOW_SCORE
 from src.scorer.common import place_common_bullets
 from src.scorer.grouped_lines import apply_grouped_lines
-from src.scorer.keywords import Keyword, coverage_of, fit_formula
+from src.scorer.keywords import Keyword, coverage_of, covered_by, fit_formula, norm, weight_of
+from src.scorer import summary as summary_mod
 from src.scorer.ordering import order_entries
 from src.scorer.selector import (
     JDContext,
@@ -115,6 +116,52 @@ class SelectionResult:
     similarity_scaled: float = 0.0
     #: The junior boost applied to final (1.0 when the role is not junior).
     junior_boost: float = 1.0
+    #: The professional summary (#376), or None when it is off.
+    summary: object | None = None
+
+
+def page_order(entries: list[SelectedEntry]) -> list[SelectedEntry]:
+    """The order the page prints (#375): the salaried job under Work Experience
+    first, then everything else under Projects in ranked order."""
+    job = [e for e in entries if e.kind == "work" and e.employment_type == "employment"]
+    return job + [e for e in entries if e not in job]
+
+
+def position_caps() -> list[int]:
+    """Bullets per entry by page position (``selection.bullets.position_caps``):
+    the salaried job first. Empty = off; past the list, its last value."""
+    caps = getattr(settings.selection.bullets, "position_caps", None) or []
+    return [int(c) for c in caps]
+
+
+def _trim(se: SelectedEntry, cap: int, page: list[SelectedEntry],
+          keywords: tuple[Keyword, ...]) -> None:
+    """Cut ``se`` to ``cap`` bullets, never its first. Each cut takes the bullet
+    whose loss the page feels least: the weight of asked keywords no other
+    bullet on the page says, then the lower score, then the later one."""
+    while len(se.bullets) > max(1, cap):
+        others = [b.text for e in page if e is not se for b in e.bullets]
+        best = None
+        for i, b in enumerate(se.bullets[1:], start=1):
+            rest = others + [x.text for x in se.bullets if x is not b]
+            lost = covered_by(norm(b.text), keywords) - covered_by(norm(" \n ".join(rest)), keywords)
+            key = (weight_of(lost, keywords), b.score, -i)
+            if best is None or key < best[0]:
+                best = (key, i)
+        se.bullets.pop(best[1])
+    said = covered_by(norm(" \n ".join(b.text for b in se.bullets)), keywords)
+    se.covered = {t for t in se.covered if t in said}
+    se.coverage = coverage_of(se.covered, keywords)
+
+
+def apply_position_caps(entries: list[SelectedEntry], keywords: tuple[Keyword, ...]) -> None:
+    caps = position_caps()
+    if not caps:
+        return
+    for pos, se in enumerate(page_order(entries)):
+        cap = caps[min(pos, len(caps) - 1)]
+        se.cap = min(int(se.cap or cap), cap)
+        _trim(se, se.cap, entries, keywords)
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -424,6 +471,9 @@ def evaluate(
     # A required tool the resume never shows, though a shown entry proves it,
     # displaces a bullet carrying no tool (#190).
     promote_missing_tools(entries, profile, keywords)
+    # Bullets per entry by page position (#375, operator 2026-12-22: 6 / 4 / 3),
+    # before fit, so the score grades what the page prints.
+    apply_position_caps(entries, keywords)
 
     # The entry that leads the page is graded in fit (lead_entry_score below),
     # whatever its kind. It used to be salaried employment only, but a project led
@@ -476,12 +526,47 @@ def evaluate(
     # Grouped keyword lines (#138) go on after fit is fixed: they change what the
     # page prints, never the score or the verdict.
     apply_grouped_lines(entries, profile, keywords)
+    # A grouped line may take one slot past its entry's cap; the position caps
+    # are a hard limit on the page.
+    for se in entries:
+        if position_caps():
+            _trim(se, se.cap, entries, keywords)
+
+    # The professional summary (#376) is built on the final page, so its one
+    # built line catches only what the bullets still miss. Its keywords count
+    # toward coverage (operator 2026-12-21: the summary is counted in fit).
+    summary = None
+    if summary_mod.enabled() and getattr(profile, "summary", None) is not None:
+        by_id = {e.id: e for e in (*profile.work, *profile.projects)}
+        order = page_order(entries)
+        summary = summary_mod.build_summary(
+            profile.summary, keywords,
+            [[b.text for b in e.bullets] for e in order],
+            [(e.id, getattr(by_id.get(e.id), "lines", None)) for e in order],
+        )
+        if bool(getattr(settings.selection.summary, "count_in_fit", False)):
+            said = covered_by(norm(summary.text()), keywords)
+            union = set().union(*(e.covered for e in entries)) | said if entries else said
+            keyword_coverage = coverage_of(union, keywords)
+            if fit_formula() == "weighted_count":
+                coverage_term = count_blend(keyword_coverage, matched_units(union, keywords))
+            else:
+                coverage_term = keyword_coverage
+            fit = (
+                fit_cfg.lead_entry * lead_entry
+                + fit_cfg.keyword_coverage * coverage_term
+                + fit_cfg.keyword_repetition * keyword_repetition
+            )
+            final_score = min(float(settings.scoring.final.max_score), fit * success_prob * junior)
+            apply = final_score >= bar
+
     return SelectionResult(
         apply=apply,
         final_score=final_score,
         fit=fit,
         success_prob=success_prob,
         junior_boost=junior,
+        summary=summary,
         recency=recency,
         project_score=best_project,
         entries=entries,

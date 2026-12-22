@@ -30,6 +30,7 @@ from src.llm.schemas import SelectedEntryOut, StoredSelection
 from src.reasons import BUILD_FAILURE as _BUILD_FAILURE_REASON
 from src.scorer.apply_decision import SelectionResult
 from src.scorer.selector import Profile
+from src.scorer.summary import fill_title
 
 log = structlog.get_logger(__name__)
 
@@ -110,6 +111,7 @@ def build(
                 coverage=se.coverage,
                 score=se.score,
                 cap=se.cap,
+                employment_type=getattr(se, "employment_type", "employment") or "employment",
             )
         )
 
@@ -123,8 +125,20 @@ def build(
         )
         return None
 
+    # The summary's opening names the role the salaried entry's chosen title
+    # alias names (#376), so the page tells one story.
+    summary_lines: list[str] = []
+    summary = getattr(result, "summary", None)
+    spec = getattr(profile, "summary", None)
+    if summary is not None and spec is not None and (summary.opening or summary.lines):
+        job = next((e for e in entries if e.kind == "work"
+                    and e.employment_type == "employment"), None)
+        opening = fill_title(summary.opening, spec.titles, job.title_alias if job else "")
+        summary_lines = [opening, *summary.lines]
+
     return StoredSelection(
-        job_id="",  # caller fills in job_id before writing to DB
+        job_id="",
+        summary=summary_lines,  # caller fills in job_id before writing to DB
         entries=entries,
         jd_keywords=[k.token for k in result.jd_keywords],
         keyword_coverage=result.keyword_coverage,

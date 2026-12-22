@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from src.aws.s3 import cache_get_bytes, cache_put
 from src.config import settings
-from src.endpoint.assembler import BOLD_JD_KEYWORDS, assemble_docx
+from src.endpoint.assembler import SECTIONS_LAYOUT, BOLD_JD_KEYWORDS, assemble_docx
 from src.endpoint.pdf_convert import to_pdf
 from src.endpoint.relocation import enabled as relocation_enabled
 from src.endpoint.relocation import header_location_for
@@ -81,6 +81,9 @@ def render_version(selection: StoredSelection, header: str | None = None) -> str
     rv = selection.template_version + _HEADER_REVISION
     if BOLD_JD_KEYWORDS:
         rv += "-kb1"
+    if SECTIONS_LAYOUT:
+        # Summary / Certifications / Work Experience / Projects (#375).
+        rv += "-l2"
     if header:
         # The relocation line carries a city and a date (#134): a different line
         # is a different render, so a cached resume never shows a stale one.
