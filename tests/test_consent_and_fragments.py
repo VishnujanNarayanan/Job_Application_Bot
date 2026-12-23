@@ -110,3 +110,17 @@ def test_the_resume_goes_in_one_upload_box_never_the_cover_letters() -> None:
               {"ref": "b", "label": "Attach", "type": "file", "options": [], "required": False}]
     a, b = match_form(fields, Facts(values={}), {"company": "x"}, site="greenhouse", auto=True)
     assert (a["action"], b["action"]) == ("resume", "skip")
+
+
+def test_a_required_compliance_notice_with_an_opt_out_gets_the_consent() -> None:
+    f = Facts(values={})
+    def one(label, options, required=True):
+        return match_form([{"ref": "a", "label": label, "type": "combobox", "options": options, "required": required}],
+                          f, {"company": "EarnIn"}, site="greenhouse", auto=True)[0]
+    d = one("The interview may be recorded in various formats, including audio, video, and/or transcript.",
+            ["I understand and provide consent.", "I do not consent to a recorded interview."])
+    assert (d["key"], d["value"]) == ("consent_box", "I understand and provide consent.")
+    d = one("A Note on AI in the Hiring Process: EarnIn may use Artificial Intelligence (AI)-powered tools.",
+            ["I understand and provide consent.", "I do not consent to this type of AI use."])
+    assert d["value"] == "I understand and provide consent."
+    assert one("I agree to the background check", ["I agree", "I do not agree"])["key"] != "consent_box"
