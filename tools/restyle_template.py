@@ -11,7 +11,7 @@ The look, agreed with the operator over several previews on 2026-12-22:
   * Times New Roman throughout; the name 18pt bold; body text 10.5pt (the
     template's original size); line spacing 1.25, between the compact 1.0 and
     the template's 1.5.
-  * Section headings 12.5pt bold, light blue, the heading TEXT underlined in the
+  * Section headings 14pt bold, light blue, the heading TEXT underlined in the
     same blue (no full-width rule), with a little space above and below.
   * Entry lines ("Data Engineer at Citesert ... Jun 2025 - Present") bold, not
     italic, 11pt.
@@ -42,7 +42,7 @@ DEFAULT_SRC = ROOT / "resumes" / "templates" / "headless_v1.docx"
 DEFAULT_OUT = ROOT / "resumes" / "templates" / "headless_v2.docx"
 
 FONT = "Times New Roman"
-NAME_PT, BODY_PT, HEAD_PT, ENTRY_PT = 18, 10.5, 12.5, 11
+NAME_PT, BODY_PT, HEAD_PT, ENTRY_PT = 18, 10.5, 14, 11
 BLUE = "4F81BD"
 LINE = 300  # 1.25 lines (240 = single)
 MARGIN_IN_TWIPS = 360  # each side margin moves in by 0.25in
