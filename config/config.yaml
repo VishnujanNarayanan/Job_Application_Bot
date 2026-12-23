@@ -153,86 +153,38 @@ scraper:
   # postings are often titled that way and a plain search ranks them below
   # senior ones. The two are interleaved.
   search_terms:
-    - "backend engineer"
-    - "junior backend engineer"
-    - "backend developer"
-    - "junior backend developer"
-    - "software engineer python"
-    - "junior software engineer python"
-    - "platform engineer"
-    - "junior platform engineer"
-    - "API developer"
-    - "junior API developer"
+    # Focused on data, DevOps and cloud roles (operator, 2026-12-22, #373):
+    # backend, fullstack, data science/analyst, ML/AI/LLM, quant and business
+    # operations terms were dropped.
     - "data engineer"
     - "junior data engineer"
     - "analytics engineer"
     - "junior analytics engineer"
     - "data pipeline engineer"
     - "junior data pipeline engineer"
-    - "data scientist"
-    - "junior data scientist"
-    - "data analyst"
-    - "junior data analyst"
-    - "machine learning engineer"
-    - "junior machine learning engineer"
-    - "ML engineer"
-    - "junior ML engineer"
-    - "AI engineer"
-    - "junior AI engineer"
-    - "fullstack engineer"
-    - "junior fullstack engineer"
-    - "full stack developer"
-    - "junior full stack developer"
-    - "software engineer"
-    - "junior software engineer"
+    - "data platform engineer"
+    - "junior data platform engineer"
     - "devops engineer"
     - "junior devops engineer"
+    - "cloud engineer"
+    - "junior cloud engineer"
     - "SRE"
     - "junior SRE"
-    - "quant developer"
-    - "junior quant developer"
-    - "trading systems developer"
-    - "junior trading systems developer"
-    - "financial software engineer"
-    - "junior financial software engineer"
+    - "platform engineer"
+    - "junior platform engineer"
+    - "AWS engineer"
     - "market data engineer"
     - "junior market data engineer"
-    - "quantitative researcher"
-    - "junior quantitative researcher"
-    - "quantitative analyst"
-    - "junior quantitative analyst"
-    # AI-assisted development and LLM roles. No junior variant where nobody
-    # posts one: Claude Code specialist, AI prompt engineer, AI agent
-    # developer, agentic AI engineer.
-    - "Claude Code specialist"
-    - "prompt engineer"
-    - "junior prompt engineer"
-    - "AI prompt engineer"
-    - "LLM engineer"
-    - "junior LLM engineer"
-    - "generative AI engineer"
-    - "junior generative AI engineer"
-    - "GenAI developer"
-    - "junior GenAI developer"
-    - "AI agent developer"
-    - "agentic AI engineer"
-    - "AI automation engineer"
-    - "junior AI automation engineer"
-    # Infrastructure roles ("platform engineer" is already near the top).
     - "infrastructure engineer"
     - "junior infrastructure engineer"
     - "data infrastructure engineer"
     - "junior data infrastructure engineer"
     # Operations, data-ops and migration roles (operator, 2026-11-29). No
     # junior variants: these titles are rarely posted as junior.
-    - "technical operations engineer"
-    - "technical operator"
-    - "data operations engineer"
     - "DataOps engineer"
+    - "data operations engineer"
     - "data platform support engineer"
     - "data migration engineer"
-    - "business operations engineer"
-    - "BizOps engineer"
   # Every scraped job is re-parsed and re-scored each run unless already
   # notified, so jobs left without a verdict by an aborted run aren't later
   # dismissed as duplicates. true re-examines notified jobs too, so the same
@@ -249,6 +201,25 @@ ats_poll:
   # on 2026-12-16 a GitHub runner got 200 for both a plain request and a real Edge, and the
   # operator has Workday's written OK. It runs slow (``slow`` below): one lane, one request
   # every few seconds; its canary skips it for the run on any refusal and a lane stops on 429s.
+  # A posting goes to the parser only if its title names one of these
+  # (case-insensitive regexes; any one is enough): the search is focused on
+  # data, DevOps and cloud roles (operator, 2026-12-22, #373). Other titles are
+  # recorded as skipped "role:off-focus". Empty list = no focus, any tech title.
+  focus_titles:
+    - '\bdata (engineer|engineering|platform|pipeline|infrastructure|integration|migration|operations|ops|warehous\w*|lake\w*)\b'
+    - '\b(etl|elt)\b'
+    - '\banalytics engineer'
+    - '\bbig data\b'
+    - '\bdataops\b'
+    - '\bmarket data\b'
+    - '\b(databricks|snowflake|py)?spark\b|\bdatabricks\b|\bsnowflake\b|\bkafka\b|\bairflow\b|\bdbt\b'
+    - '\bdev ?(sec)?ops\b'
+    - '\bsre\b|site reliability'
+    - '\bplatform engineer'
+    - '\binfrastructure\b'
+    - '\bcloud\b'
+    - '\b(aws|gcp|azure|google cloud)\b'
+    - '\b(kubernetes|terraform)\b'
   atses: [greenhouse, lever, ashby, smartrecruiters, recruitee, rippling, workable, bamboohr, eightfold, oracle, amazon, keka, successfactors, avature, phenom, xmlfeed, goldman, workday]
   # ATSes read through one lane at their own pace, seconds between requests (not split
   # across parallel_hosts): Workday throttled 8 lanes at 0.5 s (2026-12-03).
@@ -385,7 +356,10 @@ selection:
   # Off until the benchmark shows it is better; extras stay as the fallback.
   grouped_lines:
     enabled: true
-    max_lines: 4
+    # One frame/phrase line per entry at most (operator, 2026-12-22): the
+    # hand-written bullets (#385) carry the page; the one built line catches
+    # asked keywords they missed. The summary gets one such slot too (#376).
+    max_lines: 1
     # Target prose characters per line: two rendered lines (#142/#143). A
     # target, not a ceiling: an asked keyword may run a line up to
     # `overflow_chars` past it; fillers never do; nothing pads a line to it.
@@ -399,7 +373,8 @@ selection:
     phrase_min_groups: 3
     # The entries leading the page may hold this many bullets for lines that
     # carry a missing required skill (projects otherwise stop at project_cap).
-    lead_entries: 2
+    # Off: bullets per entry are set by position (bullets.position_caps).
+    lead_entries: 0
     lead_entry_cap: 8
     # A line is never left short: it is completed with the entry's other
     # phrases (the frame's other members; for a phrase line the best-matching
@@ -407,12 +382,27 @@ selection:
     # cannot reach it is not built, and its keywords keep their extras.
     min_phrases: 3
 
+  # --- Professional summary (#376) --------------------------------------------
+  # The text lives in master_profile.yaml `summary:` (opening, main lines, the
+  # tool-slot pool); this decides how it is used. A tool word appears at most
+  # max_tool_repeats times on the page, an entry's first bullet not counted
+  # (operator, 2026-12-22); 0 = no limit. count_in_fit: the summary's keywords
+  # count toward keyword coverage (operator, 2026-12-21).
+  summary:
+    enabled: true
+    max_tool_repeats: 2
+    count_in_fit: true
+
   # --- Bullets per entry -----------------------------------------------------
   # Method: 3 to 8 (1 summary + 2-7), scaled to time in the role.
   bullets:
     min_per_entry: 3
     # One cap for jobs, freelance and projects alike.
     max_cap: 8
+    # Bullets per entry by page position, the salaried job first (#375,
+    # operator 2026-12-22): 6, then 4, then 3. A hard limit after selection;
+    # the bullet that costs the page least goes first. Empty = off.
+    position_caps: [6, 4, 3]
     # Projects stop sooner: with a flat 8 every project filled all 8 slots,
     # the last ones with restatement.
     project_cap: 5
@@ -572,7 +562,9 @@ selection:
   # max_entries is unset. The salaried job is always included.
   top_n: 5
   min_entries: 3
-  max_entries: 6
+  # At most 3 entries: the salaried job and the best 2 of freelance work and
+  # projects (operator, 2026-12-21, #375).
+  max_entries: 3
   # A candidate joins only if its score is at least this share of the best
   # entry's. 0.0 = off: 0.5 and 0.7 only lowered coverage and apply count
   # over 1,220 stored jobs.
@@ -770,7 +762,7 @@ scoring:
 # Resume builder — Layer 5
 # ---------------------------------------------------------------------------
 builder:
-  template_path: "resumes/templates/headless_v1.docx"
+  template_path: "resumes/templates/headless_v2.docx"  # v2: the 2026-12-22 look (#375), made from v1 by tools/restyle_template.py
   output_dir: "resumes/applied"
   # Reject any build that changes content outside permitted regions. The
   # header (before the first WORK EXPERIENCE Heading1) is never touched.
@@ -1104,7 +1096,7 @@ autoapply:
   fresh_queue_hours: 6      # fresh matches wait in one queue, newest posting first, until applied or posted
                             # this many hours ago (2026-12-18: none dropped when a search finds more than
                             # one run gets through); 0: each fresh run applies only its own matches
-  backlog_terms: [data engineer, backend developer, python developer, machine learning engineer, AI engineer, data scientist, data analyst]
+  backlog_terms: [data engineer, devops engineer, cloud engineer, platform engineer, analytics engineer]  # focused, #373 (2026-12-22)
                             # the backlog's main terms, in turn: one that runs out rests until tomorrow
   backlog_new_per_run: 20   # new (never seen) jobs a backlog run looks for, paging deeper and on to the next term
   backlog_max_pages: 30     # list pages (10 jobs each) per term per run at most
@@ -1200,7 +1192,7 @@ endpoint:
   # notification.
   base_url: "https://asus-tuf-f16-vishnu.tail106cde.ts.net"
   port: 8000
-  template_path: "resumes/templates/headless_v1.docx"
+  template_path: "resumes/templates/headless_v2.docx"  # v2: the 2026-12-22 look (#375), made from v1 by tools/restyle_template.py
   # Days a cached render stays valid. Keep in step with the S3 lifecycle rule
   # on `pdf_cache/` and `docx_cache/`, or cache "hits" silently re-render.
   render_cache_ttl_days: 90
@@ -1208,7 +1200,15 @@ endpoint:
   # Headless template structure. The *_num_id values are numbering.xml ids;
   # the assembler detects structure, never text.
   render:
-    # One section for work, freelance and projects, ordered by match.
+    # "sections" (#375): Professional Summary, Certifications, Work Experience
+    # (the salaried job only) and Projects (freelance work and projects).
+    # "single": every entry under section_heading, ordered by match.
+    layout: sections
+    summary_heading: "Professional Summary"
+    certifications_heading: "Certifications"
+    work_heading: "Work Experience"
+    projects_heading: "Projects"
+    summary_intro_after: 140   # twips after the summary's opening line
     section_heading: "Work & Projects"
     # Right-slot link label, chosen by whether the URL is a code host. The
     # gaps are U+00A0 so Word doesn't wrap the arrow onto its own line.
@@ -1225,7 +1225,9 @@ endpoint:
     keep_with_first_bullets: 1
     # Bold each JD keyword at its first appearance in the rendered bullets
     # (never title lines). Whole-word matches, longest wins.
-    bold_jd_keywords: true
+    # Off for the 2026-12-22 look (#375): no bold inside bullets, only the
+    # certification issuers.
+    bold_jd_keywords: false
   dashboard:
     # Only the top of the skipped table is ever scanned.
     skipped_limit: 200

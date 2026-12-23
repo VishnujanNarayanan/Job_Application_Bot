@@ -155,7 +155,17 @@ def classify(p: ats.Posting, rules: dict) -> str | None:
     family = role_family(p.title)
     if family in ("nontech", "exec", "manager"):
         return f"role:{family}"
+    if not in_focus(p.title, rules.get("focus_titles")):
+        return "role:off-focus"
     return None
+
+
+def in_focus(title: str, patterns) -> bool:
+    """``ats_poll.focus_titles``: the title names at least one of them (#373,
+    2026-12-22: data, DevOps and cloud roles only). No patterns = no focus."""
+    if not patterns:
+        return True
+    return any(re.search(pat, title or "", re.I) for pat in patterns)
 
 
 def too_old(posted_at: datetime | None, oldest: datetime | None) -> bool:
@@ -219,6 +229,7 @@ def rules_from(cfg, *, now: datetime | None = None) -> dict:
         "disallowed_regions": list(cfg.filters.get("disallowed_regions") or []),
         "min_pool_skills": int(a.get("min_pool_skills", 3)),
         "short_description_chars": int(a.get("short_description_chars", 500)),
+        "focus_titles": list(a.get("focus_titles") or []),
     }
 
 

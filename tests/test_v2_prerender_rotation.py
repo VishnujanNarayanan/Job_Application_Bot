@@ -115,10 +115,10 @@ def test_render_version_carries_the_bold_revision_only_when_bolding():
     from src.endpoint import cache
 
     selection = MagicMock(template_version="abc12345")
-    with patch.object(cache, "BOLD_JD_KEYWORDS", True):
+    with patch.object(cache, "SECTIONS_LAYOUT", False), patch.object(cache, "BOLD_JD_KEYWORDS", True):
         assert cache.render_version(selection) == "abc12345-h141-kb1"
         assert cache.cache_key_of("j1", selection) == "j1_abc12345-h141-kb1"
-    with patch.object(cache, "BOLD_JD_KEYWORDS", False):
+    with patch.object(cache, "SECTIONS_LAYOUT", False), patch.object(cache, "BOLD_JD_KEYWORDS", False):
         assert cache.render_version(selection) == "abc12345-h141"
 
 

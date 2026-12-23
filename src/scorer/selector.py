@@ -162,6 +162,8 @@ class Profile:
     projects: list[EntryCand]
     skills: list[SkillCand]
     common: list[CommonCand] = field(default_factory=list)
+    #: ``master_profile.SummarySpec`` or None: the professional summary (#376).
+    summary: Any = None
 
 
 # ---------------------------------------------------------------------------
