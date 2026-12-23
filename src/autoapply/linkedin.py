@@ -26,6 +26,7 @@ from datetime import datetime
 from pathlib import Path
 
 from src.config import settings
+from urllib.parse import quote  # a job id may hold a space ("ashby-par technology-...", 2026-12-23)
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "src" / "endpoint" / "static" / "jab.user.js"
@@ -298,7 +299,7 @@ def upload_tailored(page, modal, job_id: str, filename: str) -> bool:
     opens the system file picker; Playwright intercepts it (no window opens) and
     the PDF is handed to its file input directly.
     """
-    pdf = _forward({"url": f"{ENDPOINT}/resume/{job_id}.pdf", "blob": True})
+    pdf = _forward({"url": f"{ENDPOINT}/resume/{quote(job_id, safe='')}.pdf", "blob": True})
     if pdf["status"] != 200:
         return False
     button = None

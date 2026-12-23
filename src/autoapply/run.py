@@ -23,6 +23,7 @@ import structlog
 
 from src.autoapply import rhythm
 from src.config import settings
+from urllib.parse import quote  # a job id may hold a space ("ashby-par technology-...", 2026-12-23)
 
 log = structlog.get_logger(__name__)
 
@@ -412,7 +413,7 @@ def prefetch_resumes(job_ids: list[str]) -> dict:
         for j in job_ids:
             try:
                 started = datetime.now()
-                r = _forward({"url": f"{ENDPOINT}/resume/{j}.pdf", "blob": True})
+                r = _forward({"url": f"{ENDPOINT}/resume/{quote(j, safe='')}.pdf", "blob": True})
                 log.info("autoapply_resume_ready", job_id=j, status=r.get("status"),
                          seconds=round((datetime.now() - started).total_seconds(), 1))
             except Exception as exc:  # noqa: BLE001

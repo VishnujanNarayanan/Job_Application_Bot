@@ -27,6 +27,7 @@ from pathlib import Path
 from src.atsapply import demanded, sites
 from src.autoapply.linkedin import ENDPOINT, GM_SHIM, SCRIPT, Outcome, _forward
 from src.config import settings
+from urllib.parse import quote  # a job id may hold a space ("ashby-par technology-...", 2026-12-23)
 
 log = structlog.get_logger(__name__)
 
@@ -191,7 +192,7 @@ def _upload_resume(page, job_id: str) -> None:
     import urllib.request
 
     try:
-        with urllib.request.urlopen(f"{ENDPOINT}/resume/{job_id}.pdf", timeout=60) as r:
+        with urllib.request.urlopen(f"{ENDPOINT}/resume/{quote(job_id, safe='')}.pdf", timeout=60) as r:
             data = r.read()
         path = Path(tempfile.mkdtemp()) / settings.resume_filename
         path.write_bytes(data)
