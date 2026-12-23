@@ -1746,6 +1746,14 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         if captcha(page):  # a bot wall in place of the page (DataDome): a person's job, never retried
             return Outcome("captcha", "the site showed a CAPTCHA instead of the form",
                            record_failure(page, job_id, "captcha", "CAPTCHA instead of the form", job_url=job.get("url", "")))
+        # A page the site flow didn't recognise may be the site saying the job is gone (HCLTech's
+        # "You can't view this job because it's not available": 3 tries as "no form", 2026-12-23).
+        try:
+            gone = bool(sites.CLOSED.search(_text(page, 6000)))
+        except Exception:  # noqa: BLE001 - the page is read as a failure below
+            gone = False
+        if gone:
+            return Outcome("closed", "the site says the job is closed", _shot(page, job_id, "closed"))
         return _fail(page, job, "no-form", "error", "no application form found on the page")
     try:
         closed = page.evaluate(_COOKIES_JS)

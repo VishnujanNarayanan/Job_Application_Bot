@@ -56,3 +56,9 @@ def test_a_salary_in_rmb_is_converted() -> None:
     from src.autofill.matcher import foreign_salary
     figure, why = foreign_salary(12.2, "What is your expected annual gross salary for this position ? (in RMB)")
     assert figure is not None, why
+
+
+def test_hcltech_unavailable_job_reads_as_closed() -> None:
+    from src.atsapply import sites
+    assert sites.CLOSED.search("You can't view this job because it's not available at this time.")
+    assert not sites.CLOSED.search("Apply now » Location: Bangalore, KA, IN Pricing Data Analyst")
