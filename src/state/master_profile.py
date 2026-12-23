@@ -511,7 +511,12 @@ def _check_keyword_lines(entry: "_Entry") -> None:
 
     A phrase may only say what its source bullet of THIS entry already proves,
     and must name its keyword; a frame may only hold this entry's phrases. The
-    wording itself is the operator's to approve, not this check's."""
+    wording itself is the operator's to approve, not this check's.
+
+    The words alone decide (``sense=False``): with the sense rule the check passed
+    on the first load and failed on every later one in the same process, once the
+    profile's lines were registered ("source 'lf_b3' does not say 'cloud'": every
+    rebuilt resume failed in the endpoint, 2026-12-23)."""
     from src.scorer.keywords import matches, norm
 
     kl = entry.keyword_lines
@@ -529,9 +534,9 @@ def _check_keyword_lines(entry: "_Entry") -> None:
             pass  # proved outside the profile: the evidence names where
         elif ph.source not in texts:
             raise ValueError(f"{where}: phrase '{ph.id}' source '{ph.source}' is not a bullet of this entry")
-        elif not matches(ph.kw, norm(texts[ph.source])):
+        elif not matches(ph.kw, norm(texts[ph.source]), sense=False):
             raise ValueError(f"{where}: phrase '{ph.id}': source '{ph.source}' does not say '{ph.kw}'")
-        if not matches(ph.kw, norm(ph.text)):
+        if not matches(ph.kw, norm(ph.text), sense=False):
             raise ValueError(f"{where}: phrase '{ph.id}' does not say its keyword '{ph.kw}'")
         if ph.text.rstrip().endswith((".", ",", ";")):
             raise ValueError(f"{where}: phrase '{ph.id}' is a clause; no closing punctuation")
