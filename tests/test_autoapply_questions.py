@@ -11,6 +11,7 @@ def bot(monkeypatch, tmp_path):
     monkeypatch.setattr(questions, "STORE", tmp_path / "questions.json")
     monkeypatch.setattr(questions, "auto_answer_on", lambda: False)  # these test asking; auto-answer has its own tests
     monkeypatch.setenv("TELEGRAM_QUESTIONS_BOT_TOKEN", "t")
+    monkeypatch.delenv("QUESTIONS_RELAY_URL", raising=False)  # the laptop's relay: never in tests
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
 
     shown: dict = {}  # message id -> its current buttons and text, as Telegram holds them

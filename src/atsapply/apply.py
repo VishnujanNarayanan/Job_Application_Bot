@@ -706,10 +706,45 @@ def _sr_match(page, job_id: str, fields: list[dict]) -> dict[str, dict]:
     return {d["ref"]: d for d in json.loads(r.get("text") or "{}").get("decisions", [])}
 
 
+#: The form's own list of its questions (``sr-screening-questions-form``'s ``definition``):
+#: id -> {label, type}. A field's text is not its question: a currency box reads "USD" (its
+#: addon) and a date box its month list "Jan Feb ... Dec" (Miratech, Sopra Steria, 2026-12-23).
+_SR_DEFINITION_JS = """() => { const out = {}; const walk = (root) => {
+  for (const el of root.querySelectorAll('*')) {
+    if (el.shadowRoot) walk(el.shadowRoot);
+    if (el.tagName !== 'SR-SCREENING-QUESTIONS-FORM') continue;
+    try { for (const q of JSON.parse(el.getAttribute('definition') || '{}').questions || [])
+      out['question_' + q.id] = { label: q.label || '', type: q.type || '' }; } catch (e) {}
+  } }; walk(document); return out; }"""
+
+
+def _sr_definition(page) -> dict[str, dict]:
+    try:
+        return page.evaluate(_SR_DEFINITION_JS) or {}
+    except Exception:  # noqa: BLE001 - labels then come from the fields' own text
+        return {}
+
+
+def _sr_label(host, text: str, defs: dict[str, dict]) -> str:
+    """The question's label from the form's definition when the field is in it; a currency
+    question names its currency ("... (in USD)"), so the salary rules convert to it."""
+    d = defs.get(host.get_attribute("id") or "")
+    if not d or not d.get("label"):
+        return text
+    label = d["label"].strip()
+    if d.get("type") == "currency":
+        unit = re.sub(r"\s+", " ", host.locator("[slot=after], .c-spl-number-field-input-addon").first.text_content()
+                      if host.locator("[slot=after], .c-spl-number-field-input-addon").count() else "").strip()
+        if unit and unit.lower() not in label.lower():
+            label = f"{label} (in {unit})"
+    return label
+
+
 def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
     """Read, match and fill SmartRecruiters' question components. Returns what must be asked on
     Telegram (unknown questions, unsure answers), in the userscript's fallback / doubt shape."""
     hosts = page.locator(_SR_HOSTS)
+    defs = _sr_definition(page)
     found = []
     for i in range(hosts.count()):
         h = hosts.nth(i)
@@ -720,6 +755,7 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
             text = re.sub(r"\s+", " ", h.text_content() or "").strip()
             if not text:
                 text = re.sub(r"^select\s+", "", h.get_attribute("aria-label") or "", flags=re.I).strip()
+            text = _sr_label(h, text, defs)
             if not text:
                 continue
             required = h.get_attribute("required") is not None
