@@ -380,7 +380,8 @@ _CURRENCY_OF = (("USD", r"\busd\b|\bus ?\$|\bdollars?\b|\$"), ("EUR", r"\beur\b|
                 ("GBP", r"\bgbp\b|\bpounds?\b|£"), ("AED", r"\baed\b|\bdirhams?\b"), ("SGD", r"\bsgd\b"),
                 ("AUD", r"\baud\b"), ("CAD", r"\bcad\b"), ("CHF", r"\bchf\b|\bfrancs?\b"),
                 ("SAR", r"\bsar\b"), ("QAR", r"\bqar\b"), ("HKD", r"\bhkd\b"), ("NZD", r"\bnzd\b"),
-                ("MYR", r"\bmyr\b|\bringgit\b"))  # not yen: ¥ is yuan too, asked
+                ("MYR", r"\bmyr\b|\bringgit\b"),
+                ("CNY", r"\bcny\b|\brmb\b|\byuan\b|\brenminbi\b"))  # by name only: ¥ is yen too, asked
 
 
 def _rates() -> dict[str, float]:
@@ -586,8 +587,12 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "based_in_place"
     # "Does this (salary range / hybrid setup) fit your expectations?" Yes / No: Yes (operator,
     # 2026-12-10).
-    if opts_n and opts_n <= {"yes", "no", "select an option", "select", ""} \
-            and _FITS_EXPECTATIONS.search(norm(f.get("label") or f.get("context") or "")):
+    # A text box asking it as a yes/no question takes the same "Yes" ("Is the compensation range ...
+    # within your expectatons?", Miter's Ashby form, 2026-12-23).
+    fits_q = norm(f.get("label") or f.get("context") or "")
+    if _FITS_EXPECTATIONS.search(fits_q) and (
+            (opts_n and opts_n <= {"yes", "no", "select an option", "select", ""})
+            or (not opts_n and (f.get("type") or "") in ("text", "textarea", "") and re.match(r"(is|are|does|do|will|would) ", fits_q))):
         return "fits_expectations"
     # "Did you graduate in 2021/2022/2023/2024?": a year filter, answered from the
     # graduation year, never from a plain "have you graduated" answer.
@@ -690,7 +695,10 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
     score = 0.0
     if qc and ac:
         score = len(qc & ac) / len(qc | ac)
-        if score < SAME and len(a.split()) >= 2 and _has_phrase(q, ask):
+        # Not a small fragment of a paragraph: "[For more information]" (a heading saved as a
+        # question) is inside a data-processing notice and filled it with its "Acknowledged" as
+        # an unticked box (TopLegal, 2026-12-23).
+        if score < SAME and len(a.split()) >= 2 and _has_phrase(q, ask) and (len(qc) <= 15 or len(ac) * 4 >= len(qc)):
             score = SAME + len(a) / 1000
         # The same phrase with filler words between ("working from office" in "... working from the
         # office?", 6sense 2026-12-17: a saved answer missed, the question asked): its content words
@@ -1220,7 +1228,7 @@ _PLACE_ALIASES = (("bengaluru", "bangalore"), ("gurugram", "gurgaon"), ("mumbai"
 
 
 _FITS_EXPECTATIONS = re.compile(r"\b(fit|fits|align|aligns|match|matches|meet|meets|suit|suits|within|in line with)\b"
-                                r".{0,40}\b(your )?expectations?\b")
+                                r".{0,40}\b(your )?expectat\w*")  # "expectatons" (Miter) too
 
 
 def is_place_filter(question: str, options: Any = ()) -> bool:
@@ -1672,6 +1680,10 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
             # "How many years of X?" offered only Yes / No (Graphient): the form means "any
             # experience of X?", and the years rule never answers under 2, so Yes (#290).
             pick = pick_option(options, ["Yes"])
+        if pick is None and key in ("location", "city", "current_location") and len(options) <= 12:
+            # A list of the company's places that doesn't hold the operator's city ("San Francisco
+            # Bay area / New York City area / Remote", Miter): the operator works from India, so Remote.
+            pick = next((o for o in options if re.search(r"\bremote\b", norm(o)) and not _NEGATIVE.search(norm(o))), None)
         if pick is None and ftype == "combobox" and len(options) >= _PARTIAL_LIST:
             # A long list drawn in part (Wipro's countries stop before India at 100): the answer
             # is typed into its search and the suggestion it shows is picked (2026-12-16).
@@ -1841,10 +1853,11 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         value, action, source = (None, "unknown", None)
         # The operator's answer when the bot asked them (questions bot): for this wording it
         # beats the facts -- it is what a form rejected the facts' answer for.
-        # A location filter (from the job's place) and "fits your expectations?" (Yes) are
-        # answered by their rules, never from a saved answer.
+        # A location filter (from the job's place), "fits your expectations?" (Yes) and a consent
+        # box (always ticked: required acknowledgements, operator 2026-12-15) are answered by
+        # their rules, never from a saved answer.
         asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True, companies=names) \
-            if question and key not in ("based_in_place", "fits_expectations") else (None, 0.0)
+            if question and key not in ("based_in_place", "fits_expectations", "consent_box") else (None, 0.0)
         if asked is not None and ftype in _CHOICE_TYPES and f.get("options") and asked.get("answer") != LEAVE_EMPTY \
                 and pick_option([str(o) for o in f["options"]], [*(asked.get("choose") or []), asked["answer"]]) is None:
             # The saved answer isn't one of this field's options ("360000" saved over a Yes/No

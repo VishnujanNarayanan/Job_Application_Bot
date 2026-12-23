@@ -41,6 +41,7 @@ STATE = ROOT / "data" / "atsapply" / "state.json"
 LOCK = ROOT / "data" / "atsapply" / "loop.lock"
 HOME = "about:blank"
 MAX_ATTEMPTS = 3
+MAX_REFUSALS = 6  # refusals naming a newly required field, not counted as tries (see report)
 #: Tried again (3 tries within a day). Every other outcome is final: closed, needs an
 #: account, a CAPTCHA or an emailed code (a person must step in), applied, and
 #: "unconfirmed" (Submit was pressed: never sent twice).
@@ -243,8 +244,18 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     state.get("waiting", {}).pop(job["job_id"], None)
     key = "dry_tried" if dry else "tried"
     before = state.get(key, {}).get(job["job_id"], {})
+    attempts = int(before.get("attempts") or 0) + 1
+    # A refusal that names a field the bot hadn't been told was required (Ashby shows some required
+    # questions as optional) is progress, not a failed try: the field is now known as required and is
+    # answered next time. GridUnity used its 3 tries on three such fields (2026-12-23). At most
+    # MAX_REFUSALS of these, so a form that keeps refusing still stops.
+    refusals = int(before.get("refusals") or 0)
+    named = {q for q in outcome.questions or [] if q.startswith("Now required: ")}
+    if outcome.status == "skipped" and named and not named <= set(before.get("questions") or []) \
+            and refusals < MAX_REFUSALS:
+        attempts, refusals = attempts - 1, refusals + 1
     record = {"status": outcome.status, "detail": outcome.detail, "at": before.get("at") or now.isoformat(),
-              "attempts": int(before.get("attempts") or 0) + 1, "last": now.isoformat(), "site": job["site"],
+              "attempts": attempts, "refusals": refusals, "last": now.isoformat(), "site": job["site"],
               "role": job["role"], "company": job["company"], "screenshot": outcome.screenshot,
               "questions": outcome.questions}
     state.setdefault(key, {})[job["job_id"]] = record
@@ -252,7 +263,10 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     retry = ""
     if outcome.status in RETRY_STATUSES:
         n = record["attempts"]
-        retry = f"\nTried {n} of {MAX_ATTEMPTS}; " + ("it will try again." if n < MAX_ATTEMPTS else "it won't try again.")
+        if record["refusals"] > int(before.get("refusals") or 0):
+            retry = "\nThe site named a required field it hadn't shown as required; it will try again with it."
+        else:
+            retry = f"\nTried {n} of {MAX_ATTEMPTS}; " + ("it will try again." if n < MAX_ATTEMPTS else "it won't try again.")
     if outcome.status == "applied":
         mark_applied(job["job_id"])
         day = now.strftime("%Y-%m-%d")

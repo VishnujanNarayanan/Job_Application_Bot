@@ -27,6 +27,7 @@ from pathlib import Path
 from src.atsapply import demanded, sites
 from src.autoapply.linkedin import ENDPOINT, GM_SHIM, SCRIPT, Outcome, _forward
 from src.config import settings
+from urllib.parse import quote  # a job id may hold a space ("ashby-par technology-...", 2026-12-23)
 
 log = structlog.get_logger(__name__)
 
@@ -191,7 +192,7 @@ def _upload_resume(page, job_id: str) -> None:
     import urllib.request
 
     try:
-        with urllib.request.urlopen(f"{ENDPOINT}/resume/{job_id}.pdf", timeout=60) as r:
+        with urllib.request.urlopen(f"{ENDPOINT}/resume/{quote(job_id, safe='')}.pdf", timeout=60) as r:
             data = r.read()
         path = Path(tempfile.mkdtemp()) / settings.resume_filename
         path.write_bytes(data)
@@ -672,17 +673,37 @@ _SR_HOSTS = ("spl-autocomplete[id^=question_], spl-multiselect-autocomplete[id^=
 
 
 def _sr_items(page, host) -> list[str]:
-    """An autocomplete's options: open it (it lists all with no text typed), read, close."""
+    """An autocomplete's options: open it (it lists all with no text typed), read, close. The list
+    loads late: read until it shows (up to ~3 s), else clicked once more; an empty read made the
+    matcher answer a CTC list with the bare figure "6" (NielsenIQ, 2026-12-23)."""
     try:
-        host.locator("input").first.click(timeout=3000)
-        time.sleep(1.0)
         items = page.locator("spl-dropdown-item:visible")
-        out = [re.sub(r"\s+", " ", items.nth(i).text_content() or "").strip() for i in range(min(items.count(), 200))]
+        out: list[str] = []
+        for attempt in range(2):
+            host.locator("input").first.click(timeout=3000)
+            for _ in range(6):
+                time.sleep(0.5)
+                if items.count():
+                    break
+            out = [re.sub(r"\s+", " ", items.nth(i).text_content() or "").strip() for i in range(min(items.count(), 200))]
+            if out:
+                break
+            page.keyboard.press("Escape")
+            time.sleep(0.3)
         page.keyboard.press("Escape")
         time.sleep(0.3)
         return [o for o in out if o]
     except Exception:  # noqa: BLE001
         return []
+
+
+def _sr_match(page, job_id: str, fields: list[dict]) -> dict[str, dict]:
+    """The endpoint's decisions for SmartRecruiters fields, by ref."""
+    body = {"url": page.url, "job_id": job_id, "auto": True,
+            "fields": [{k: f[k] for k in ("ref", "label", "type", "options", "required")} for f in fields]}
+    r = _forward_ats({"url": f"{ENDPOINT}/autofill/match", "method": "POST",
+                      "headers": {"Content-Type": "application/json", "X-JAB": "1"}, "data": json.dumps(body)})
+    return {d["ref"]: d for d in json.loads(r.get("text") or "{}").get("decisions", [])}
 
 
 def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
@@ -724,11 +745,7 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
             continue
     if not found:
         return []
-    body = {"url": page.url, "job_id": job_id, "auto": True,
-            "fields": [{k: f[k] for k in ("ref", "label", "type", "options", "required")} for f in found]}
-    r = _forward_ats({"url": f"{ENDPOINT}/autofill/match", "method": "POST",
-                      "headers": {"Content-Type": "application/json", "X-JAB": "1"}, "data": json.dumps(body)})
-    decisions = {d["ref"]: d for d in json.loads(r.get("text") or "{}").get("decisions", [])}
+    decisions = _sr_match(page, job_id, found)
     asks = []
     for f in found:
         d = decisions.get(f["ref"]) or {}
@@ -740,6 +757,16 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
                 asks.append({"question": f["label"], "answer": None, "type": f["type"], "options": f["options"][:20]})
             continue
         ok = _sr_fill(page, hosts.nth(f["i"]), f, value, log)
+        if not ok and f["type"] in ("select", "multiselect"):
+            # The list read too early (or not at all): matched again against the list as it shows
+            # now, and filled once more (NielsenIQ's CTC bands got the bare "6", 2026-12-23).
+            listed = _sr_items(page, hosts.nth(f["i"]))
+            if listed and listed != f["options"]:
+                f = {**f, "options": listed}
+                again = _sr_match(page, job_id, [f]).get(f["ref"]) or {}
+                if again.get("action") in ("fill", "review") and again.get("value") not in (None, "", []):
+                    action, value = again["action"], again["value"]
+                    ok = _sr_fill(page, hosts.nth(f["i"]), f, value, log)
         if log:
             log.info("atsapply_smartrecruiters_question", question=f["label"][:80], value=str(value)[:60], filled=ok)
         if not ok:
@@ -1291,8 +1318,25 @@ def _sr_multi(page, host, value) -> bool:
         time.sleep(0.5)
         page.keyboard.press("Escape")
         time.sleep(0.3)
-        ok = ok and norm(texts[j]) in norm(re.sub(r"\s+", " ", host.text_content() or ""))
+        ok = ok and any(norm(t).startswith(norm(texts[j])) for t in _sr_tags(host))
     return ok
+
+
+#: The picks a multi-select shows: its chips (SPL-TAG) inside its shadow roots. Its plain text never
+#: holds them, so a pick that took was called failed (LinkedIn's "worked at LinkedIn or Microsoft?":
+#: "Not Applicable" picked, the job ended "a known answer didn't go in", 2026-12-23).
+_SR_TAGS_JS = """h => { const roots = [h]; if (h.shadowRoot) roots.push(h.shadowRoot); const out = [];
+  for (let i = 0; i < roots.length; i++) for (const el of roots[i].querySelectorAll('*')) {
+    if (el.shadowRoot) roots.push(el.shadowRoot);
+    if (el.tagName === 'SPL-TAG') out.push((el.textContent || '').replace(/\\s+/g, ' ').replace(/Remove[\\s\\S]*$/, '').trim()); }
+  return out; }"""
+
+
+def _sr_tags(host) -> list[str]:
+    try:
+        return [t for t in host.evaluate(_SR_TAGS_JS) if t]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _sr_fill(page, host, f: dict, value, log=None) -> bool:
@@ -1702,6 +1746,14 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         if captcha(page):  # a bot wall in place of the page (DataDome): a person's job, never retried
             return Outcome("captcha", "the site showed a CAPTCHA instead of the form",
                            record_failure(page, job_id, "captcha", "CAPTCHA instead of the form", job_url=job.get("url", "")))
+        # A page the site flow didn't recognise may be the site saying the job is gone (HCLTech's
+        # "You can't view this job because it's not available": 3 tries as "no form", 2026-12-23).
+        try:
+            gone = bool(sites.CLOSED.search(_text(page, 6000)))
+        except Exception:  # noqa: BLE001 - the page is read as a failure below
+            gone = False
+        if gone:
+            return Outcome("closed", "the site says the job is closed", _shot(page, job_id, "closed"))
         return _fail(page, job, "no-form", "error", "no application form found on the page")
     try:
         closed = page.evaluate(_COOKIES_JS)

@@ -119,10 +119,12 @@ fields:
     attrs: ["dob", "date of birth", "birth date", "birthdate"]
   age:
     asks: ["age", "your age", "current age", "age range", "age group", "age bracket", "how old are you"]
-    not: ["minimum age", "legal age"]
+    not: ["minimum age", "legal age", "age of 18", "age of eighteen", "age of 21"]
   adult:
     asks: ["at least 18", "18 years of age", "over 18", "18 years or older", "above 18", "18 or older",
-           "legal working age", "of legal age", "minimum age"]
+           "legal working age", "of legal age", "minimum age",
+           # "Are you over the age of 18?" read as "age" (a number) and left empty: Supabase refused the form (2026-12-23)
+           "age of 18", "age of eighteen", "18 years old", "18+"]
 
   # --- links ----------------------------------------------------------------
   linkedin:
@@ -131,6 +133,9 @@ fields:
     attrs: ["linkedin"]
   github:
     asks: ["github", "github url", "github profile", "git hub"]
+    # "Are you a daily user of AI tools (Cursor, GitHub Copilot, ...)?" (Yes/No) is no profile link:
+    # it got the GitHub URL, never fitted, and GridUnity refused the form 3 times (2026-12-23).
+    not: ["copilot", "github actions", "are you", "do you", "have you", "were you", "experience with", "familiar"]
     attrs: ["github"]
   portfolio:
     asks: ["portfolio", "portfolio url", "website", "personal website", "personal site", "web site", "blog",
