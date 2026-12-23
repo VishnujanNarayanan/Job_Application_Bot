@@ -226,3 +226,25 @@ def test_an_empty_queue_opens_no_edge(monkeypatch) -> None:
     monkeypatch.setattr(edge, "attached", lambda: opened.append(1))
     assert runner._work(lambda: [], dry=True) == []
     assert opened == []
+
+
+def test_a_refusal_naming_a_new_required_field_is_not_a_used_try(sent) -> None:
+    state: dict = {}
+    for n in range(3):
+        runner.report(state, JOB, Outcome("skipped", "the site refused the form",
+                                          questions=[f"Now required: Question {n}?"]), dry=False)
+    rec = state["tried"][JOB["job_id"]]
+    assert rec["attempts"] == 0 and rec["refusals"] == 3
+    assert "it will try again with it" in sent[-1][1]
+    # the same field refused again: no progress, a try is used
+    runner.report(state, JOB, Outcome("skipped", "the site refused the form", questions=["Now required: Question 2?"]), dry=False)
+    assert state["tried"][JOB["job_id"]]["attempts"] == 1
+
+
+def test_refusals_stop_counting_as_progress_after_the_ceiling(sent) -> None:
+    state: dict = {}
+    for n in range(runner.MAX_REFUSALS + 2):
+        runner.report(state, JOB, Outcome("skipped", "the site refused the form",
+                                          questions=[f"Now required: Q{n}?"]), dry=False)
+    rec = state["tried"][JOB["job_id"]]
+    assert rec["refusals"] == runner.MAX_REFUSALS and rec["attempts"] == 2

@@ -22,3 +22,21 @@ def test_a_consent_box_is_ticked_whatever_a_saved_answer_says() -> None:
     d = match_form([{"ref": "q", "label": NOTICE, "type": "checkbox", "options": [], "required": True}],
                    facts, {"company": "top.legal"}, site="smartrecruiters", auto=True)[0]
     assert d["key"] == "consent_box" and d["action"] == "fill" and d["value"] is True
+
+
+def test_over_the_age_of_18_is_the_adult_question() -> None:
+    facts = Facts(values={"date_of_birth": "2002-09-05"})
+    for label in ("Are you over the age of 18?", "Are you above the age of 18 years?"):
+        d = match_form([{"ref": "q", "label": label, "type": "radio", "options": ["Yes", "No"], "required": True}],
+                       facts, {"company": "Supabase"}, site="ashby", auto=True)[0]
+        assert d["key"] == "adult" and d["value"] == "Yes", (label, d)
+
+
+def test_a_question_naming_github_copilot_is_not_the_github_link() -> None:
+    d = match_form([{"ref": "q", "label": "Are you a daily user of AI-enhanced engineering tools (Cursor, Windsurf, GitHub Copilot, ChatGPT, etc.)?",
+                     "type": "radio", "options": ["Yes", "No"], "required": True}],
+                   Facts(values={"github": "https://github.com/x"}), {"company": "GridUnity"}, site="ashby", auto=True)[0]
+    assert d.get("key") != "github" and d.get("value") != "https://github.com/x"
+    d = match_form([{"ref": "q", "label": "GitHub profile", "type": "text", "options": [], "required": False}],
+                   Facts(values={"github": "https://github.com/x"}), {"company": "GridUnity"}, site="ashby", auto=True)[0]
+    assert d["key"] == "github" and d["value"] == "https://github.com/x"
