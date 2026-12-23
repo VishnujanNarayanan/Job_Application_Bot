@@ -17,7 +17,7 @@ from docx import Document
 from docx.oxml.ns import qn
 
 from src.scorer.keywords import Keyword
-from src.scorer.summary import build_summary, fill_title, times
+from src.scorer.summary import build_summary, fill_title, swap_title, times, track_of
 from src.state.master_profile import CertificationLine, MasterProfile, SummarySpec
 
 REPO = Path(__file__).resolve().parents[1]
@@ -71,6 +71,41 @@ def test_the_opening_names_the_title_of_the_salaried_entrys_alias():
     spec = _spec()
     assert fill_title(spec.opening, spec.titles, "DevOps Engineer").startswith("DevOps Engineer with")
     assert fill_title(spec.opening, spec.titles, "Software Engineer").startswith("Data Engineer with")
+
+
+def test_the_advert_title_names_the_track():
+    assert track_of("Devops Engineer - Specialist") == "devops"
+    assert track_of("Site Reliability Engineer") == "devops"
+    assert track_of("Cloud Engineer, Platform Engineering & DevOps") == "cloud"
+    assert track_of("Sr Data Engineer (AWS | Multi-Cloud | Databricks)") == "data"
+    assert track_of("Backend Engineer") == ""
+
+
+def test_when_no_slot_adds_anything_the_advert_track_decides():
+    # The bullets already show every asked tool, so every slot adds 0: the
+    # pool's first (data) slot used to win on a DevOps advert (2026-12-23).
+    page = [["Ran SQL, Apache Airflow, Terraform, Docker and Kubernetes."]]
+    kws = _kw("SQL", "Terraform", "Docker")
+    devops = build_summary(_spec(), kws, page, advert_title="DevOps Engineer")
+    assert [sid for sid, _ in devops.slots] == ["iac", "containers"]
+    assert devops.title == "DevOps Engineer"
+    cloud = build_summary(_spec(), kws, page, advert_title="AWS Cloud Engineer")
+    assert "pipelines" not in [sid for sid, _ in cloud.slots] and cloud.title == "Cloud Engineer"
+    data = build_summary(_spec(), kws, page, advert_title="Data Engineer")
+    assert [sid for sid, _ in data.slots][0] == "pipelines"
+
+
+def test_a_slot_that_adds_an_asked_keyword_still_beats_the_track():
+    s = build_summary(_spec(), _kw("Apache Airflow"), [["Did a thing."]], advert_title="DevOps Engineer")
+    assert [sid for sid, _ in s.slots][0] == "pipelines"
+
+
+def test_the_salaried_heading_takes_the_page_title():
+    titles = ["Data Engineer", "DevOps Engineer", "Cloud Engineer"]
+    assert swap_title("Data Engineer at Citesert, Remote", titles, "DevOps Engineer") == \
+        "DevOps Engineer at Citesert, Remote"
+    assert swap_title("Data Engineer at Citesert, Remote", titles, "") == "Data Engineer at Citesert, Remote"
+    assert swap_title("Founder at X", titles, "Cloud Engineer") == "Founder at X"
 
 
 def test_a_tool_shown_twice_already_is_left_out_of_a_slot(monkeypatch):

@@ -543,6 +543,7 @@ def evaluate(
             profile.summary, keywords,
             [[b.text for b in e.bullets] for e in order],
             [(e.id, getattr(by_id.get(e.id), "lines", None)) for e in order],
+            advert_title=getattr(jd, "title", None),
         )
         if bool(getattr(settings.selection.summary, "count_in_fit", False)):
             said = covered_by(norm(summary.text()), keywords)

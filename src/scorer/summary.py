@@ -40,6 +40,10 @@ class Summary:
     slots: list[tuple[str, list[str]]] = field(default_factory=list)
     #: Asked keywords the built line added ([] when there is none).
     built: list[str] = field(default_factory=list)
+    #: The advert's track title ("Data Engineer", "DevOps Engineer", "Cloud
+    #: Engineer") or "" when its title names none; the opening and the salaried
+    #: entry's heading use it (one story on the page).
+    title: str = ""
 
     def text(self) -> str:
         return " \n ".join([self.opening.replace("{title}", ""), *self.lines])
@@ -71,11 +75,66 @@ def list_tools(tools: Sequence[str]) -> str:
     return ", ".join(tools[:-1]) + " and " + tools[-1]
 
 
-def fill_title(opening: str, titles: Sequence[str], alias: str) -> str:
-    """``{title}``: the title the salaried entry's chosen alias names, else the first."""
+_DATA_WORDS = ("data", "etl", "elt", "analytics", "warehouse", "bi ", "big data")
+_DEVOPS_WORDS = ("devops", "dev ops", "sre", "site reliability", "platform", "release",
+                 "build", "infrastructure", "kubernetes", "automation", "ci/cd")
+_CLOUD_WORDS = ("cloud", "aws", "azure", "gcp")
+
+
+def track_of(advert_title: str | None) -> str:
+    """The track an advert's title names: "data", "devops", "cloud" or "".
+
+    Data wins when named ("Sr Data Engineer (AWS | Multi-Cloud)" is a data job);
+    otherwise whichever of DevOps or cloud the title names first ("Cloud
+    Engineer, Platform Engineering & DevOps" is a cloud job)."""
+    low = f" {(advert_title or '').lower()} "
+    if any(re.search(r"(?<![a-z])" + re.escape(w.strip()) + r"(?![a-z])", low) for w in _DATA_WORDS):
+        return "data"
+
+    def first(words):
+        hits = [m.start() for w in words
+                for m in re.finditer(r"(?<![a-z])" + re.escape(w) + r"(?![a-z])", low)]
+        return min(hits) if hits else None
+
+    dv, cl = first(_DEVOPS_WORDS), first(_CLOUD_WORDS)
+    if dv is None and cl is None:
+        return ""
+    if cl is None or (dv is not None and dv < cl):
+        return "devops"
+    return "cloud"
+
+
+#: Which summary slots serve a track (slots are written for "data" or "devops";
+#: cloud jobs read the DevOps side: IaC, containers, monitoring, security).
+_TRACK_SIDE = {"data": "data", "devops": "devops", "cloud": "devops"}
+
+
+def title_for(titles: Sequence[str], track: str, alias: str = "") -> str:
+    """The title to show: the track's own title when the advert names a track,
+    else the one the salaried entry's chosen alias names, else the first."""
+    want = {"data": "data", "devops": "devops", "cloud": "cloud"}.get(track)
+    if want:
+        hit = next((t for t in titles if want in t.lower()), None)
+        if hit:
+            return hit
     low = (alias or "").lower()
-    title = next((t for t in titles if t.lower() in low), titles[0] if titles else "")
-    return opening.replace("{title}", title)
+    return next((t for t in titles if t.lower() in low), titles[0] if titles else "")
+
+
+def fill_title(opening: str, titles: Sequence[str], alias: str, track: str = "") -> str:
+    """``{title}``: see :func:`title_for`."""
+    return opening.replace("{title}", title_for(titles, track, alias))
+
+
+def swap_title(header: str, titles: Sequence[str], title: str) -> str:
+    """The salaried entry's heading with its title replaced by ``title``
+    ("Data Engineer at Citesert" -> "DevOps Engineer at Citesert")."""
+    if not title:
+        return header
+    for t in sorted(titles, key=len, reverse=True):
+        if header.lower().startswith(t.lower()):
+            return title + header[len(t):]
+    return header
 
 
 def _fill_choices(text: str, choices: dict[str, list[str]], says) -> str:
@@ -92,6 +151,7 @@ def build_summary(
     keywords: Sequence[Keyword],
     page_bullets: Sequence[Sequence[str]],
     entry_lines: Sequence[tuple[str, Any]] = (),
+    advert_title: str | None = None,
 ) -> Summary:
     """The summary for one job.
 
@@ -102,6 +162,9 @@ def build_summary(
     if spec is None:
         return Summary()
     kws = tuple(keywords)
+    track = track_of(advert_title)
+    side = _TRACK_SIDE.get(track)
+    title = title_for(list(spec.titles), track) if track else ""
 
     def says(text: str) -> set[str]:
         return covered_by(norm(text), kws)
@@ -131,14 +194,22 @@ def build_summary(
     lines = list(main)
     pool = list(spec.slots)
     for _ in range(max(0, int(spec.slot_count))):
+        # Ranked by: adds an asked keyword at all; serves the advert's track;
+        # how much new asked weight it adds; how much of the advert it speaks to
+        # even where the bullets already say it. Pool order breaks what is left.
+        # Without the track step every slot ties at 0 whenever the bullets
+        # already show the asked tools, and the pool's first (data) slots won on
+        # DevOps adverts (2026-12-23).
         best = None
         for i, slot in enumerate(pool):
             got = slot_line(slot)
             if got is None:
                 continue
             w = weight_of(got[1], kws)
-            if best is None or w > best[0]:
-                best = (w, i, slot, *got)
+            key = (w > 0, bool(side) and getattr(slot, "side", None) == side, w,
+                   weight_of(says(got[0]), kws), -i)
+            if best is None or key > best[0]:
+                best = (key, i, slot, *got)
         if best is None:
             break
         _, i, slot, line, new = best
@@ -153,7 +224,7 @@ def build_summary(
     if built is not None:
         lines.append(built[0])
         built_new = sorted(built[1])
-    return Summary(opening=opening, lines=lines, slots=chosen, built=built_new)
+    return Summary(opening=opening, lines=lines, slots=chosen, built=built_new, title=title)
 
 
 def _built_line(
