@@ -154,6 +154,7 @@ def test_an_unknown_delivery_is_refused(monkeypatch):
 
 def test_an_uncached_render_never_touches_s3(monkeypatch, tmp_path):
     monkeypatch.setattr(cache, "_load_selection", lambda _json, job_id: NS(job_id=job_id, template_version="v3"))
+    monkeypatch.setattr(cache, "_outdated", lambda _sel: None)
     monkeypatch.setattr(cache, "_check_render_cache", lambda *a: pytest.fail("render_cache read"))
     monkeypatch.setattr(cache, "cache_get_bytes", lambda *a: pytest.fail("S3 read"))
     monkeypatch.setattr(cache, "cache_put", lambda *a: pytest.fail("S3 upload"))
@@ -249,6 +250,7 @@ def test_one_render_per_resume_at_a_time(monkeypatch) -> None:
     stored = {}
 
     monkeypatch.setattr(cache, "_load_selection", lambda js, jid: object())
+    monkeypatch.setattr(cache, "_outdated", lambda _sel: None)
     monkeypatch.setattr(cache, "header_for", lambda jid, s: None)
     monkeypatch.setattr(cache, "cache_key_of", lambda jid, sel, h: "k1")
     monkeypatch.setattr(cache, "_check_render_cache", lambda s, k, e: "s3://x" if k in stored else None)

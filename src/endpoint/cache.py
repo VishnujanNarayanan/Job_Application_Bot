@@ -124,6 +124,64 @@ def _load_selection(selection_json, job_id: str) -> StoredSelection:
     return StoredSelection.model_validate(selection_json)
 
 
+def _outdated(selection: StoredSelection) -> str | None:
+    """Why a stored selection no longer fits the current profile and template, or None.
+
+    A selection names bullets by id and records the template it was built for. A
+    profile rewrite (#385 replaced every bullet) or a new template (#375) leaves the
+    selections of jobs matched before it pointing at bullets that are gone, or laid
+    out for a page that no longer exists: rendering them failed with "bullet ... is
+    in the selection but not in the profile" (2026-12-23, every job matched before
+    the #390 go-live)."""
+    from src.builder.llm_call import _template_version
+    from src.endpoint.assembler import _index_profile
+    from src.scorer import grouped_lines
+
+    if selection.template_version != _template_version():
+        return "template"
+    known = _index_profile(_ROOT / "master_profile.json")
+    for entry in selection.entries:
+        for bid in entry.bullet_ids:
+            if bid not in known and not grouped_lines.is_line(bid):
+                return "bullets"
+    return None
+
+
+def _rebuilt(applied_row: Applied, job_id: str, db_session: Session, why: str) -> StoredSelection:
+    """Build the job's selection again from its stored advert against the current
+    profile, save it on the ``applied`` row, and return it.
+
+    Only the selection (and the skills it shows) is replaced: the scores and the
+    apply decision stay as they were made. A job with no usable stored parse has
+    nothing to rebuild from and is stale (409)."""
+    from src.state.master_profile import load_profile
+    from src.tailor import build_applied, parsed_from_row, score_job
+
+    job = db_session.get(AllJobs, job_id)
+    parsed = parsed_from_row(job) if job is not None else None
+    if parsed is None:
+        raise StaleSelectionError(
+            f"job {job_id}'s selection is outdated ({why}) and its advert has no stored parse to rebuild from")
+    profile = load_profile(db_session)
+    result = score_job(profile, job, parsed, ignore_applicants=True)
+    built = build_applied(profile, job, parsed, result)
+    if built is None:
+        raise StaleSelectionError(f"job {job_id}'s selection is outdated ({why}) and could not be rebuilt")
+    applied_row.selection_json = built.applied.selection_json
+    applied_row.template_version = built.applied.template_version
+    applied_row.resume_skills = built.applied.resume_skills
+    db_session.commit()
+    log.info("selection_rebuilt", job_id=job_id, reason=why)
+    return StoredSelection.model_validate(applied_row.selection_json)
+
+
+def current_selection(applied_row: Applied, job_id: str, db_session: Session) -> StoredSelection:
+    """The job's stored selection, rebuilt first if it no longer fits the profile or template."""
+    selection = _load_selection(applied_row.selection_json, job_id)
+    why = _outdated(selection)
+    return _rebuilt(applied_row, job_id, db_session, why) if why else selection
+
+
 def get_or_build(
     job_id: str,
     ext: str,
@@ -146,7 +204,7 @@ def get_or_build(
     if applied_row is None or applied_row.selection_json is None:
         raise KeyError(f"No selection found for job_id={job_id!r}")
 
-    selection = _load_selection(applied_row.selection_json, job_id)
+    selection = current_selection(applied_row, job_id, db_session)
     header = header_for(job_id, db_session)
     cache_key = cache_key_of(job_id, selection, header)
 
