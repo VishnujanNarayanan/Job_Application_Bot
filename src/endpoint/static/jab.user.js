@@ -1343,7 +1343,7 @@
     return local.length ? local : [...document.querySelectorAll('[role="option"]')].filter(visible);
   }
 
-  async function typeahead(el, search, full) {
+  async function typeahead(el, search, full, wider = true) {
     const want = n(search);
     // The rest of the answer ("Kerala", "India") tells "Kochi, Ernakulam, Keralam, IND" from "Kochi, JPN":
     // each of its words whose first three letters begin a word of the suggestion counts.
@@ -1382,6 +1382,15 @@
         el.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true }));
       }
       if (await pick(16) && await kept()) return true;
+    }
+    // The list knows no such city: some only list countries (Silver's Ashby location offers "India"
+    // and nothing for "Kochi", 2026-12-23). Try the wider parts of the answer, region then country.
+    if (wider) {
+      const parts = String(full).split(',').map((x) => x.trim()).filter(Boolean);
+      for (const part of parts.slice(1)) {
+        if (n(part) === want) continue;
+        if (await typeahead(el, part, part, false)) return true;
+      }
     }
     // No list came: keep the full answer typed, for a person to confirm.
     setNative(el, full);
