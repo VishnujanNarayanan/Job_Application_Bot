@@ -347,6 +347,23 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
                     q["draft"] = pre[key]
                     if is_multi(q):  # the suggested ticks come ticked, to keep or change
                         q["picked"] = [o for o in q["options"] if o in (pre[key]["answer"] or [])]
+                if job.get("role"):
+                    q["role"] = str(job["role"])
+                if job.get("company"):
+                    q["company"] = str(job["company"])
+                if job.get("apply_url") or job.get("url"):
+                    q["url"] = str(job.get("apply_url") or job.get("url"))
+                if auto_answer_on() and _auto_answer(q):
+                    # Answered on the spot (operator, 2026-12-23): saved like their own answer,
+                    # and they are told what was answered, with a button to change it.
+                    state["next"] += 1
+                    state["questions"].append(q)
+                    sent = _call("sendMessage", chat_id=_chat(), text=_auto_text(q, job), reply_markup=_change_markup(q))
+                    q["message_id"] = sent.get("message_id") if sent else None
+                    if job.get("job_id") and job["job_id"] not in q["jobs"]:
+                        q["jobs"].append(job["job_id"])
+                    ids.append(q["id"])
+                    continue
                 # Where it was asked: the answer is saved as that company's and site's, so the
                 # company's name in another company's question reads as the same question (#290).
                 if job.get("company"):
@@ -370,6 +387,70 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
         save(state)
     log.info("questions_asked", job_id=job.get("job_id"), questions=ids)
     return ids
+
+
+def auto_answer_on() -> bool:
+    """``autoapply.auto_answer`` (default on): a question with no saved answer is answered on the
+    spot by the suggestion (#330 drafts) or the rule's own answer, and the operator is told, not
+    asked (operator, 2026-12-23). Only a question nothing can answer is still asked."""
+    try:
+        import yaml
+
+        cfg = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(encoding="utf-8")) or {}
+        return bool((cfg.get("autoapply") or {}).get("auto_answer", True))
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _auto_answer(q: dict[str, Any]) -> bool:
+    """Save the question's suggestion (or a doubt's own answer) as its answer. False when there is
+    none: the question is asked."""
+    if q.get("doubt"):
+        if q.get("guess") in (None, "", []):
+            return False
+        keep_doubt(q)
+        q["by"] = q.get("by") or "rule"
+    else:
+        answer = (q.get("draft") or {}).get("answer")
+        if answer in (None, "", []):
+            return False
+        _keep(q, answer, by=(q.get("draft") or {}).get("by") or "llm")
+    q["auto"] = True
+    return True
+
+
+def _auto_text(q: dict[str, Any], job: dict[str, Any]) -> str:
+    who = " — ".join(str(x) for x in (job.get("company") or q.get("company"), job.get("role") or q.get("role")) if x)
+    src = (q.get("draft") or {}).get("source") or ("the bot's rule" if q.get("doubt") else "")
+    return (f"🤖 Answered for you{(' (' + who + ')') if who else ''}\n{q['question'][:600]}\n"
+            f"→ {_shown(q.get('answer'))[:1500]}" + (f"\n(from {str(src)[:120]})" if src else "")
+            + "\n\nSaved for every later form; tap Change if it's wrong.")
+
+
+def answer_open() -> tuple[int, int]:
+    """Answer every question still waiting on the operator, as :func:`ask` now does on the spot:
+    a suggestion is made where there is none, saved, and its message rewritten to say what was
+    answered. Returns (answered, still open)."""
+    suggest_open()
+    answered = 0
+    chat = _chat()
+    with _locked():
+        state = load()
+        for q in state["questions"]:
+            if q.get("answer") is not None or q.get("changing") or q.get("editing"):
+                continue
+            if not _auto_answer(q):
+                continue
+            answered += 1
+            text = _auto_text(q, _who(q))
+            if not (len(text) <= 1024 and _show(chat, q.get("message_id"), text, _change_markup(q))):
+                sent = _call("sendMessage", chat_id=chat, text=text, reply_markup=_change_markup(q))
+                if sent and sent.get("message_id"):
+                    q["message_id"] = sent["message_id"]
+        save(state)
+        left = sum(1 for q in state["questions"] if q.get("answer") is None)
+    log.info("questions_answered_open", answered=answered, still_open=left)
+    return answered, left
 
 
 def drafts_on() -> bool:

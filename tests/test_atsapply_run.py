@@ -68,12 +68,25 @@ def test_a_waiting_job_is_asked_and_not_tried(sent, monkeypatch) -> None:
     import src.autoapply.questions as q
 
     monkeypatch.setattr(q, "ask", lambda asks, job: ["q1"])
+    monkeypatch.setattr(q, "unanswered", lambda ids: list(ids))  # nothing could answer it
     state: dict = {}
     runner.report(state, JOB, Outcome("waiting", "1 question", questions=["Notice period?"],
                                       asks=[{"question": "Notice period?"}]), dry=False)
     assert state["waiting"][JOB["job_id"]]["questions"] == ["q1"]
     assert "tried" not in state
-    assert sent[0][1].startswith("⏳ Not applied yet (Greenhouse)")
+    assert sent[0][1].startswith("⚠️ Not applied yet (Greenhouse)")
+
+
+def test_a_job_whose_questions_were_answered_on_the_spot_sends_no_alert(sent, monkeypatch) -> None:
+    import src.autoapply.questions as q
+
+    monkeypatch.setattr(q, "ask", lambda asks, job: ["q1"])
+    monkeypatch.setattr(q, "unanswered", lambda ids: [])  # the AI answered it
+    state: dict = {}
+    runner.report(state, JOB, Outcome("waiting", "1 question", questions=["Notice period?"],
+                                      asks=[{"question": "Notice period?"}]), dry=False)
+    assert state["waiting"][JOB["job_id"]]["questions"] == ["q1"]  # picked up as ready on the next pass
+    assert sent == []
 
 
 def test_failures_say_how_many_tries_are_left(sent) -> None:
