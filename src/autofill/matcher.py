@@ -567,6 +567,23 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     # "I acknowledge this"; Greenhouse's "Acknowledgment of Data Transfer": "Acknowledge / Confirm").
     if not opt_in and (f.get("type") or "") in ("select", "combobox", "radio") and _only_acknowledgement(f):
         return "consent_box"
+    # A notice to acknowledge (no question about the candidate), all kept on file as compliance
+    # (operator, 2026-12-15) -- these held jobs for days (2026-12-23):
+    #  - a list with one "I acknowledge ..." option among others (Octane's lie-detector notice:
+    #    "I acknowledge I received this notice / I do not reside in Massachusetts");
+    #  - a list whose options weren't read, under a notice ("The interview may be recorded ...",
+    #    "A Note on AI in the Hiring Process", "Have you read our Privacy Policy?"): "Yes" / "I acknowledge";
+    #  - a required single box under a notice ("... a clear background check", "update your spam filter").
+    lab_only = " ".join([f.get("label") or "", f.get("context") or ""])
+    if not opt_in and _is_notice(lab_only):
+        ftype = f.get("type") or ""
+        opts = [str(o) for o in f.get("options") or [] if not _PLACEHOLDER_OPTION.match(str(o))]
+        refusal = any(_REFUSE.search(o) and (_ACK_WORD.search(o) or _CONSENT_OPTION.search(o)) for o in opts)
+        if ftype in ("select", "combobox", "radio") and not refusal and (
+                any(_ACK_WORD.search(o) and not _REFUSE.search(o) for o in opts) or not opts):
+            return "consent_box"  # a list offering "I do not agree" is a real choice: asked
+        if ftype == "checkbox" and f.get("required"):
+            return "consent_box"
     # A texting / marketing opt-in offered as a choice ("Yes - I consent to receiving text messages" /
     # "No - I do not consent"): always the refusal. Rippling greys "Apply" until it has an answer,
     # though it is not marked required: every Rippling job stopped at "no Submit button" (#328).
@@ -864,6 +881,15 @@ def _yes_no_into_box(entry: dict[str, Any], question: str, options: Any) -> bool
     return norm(str(entry.get("answer") or "")) in _YES_NO and bool(_WH_ASK.search(norm(question)))
 
 
+def _unit_of(text: str) -> tuple[str, str]:
+    """The currency and pay period a question names ("", "" when none): ("USD", "month")."""
+    code = next((c for c, pat in _CURRENCY_OF if re.search(pat, text or "", re.I)), "")
+    n = norm(text or "")
+    period = ("month" if re.search(r"\b(per month|monthly|a month)\b", n) else
+              "hour" if re.search(r"\b(per hour|hourly)\b", n) else "")
+    return code, period
+
+
 def _operator_answer(question: str, options: Any, facts: Facts,
                      site: str = "", asked_only: bool = False,
                      companies: Any = ()) -> tuple[dict[str, Any] | None, float]:
@@ -894,6 +920,19 @@ def _operator_answer(question: str, options: Any, facts: Facts,
         # The company asking now and the one asked then are both said as "company".
         names = [*companies, *([entry["company_name"]] if entry.get("company_name") else [])]
         q_cmp = mask_company(question, names) if names else question
+        if str(entry.get("source") or "").startswith("answers:") and entry.get("key") is not None:
+            # The operator's own rule (answers file): its phrases are keywords, as a field key's are --
+            # one in the question, whole words, and none of its "not:" phrases ("convicted" in "Have
+            # you ever been convicted of a crime?", 2026-12-23; a long question used to miss it).
+            nq = norm(q_cmp)
+            if any(_has_phrase(nq, n) for n in entry.get("not") or []):
+                continue
+            hit = [a for a in entry["asks"] if _has_phrase(nq, mask_company(a, names) if names else a)]
+            if hit and not (pay_side(question) and pay_side(hit[0]) and pay_side(question) != pay_side(hit[0])):
+                score = SAME + max(len(h) for h in hit) / 1000
+                if score >= best[1]:
+                    best = (entry, score)
+                continue
         for raw_ask in entry["asks"]:
             ask = mask_company(raw_ask, names) if names else raw_ask
             side, ask_side = pay_side(question), pay_side(ask)
@@ -902,6 +941,10 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             if _PAY_NOT_AMOUNT.search(norm(ask)) and _PAY.search(norm(ask)) \
                     and not _PAY_NOT_AMOUNT.search(norm(question)):
                 continue  # "Is your salary negotiable?" Yes never fills a box asking for the salary
+            if _unit_of(question) != _unit_of(ask) and _unit_of(question) != ("", ""):
+                # A figure saved for "What are your expectations?" (700000 rupees a year) never fills
+                # one asked "(monthly gross) (in USD)" (Miratech, 2026-12-23): another currency or period.
+                continue
             score = question_score(q_cmp, ask, options, entry.get("options"))
             # Entries are oldest first: on a tie the newest answer wins (the
             # operator answered "based in Bengaluru?" Yes, then No).
@@ -1182,6 +1225,20 @@ def _opt_out(f: dict[str, Any]) -> str | None:
     return no[0] if len(no) == 1 and len(opts) > 1 else None
 
 
+_NOTICE = re.compile(
+    r"\b(privacy (policy|notice|statement)|may be recorded|recorded in various formats|note on (ai|artificial intelligence)|"
+    r"artificial intelligence .{0,40}(tools|hiring)|background check|spam filter|lie detector|"
+    r"data (protection|processing|transfer)|terms (and conditions|of use)|applicant (privacy|notice)|"
+    r"i acknowledge|please acknowledge|acknowledg\w+ (that|receipt|this))\b", re.I)
+_ASKS_ABOUT_YOU = re.compile(r"^\W*((are|do|did|have|has|were|was|will|would|can|could|is) you\b(?!.{0,40}\b(read|agree|acknowledg\w*|accept|consent|understand)\b)"
+                             r"|(what|which|how|describe|tell|please describe|list)\b)", re.I)
+
+
+def _is_notice(text: str) -> bool:
+    """A notice or policy to acknowledge, not a question about the candidate ("Are you ...?")."""
+    return bool(_NOTICE.search(text or "")) and not _ASKS_ABOUT_YOU.search(text or "")
+
+
 def _only_acknowledgement(f: dict[str, Any]) -> bool:
     """A required choice whose every real option agrees ("I acknowledge this"), about consent or the
     options say so themselves: the one answer a compliance question allows."""
@@ -1425,6 +1482,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         if (f.get("type") or "") == "checkbox_group":
             return (Answer(picks, picks), "fill") if picks else (None, "unknown")
         if (f.get("type") or "") in ("select", "combobox", "radio"):
+            if not opts:  # a list not read: the usual agreeing answers, tried in this order
+                ack = ["Yes", "I acknowledge", "Acknowledge", "Acknowledged", "I agree", "Agree", "I understand",
+                       "I accept", "Accept", "Confirm", "I confirm"]
+                return Answer("Yes", ack), "fill"
             return (Answer(picks[0], picks), "fill") if picks else (None, "unknown")
         return True, "fill"
     if key == "fits_expectations":
@@ -1937,4 +1998,26 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                                            own.get("only_if_required", False)), act, None, facts):
                     decision = retry
         out.append(decision)
+    return _one_resume_box(fields, out)
+
+
+_RESUME_WORDS = re.compile(r"\b(resume|résumé|cv|curriculum vitae)\b", re.I)
+_NOT_RESUME_FILE = re.compile(r"\b(cover(ing)? letter|motivation letter|photo|picture|transcript|certificate|portfolio)\b", re.I)
+
+
+def _one_resume_box(fields: list[dict[str, Any]], out: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The resume goes in one upload box: the one that says resume / CV, else the first. A box read
+    only as "Attach" can be the cover letter's (Greenhouse's new layout put the resume in both, 2026-12-23),
+    and one whose words name another document never gets it."""
+    boxes = [i for i, d in enumerate(out) if d.get("action") == "resume"]
+    about = {i: " ".join(str(fields[i].get(k) or "") for k in ("label", "context", "name", "id")) for i in boxes}
+    for i in boxes:
+        if _NOT_RESUME_FILE.search(about[i]) and not _RESUME_WORDS.search(str(fields[i].get("label") or "")):
+            out[i] = {**out[i], "action": "skip", "reason": "an upload for another document, not the resume"}
+    boxes = [i for i in boxes if out[i].get("action") == "resume"]
+    if len(boxes) > 1:
+        keep = next((i for i in boxes if _RESUME_WORDS.search(about[i])), boxes[0])
+        for i in boxes:
+            if i != keep:
+                out[i] = {**out[i], "action": "skip", "reason": "the resume goes in one upload box"}
     return out

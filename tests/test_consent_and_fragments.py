@@ -62,3 +62,51 @@ def test_hcltech_unavailable_job_reads_as_closed() -> None:
     from src.atsapply import sites
     assert sites.CLOSED.search("You can't view this job because it's not available at this time.")
     assert not sites.CLOSED.search("Apply now » Location: Bangalore, KA, IN Pricing Data Analyst")
+
+
+def test_a_saved_figure_never_fills_a_question_in_another_currency_or_period() -> None:
+    from src.autofill.matcher import _operator_answer
+    facts = Facts(values={}, answers=[{"id": "l88", "asks": ["What are your expectations?"], "answer": "700000",
+                                       "type": "text"}])
+    e, _ = _operator_answer("What are your financial expectations (monthly gross)? (in USD)", [], facts, "smartrecruiters")
+    assert e is None
+    e, _ = _operator_answer("What are your expectations?", [], facts, "smartrecruiters")
+    assert e is not None
+
+
+def test_notices_to_acknowledge_are_ticked_in_any_field_kind() -> None:
+    f = Facts(values={})
+    def one(label, ftype, options=(), required=True):
+        return match_form([{"ref": "a", "label": label, "type": ftype, "options": list(options), "required": required}],
+                          f, {"company": "EarnIn"}, site="greenhouse", auto=True)[0]
+    d = one("A Note on AI in the Hiring Process: EarnIn may use Artificial Intelligence (AI)-powered tools", "combobox")
+    assert (d["key"], d["value"]) == ("consent_box", "Yes")
+    d = one("It is unlawful in Massachusetts to require or administer a lie detector test as a condition of employment.",
+            "combobox", ["I acknowledge I received this notice", "I do not reside in Massachusetts"])
+    assert d["value"] == "I acknowledge I received this notice"
+    assert one("Upon offer of employment, a successful candidate will need to obtain a clear background check.",
+               "checkbox")["value"] is True
+    # a real choice stays a question
+    assert one("I agree to the background check", "select", ["I agree", "I do not agree"])["key"] != "consent_box"
+    assert one("Have you ever been subject to a background check?", "radio", ["Yes", "No"])["key"] != "consent_box"
+
+
+def test_an_answer_rule_matches_its_keyword_in_a_long_question_and_honours_not() -> None:
+    f = Facts(values={}, answers=[{"key": "criminal_record", "asks": ["convicted"], "not": ["if yes"], "answer": "No",
+                                   "source": "answers:criminal_record", "options": [], "choose": ["No"]}])
+    def one(label):
+        return match_form([{"ref": "a", "label": label, "type": "radio", "options": ["Yes", "No"], "required": True}],
+                          f, {"company": "x"}, site="greenhouse", auto=True)[0]
+    assert one("Have you ever been convicted of a crime in any country?")["value"] == "No"
+    assert one("If yes, were you convicted in the last 7 years?").get("value") != "No"
+
+
+def test_the_resume_goes_in_one_upload_box_never_the_cover_letters() -> None:
+    fields = [{"ref": "a", "label": "Resume/CV", "type": "file", "options": [], "required": True},
+              {"ref": "b", "label": "Attach", "context": "Cover Letter", "type": "file", "options": [], "required": False}]
+    a, b = match_form(fields, Facts(values={}), {"company": "x"}, site="greenhouse", auto=True)
+    assert a["action"] == "resume" and b["action"] == "skip"
+    fields = [{"ref": "a", "label": "Attach", "type": "file", "options": [], "required": True},
+              {"ref": "b", "label": "Attach", "type": "file", "options": [], "required": False}]
+    a, b = match_form(fields, Facts(values={}), {"company": "x"}, site="greenhouse", auto=True)
+    assert (a["action"], b["action"]) == ("resume", "skip")

@@ -1479,6 +1479,19 @@
   // An "Upload a CV" / "+" button whose file input appears only in the dialog it
   // opens (SuccessFactors, iCIMS, Taleo attachment fields).
   const RESUME_WORDS = /\b(resume|résumé|cv|curriculum vitae)\b/i;
+  // The heading of the field an upload sits in names another document ("Cover Letter" over a box
+  // whose own words are only "Attach": Greenhouse put the resume in both, 2026-12-23).
+  const OTHER_DOCUMENT = /\b(cover(ing)? letter|motivation letter|photo|picture|transcript|certificate|portfolio)\b/i;
+  function notResumeUpload(el) {
+    let box = el;
+    for (let d = 0; box && d < 5; d++, box = box.parentElement) {
+      const head = clean(textOf(box)).slice(0, 120);
+      if (RESUME_WORDS.test(head)) return false;
+      if (OTHER_DOCUMENT.test(head)) return true;
+      if (head.length > 120) break;
+    }
+    return false;
+  }
   function uploadButtons() {
     const out = [];
     const seenBoxes = new Set();
@@ -1855,6 +1868,7 @@
     const a = decision.action;
     if (a === 'skip') return;
     if (a === 'resume' && NO_FILES) return;  // auto-apply: the bot uploads the tailored PDF itself
+    if (a === 'resume' && el && notResumeUpload(el)) return;  // a cover letter's box never gets the resume
     if (a === 'resume') {
       // Once per field per page: Rippling empties its file input after it reads the resume (the
       // file lives on in its own chip), so every later scan saw an empty Resume box and sent it
