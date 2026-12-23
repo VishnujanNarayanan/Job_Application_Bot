@@ -1821,7 +1821,10 @@
     if (totals.review) bits.push(`<span class="k" style="background:#e0a000"></span>${totals.review} to check`);
     if (totals.missing) bits.push(`<span class="k" style="background:#d93025"></span>${totals.missing} required, no answer`);
     if (totals.optional) bits.push(`<span class="k" style="border:1px dashed #5b8def"></span>${totals.optional} optional, no answer`);
-    if (totals.unseen) bits.push(`<span class="k" style="border:1px dashed #9aa0a6"></span>${totals.unseen} not recognised (sent to Job Bot)`);
+    // SuccessFactors / SmartRecruiters draw their questions as components this script can't read:
+    // the bot fills them itself right after, so they are not "not recognised" (operator, 2026-12-23).
+    const botFills = /sapsf|successfactors|smartrecruiters/i.test(location.host);
+    if (totals.unseen) bits.push(`<span class="k" style="border:1px dashed #9aa0a6"></span>${totals.unseen} ` + (botFills ? 'left for Job Bot to fill' : 'not recognised (sent to Job Bot)'));
     if (totals.resume) bits.push(totals.resume);
     return (bits.join(' · ') || 'nothing to fill') + '<br><small>Review the form and submit it yourself.</small>';
   }
