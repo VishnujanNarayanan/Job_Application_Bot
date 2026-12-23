@@ -9,6 +9,7 @@ from src.autoapply import questions
 def bot(monkeypatch, tmp_path):
     sent, learned, updates = [], [], []
     monkeypatch.setattr(questions, "STORE", tmp_path / "questions.json")
+    monkeypatch.setattr(questions, "auto_answer_on", lambda: False)  # these test asking; auto-answer has its own tests
     monkeypatch.setenv("TELEGRAM_QUESTIONS_BOT_TOKEN", "t")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
 

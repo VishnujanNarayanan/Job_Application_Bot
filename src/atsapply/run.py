@@ -233,8 +233,10 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     if outcome.status == "waiting":
         # Unapplied until answered: not "tried", so it is applied once every answer is in.
         qids = questions.ask(outcome.asks, job)
-        notify_photo(f"⏳ Not applied yet ({_label(job)}): {_title(job)}\nWaiting for your answer on the questions bot:\n"
-                     + "\n".join("• " + q[:120] for q in outcome.questions[:5]) + f"\n{job['url']}", outcome.screenshot)
+        if questions.unanswered(qids):  # nothing could answer these: the operator is asked
+            notify_photo(f"⚠️ Not applied yet ({_label(job)}): {_title(job)}\nNo answer found for:\n"
+                         + "\n".join("• " + q[:120] for q in outcome.questions[:5])
+                         + f"\nAnswer it on the questions bot.\n{job['url']}", outcome.screenshot)
         state.setdefault("waiting", {})[job["job_id"]] = {"job": job, "questions": qids, "since": now.isoformat()}
         save_state(state)
         return

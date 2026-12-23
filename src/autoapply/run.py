@@ -656,6 +656,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                 if not jobs:
                     return {"ran": True, "applied": 0, "why": "no LinkedIn match in this run's scrape"}
                 ready = prefetch_resumes([j["job_id"] for j in jobs])
+                answered_now: set[str] = set()  # jobs whose questions were answered on the spot: tried again this run
                 for n, job in enumerate(jobs):
                     if n and rhythm.enabled(c) and not dry:
                         # A pause between applications, not back to back; cut short when the
@@ -722,13 +723,19 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     if outcome.status == "waiting":
                         # Unapplied until answered: not "tried", so a later run applies it.
                         qids = questions.ask(outcome.asks, job)
-                        notify_photo(f"⏳ Not applied yet: {job['company']} — {job['role']}\nWaiting for your answer on the questions bot:\n"
-                                     + "\n".join("• " + q[:120] for q in outcome.questions[:5]) + f"\n{job['url']}",
-                                     outcome.screenshot)
+                        if questions.unanswered(qids):  # nothing could answer these: the operator is asked
+                            notify_photo(f"⚠️ Not applied yet: {job['company']} — {job['role']}\nNo answer found for:\n"
+                                         + "\n".join("• " + q[:120] for q in outcome.questions[:5])
+                                         + f"\nAnswer it on the questions bot.\n{job['url']}", outcome.screenshot)
                         state.setdefault("waiting", {})[job["job_id"]] = {"job": job, "questions": qids,
                                                                          "since": local.isoformat()}
                         done.append({**job, "status": "waiting", "detail": outcome.detail})
                         save_state(state)
+                        if not questions.unanswered(qids) and job["job_id"] not in answered_now:
+                            # Every question answered on the spot: applied again before this run ends,
+                            # not left for the next run (once; a repeat ask is an error above).
+                            answered_now.add(job["job_id"])
+                            jobs.append(job)
                         continue
                     state.get("waiting", {}).pop(job["job_id"], None)
                     before = state.get("dry_tried" if dry else "tried", {}).get(job["job_id"], {})
