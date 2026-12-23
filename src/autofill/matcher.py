@@ -690,7 +690,10 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
     score = 0.0
     if qc and ac:
         score = len(qc & ac) / len(qc | ac)
-        if score < SAME and len(a.split()) >= 2 and _has_phrase(q, ask):
+        # Not a small fragment of a paragraph: "[For more information]" (a heading saved as a
+        # question) is inside a data-processing notice and filled it with its "Acknowledged" as
+        # an unticked box (TopLegal, 2026-12-23).
+        if score < SAME and len(a.split()) >= 2 and _has_phrase(q, ask) and (len(qc) <= 15 or len(ac) * 4 >= len(qc)):
             score = SAME + len(a) / 1000
         # The same phrase with filler words between ("working from office" in "... working from the
         # office?", 6sense 2026-12-17: a saved answer missed, the question asked): its content words
@@ -1841,10 +1844,11 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         value, action, source = (None, "unknown", None)
         # The operator's answer when the bot asked them (questions bot): for this wording it
         # beats the facts -- it is what a form rejected the facts' answer for.
-        # A location filter (from the job's place) and "fits your expectations?" (Yes) are
-        # answered by their rules, never from a saved answer.
+        # A location filter (from the job's place), "fits your expectations?" (Yes) and a consent
+        # box (always ticked: required acknowledgements, operator 2026-12-15) are answered by
+        # their rules, never from a saved answer.
         asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True, companies=names) \
-            if question and key not in ("based_in_place", "fits_expectations") else (None, 0.0)
+            if question and key not in ("based_in_place", "fits_expectations", "consent_box") else (None, 0.0)
         if asked is not None and ftype in _CHOICE_TYPES and f.get("options") and asked.get("answer") != LEAVE_EMPTY \
                 and pick_option([str(o) for o in f["options"]], [*(asked.get("choose") or []), asked["answer"]]) is None:
             # The saved answer isn't one of this field's options ("360000" saved over a Yes/No
