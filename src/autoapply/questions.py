@@ -663,8 +663,8 @@ def resolve_known() -> int:
         ftype = q.get("type") or ("radio" if q.get("options") else "text")
         d = match_form([{"ref": "q", "label": q["question"], "type": ftype, "options": q.get("options") or [],
                          "required": True}], facts, {"company": q.get("company") or ""},
-                       site="linkedin.com")[0]
-        if d.get("action") == "fill" and d.get("value") not in (None, ""):
+                       site="linkedin.com", auto=True)[0]  # the bots' own rules: compliance agreed to
+        if d.get("action") == "fill" and d.get("value") not in (None, "", False):
             found[q["id"]] = d
     done = 0
     if not found:
