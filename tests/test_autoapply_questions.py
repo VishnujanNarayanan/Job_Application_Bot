@@ -13,13 +13,27 @@ def bot(monkeypatch, tmp_path):
     monkeypatch.setenv("TELEGRAM_QUESTIONS_BOT_TOKEN", "t")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
 
+    shown: dict = {}  # message id -> its current buttons and text, as Telegram holds them
+
     def call(method, **payload):
         sent.append((method, payload))
+        mid = payload.get("message_id")
         if method == "sendMessage":
-            return {"message_id": 100 + len(sent)}
+            mid = 100 + len(sent)
+            shown[mid] = {"reply_markup": payload.get("reply_markup"), "text": payload.get("text")}
+            return {"message_id": mid}
+        if method.startswith("edit") and "reply_markup" in payload:
+            shown.setdefault(mid, {})["reply_markup"] = payload["reply_markup"]
         if method == "getUpdates":
             out = list(updates)
             updates.clear()
+            for u in out:  # a real tap carries its message's buttons; a reply, the replied-to text
+                m = (u.get("callback_query") or {}).get("message")
+                if m is not None and "reply_markup" not in m and (shown.get(m["message_id"]) or {}).get("reply_markup"):
+                    m["reply_markup"] = shown[m["message_id"]]["reply_markup"]
+                r = (u.get("message") or {}).get("reply_to_message")
+                if r is not None and "text" not in r and (shown.get(r["message_id"]) or {}).get("text"):
+                    r["text"] = shown[r["message_id"]]["text"]
             return out
         if method.startswith("edit"):  # Telegram returns the edited message
             return {"message_id": payload.get("message_id")}
@@ -164,7 +178,7 @@ def test_a_typed_answer_to_a_question_with_its_picture_edits_the_caption(bot) ->
     updates.append({"update_id": 3, "message": {"message_id": 9, "chat": {"id": 42}, "text": "15",
                                                 "reply_to_message": {"message_id": msg_id, "photo": [{}]}}})
     assert questions.poll() == 1 and questions.unanswered(ids) == []
-    calls = [(m, p) for m, p in sent if m != "getUpdates"]
+    calls = [(m, p) for m, p in sent if m not in ("getUpdates", "setMessageReaction")]
     assert [m for m, _ in calls] == ["editMessageCaption"] and calls[0][1]["caption"].startswith("✅ What is your NP?")
 
 
@@ -182,7 +196,8 @@ def test_type_my_own_answer_opens_the_reply_box_and_the_answer_lands_on_the_ques
     assert toast and not toast[0].get("show_alert")                       # no dialog box
     prompt = next(p for m, p in sent if m == "sendMessage")
     assert prompt["reply_markup"]["force_reply"] is True and prompt["reply_to_message_id"] == msg_id
-    prompt_id = questions.load()["questions"][0]["prompt_id"]
+    prompt_id = next(100 + i + 1 for i, (m, p) in enumerate(sent) if m == "sendMessage")
+    assert "[#q1]" in prompt["text"]
     sent.clear()
     updates.append({"update_id": 5, "message": {"message_id": 9, "chat": {"id": 42}, "text": "Your data platform",
                                                 "reply_to_message": {"message_id": prompt_id}}})
@@ -398,3 +413,39 @@ def test_a_question_answered_for_this_job_and_asked_again_is_flagged(bot) -> Non
     assert questions.answered_before([ask], JOB) == ["Gender"]
     assert questions.answered_before([ask], {**JOB, "job_id": "linkedin-li-9"}) == []   # another job: fine
     assert questions.answered_before([{"question": "Pronouns"}], JOB) == []
+
+
+def test_relayed_taps_are_saved_without_drawing_them_again_and_acknowledged(bot, monkeypatch) -> None:
+    """The tap receiver (Cloudflare Worker) already showed the tap; the laptop only saves it."""
+    sent, learned, updates = bot
+    ids = questions.ask([{"question": "Are you willing to relocate?", "options": ["Yes", "No"]}], JOB)
+    mid = questions.load()["questions"][0]["message_id"]
+    sent.clear()
+    calls = []
+    held = [{"update_id": 900, "callback_query": {"id": "c", "data": "qa:q1:0",
+                                                  "message": {"message_id": mid, "chat": {"id": 42}}}}]
+
+    def relay(method, path, cfg, body=None):
+        calls.append((method, path, body))
+        return list(held) if path == "/updates" else {"deleted": 1}
+
+    monkeypatch.setenv("QUESTIONS_RELAY_URL", "https://relay.example")
+    monkeypatch.setenv("QUESTIONS_RELAY_KEY", "k")
+    monkeypatch.setattr(questions, "_relay", relay)
+    assert questions.poll() == 1 and questions.unanswered(ids) == []
+    assert not [m for m, _ in sent if m in ("getUpdates", "answerCallbackQuery", "editMessageReplyMarkup")]
+    assert ("POST", "/ack", {"offset": 901}) in calls
+    # collected again (an ack lost): handled once only
+    assert questions.poll() == 0 and len(learned) == 1
+
+
+def test_a_tapped_answer_shows_at_once_before_it_is_saved() -> None:
+    u = {"update_id": 1, "callback_query": {"id": "c", "data": "qa:q7:1", "message": {
+        "message_id": 5, "chat": {"id": 42},
+        "reply_markup": {"inline_keyboard": [[{"text": "1. Yes", "callback_data": "qa:q7:0"}],
+                                             [{"text": "2. No", "callback_data": "qa:q7:1"}]]}}}}
+    acts = questions.instant_actions(u, "42")
+    assert acts[0] == ("answerCallbackQuery", {"callback_query_id": "c", "text": "Saved: 2. No"})
+    assert acts[1][1]["reply_markup"]["inline_keyboard"][0][0]["text"].startswith("⏳ 2. No")
+    assert questions.instant_actions({**u, "callback_query": {**u["callback_query"],
+                                     "message": {**u["callback_query"]["message"], "chat": {"id": 1}}}}, "42") == []

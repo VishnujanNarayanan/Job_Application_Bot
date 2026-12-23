@@ -654,18 +654,27 @@ def resolve_known() -> int:
     from src.autofill.matcher import match_form
 
     facts = load_facts()
+    # The matching (~25 s over a few hundred open questions) runs without the lock: holding it
+    # that long, in every bot's pass, kept the operator's taps waiting for their tick (2026-12-23).
+    found: dict[str, dict[str, Any]] = {}
+    for q in load()["questions"]:
+        if q.get("answer") is not None or q.get("note") or q.get("changing"):  # rejected / being changed: ask
+            continue
+        ftype = q.get("type") or ("radio" if q.get("options") else "text")
+        d = match_form([{"ref": "q", "label": q["question"], "type": ftype, "options": q.get("options") or [],
+                         "required": True}], facts, {"company": q.get("company") or ""},
+                       site="linkedin.com")[0]
+        if d.get("action") == "fill" and d.get("value") not in (None, ""):
+            found[q["id"]] = d
     done = 0
+    if not found:
+        return 0
     with _locked():
         state = load()
         for q in state["questions"]:
-            if q.get("answer") is not None or q.get("note") or q.get("changing"):  # rejected / being changed: ask
-                continue
-            ftype = q.get("type") or ("radio" if q.get("options") else "text")
-            d = match_form([{"ref": "q", "label": q["question"], "type": ftype, "options": q.get("options") or [],
-                             "required": True}], facts, {"company": q.get("company") or ""},
-                           site="linkedin.com")[0]
-            if d.get("action") != "fill" or d.get("value") in (None, ""):
-                continue
+            d = found.get(q["id"])
+            if d is None or q.get("answer") is not None or q.get("note") or q.get("changing"):
+                continue  # answered (or reopened) while the matching ran
             q["answer"], q["answered_at"], q["by"] = str(d["value"]), datetime.now().isoformat(timespec="seconds"), d.get("source")
             done += 1
             if q.get("message_id"):
@@ -690,17 +699,109 @@ def poll(wait: int = 0) -> int:
     if not _token() or not chat:
         return 0
     offset = int(load().get("offset") or 0)  # read without the lock: the long wait must not hold it
-    updates = _call("getUpdates", _timeout=wait + 15, offset=offset, timeout=wait,
-                    allowed_updates=["callback_query", "message"]) or []
+    relay = relay_config()
+    if relay:
+        # The Worker took the taps (laptop on or off) and already showed them; collect them.
+        updates = _relay("GET", "/updates", relay) or []
+        updates = [u for u in updates if int(u.get("update_id") or 0) >= offset]
+    else:
+        updates = _call("getUpdates", _timeout=wait + 15, offset=offset, timeout=wait,
+                        allowed_updates=["callback_query", "message"]) or []
+        markups: dict[Any, list] = {}
+        for u in updates:  # feedback first, before any lock or saving
+            for method, payload in instant_actions(u, chat, markups):
+                _call(method, **payload)
     if not updates:
         return 0
-    for u in updates:  # feedback first, before any saving
-        cq = u.get("callback_query")
-        if cq and str(cq.get("message", {}).get("chat", {}).get("id")) == chat:
-            if (cq.get("data") or "").startswith(("qr:", "qc:", "qm:", "qx:", "ql:")):  # reply box / choices / a tick / edit
-                _call("answerCallbackQuery", callback_query_id=cq["id"])
-            else:
-                _call("answerCallbackQuery", callback_query_id=cq["id"], text="Got it, saving…")
+    saved = _apply_updates(updates, chat)
+    if relay:
+        _relay("POST", "/ack", relay, {"offset": max(int(u["update_id"]) for u in updates) + 1})
+    return saved
+
+
+def relay_config() -> tuple[str, str] | None:
+    """(url, key) of the always-on tap receiver (QUESTIONS_RELAY_URL / QUESTIONS_RELAY_KEY), if set."""
+    url, key = os.environ.get("QUESTIONS_RELAY_URL"), os.environ.get("QUESTIONS_RELAY_KEY")
+    return (url.rstrip("/"), key) if url and key else None
+
+
+def _relay(method: str, path: str, relay: tuple[str, str], body: dict | None = None) -> Any:
+    import requests
+
+    url, key = relay
+    try:
+        r = requests.request(method, url + path, json=body, timeout=15,
+                             headers={"Authorization": f"Bearer {key}", "User-Agent": "jab-questions"})
+        r.raise_for_status()
+        return r.json()
+    except Exception as exc:  # noqa: BLE001 - the taps stay at the relay; the next poll gets them
+        log.warning("questions_relay_failed", path=path, error=_redact(str(exc))[:200])
+        return None
+
+
+#: Tapped answers shown at once, before anything is saved; the saved message replaces it.
+_SAVING_KINDS = ("qa", "qk", "qu", "qe", "qd", "qs", "qo")
+_PROMPT_TAG = re.compile(r"\[#(q\d+)\]")
+
+
+def instant_actions(u: dict[str, Any], chat: str,
+                    markups: dict[Any, list] | None = None) -> list[tuple[str, dict[str, Any]]]:
+    """The Bot API calls that show a tap or reply at once, from the update alone (no state, no lock).
+
+    The tap receiver (cloudflare/questions-relay/worker.js) does exactly the same; keep them in step.
+    A tick flips on its button; a tapped answer turns the buttons into "⏳ <answer>: saving" until
+    the saved message replaces them; "Type my own answer" opens the reply box at once (its prompt
+    carries the question's id, so the reply finds its question); a typed reply gets a 👍."""
+    cq = u.get("callback_query")
+    if cq:
+        msg = cq.get("message") or {}
+        if str((msg.get("chat") or {}).get("id")) != chat:
+            return []
+        data = cq.get("data") or ""
+        kind, _, rest = data.partition(":")
+        qid = rest.split(":")[0]
+        mid = msg.get("message_id")
+        # Taps that came together build on each other's ticks (``markups``: this batch's latest).
+        rows = (markups or {}).get(mid) or ((msg.get("reply_markup") or {}).get("inline_keyboard")) or []
+        label = next((b.get("text") or "" for row in rows for b in row if b.get("callback_data") == data), "")
+        out: list[tuple[str, dict[str, Any]]] = []
+        if kind == "qm":
+            flip = lambda t: ("⬜ " + t[len("☑️ "):]) if t.startswith("☑️ ") else (
+                ("☑️ " + t[len("⬜ "):]) if t.startswith("⬜ ") else t)
+            rows = [[{**b, "text": flip(b.get("text") or "")} if b.get("callback_data") == data else b for b in row]
+                    for row in rows]
+            n = sum((b.get("text") or "").startswith("☑️ ") for row in rows for b in row
+                    if (b.get("callback_data") or "").startswith("qm:"))
+            done = f"✅ Done ({n} picked)" if n else "✅ Done (tick one or more first)"
+            rows = [[{**b, "text": done} if (b.get("callback_data") or "").startswith("qd:") else b for b in row]
+                    for row in rows]
+            if markups is not None:
+                markups[mid] = rows
+            out = [("answerCallbackQuery", {"callback_query_id": cq["id"]}),
+                   ("editMessageReplyMarkup", {"chat_id": chat, "message_id": mid,
+                                               "reply_markup": {"inline_keyboard": rows}})]
+        elif kind in _SAVING_KINDS:
+            shown = re.sub(r"^\W+\s*", "", label).strip() or "your answer"
+            out = [("answerCallbackQuery", {"callback_query_id": cq["id"], "text": f"Saved: {shown}"[:190]}),
+                   ("editMessageReplyMarkup", {"chat_id": chat, "message_id": mid, "reply_markup": {
+                       "inline_keyboard": [[{"text": f"⏳ {shown[:50]}: saving", "callback_data": f"qz:{qid}"}]]}})]
+        elif kind == "qr":
+            out = [("answerCallbackQuery", {"callback_query_id": cq["id"]}),
+                   ("sendMessage", {"chat_id": chat, "reply_to_message_id": mid,
+                                    "text": f"✍️ Type your answer to the question above [#{qid}]",
+                                    "reply_markup": {"force_reply": True, "input_field_placeholder": "Type your answer"}})]
+        else:
+            out = [("answerCallbackQuery", {"callback_query_id": cq["id"]})]
+        return out
+    msg = u.get("message") or {}
+    if str((msg.get("chat") or {}).get("id")) == chat and msg.get("text") and msg.get("reply_to_message"):
+        return [("setMessageReaction", {"chat_id": chat, "message_id": msg["message_id"],
+                                        "reaction": [{"type": "emoji", "emoji": "👍"}]})]
+    return []
+
+
+def _apply_updates(updates: list[dict[str, Any]], chat: str) -> int:
+    """Save what the updates answer (taps and replies), under the lock; each message turns ✅."""
     saved = 0
     with _locked():
         state = load()
@@ -725,9 +826,7 @@ def poll(wait: int = 0) -> int:
                     picked = list(q.get("picked") or [])
                     picked = [p for p in picked if p != opt] if opt in picked else picked + [opt]
                     q["picked"] = [o for o in q["options"] if o in picked]  # in the form's order
-                    _call("editMessageReplyMarkup", chat_id=chat, message_id=cq["message"]["message_id"],
-                          reply_markup={"inline_keyboard": _multi_rows(q, q["options"]) + _empty_row(q)})
-                    continue
+                    continue  # the tick itself was drawn at once (instant_actions)
                 if len(parts) == 2 and parts[0] == "qd" and by_id.get(parts[1]) is not None \
                         and by_id[parts[1]].get("answer") is None and by_id[parts[1]].get("picked"):
                     q = by_id[parts[1]]
@@ -745,17 +844,9 @@ def poll(wait: int = 0) -> int:
                     q["message_id"] = cq["message"]["message_id"]
                     log.info("questions_reopened", id=q["id"], was=str(q.get("previous"))[:120])
                     continue
-                if len(parts) == 2 and parts[0] == "qr" and by_id.get(parts[1]) is not None \
-                        and by_id[parts[1]].get("answer") is None:
-                    # "Type my own answer": a prompt with Telegram's reply box already open on it
-                    # (force_reply; a message with buttons can't carry it), so the operator just types.
-                    q = by_id[parts[1]]
-                    sent = _call("sendMessage", chat_id=chat, text=f"✍️ Your answer to: {q['question'][:300]}",
-                                 reply_to_message_id=cq["message"]["message_id"],
-                                 reply_markup={"force_reply": True, "input_field_placeholder": "Type your answer"})
-                    if sent and sent.get("message_id"):
-                        q["prompt_id"] = sent["message_id"]
-                        by_msg[sent["message_id"]] = q
+                if len(parts) == 2 and parts[0] == "qr":
+                    # "Type my own answer": its prompt (reply box open) was sent at once by
+                    # instant_actions, tagged with the question's id; the reply finds it by that.
                     continue
                 q = by_id.get(parts[1]) if len(parts) == 2 else None
                 if q is not None and q.get("answer") is None and parts[0] in ("qu", "qx", "qs", "qo", "ql"):
@@ -839,6 +930,10 @@ def poll(wait: int = 0) -> int:
                 continue
             reply = (msg.get("reply_to_message") or {}).get("message_id")
             q = by_msg.get(reply)
+            tag = _PROMPT_TAG.search((msg.get("reply_to_message") or {}).get("text") or "")
+            if q is None and tag and by_id.get(tag.group(1)) is not None:
+                q = by_id[tag.group(1)]  # the "Type my own answer" prompt sent at once
+                q["prompt_id"] = reply
             text = (msg.get("text") or "").strip()
             if q is None and text.startswith("/start"):
                 _call("sendMessage", chat_id=chat, text="Ready. I'll ask here when a form has a question I can't answer.")
@@ -885,6 +980,11 @@ def listen(stop: threading.Event) -> None:
     questions a rule now answers (resolve_known)."""
     while not stop.is_set():
         try:
+            if relay_config():
+                # The tap receiver showed each tap already; collecting every 2 s is plenty.
+                poll()
+                stop.wait(2)
+                continue
             poll(wait=25)
         except Exception as exc:  # noqa: BLE001 - keep listening
             log.warning("questions_listen_failed", error=_redact(str(exc))[:200])
