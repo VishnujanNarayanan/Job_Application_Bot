@@ -579,6 +579,12 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         ftype = f.get("type") or ""
         opts = [str(o) for o in f.get("options") or [] if not _PLACEHOLDER_OPTION.match(str(o))]
         refusal = any(_REFUSE.search(o) and (_ACK_WORD.search(o) or _CONSENT_OPTION.search(o)) for o in opts)
+        # A compliance notice with an opt-out ("I understand and provide consent." / "I do not consent
+        # to a recorded interview.", EarnIn): required consent is given (operator, 2026-12-15). A plain
+        # "I agree / I do not agree" to something else (a background check) is still asked.
+        if refusal and f.get("required") and _COMPLIANCE.search(lab_only) and \
+                any(_ACK_WORD.search(o) and not _REFUSE.search(o) for o in opts):
+            refusal = False
         if ftype in ("select", "combobox", "radio") and not refusal and (
                 any(_ACK_WORD.search(o) and not _REFUSE.search(o) for o in opts) or not opts):
             return "consent_box"  # a list offering "I do not agree" is a real choice: asked
@@ -1230,6 +1236,9 @@ _NOTICE = re.compile(
     r"artificial intelligence .{0,40}(tools|hiring)|background check|spam filter|lie detector|"
     r"data (protection|processing|transfer)|terms (and conditions|of use)|applicant (privacy|notice)|"
     r"i acknowledge|please acknowledge|acknowledg\w+ (that|receipt|this))\b", re.I)
+_COMPLIANCE = re.compile(r"\b(privacy (policy|notice|statement)|may be recorded|recorded in various formats|recorded interview|"
+                         r"note on (ai|artificial intelligence)|artificial intelligence|data (protection|processing|transfer)|"
+                         r"lie detector|applicant (privacy|notice))\b", re.I)
 _ASKS_ABOUT_YOU = re.compile(r"^\W*((are|do|did|have|has|were|was|will|would|can|could|is) you\b(?!.{0,40}\b(read|agree|acknowledg\w*|accept|consent|understand)\b)"
                              r"|(what|which|how|describe|tell|please describe|list)\b)", re.I)
 
