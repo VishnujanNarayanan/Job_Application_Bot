@@ -684,11 +684,18 @@ def test_a_rule_the_operator_confirmed_fills_without_a_doubt(files, monkeypatch,
     assert (d["action"], d["value"]) == ("fill", "Yes")
 
 
-@pytest.mark.parametrize("label", ["What is your expected annual gross salary for this position ? (in RMB)",
-                                   "Expected salary (in yuan)", "Expected salary in JPY", "Expected salary (¥)"])
+@pytest.mark.parametrize("label", ["Expected salary in JPY", "Expected salary (¥)"])
 def test_a_salary_in_another_currency_is_asked_not_given_in_lpa(facts: Facts, label: str) -> None:
-    """#290: Remote People asked "in RMB" and was given "6 LPA"."""
+    """#290: Remote People asked "in RMB" and was given "6 LPA". A currency with no rate is asked."""
     assert _one(facts, label)["action"] == "unknown"
+
+
+@pytest.mark.parametrize("label", ["What is your expected annual gross salary for this position ? (in RMB)",
+                                   "Expected salary (in yuan)"])
+def test_a_salary_in_rmb_is_given_in_yuan_never_in_lpa(facts: Facts, label: str) -> None:
+    """A rate for CNY (2026-12-23): Remote People's RMB question gets a yuan figure, never "6 LPA"."""
+    d = _one(facts, label)
+    assert d["action"] in ("fill", "review") and "lpa" not in str(d["value"]).lower(), d
 
 
 def test_years_asked_with_only_yes_no_is_yes(facts) -> None:

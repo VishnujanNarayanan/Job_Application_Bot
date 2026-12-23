@@ -40,3 +40,19 @@ def test_a_question_naming_github_copilot_is_not_the_github_link() -> None:
     d = match_form([{"ref": "q", "label": "GitHub profile", "type": "text", "options": [], "required": False}],
                    Facts(values={"github": "https://github.com/x"}), {"company": "GridUnity"}, site="ashby", auto=True)[0]
     assert d["key"] == "github" and d["value"] == "https://github.com/x"
+
+
+def test_the_compensation_range_question_in_a_text_box_is_yes_and_location_lists_take_remote() -> None:
+    f = [{"ref": "a", "label": "Is the compensation range listed on this job description within your expectatons for this role?",
+          "type": "text", "options": [], "required": True},
+         {"ref": "b", "label": "Location", "type": "radio", "options": ["San Francisco Bay area", "New York City area", "Remote"],
+          "required": True}]
+    a, b = match_form(f, Facts(values={"city": "Pune", "location": "Pune, India"}), {"company": "Miter"}, site="ashby", auto=True)
+    assert (a["key"], a["value"]) == ("fits_expectations", "Yes"), a
+    assert b["value"] == "Remote", b
+
+
+def test_a_salary_in_rmb_is_converted() -> None:
+    from src.autofill.matcher import foreign_salary
+    figure, why = foreign_salary(12.2, "What is your expected annual gross salary for this position ? (in RMB)")
+    assert figure is not None, why
