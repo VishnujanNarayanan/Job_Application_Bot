@@ -346,7 +346,25 @@ def pick_option(options: list[str], candidates: list[Any]) -> str | None:
             return hit
         if hit := _polarity_option(real, c):
             return hit
+        if hit := _lead_option(real, str(cand)):
+            return hit
     return None
+
+
+_LEAD = re.compile(r"\s*(yes|no|maybe)\s*[-\u2013\u2014:,]\s*\S", re.IGNORECASE)
+
+
+def _lead_option(real: list[str], cand: str) -> str | None:
+    """An answer saved from another wording of the same list: "Yes - I'm looking forward to the
+    new office" against "Yes - I'm excited to work in the new office" (Nasuni's two adverts,
+    2026-12-23). Picked only when the answer and exactly one option open with the same
+    Yes / No / Maybe and a dash."""
+    m = _LEAD.match(cand)
+    if not m:
+        return None
+    lead = m.group(1).lower()
+    hits = [o for o in real if (n := _LEAD.match(o)) and n.group(1).lower() == lead]
+    return hits[0] if len(hits) == 1 else None
 
 
 # ---------------------------------------------------------------------------
