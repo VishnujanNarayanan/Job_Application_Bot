@@ -58,6 +58,8 @@ def board(browser, tmp_path, monkeypatch):  # noqa: F811
         return {"status": 200, "text": json.dumps(out), "b64": None, "type": "application/json"}
 
     monkeypatch.setattr(ats, "_forward", forward)
+    # atsapply.ai_answers drafts its answers itself, past the drafts_on switch: never a real LLM here.
+    monkeypatch.setattr("src.autoapply.drafts.draft", lambda q, job=None: None)
     for name in ("SHOTS", "FAILURES", "APPLIED"):
         monkeypatch.setattr(ats, name, tmp_path / name.lower())
     yield context
