@@ -1853,6 +1853,13 @@ _EMPLOYED_HERE = re.compile(
     r"( (at|for|with|by|in|of))? (the )?company\b")
 
 
+#: Both tenses in one: "Are you currently or have you previously been directly employed, accepted an
+#: offer, or contracted with Intel or an Intel subsidiary?" (Intel's Workday, 2026-12-24).
+_EMPLOYED_HERE_EITHER = re.compile(
+    r"^(are|have|were|do) you (currently |presently |now |ever )?or (have|were|are|did) you (ever |previously |formerly |currently )*"
+    r"(been )?(directly )?(employed|worked|work|contracted|an employee)\b"
+    r"(?!.*\b(competitors?|customers?|clients?|vendors?|partners?|auditors?|government)\b)[\w ]{0,60}? ?\b(at|for|with|by|of) (the )?company\b")
+
 #: The same without its name: "Did you work here before?" (Littelfuse's Workday, 2026-12-18),
 #: "Have you ever worked for us?", "Are you a former employee of this company?".
 _EMPLOYED_HERE_PRONOUN = re.compile(
@@ -1970,7 +1977,8 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         # "Are you currently employed at CoverGo?", "Have you worked with Nielsen in the past?",
         # asked by that company: always No (the operator never worked at a company applied to).
         matched = [(f, "employed_here" if k in (None, "skill_experience", "current_company")
-                    and _EMPLOYED_HERE.match(norm(mask_company(question_text(f), names)))
+                    and (_EMPLOYED_HERE.match(said := norm(mask_company(question_text(f), names)))
+                         or _EMPLOYED_HERE_EITHER.match(said))
                     and _named_company(question_text(f), names) else k) for f, k in matched]
         # "If you previously worked at LinkedIn or Microsoft, give your last date / company email /
         # employment type": a follow-up to a No -- left empty, or its "None" / "Not applicable" option.

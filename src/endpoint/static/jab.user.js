@@ -551,6 +551,29 @@
     return ref;
   }
 
+  // Where a question sits, for the AI that answers it: the heading over it and the other questions
+  // under that heading, with what a list there already shows. "OVERALL" alone was answered from the
+  // years of experience; it was a language's level (Genpact, 2026-12-24).
+  function sectionOf(el) {
+    try {
+      let node = el && el.parentElement;
+      for (let depth = 0; node && node !== document.body && depth < 14; depth++, node = node.parentElement) {
+        const h = node.querySelector(':scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > div > h2, :scope > div > h3, :scope > div > h4, :scope > div > h5');
+        const title = h && !h.contains(el) ? clean(h.textContent) : '';
+        if (!title || title.length > 80) continue;
+        const near = [...node.querySelectorAll('select, input:not([type=hidden]):not([type=file]), textarea, button[aria-haspopup=listbox]')]
+          .filter((c) => c !== el).slice(0, 12).map((c) => {
+            const said = clean(labelOf(c) || '').slice(0, 60);
+            const shown = c.tagName === 'BUTTON' ? clean(c.textContent).slice(0, 40)
+              : c.tagName === 'SELECT' && c.value ? clean((c.selectedOptions[0] || {}).textContent || '').slice(0, 40) : '';
+            return said && shown && shown !== said ? said + ' = ' + shown : said;
+          }).filter((t, i, all) => t && all.indexOf(t) === i).slice(0, 6);
+        return title + (near.length ? ' (also asked there: ' + near.join('; ') + ')' : '');
+      }
+    } catch (e) { /* only a hint */ }
+    return '';
+  }
+
   // "Work Experience 1", "Education 2": the repeated section a field sits in.
   const SECTION = /^(work experience|experience|employment|education)\s*\d+/i;
   // A heading without a number ("Education", "Work experience"): its blocks are
@@ -2155,13 +2178,15 @@
       if (fb === ASK) {
         // Nothing guessed: asked as it is; the box stays empty and the job waits.
         window.__jabFallbacks.push({ question: decision.question || '', answer: null,
-          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20) });
+          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20),
+          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.el || (r.radios || [])[0]) });
         totals.missing++;
         return mark(decision.ref, 'jab-missing', 'asked on Telegram');
       }
       if (fb !== null && fb !== undefined) {
         window.__jabFallbacks.push({ question: decision.question || '', answer: String(fb),
-          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20) });
+          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20),
+          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.el || (r.radios || [])[0]) });
         return apply(Object.assign({}, decision, { action: 'review', value: fb, fallback: true }), resume);
       }
     }

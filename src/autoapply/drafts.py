@@ -280,6 +280,9 @@ def _prompt(q: dict[str, Any], job: dict[str, Any], facts: Any, ad: str, k: str)
     opts = [o for o in q.get("options") or [] if o and not str(o).lower().startswith("select")]
     parts = [f"QUESTION: {q['question']}",
              f"FORM TYPE: {q.get('type') or 'text'}" + ("  (several answers allowed)" if _multi(q) else "")]
+    if q.get("section"):
+        parts.append(f"WHERE IT IS ON THE FORM: under the heading {q['section']}. Read the question in that sense; "
+                     "when it still isn't clear what is asked, can_answer is false.")
     if opts:
         parts.append("OPTIONS (answer must be exactly one of these):\n" + "\n".join(f"- {o}" for o in opts))
     parts.append(f"JOB: {job.get('role') or '?'} at {job.get('company') or q.get('company') or '?'}")
@@ -329,7 +332,14 @@ def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | Non
     ad = advert(list(q.get("jobs") or []) + ([job["job_id"]] if job.get("job_id") else []))
     try:
         with only_providers(FREE):
-            got = complete(Draft, _prompt(q, job, facts, ad, k), system=SYSTEM)
+            prompt = _prompt(q, job, facts, ad, k)
+            got = complete(Draft, prompt, system=SYSTEM)
+            named = [str(o) for o in q.get("options") or [] if o]
+            if got.can_answer and named and not any(_one_of(x, named) for x in [*got.picks, got.answer]):
+                # An answer, but none of the form's options: asked once more, told so, while the
+                # form is still open (an answer it can't give stays unanswered).
+                got = complete(Draft, f"{prompt}\n\nYour last answer, {got.answer[:120]!r}, is not one of the OPTIONS. "
+                               "Reply with exactly one of them, or can_answer false.", system=SYSTEM)
     except LLMError as exc:
         log.warning("drafts_llm_failed", id=q.get("id"), error=str(exc)[:200])
         return None

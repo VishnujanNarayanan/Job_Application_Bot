@@ -2115,8 +2115,9 @@ def wd_sign_in(page, url: str, log=None) -> str:
     to: Google, or its own account (made with the operator's email and WORKDAY_PASSWORD, or signed
     in to). One loop: each round the page's state is read and acted on; nothing tried is taken
     for failed until the page says so, and a route that worked is kept for the company, so the
-    next job there goes straight to it. Returns "form", or "login" when it needs the operator
-    (a Google password or code, an email to verify, or no way in within the limit)."""
+    next job there goes straight to it. Returns "form"; "verify" when the company sent an email
+    to confirm the new account; or "login" when it needs the operator otherwise (a Google password
+    or code, or no way in within the limit)."""
     from src.autofill.facts import load_facts
 
     tenant = _wd_tenant(page.url or url)
@@ -2135,7 +2136,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
                 _wd_remember(tenant, used)
             return "form"
         if state == "verify":
-            return "login"
+            return "verify"  # the account is made; the company's email holds a link to press
         n = tries.get(state, 0)
         tries[state] = n + 1
         google = page.locator("[data-automation-id=GoogleSignInButton]")
@@ -2254,8 +2255,9 @@ def _wd_enter(page, url: str) -> str:
     if WD_APPLIED.search(_text(page, 8000)):
         return "applied"
     if not page.locator(WD_FORM).count():
-        if wd_sign_in(page, url, log) != "form":
-            return "login"
+        got = wd_sign_in(page, url, log)
+        if got != "form":
+            return got
         _wd_language(page)
     _wd_wait(page, WD_FORM, 25)
     if WD_APPLIED.search(_text(page, 8000)):
@@ -2413,7 +2415,8 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
         question = (d.get("question") or "").strip()
         if not question:
             continue
-        q = {"question": question, "options": [str(o) for o in d.get("options") or []], "type": d.get("type") or "",
+        q = {"question": question, "options": [str(o) for o in d.get("all_options") or d.get("options") or []],
+             "type": d.get("type") or "", "section": d.get("section") or "",
              "company": job.get("company"), "jobs": [job["job_id"]]}
         k = drafts.kind(q)
         if k == "essay":
@@ -2485,6 +2488,9 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
     if state == "moved":
         return Outcome("closed", "the company takes applications elsewhere now, not on this Workday site",
                        _shot(page, job_id, "moved"))
+    if state == "verify":
+        return Outcome("login", "the account is made: press the link in the company's email to confirm it, then it can apply",
+                       _shot(page, job["job_id"], "verify"))
     if state == "login":
         return Outcome("login", "the site wants an account before applying", _shot(page, job_id, "login"))
     if state == "none":
