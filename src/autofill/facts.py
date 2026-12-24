@@ -206,6 +206,13 @@ def _ym(text: Any) -> tuple[int, int | None] | None:
     return None
 
 
+def _bullets(entry: dict[str, Any], most: int = 4) -> list[str]:
+    """The first bullets of a job as the profile has them, word for word."""
+    blocks = entry.get("role_blocks") or []
+    texts = [str(b.get("text") or "") for b in (blocks[0].get("bullets") or [] if blocks else []) if isinstance(b, dict)]
+    return [t for t in (re.sub(r"\*\*|__", "", t).strip() for t in texts) if t][:most]
+
+
 def work_entries(profile: dict[str, Any]) -> list[dict[str, Any]]:
     """Jobs with dates, newest first: what a form's "Work Experience 1, 2..." asks for."""
     rows = []
@@ -217,7 +224,8 @@ def work_entries(profile: dict[str, Any]) -> list[dict[str, Any]]:
         location = str(w.get("location") or "")
         rows.append({"title": w.get("actual_title") or "", "company": w.get("company") or "",
                      "location": "" if location.lower() in ("none", "") else location,
-                     "start": start, "end": None if current else _ym(w.get("end_date")), "current": current})
+                     "start": start, "end": None if current else _ym(w.get("end_date")), "current": current,
+                     "bullets": _bullets(w)})
     rows.sort(key=lambda r: (r["current"], r["end"] or (9999, 12), r["start"]), reverse=True)
     return rows
 
