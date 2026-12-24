@@ -79,6 +79,10 @@ def test_workday_questionnaire_and_one_resume(zoo) -> None:
     # GE Vernova: a Country list that won't close on Escape doesn't stop the dropdowns after it.
     assert zoo.value(page, "#ctry") == "India"
     assert (zoo.value(page, "#q1"), zoo.value(page, "#q2"), zoo.value(page, "#q3")) == ("Yes", "Yes", "No")
+    # PayPal's statement over a date box: its last sentence asks for today's date (2026-12-24).
+    import datetime
+    day = datetime.date.today()
+    assert [zoo.value(page, x) for x in ("#ackm", "#ackd", "#acky")] == [f"{day.month:02d}", f"{day.day:02d}", str(day.year)]
     # PUMA's salary box: the whole legend is its question, so the amount, never the currency "INR".
     assert zoo.value(page, "#sal").isdigit(), zoo.value(page, "#sal")
     # No "Company website" in this tree: a search for it shows the categories again, so the

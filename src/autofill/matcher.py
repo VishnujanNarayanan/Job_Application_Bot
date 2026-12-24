@@ -557,6 +557,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
             + (r"( (month|day|year))?" if _date_part(f) else ""), norm(f.get("label") or "")) and (
             _date_part(f) or norm(f.get("label") or "") != "date"):
         return "today_fact"
+    # "Please enter today's date on your acknowledgement." (PayPal, 2026-12-24)
+    if (_date_part(f) or (f.get("type") or "") in ("date", "text")) and re.match(
+            r"(please )?(enter|provide|add|type|write|fill in|select) (today s|todays|the current) date\b", norm(f.get("label") or "")):
+        return "today_fact"
     # "Citizenship Status" (Medline), "Please indicate your citizenship (please select "Citizen" under
     # respective country ...)" (Intel, 2026-12-24): Workday's own list, "Citizen (India)" / "Non Citizen (India)".
     if re.fullmatch(r"(please (indicate|select|confirm) )?(your )?citizenship (status|please select citizen .*)", glab):

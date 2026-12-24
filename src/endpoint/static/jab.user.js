@@ -933,7 +933,12 @@
 
       let label = labelOf(el);
       const dp = datePart(el);
-      if (dp) label = clean(dp.of + ' ' + dp.part);
+      // A whole statement over a date box asks for the date in its last sentence ("... Please enter
+      // today's date on your acknowledgement.", PayPal 2026-12-24); cut short, it never got there.
+      if (dp) {
+        const last = dp.of.length > 150 ? (dp.of.match(/[^.!?]+[.!?]*[\s*]*$/) || [''])[0].trim() : '';
+        label = clean((/\bdate\b/i.test(last) ? last : dp.of) + ' ' + dp.part);
+      }
       const combo = el.getAttribute('role') === 'combobox' || el.getAttribute('aria-haspopup') === 'listbox'
         || el.getAttribute('aria-autocomplete') === 'list';
       let ftype = el.tagName === 'SELECT' ? (el.multiple ? 'multiselect' : 'select')
