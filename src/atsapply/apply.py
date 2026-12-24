@@ -186,12 +186,14 @@ def empty_required(page) -> list[str]:
             if f.get("required") and f.get("kind") != "file" and not f.get("value")]
 
 
-def _upload_resume(page, job_id: str, selector: str = "input[type=file]") -> None:
+def _upload_resume(page, job_id: str, selector: str = "input[type=file]") -> str | None:
     """The tailored PDF put in the page's first upload box by the bot itself: SuccessFactors' step-by-
     step application (HCLTech) keeps its box inside web components the userscript does not reach;
-    Playwright's selectors do."""
+    Playwright's selectors do. Returns the fingerprint of the PDF put in, None when it failed."""
     import tempfile
     import urllib.request
+
+    from src.resume_fingerprint import fingerprint
 
     try:
         with urllib.request.urlopen(f"{ENDPOINT}/resume/{quote(job_id, safe='')}.pdf", timeout=60) as r:
@@ -206,8 +208,10 @@ def _upload_resume(page, job_id: str, selector: str = "input[type=file]") -> Non
         if confirm.count() and "overwrite" in (confirm.first.inner_text() or "").lower():
             confirm.first.get_by_role("button", name=re.compile(r"^\s*yes\b", re.I)).first.click(timeout=5000)
         time.sleep(4)  # the site reads the file (and may prefill from it)
+        return fingerprint(data)
     except Exception as exc:  # noqa: BLE001 - checked right after
         log.warning("atsapply_direct_upload_failed", job_id=job_id, error=str(exc)[:200])
+        return None
 
 
 _BOX_FILES_JS = """async () => {
@@ -2279,31 +2283,36 @@ def wd_open_sections(page, log, job_id: str) -> bool:
     return opened
 
 
-def wd_resume(page, job_id: str, log) -> None:
+def wd_resume(page, job_id: str, log) -> tuple[str, str] | None:
     """Workday's Resume/CV box (on My Experience): the tailored PDF, once. The bot puts it in the
     box's own file input; Workday lists each upload ("Successfully Uploaded!") and keeps every copy,
-    so a page already listing it gets none (3 copies in one Accenture application, 2026-12-18)."""
+    so a page already listing it gets none (3 copies in one Accenture application, 2026-12-18).
+
+    None: no such box on this step. ("attached", fingerprint): this job's PDF went in and Workday
+    lists it. ("unread", why): listed before this run came to it. ("failed", why): not in, so the
+    application must not go on without it (#353)."""
     # Only the Resume/CV section's box: PUMA's questions page has a second one ("cover letter or
     # other documents"), which got the resume as well (2026-12-18).
     section = page.locator('[role=group][aria-labelledby="Resume/CV-section"], [data-automation-id=formField-resume], '
                            '[role=group][aria-labelledby*="Resume" i]')
     box = section.locator("input[data-automation-id=file-upload-input-ref]")
     if not box.count():
-        return
+        return None
     stem = settings.resume_filename.rsplit(".", 1)[0]
     listed = page.locator("[data-automation-id=file-upload-item]").filter(has_text=stem)
     if listed.count():
-        return
-    _upload_resume(page, job_id, selector='[role=group][aria-labelledby="Resume/CV-section"] input[data-automation-id=file-upload-input-ref], '
+        return "unread", "already listed on this job's saved application"
+    put = _upload_resume(page, job_id, selector='[role=group][aria-labelledby="Resume/CV-section"] input[data-automation-id=file-upload-input-ref], '
                    '[data-automation-id=formField-resume] input[data-automation-id=file-upload-input-ref], '
                    '[role=group][aria-labelledby*="Resume" i] input[data-automation-id=file-upload-input-ref]')
-    for _ in range(30):
+    for _ in range(30 if put else 4):
         if page.locator("[data-automation-id=file-upload-item]").filter(has_text=stem).filter(
                 has_text=re.compile(r"successfully uploaded", re.I)).count():
-            log.info("atsapply_workday_resume", job_id=job_id)
-            return
+            log.info("atsapply_workday_resume", job_id=job_id, resume=put)
+            return ("attached", put) if put else ("unread", "listed, but the upload reported an error")
         time.sleep(0.5)
     log.warning("atsapply_workday_resume_not_listed", job_id=job_id)
+    return "failed", "Workday doesn't list the tailored resume after the upload"
 
 
 def _is_essay(d: dict) -> bool:
@@ -2441,7 +2450,11 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 done = page.evaluate("() => window.__jabPasses || 0")
                 page.evaluate("() => window.__jabRescan && window.__jabRescan()")
                 wait_filled(page, after=done)
-            wd_resume(page, job_id, log)
+            got = wd_resume(page, job_id, log)
+            if got and got[0] == "failed":
+                return _fail(page, job, "resume", "skipped", "the tailored resume did not upload", [got[1]])
+            if got and not (got[0] == "unread" and note.get("resume")):  # a step seen again keeps its first word
+                note["resume"] = " ".join(got) if got[0] == "attached" else got[0]
         if problems(page) + empty_required(page):
             # A form that redraws itself after the upload (Workable reads the resume, Greenhouse
             # reveals follow-ups) can be caught mid-change: let the userscript's next pass settle
@@ -2514,7 +2527,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             _upload_resume(page, job["job_id"])
         if step == 0 and resume_attached(page, settings.resume_filename) is False:
             return _fail(page, job, "resume", "skipped", "the tailored resume did not upload")
-        if step == 0:
+        if step == 0 and not workday:  # Workday's box comes on a later step: wd_resume, above
             # Which résumé is in the box, by its content (#353): another job's never goes out.
             seen, detail = resume_check(page, job_id)
             note["resume"] = f"{seen} {detail}" if seen in ("verified", "attached") else seen
