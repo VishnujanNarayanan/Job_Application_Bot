@@ -71,3 +71,17 @@ BRACKETS = ["I confirm that I am under the age of 16", "I confirm that I am age 
 def test_an_age_bracket_is_worked_out_from_the_birth_date(born, options, want) -> None:
     f = [{"ref": "r", "label": "Please indicate your age bracket below:", "type": "combobox", "options": options, "required": True}]
     assert match_form(f, Facts(values={"date_of_birth": born}, answers=[]), JOB, today=date(2026, 12, 24))[0].get("value") == want
+
+
+INTEL = 'Please indicate your citizenship (please select "Citizen" under respective country, multiple citizenship selections can be applied).'
+
+
+@pytest.mark.parametrize("label", ["Citizenship Status", INTEL])
+@pytest.mark.parametrize("options, want", [
+    ([], "Citizen (India)"), (["Non Citizen (India)", "Citizen (India)"], "Citizen (India)"),
+    (["Non Citizen (India)", "Citizen (Malaysia)"], None)])
+def test_citizenship_status_is_citizen_of_home(label, options, want) -> None:
+    f = [{"ref": "r", "label": label, "type": "combobox" if options else "prompt", "options": options, "required": True}]
+    got = match_form(f, Facts(values={"citizenship": "India"}, answers=[]), JOB)[0]
+    assert got.get("value") == want and "Non Citizen" not in str(got.get("alts"))
+    assert match_form(f, Facts(values={}, answers=[]), JOB)[0].get("value") is None

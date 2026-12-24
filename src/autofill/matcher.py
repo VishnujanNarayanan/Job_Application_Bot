@@ -549,6 +549,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "salutation_fact"
     if re.fullmatch(r"(your )?(nationality|citizenship|country of citizenship)", glab):
         return "nationality_fact"
+    # "Citizenship Status" (Medline), "Please indicate your citizenship (please select "Citizen" under
+    # respective country ...)" (Intel, 2026-12-24): Workday's own list, "Citizen (India)" / "Non Citizen (India)".
+    if re.fullmatch(r"(please (indicate|select|confirm) )?(your )?citizenship (status|please select citizen .*)", glab):
+        return "citizen_status_fact"
     # "Work Authorization Country" (Wipro): a country, not the yes/no "are you authorised" (2026-12-16).
     if re.fullmatch(r"(work |employment )?authori[sz]ation country|country of (work |employment )?authori[sz]ation", glab):
         return "country"
@@ -1687,6 +1691,14 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
         if opts and pick is None:
             return None, "unknown"
         return Answer(pick or home, [x for x in (pick, home) if x]), "fill"
+    if key == "citizen_status_fact":
+        home = str(v.get("citizenship") or "").strip()
+        said = f"Citizen ({home})"
+        opts = [str(o) for o in f.get("options") or [] if not _PLACEHOLDER_OPTION.match(str(o))]
+        pick = next((o for o in opts if norm(o) == norm(said)), None)   # never "Non Citizen (India)"
+        if not home or (opts and pick is None):
+            return None, "unknown"
+        return Answer(pick or said, [pick or said]), "fill"
     if key == "gender_fact":
         # Male, from any list ("Male", "Man", "M"), never "Female": whole words. A dropdown that
         # leaves the picked option out of its list still gets "Male" to type and match.

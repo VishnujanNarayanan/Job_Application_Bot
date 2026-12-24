@@ -2703,6 +2703,14 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                            _shot(page, job_id, "waiting"), [d.get("question") or "" for d in asks],
                            [f"{(d.get('question') or '')[:90]} → {d.get('answer') if d.get('answer') is not None else '(no guess)'}" for d in asks], asks=asks)
         left = problems(page) + empty_required(page)
+        if left and workday:
+            # A pick still under way when the page was judged (Nike's "Are you willing to relocate?" was
+            # left with its list open, 2026-12-24): one more look before the job is given up.
+            log.info("atsapply_second_look", job_id=job_id, left=left[:3])
+            done = page.evaluate("() => window.__jabPasses || 0")
+            page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
+            wait_filled(page, after=done)
+            left = problems(page) + empty_required(page)
         if left:
             return _fail(page, job, "unanswered", "skipped", "a question has no stored answer", left)
         if step == 0 and resume_attached(page, settings.resume_filename) is False \
