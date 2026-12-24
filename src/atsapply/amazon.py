@@ -74,6 +74,8 @@ def enter(page, url: str, email: str, log, limit_s: float = 60) -> str:
     code it emailed), "closed", "applied", "login" or "none"."""
     from src.atsapply import sites
 
+    if CODE.search(_body(page)):
+        return "code"  # still open for the operator to type it: left alone, no second email
     page.goto(form_url(url), wait_until="domcontentloaded", timeout=60000)
     end = time.monotonic() + limit_s
     emailed = pressed = public = False

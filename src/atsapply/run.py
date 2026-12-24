@@ -435,6 +435,7 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
         # A page a site opens (a pop-up, a link in a new window) comes up in front of the
         # operator: minimised at once, closed after the job.
         context.on("page", edge.minimize)
+        waiting_for_code = False
         while not limit or len(done) < limit:
             jobs = pending_first.pop() if pending_first else jobs_next()
             if not jobs:
@@ -458,12 +459,14 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
                 # The queue waits, no job loses a try, and the operator is told once a day.
                 log.warning("atsapply_stopped_signin", worker=who, job_id=job["job_id"], detail=outcome.detail[:160])
                 _tell_signin(job, outcome)
+                waiting_for_code = True
                 done.append({**job, "status": "offline", "detail": outcome.detail})
                 break
             _report(job, outcome, dry=dry)
             done.append({**job, "status": outcome.status, "detail": outcome.detail})
         try:
-            page.goto(HOME, timeout=10000)
+            if not waiting_for_code:  # that page is where the operator types it (2026-12-24: it was cleared)
+                page.goto(HOME, timeout=10000)
         except Exception:  # noqa: BLE001
             pass
     return done

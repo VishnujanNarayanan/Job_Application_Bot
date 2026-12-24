@@ -53,3 +53,15 @@ def test_an_expired_sign_in_goes_by_the_applicants_card(zoo, monkeypatch) -> Non
     page.route("**/*", lambda r: r.fulfill(body=html, content_type="text/html"))
     monkeypatch.setattr(amazon, "_to_resume", lambda p: True)
     assert amazon.enter(page, URL, "t@example.com", structlog.get_logger(), limit_s=15) == "form"
+
+
+def test_a_page_waiting_for_the_code_is_left_open(zoo) -> None:  # noqa: F811
+    """The operator types the code there; the next run used to navigate away from it (2026-12-24)."""
+    import structlog
+
+    from src.atsapply import amazon
+
+    page = zoo.context.new_page()
+    page.set_content("<h1>Enter verification code</h1><input id=code>")
+    assert amazon.enter(page, URL, "t@example.com", structlog.get_logger(), limit_s=3) == "code"
+    assert page.locator("#code").count() == 1
