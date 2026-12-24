@@ -364,9 +364,19 @@
     if (ats) return ats;
     const root = rootOf(el);
     const lb = el.getAttribute('aria-labelledby');
-    if (lb) { const t = byIds(lb, root); if (t) return t; }
+    if (lb) {
+      // A dropdown button names itself beside its label ("Country/Region" + "Select country/region",
+      // Amazon, 2026-12-24): what it shows now is not part of the question.
+      const others = el.tagName === 'BUTTON' && el.id ? lb.split(/\s+/).filter((i) => i !== el.id).join(' ') : '';
+      const t = (others && byIds(others, root)) || byIds(lb, root);
+      if (t) return t;
+    }
     if (el.labels && el.labels.length) {
-      const t = textOf(el.labels[0]);
+      // The group's question can be a <label> in its legend, tied to the first option (Amazon's
+      // "Are you willing to relocate?" read as an option beside "No"): the option's own label is used.
+      const tickable = el.type === 'radio' || el.type === 'checkbox';
+      const own = tickable && el.labels.length > 1 && [...el.labels].find((l) => !l.closest('legend') && textOf(l));
+      const t = textOf(own || el.labels[0]);
       if (t) return t;
     }
     for (const ref of [el.id, el.name]) {
@@ -1351,7 +1361,7 @@
       // A button that opens a list is read too when it is a form's question (Workday's: their
       // options went to the rules and to Telegram as none, 2026-12-18); never a header menu.
       const formButton = el.tagName === 'BUTTON' && el.getAttribute('aria-haspopup') === 'listbox'
-        && !el.closest('header, [data-automation-id="utilityMenuButton"]') && !!el.closest('fieldset, [data-automation-id^="formField"]');
+        && !el.closest('header, [data-automation-id="utilityMenuButton"]') && (!!el.closest('fieldset, [data-automation-id^="formField"]') || el.hasAttribute('aria-required'));  // the last: Amazon's
       if (!el || (el.tagName === 'BUTTON' && !formButton) || !visible(el)) continue;
       // A location / city box only ever offers what is typed.
       // So does a school or employer box: its list is a few hundred of thousands, read by typing.
@@ -1384,7 +1394,9 @@
     const ownsList = (input || el).getAttribute('aria-controls') || (input || el).getAttribute('aria-owns');
     if (!ownsList && el.tagName === 'BUTTON') {
       const stale = () => deepAll('[role="listbox"]').filter((l) => visible(l) && !l.closest('#' + PANEL_ID)
-        && !l.matches('[data-automation-id="selectedItemList"]') && !l.contains(el));
+        && !l.matches('[data-automation-id="selectedItemList"]') && !l.contains(el)
+        // Kept on the page while closed: hidden from readers, and empty (Amazon, 2026-12-24).
+        && l.getAttribute('aria-hidden') !== 'true');
       const esc = (t) => t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
       for (let t = 0; t < 15 && stale().length; t++) {
         esc(document.activeElement || document.body);
