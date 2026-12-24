@@ -14,5 +14,12 @@ def test_the_saved_answer_is_given() -> None:
     assert _ask("Is your Aadhaar linked with your mobile number?", ["Yes", "No"]).get("value") == "Yes"
 
 
+def test_a_saved_number_does_not_take_its_place() -> None:
+    number = {"key": None, "asks": ["Your Mobile Number?"], "answer": "9000000000", "source": "learned:l1", "trusted": True, "asked": True}
+    f = {"ref": "r", "label": "Is your Aadhaar linked with your mobile number?", "type": "combobox", "options": ["Select One", "Yes", "No"], "required": True}
+    d = match_form([f], Facts(answers=[number, dict(LINKED)]), {"company": "CNX"}, site="workday/cnx", auto=True)[0]
+    assert d.get("value") == "Yes"
+
+
 def test_the_box_for_the_number_still_gets_it() -> None:
     assert "9000000000" in str(_ask("Mobile number", kind="text").get("value"))

@@ -976,6 +976,11 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             continue
         if _yes_no_into_box(entry, question, options):
             continue
+        # Nor the reverse: the number saved for "Your Mobile Number?" never answers the Yes / No "Is your
+        # Aadhaar linked with your mobile number?" (Concentrix, 2026-12-24).
+        if {norm(str(o)) for o in options or []} - {"", "select one", "select"} == {"yes", "no"} \
+                and re.search(r"\d{6}|@", re.sub(r"[\s()-]", "", str(entry.get("answer") or ""))):
+            continue
         if entry.get("company") and entry["company"] != site \
                 and entry["company"] not in {company_scope_key(site, c) for c in companies}:
             continue  # an answer kept for one company (a "why join us?" naming it) stays there
