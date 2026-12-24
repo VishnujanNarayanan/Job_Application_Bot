@@ -547,7 +547,9 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if glab in ("title", "salutation", "prefix", "name prefix") and \
             any(norm(str(o)) in ("mr", "ms", "mrs") for o in f.get("options") or []):
         return "salutation_fact"
-    if re.fullmatch(r"(your )?(nationality|citizenship|country of citizenship)", glab):
+    # "In which country/region do you have citizenship?" (Amazon, 2026-12-24) was read as the state.
+    if re.fullmatch(r"(your )?(nationality|citizenship|country of citizenship)"
+                    r"|(in )?(which|what) (country|countries)( or region| region)? (do you (have|hold)( your)? citizenship( in)?|are you a citizen of)", glab):
         return "nationality_fact"
     # The date beside a signature: "Date : month" (Blue Yonder's attestation, 2026-12-24), "Date signed".
     if (_date_part(f) or (f.get("type") or "") in ("date", "text")) and not f.get("group") and re.fullmatch(
@@ -1270,8 +1272,10 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
     if "description" in words or "responsibilities" in words:
         # What the operator did there: never an answer saved for another question. Dow's "Role
         # Description" got "I'm especially excited about ..." (2026-12-24), saved for LinkedIn's "What
-        # aspect of the role description interests you?". The resume says it; left empty.
-        return None, "unknown"
+        # aspect of the role description interests you?". The resume says it, so an optional box stays
+        # empty; a required one (Alcon, 2026-12-24) gets that job's own bullets, word for word.
+        said = "\n".join(f"- {b}" for b in w.get("bullets") or [])
+        return (said, "fill") if said and f.get("required") and (f.get("type") or "") == "textarea" else (None, "unknown")
     if words & {"title", "position", "designation", "role"}:
         return w["title"], "fill"
     if words & {"company", "employer", "organization", "organisation"}:

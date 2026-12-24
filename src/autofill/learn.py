@@ -195,6 +195,12 @@ def _next_id(rows: list[dict[str, Any]]) -> str:
     return f"l{max(nums, default=0) + 1}"
 
 
+def _same_words(a: str, b: str) -> bool:
+    """Whether two wordings share most of their words, both ways."""
+    x, y = set(norm(a).split()), set(norm(b).split())
+    return bool(x and y) and len(x & y) / len(x | y) >= 0.6
+
+
 def _correct(row: dict[str, Any], value: Any, today: str) -> None:
     if row.get("answer") is not None and not _same_value(row["answer"], value):
         row.setdefault("history", []).append({"answer": row["answer"], "until": today})
@@ -259,6 +265,12 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
                                               floor=SAME if f.get("asked") else LIKELY)
             if replaces:
                 row = next((r for r in rows if r.get("replaces") == replaces and r.get("company") == scope), None)
+                # Two questions can fill the same unanswered entry: an answer to "Role Description" was
+                # written over "What aspect of the role description interests you?" (Alcon, 2026-12-24).
+                # An answer to a question that was asked corrects a row of its own wording only.
+                if row is not None and f.get("asked") and replaces.startswith("unanswered:") and not _same_words(question, row.get("ask") or ""):
+                    replaces = None
+                    row = next((r for r in rows if r.get("company") == scope and norm(r.get("ask") or "") == norm(question)), None)
             else:
                 row = max(((question_score(question, r.get("ask", ""), options, r.get("options")), r)
                            for r in rows if not r.get("replaces") and r.get("company") == scope),
