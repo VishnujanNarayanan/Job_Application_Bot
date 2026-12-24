@@ -208,6 +208,58 @@ def _upload_resume(page, job_id: str) -> None:
         log.warning("atsapply_direct_upload_failed", job_id=job_id, error=str(exc)[:200])
 
 
+_BOX_FILES_JS = """async () => {
+    const roots = [document];
+    for (let i = 0; i < roots.length; i++)
+        for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
+    const b64 = async (x) => {
+        const buf = new Uint8Array(await x.arrayBuffer());
+        let s = '';
+        for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+        return btoa(s); };
+    const boxed = [];
+    for (const f of roots.flatMap(r => [...r.querySelectorAll('input[type=file]')]))
+        for (const x of (f.files || []))
+            if (/\\.pdf$/i.test(x.name) || x.type === 'application/pdf') boxed.push(await b64(x));
+    const attached = [];
+    for (const x of (window.__jabAttached || [])) attached.push(await b64(x));
+    return {boxed, attached}; }"""
+
+
+def resume_check(page, job_id: str) -> tuple[str, str]:
+    """Is the résumé in the form's upload box this job's tailored one (#353)? Every tailored PDF
+    has the same name, so the file's content is compared: its fingerprint against the job's PDF.
+    ("verified", fingerprint): the box holds it. ("attached", fingerprint): the site emptied its
+    box once read (Greenhouse), and what the userscript handed it was this job's. ("wrong", what
+    is there): never submitted. ("unread", why): nothing to read, or the PDF couldn't be fetched."""
+    import base64
+    import urllib.request
+
+    from src.resume_fingerprint import fingerprint
+
+    try:
+        found = page.evaluate(_BOX_FILES_JS) or {}
+        boxed = [fingerprint(base64.b64decode(b)) for b in found.get("boxed") or []]
+        attached = [fingerprint(base64.b64decode(b)) for b in found.get("attached") or []]
+    except Exception as exc:  # noqa: BLE001
+        return "unread", f"the upload box couldn't be read: {str(exc)[:80]}"
+    if not (boxed or attached):
+        return "unread", "no PDF in the upload box, none attached by the userscript"
+    try:
+        with urllib.request.urlopen(f"{ENDPOINT}/resume/{quote(job_id, safe='')}.pdf", timeout=60) as r:
+            mine = fingerprint(r.read())
+    except Exception as exc:  # noqa: BLE001
+        return "unread", f"the job's PDF couldn't be fetched: {str(exc)[:80]}"
+    if boxed:
+        if mine in boxed:
+            return "verified", mine
+        return "wrong", f"the PDF in the upload box ({', '.join(boxed)}) is not this job's ({mine})"
+    # The site emptied its box once it read the file (Greenhouse): what was handed to it.
+    if mine in attached:
+        return "attached", mine
+    return "wrong", f"the PDF attached ({', '.join(attached)}) is not this job's ({mine})"
+
+
 def stale_resume(text: str, stem: str, today=None) -> bool:
     """The resume shown is an older upload: every place the file's name is shown carries a date
     (SuccessFactors keeps the profile's last resume: "Name_Resume.pdf (12/16/2026)", Wipro) and
@@ -1768,7 +1820,15 @@ def find_next(page):
 
 
 def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
-    """Apply to one job (``job``: job_id, site, url, apply_url). Never guesses."""
+    """Apply to one job (``job``: job_id, site, url, apply_url). Never guesses. The outcome says
+    which résumé the form carried (``resume``, #353)."""
+    note: dict = {}
+    outcome = _apply(page, job, dry_run=dry_run, log=log, note=note)
+    outcome.resume = note.get("resume", "")
+    return outcome
+
+
+def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
     job_id = job["job_id"]
     site = sites.SITES.get(sites.kind(job["site"]))
     if site is None:
@@ -1860,6 +1920,13 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             _upload_resume(page, job["job_id"])
         if step == 0 and resume_attached(page, settings.resume_filename) is False:
             return _fail(page, job, "resume", "skipped", "the tailored resume did not upload")
+        if step == 0:
+            # Which résumé is in the box, by its content (#353): another job's never goes out.
+            seen, detail = resume_check(page, job_id)
+            note["resume"] = f"{seen} {detail}" if seen in ("verified", "attached") else seen
+            log.info("atsapply_resume_check", job_id=job_id, result=seen, detail=detail[:160])
+            if seen == "wrong":
+                return _fail(page, job, "resume-wrong", "skipped", "the resume in the upload box is not this job's")
         nxt = None
         if sites.kind(job["site"]) == "successfactors":
             # The step can redraw itself after a choice (a skeleton for a few seconds): Next is

@@ -1442,7 +1442,14 @@
 
   // Resume boxes already given the PDF on this page (page path + the box's question).
   const resumeSent = new Set();
-  const pdfFile = (blob, filename) => new File([blob], filename, { type: 'application/pdf' });
+  // Every PDF handed to the page is kept (window.__jabAttached): the bot fingerprints what went in
+  // when the site empties its box once read (Greenhouse), to record which résumé went (#353).
+  window.__jabAttached = window.__jabAttached || [];
+  const pdfFile = (blob, filename) => {
+    const file = new File([blob], filename, { type: 'application/pdf' });
+    if (window.__jabAttached.length < 5) window.__jabAttached.push(file);
+    return file;
+  };
 
   function attach(el, blob, filename) {
     const dt = new DataTransfer();

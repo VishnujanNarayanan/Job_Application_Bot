@@ -809,7 +809,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     record = {"status": outcome.status, "detail": outcome.detail, "at": before.get("at") or local.isoformat(),
                               "attempts": int(before.get("attempts") or 0) + 1, "last": local.isoformat(),
                               "role": job["role"], "company": job["company"], "screenshot": outcome.screenshot,
-                              "questions": outcome.questions}
+                              "questions": outcome.questions, "resume": getattr(outcome, "resume", "")}
                     state.setdefault("dry_tried" if dry else "tried", {})[job["job_id"]] = record
                     done.append({**job, **record})
                     title = f"{job['company']} — {job['role']}"
@@ -826,7 +826,10 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                                 + f"\nApplied today: {today['applied']}"
                                 + (f"/{cap}" if cap else "")
                                 + defaults)
-                        tell(job["job_id"], f"✅ Applied by Job Bot (Easy Apply), {when()}"
+                        wrong = "\n⚠️ The résumé LinkedIn holds for it is not this job's tailored one" \
+                            if (outcome.resume or "").startswith("wrong") else ""
+                        text += wrong
+                        tell(job["job_id"], f"✅ Applied by Job Bot (Easy Apply), {when()}" + wrong
                              + (f"\n{plain(defaults)}" if defaults else ""),
                              text, title=f"Applied (Easy Apply): {title}", shots=outcome.review,
                              review_text=outcome.review_text,
