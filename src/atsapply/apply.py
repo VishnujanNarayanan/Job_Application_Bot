@@ -2033,6 +2033,19 @@ def _wd_settled_after(page, before: str, limit_s: float = 10) -> None:
             return
 
 
+def _wd_said(page, email: str = "") -> str:
+    """The message a Workday account page shows (a refusal, "verify your account"), for the log;
+    the operator's address is left out."""
+    try:
+        said = page.evaluate("""() => [...document.querySelectorAll('[data-automation-id=errorMessage], [role=alert], '
+            + '[data-automation-id=inputAlert], [data-automation-id*=alert i]')].filter((e) => e.offsetWidth)
+            .map((e) => (e.innerText || '').trim()).filter((t, i, a) => t && a.indexOf(t) === i).join(' | ')""")
+    except Exception:  # noqa: BLE001 - mid-navigation
+        return ""
+    said = re.sub(r"\s+", " ", said or "")
+    return (said.replace(email, "(email)") if email else said)[:300]
+
+
 def wd_sign_in(page, url: str, log=None) -> str:
     """From the page after Apply to the form, however this company's Workday asks to be signed in
     to: Google, or its own account (made with the operator's email and WORKDAY_PASSWORD, or signed
@@ -2051,7 +2064,8 @@ def wd_sign_in(page, url: str, log=None) -> str:
     while time.time() < end:
         state = _wd_state(page)
         if log:
-            log.info("atsapply_wd_signin", tenant=tenant, state=state, known=known, tries=dict(tries))
+            log.info("atsapply_wd_signin", tenant=tenant, state=state, known=known, tries=dict(tries),
+                     said=_wd_said(page, email))
         if state == "form":
             if used:
                 _wd_remember(tenant, used)
