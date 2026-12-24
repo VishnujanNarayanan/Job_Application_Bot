@@ -1206,6 +1206,9 @@ def _as_entry_field(f: dict[str, Any], v: dict[str, Any]) -> dict[str, Any]:
 _ENTRY_DESCRIPTION = re.compile(r"((role|job|work|position) )?(description|responsibilities)( of (role|job|work|duties))?")
 
 
+_ASKED_OF_YOU = re.compile(r"(are|were|do|did|have|had|will|would|can|could|may) you\b")
+
+
 def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | None:
     """A field inside "Work Experience 2" / "Education 1": that entry of the profile."""
     m = _SECTION.match(norm(f.get("group") or ""))
@@ -1217,6 +1220,10 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
     # its "to" is no end date.
     label = f.get("label") or f.get("context") or ""
     if len(norm(label).split()) > 5:
+        return None
+    # Nor is a short yes / no question ("Are you willing to relocate?": its "to" was taken for the end
+    # date of the current job and the box skipped, Nike 2026-12-24); "Are you currently employed here?" is.
+    if _ASKED_OF_YOU.match(norm(label)) and not re.search(r"\bcurrent(ly)?\b", norm(label)):
         return None
     # The label itself: in a section, "From" / "To" are the question, not filler.
     words = set(norm(label).split())

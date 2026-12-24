@@ -85,3 +85,15 @@ def test_citizenship_status_is_citizen_of_home(label, options, want) -> None:
     got = match_form(f, Facts(values={"citizenship": "India"}, answers=[]), JOB)[0]
     assert got.get("value") == want and "Non Citizen" not in str(got.get("alts"))
     assert match_form(f, Facts(values={}, answers=[]), JOB)[0].get("value") is None
+
+
+@pytest.mark.parametrize("group", ["Work Experience 1", "Education 1", ""])
+def test_a_short_question_is_never_an_entry_box(group) -> None:
+    work = [{"title": "Data Engineer", "company": "Acme", "location": "Pune", "start": (2025, 6), "end": None, "current": True}]
+    facts = Facts(values={"willing_to_relocate": "Yes", "_work": work, "_education": []}, answers=[])
+    ask = lambda label, options: match_form([{"ref": "r", "label": label, "context": "Select One", "group": group, "required": True,
+                                              "type": "combobox", "options": options}], facts, JOB, site="workday/nike", auto=True)[0]
+    got = ask("Are you willing to relocate?", ["Select One", "Yes", "No"])
+    assert (got["action"], got.get("value")) == ("fill", "Yes")
+    if group.startswith("Work"):
+        assert ask("Do you currently work here?", ["Yes", "No"])["value"] == "Yes"
