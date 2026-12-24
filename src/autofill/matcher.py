@@ -1488,7 +1488,8 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             return None, "unknown"
         # The countries the question names ("the United States or Canada": abroad when none of
         # them is home), else the job's.
-        named = countries_in(question) or countries_in(str(job.get("location") or ""))
+        # A place may carry only its country's code: "Navi Mumbai (IND)", "IND-Pune" (Dow, 2026-12-24).
+        named = countries_in(question) or countries_in(re.sub(r"\bIND\b", "India", str(job.get("location") or "")))
         sure = bool(named) and (home not in named or len(named) == 1)
         abroad = sure and home not in named
         if key == "work_authorization":

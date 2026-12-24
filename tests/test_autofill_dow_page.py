@@ -39,4 +39,5 @@ def test_a_citizen_picks_the_nationals_ground_at_home_only(ftype) -> None:
     ask = lambda where: match_form(f, Facts(values={"citizenship": "India"}, answers=[]), dict(JOB, location=where), site="workday/dow",
                                    auto=True)[0].get("value")
     assert ask("Navi Mumbai, India") == ([GROUNDS[0]] if ftype == "checkbox_group" else GROUNDS[0])
+    assert ask("Navi Mumbai (IND)") == ask("IND-Pune-Office") == ask("Navi Mumbai, India")
     assert ask("Berlin, Germany") not in (GROUNDS[0], [GROUNDS[0]])
