@@ -348,6 +348,9 @@ def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | Non
     try:
         with only_providers(FREE):
             prompt = _prompt(q, job, facts, ad, k)
+            limit = int(q.get("limit") or 0)
+            if 0 < limit < 2000 and not q.get("options"):  # Amazon's boxes take 200 (2026-12-24)
+                prompt += f"\n\nThe box takes at most {limit} characters: the whole answer must fit in {int(limit * 0.9)}."
             got = complete(Draft, prompt, system=SYSTEM)
             named = [str(o) for o in q.get("options") or [] if o]
             if got.can_answer and named and not any(_one_of(x, named) for x in [*got.picks, got.answer]):

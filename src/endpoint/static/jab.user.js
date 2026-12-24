@@ -57,6 +57,15 @@
   // a "how many years" number -> total experience.
   const NEVER_SKIP = !!(AUTO && AUTO.neverSkip);
   window.__jabFallbacks = window.__jabFallbacks || [];
+  // A follow-up that left the page with the answer above it ("Which sanctioned country ...?" once that
+  // is No, Amazon 2026-12-24) is not asked. Gone means its box and its words: a redrawn box keeps them.
+  const boxOf = window.__jabBoxOf = window.__jabBoxOf || new Map();
+  window.__jabOpenFallbacks = () => window.__jabFallbacks.filter((x) => {
+    const el = boxOf.has(x.at) && boxOf.get(x.at).deref();
+    if (x.answer !== null || !boxOf.has(x.at) || (el && el.isConnected)) return true;
+    const squash = (t) => String(t || '').replace(/[\s*]+/g, ' ').trim();
+    return !squash(x.question) || squash(document.body.innerText).includes(squash(x.question));
+  });
   window.__jabDoubts = window.__jabDoubts || [];
   // Embargoed countries ("Are you located in / a citizen of Cuba, Iran, North Korea...?"): No.
   // A non-compete or a past job at this company: No (a guessed Yes would be a false declaration).
@@ -364,9 +373,19 @@
     if (ats) return ats;
     const root = rootOf(el);
     const lb = el.getAttribute('aria-labelledby');
-    if (lb) { const t = byIds(lb, root); if (t) return t; }
+    if (lb) {
+      // A dropdown button names itself beside its label ("Country/Region" + "Select country/region",
+      // Amazon, 2026-12-24): what it shows now is not part of the question.
+      const others = el.tagName === 'BUTTON' && el.id ? lb.split(/\s+/).filter((i) => i !== el.id).join(' ') : '';
+      const t = (others && byIds(others, root)) || byIds(lb, root);
+      if (t) return t;
+    }
     if (el.labels && el.labels.length) {
-      const t = textOf(el.labels[0]);
+      // The group's question can be a <label> in its legend, tied to the first option (Amazon's
+      // "Are you willing to relocate?" read as an option beside "No"): the option's own label is used.
+      const tickable = el.type === 'radio' || el.type === 'checkbox';
+      const own = tickable && el.labels.length > 1 && [...el.labels].find((l) => !l.closest('legend') && textOf(l));
+      const t = textOf(own || el.labels[0]);
       if (t) return t;
     }
     for (const ref of [el.id, el.name]) {
@@ -557,7 +576,7 @@
   let fieldSeq = 0;
   function fieldNo(el) {
     if (!el) return 0;
-    if (!fieldNos.has(el)) fieldNos.set(el, ++fieldSeq);
+    if (!fieldNos.has(el)) { fieldNos.set(el, ++fieldSeq); boxOf.set(fieldSeq, new WeakRef(el)); }
     return fieldNos.get(el);
   }
   function answeredNow(el) {
@@ -973,7 +992,12 @@
         continue;
       }
       const groupHad = g.els.some((e) => e.checked);
-      if (groupHad && !OVERWRITE) { g.els.forEach((e) => handled.add(e)); continue; }
+      // The bot's own saved draft at Amazon is answered again: an earlier run's wrong "Yes" to the
+      // sanctioned countries stayed ticked (2026-12-24). Once per page, and only for the bot.
+      const redoDraft = groupHad && g.type === 'radio' && AUTO && /(^|\.)atoz\.amazon(\.work)?$/.test(location.hostname)
+        && !g.els.some((e) => e.__jabRedone);
+      if (redoDraft) g.els.forEach((e) => { e.__jabRedone = true; });
+      if (groupHad && !OVERWRITE && !redoDraft) { g.els.forEach((e) => handled.add(e)); continue; }
       const opts = g.els.map(optionLabel);
       if (g.type === 'checkbox' && g.els.length === 1) {
         const el = g.els[0];
@@ -1129,7 +1153,20 @@
     return changed;
   };
 
+  // A box that takes so many characters (Amazon's 200, 2026-12-24): words are cut at the last whole
+  // sentence, else phrase or word, that fits. Anything without spaces (a link, a number) is left whole.
+  function fitLength(text, max) {
+    if (!(max > 0) || text.length <= max || !/\s/.test(text.slice(0, max))) return text;
+    const head = text.slice(0, max + 1);
+    for (const re of [/^[\s\S]*[.!?](?=\s)/, /^[\s\S]*(?=[,;]\s)/, /^[\s\S]*(?=\s)/]) {
+      const m = head.match(re);
+      if (m && m[0].length <= max && m[0].length >= max * 0.6) return m[0].trim();
+    }
+    return text.slice(0, max).trim();
+  }
+
   function typeInto(el, value) {
+    value = fitLength(String(value), el.maxLength);
     el.focus();
     setNative(el, value);
     fire(el, 'input');
@@ -1356,7 +1393,7 @@
       // A button that opens a list is read too when it is a form's question (Workday's: their
       // options went to the rules and to Telegram as none, 2026-12-18); never a header menu.
       const formButton = el.tagName === 'BUTTON' && el.getAttribute('aria-haspopup') === 'listbox'
-        && !el.closest('header, [data-automation-id="utilityMenuButton"]') && !!el.closest('fieldset, [data-automation-id^="formField"]');
+        && !el.closest('header, [data-automation-id="utilityMenuButton"]') && (!!el.closest('fieldset, [data-automation-id^="formField"]') || el.hasAttribute('aria-required'));  // the last: Amazon's
       if (!el || (el.tagName === 'BUTTON' && !formButton) || !visible(el)) continue;
       // A location / city box only ever offers what is typed.
       // So does a school or employer box: its list is a few hundred of thousands, read by typing.
@@ -1389,7 +1426,9 @@
     const ownsList = (input || el).getAttribute('aria-controls') || (input || el).getAttribute('aria-owns');
     if (!ownsList && el.tagName === 'BUTTON') {
       const stale = () => deepAll('[role="listbox"]').filter((l) => visible(l) && !l.closest('#' + PANEL_ID)
-        && !l.matches('[data-automation-id="selectedItemList"]') && !l.contains(el));
+        && !l.matches('[data-automation-id="selectedItemList"]') && !l.contains(el)
+        // Kept on the page while closed: hidden from readers, and empty (Amazon, 2026-12-24).
+        && l.getAttribute('aria-hidden') !== 'true');
       const esc = (t) => t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
       for (let t = 0; t < 15 && stale().length; t++) {
         esc(document.activeElement || document.body);
@@ -2330,14 +2369,16 @@
         // Nothing guessed: asked as it is; the box stays empty and the job waits.
         window.__jabFallbacks.push({ question: decision.question || '', answer: null,
           type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20),
-          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]) });
+          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]),
+          limit: r.els[0].maxLength > 0 ? r.els[0].maxLength : 0 });
         totals.missing++;
         return mark(decision.ref, 'jab-missing', 'asked on Telegram');
       }
       if (fb !== null && fb !== undefined) {
         window.__jabFallbacks.push({ question: decision.question || '', answer: String(fb),
           type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20),
-          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]) });
+          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]),
+          limit: r.els[0].maxLength > 0 ? r.els[0].maxLength : 0 });
         return apply(Object.assign({}, decision, { action: 'review', value: fb, fallback: true }), resume);
       }
     }

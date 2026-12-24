@@ -48,13 +48,14 @@ MAX_REFUSALS = 6  # refusals naming a newly required field, not counted as tries
 RETRY_STATUSES = ("skipped", "error")
 LABELS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "workable": "Workable",
           "smartrecruiters": "SmartRecruiters", "keka": "Keka", "bamboohr": "BambooHR", "recruitee": "Recruitee",
-          "rippling": "Rippling", "successfactors": "SuccessFactors", "workday": "Workday"}
+          "rippling": "Rippling", "successfactors": "SuccessFactors", "workday": "Workday",
+          "amazon": "Amazon"}
 
 
 #: Each site's port pair is cdp_port / cdp_relay_port + 2 x its place here (fixed: a site
 #: keeps its ports and profile whatever ``sites`` lists). New sites go at the end.
 SITE_ORDER = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters", "keka", "bamboohr", "recruitee",
-              "rippling", "successfactors", "workday")
+              "rippling", "successfactors", "workday", "amazon")
 
 
 #: Every page in the ATS Edges: window.open does nothing; a target="_blank" link does nothing,
@@ -364,6 +365,21 @@ def _report(job: dict, outcome, *, dry: bool) -> None:
         report(load_state(), job, outcome, dry=dry)
 
 
+def _tell_signin(job: dict, outcome) -> None:
+    """One Telegram message a day per site that its sign-in needs the operator."""
+    from src.autoapply.run import tell
+
+    with _state_locked():
+        state = load_state()
+        kind, today = sites.kind(job["site"]), f"{datetime.now():%Y-%m-%d}"
+        if state.get("signin_told", {}).get(kind) == today:
+            return
+        state.setdefault("signin_told", {})[kind] = today
+        save_state(state)
+    tell(job["job_id"], f"🔑 Job Bot ({_label(job)}) needs you: {outcome.detail}",
+         f"🔑 Job Bot ({_label(job)}) needs you: {outcome.detail}", photo=outcome.screenshot)
+
+
 def _apply_one(page, job: dict, *, dry: bool):
     from src.atsapply.apply import apply, record_failure
     from src.autoapply.linkedin import Outcome
@@ -419,6 +435,7 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
         # A page a site opens (a pop-up, a link in a new window) comes up in front of the
         # operator: minimised at once, closed after the job.
         context.on("page", edge.minimize)
+        waiting_for_code = False
         while not limit or len(done) < limit:
             jobs = pending_first.pop() if pending_first else jobs_next()
             if not jobs:
@@ -437,10 +454,19 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
                 log.warning("atsapply_stopped_offline", worker=who, job_id=job["job_id"], detail=outcome.detail[:120])
                 done.append({**job, "status": "offline", "detail": outcome.detail})
                 break
+            if outcome.status == "signin":
+                # The site wants the operator once (Amazon's emailed code): every next job would too.
+                # The queue waits, no job loses a try, and the operator is told once a day.
+                log.warning("atsapply_stopped_signin", worker=who, job_id=job["job_id"], detail=outcome.detail[:160])
+                _tell_signin(job, outcome)
+                waiting_for_code = True
+                done.append({**job, "status": "offline", "detail": outcome.detail})
+                break
             _report(job, outcome, dry=dry)
             done.append({**job, "status": outcome.status, "detail": outcome.detail})
         try:
-            page.goto(HOME, timeout=10000)
+            if not waiting_for_code:  # that page is where the operator types it (2026-12-24: it was cleared)
+                page.goto(HOME, timeout=10000)
         except Exception:  # noqa: BLE001
             pass
     return done
