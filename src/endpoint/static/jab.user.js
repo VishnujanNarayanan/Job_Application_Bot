@@ -57,6 +57,15 @@
   // a "how many years" number -> total experience.
   const NEVER_SKIP = !!(AUTO && AUTO.neverSkip);
   window.__jabFallbacks = window.__jabFallbacks || [];
+  // A follow-up that left the page with the answer above it ("Which sanctioned country ...?" once that
+  // is No, Amazon 2026-12-24) is not asked. Gone means its box and its words: a redrawn box keeps them.
+  const boxOf = window.__jabBoxOf = window.__jabBoxOf || new Map();
+  window.__jabOpenFallbacks = () => window.__jabFallbacks.filter((x) => {
+    const el = boxOf.has(x.at) && boxOf.get(x.at).deref();
+    if (x.answer !== null || !boxOf.has(x.at) || (el && el.isConnected)) return true;
+    const squash = (t) => String(t || '').replace(/[\s*]+/g, ' ').trim();
+    return !squash(x.question) || squash(document.body.innerText).includes(squash(x.question));
+  });
   window.__jabDoubts = window.__jabDoubts || [];
   // Embargoed countries ("Are you located in / a citizen of Cuba, Iran, North Korea...?"): No.
   // A non-compete or a past job at this company: No (a guessed Yes would be a false declaration).
@@ -567,7 +576,7 @@
   let fieldSeq = 0;
   function fieldNo(el) {
     if (!el) return 0;
-    if (!fieldNos.has(el)) fieldNos.set(el, ++fieldSeq);
+    if (!fieldNos.has(el)) { fieldNos.set(el, ++fieldSeq); boxOf.set(fieldSeq, new WeakRef(el)); }
     return fieldNos.get(el);
   }
   function answeredNow(el) {

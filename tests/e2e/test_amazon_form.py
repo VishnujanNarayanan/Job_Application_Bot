@@ -26,3 +26,13 @@ def test_a_saved_drafts_wrong_choice_is_answered_again(zoo) -> None:  # noqa: F8
     page = zoo.open(URL + "?draft=no", "amazon_basic.html", auto={"jobId": "job-1", "noFiles": True, "neverSkip": True})
     zoo.settle(page, 3000)
     assert (page.is_checked("#rel-YES"), page.is_checked("#rel-NO")) == (True, False)
+
+
+def test_a_question_that_left_the_page_is_not_asked(zoo) -> None:  # noqa: F811
+    """"Which sanctioned country?" goes when the answer above it turns to No (2026-12-24)."""
+    zoo.job = {"found": True, "company": "Amazon", "role": "Data Engineer", "location": "Chennai, TN, IND"}
+    page = zoo.open(URL + "?follow=1", "amazon_basic.html", auto={"jobId": "job-1", "noFiles": True, "neverSkip": True})
+    asked = "() => window.__jabOpenFallbacks().filter((x) => x.answer === null).map((x) => x.question)"
+    assert any("favourite moon" in q for q in page.evaluate(asked))
+    page.evaluate("() => document.getElementById('follow').remove()")
+    assert not any("favourite moon" in q for q in page.evaluate(asked))

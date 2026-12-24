@@ -559,7 +559,7 @@ def record_failure(page, job_id: str, tag: str, detail: str, questions: list[str
         info["marked"] = page.evaluate("""() => [...document.querySelectorAll('.jab-missing, .jab-optional, .jab-unknown, .jab-unseen, [title^="Job Bot"]')]
             .map((e) => ({title: e.title || '', text: (e.closest('fieldset, div') || e).innerText.trim().slice(0, 200),
                           html: e.outerHTML.slice(0, 600)})).slice(0, 30)""")
-        info["defaults"] = page.evaluate("() => window.__jabFallbacks || []")
+        info["defaults"] = page.evaluate("() => (window.__jabOpenFallbacks ? window.__jabOpenFallbacks() : window.__jabFallbacks) || []")
         info["search_boxes"] = page.evaluate("() => window.__jabPromptTrace || []")  # what each list offered
     except Exception as exc:  # noqa: BLE001 - keep what we have
         info["capture_error"] = str(exc)[:200]
@@ -2663,7 +2663,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             # before the questions are collected, so one met late is asked, not skipped (#290).
             time.sleep(3)
             wait_filled(page, limit_s=20, quiet_s=4)
-        fallbacks = page.evaluate("() => window.__jabFallbacks || []")
+        fallbacks = page.evaluate("() => (window.__jabOpenFallbacks ? window.__jabOpenFallbacks() : window.__jabFallbacks) || []")
         if sites.kind(job["site"]) in ("smartrecruiters", "successfactors"):
             # Its question components: read and filled here; the userscript saw them without words.
             fallbacks = [d for d in fallbacks if (d.get("question") or "").strip()]
@@ -2709,7 +2709,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
                 wait_filled(page, after=done)
                 doubts = [d for d in doubts if not _is_essay(d)]
-                fallbacks = [d for d in page.evaluate("() => window.__jabFallbacks || []")
+                fallbacks = [d for d in page.evaluate("() => (window.__jabOpenFallbacks ? window.__jabOpenFallbacks() : window.__jabFallbacks) || []")
                              if (d.get("question") or "").strip()] if sites.kind(job["site"]) not in (
                                  "smartrecruiters", "successfactors") else [d for d in fallbacks if d not in answered]
                 asks = [d for d in (fallbacks if bool(cfg().get("ask_unknown", True)) else []) + doubts
