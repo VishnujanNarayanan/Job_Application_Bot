@@ -549,6 +549,12 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "salutation_fact"
     if re.fullmatch(r"(your )?(nationality|citizenship|country of citizenship)", glab):
         return "nationality_fact"
+    # The date beside a signature: "Date : month" (Blue Yonder's attestation, 2026-12-24), "Date signed".
+    if (_date_part(f) or (f.get("type") or "") in ("date", "text")) and not f.get("group") and re.fullmatch(
+            r"(date|today s date|todays date|current date|(date signed|signed date|signature date|date of signature|signed on)( date)?)"
+            + (r"( (month|day|year))?" if _date_part(f) else ""), norm(f.get("label") or "")) and (
+            _date_part(f) or norm(f.get("label") or "") != "date"):
+        return "today_fact"
     # "Citizenship Status" (Medline), "Please indicate your citizenship (please select "Citizen" under
     # respective country ...)" (Intel, 2026-12-24): Workday's own list, "Citizen (India)" / "Non Citizen (India)".
     if re.fullmatch(r"(please (indicate|select|confirm) )?(your )?citizenship (status|please select citizen .*)", glab):
@@ -1471,6 +1477,8 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         key = "start_date"
     if key == "notice_period" and v.get("notice_period") is not None:
         return v["notice_period"], "fill"  # written out in the answers file
+    if key == "today_fact":
+        return date_text(today, f), "fill"
     if key in ("notice_period", "start_date"):
         days = v.get("notice_days")
         if days is None:
@@ -1927,6 +1935,14 @@ _EMPLOYED_HERE_EITHER = re.compile(
     r"(been )?(directly )?(employed|worked|work|contracted|an employee)\b"
     r"(?!.*\b(competitors?|customers?|clients?|vendors?|partners?|auditors?|government)\b)[\w ]{0,60}? ?\b(at|for|with|by|of) (the )?company\b")
 
+#: Past outside work for the company: "In the past 24 months, have you held any independent contractor
+#: or consultant roles with Blue Yonder?" (2026-12-24: the work-mode rule had said Yes).
+_CONTRACTED_HERE = re.compile(
+    r"^(in the (past|last) [\w ]{1,20}? )?(have|had|did) you (ever |previously |currently )?"
+    r"(been |held |hold |work |worked |consulted |contracted |provided |performed |acted )"
+    r"[\w ]{0,60}?\b(contractor|consultant|consulted|contracted|consulting|contracting|freelancer?)\b[\w ]{0,30}? (with|for|at|to) (the )?company\b"
+    r"|^(have|did) you (ever |previously )?(consulted?|contracted?|freelanced?) (with|for|at) (the )?company\b")
+
 #: The same without its name: "Did you work here before?" (Littelfuse's Workday, 2026-12-18),
 #: "Have you ever worked for us?", "Are you a former employee of this company?".
 _EMPLOYED_HERE_PRONOUN = re.compile(
@@ -2049,7 +2065,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         # asked by that company: always No (the operator never worked at a company applied to).
         matched = [(f, "employed_here" if k in (None, "skill_experience", "current_company")
                     and (_EMPLOYED_HERE.match(said := norm(mask_company(question_text(f), names)))
-                         or _EMPLOYED_HERE_EITHER.match(said))
+                         or _EMPLOYED_HERE_EITHER.match(said) or _CONTRACTED_HERE.match(said))
                     and _named_company(question_text(f), names) else k) for f, k in matched]
         # "If you previously worked at LinkedIn or Microsoft, give your last date / company email /
         # employment type": a follow-up to a No -- left empty, or its "None" / "Not applicable" option.
