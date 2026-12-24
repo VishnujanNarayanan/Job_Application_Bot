@@ -1672,7 +1672,7 @@
         for (let t = 0; t < tries; t++) { const it = await everyItem(label); if (it) return it; await sleep(250); }
         return null;
       };
-      const home = await reach(homed[1], 5);
+      const home = await reach(homed[1], 2);
       if (home && isCategory(home)) {
         pressOn(home.querySelector('[data-automation-id="promptOption"]') || home);
         const leaf = await reach(homed[0].trim(), 6);
@@ -1682,7 +1682,29 @@
         close();
         return chosen();
       }
-      trace('no ' + homed[1] + ' in the list');
+      const sc = listScroller();
+      trace('no ' + homed[1] + ' in the list; scrolls ' + JSON.stringify(sc && [sc.scrollTop, sc.clientHeight, sc.scrollHeight]) + ', shown '
+        + JSON.stringify(shownItems().map(itemLabel).slice(-2)));
+      // The real list never scrolled past its first rows (Medline, 2026-12-24): searched instead.
+      const answer = homed[0].trim();
+      el.focus();
+      setNative(el, answer);
+      fire(el, 'input');
+      for (const t of ['keydown', 'keypress', 'keyup']) {
+        el.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+      }
+      let row = null;
+      for (let t = 0; t < 30 && !row && !chosen(); t++) {
+        await sleep(100);
+        row = shownItems().find((it) => !isCategory(it) && itemLabel(it) === answer);
+      }
+      const found = shownItems().map(itemLabel).slice(0, 6);
+      if (row && !chosen()) pressOn(row.querySelector('input[type="checkbox"], input[type="radio"]') || row.querySelector('[data-automation-id="promptOption"]') || row);
+      for (let t = 0; row && t < 20 && !chosen(); t++) await sleep(POLL_MS);
+      trace('search ' + answer + ': ' + JSON.stringify(found) + ', chosen ' + chosen());
+      if (chosen()) { close(); return true; }
+      setNative(el, '');
+      fire(el, 'input');
     }
     // Read whole only a list of categories: a flat one (a Field of Study's hundreds) is searched.
     const read = el.__jabTree ? { tree: el.__jabTree, whole: true }
