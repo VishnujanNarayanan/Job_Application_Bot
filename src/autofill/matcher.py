@@ -1921,6 +1921,9 @@ def _named_company(question: str, names: Any) -> bool:
     return norm(mask_company(question, names)).split().count("company") > norm(question).split().count("company")
 
 
+#: Places under sanctions or embargo: a legal declaration, never "I'm based there, yes".
+_SANCTIONED = re.compile(r"\b(sanction(s|ed)?|embargo(es|ed)?|restricted countr(y|ies)|north korea|crimea|donetsk|luhansk|cuba|iran|syria)\b")
+
 #: Asked by the company itself: is or was the applicant its employee ("company" is its name, masked).
 _EMPLOYED_HERE = re.compile(
     r"^(are|have|were|do|did) you (currently |ever |previously |presently |now |already )?(been )?"
@@ -1931,9 +1934,23 @@ _EMPLOYED_HERE = re.compile(
 #: Both tenses in one: "Are you currently or have you previously been directly employed, accepted an
 #: offer, or contracted with Intel or an Intel subsidiary?" (Intel's Workday, 2026-12-24).
 _EMPLOYED_HERE_EITHER = re.compile(
-    r"^(are|have|were|do) you (currently |presently |now |ever )?or (have|were|are|did) you (ever |previously |formerly |currently )*"
+    r"^(are|have|were|do) you (currently |presently |now |ever |previously |been )*or (have|were|are|did) you (ever |previously |formerly |currently |now )*"
     r"(been )?(directly )?(employed|worked|work|contracted|an employee)\b"
     r"(?!.*\b(competitors?|customers?|clients?|vendors?|partners?|auditors?|government)\b)[\w ]{0,60}? ?\b(at|for|with|by|of) (the )?company\b")
+
+#: Employment at a company named outright ("employed by Concentrix or a subsidiary?" on a job listed as
+#: "CNX", 2026-12-24). The name as written: its capital tells it from "a competitor" or "any agency".
+_EMPLOYED_BY_NAMED = re.compile(
+    r"^\W*(?:[Aa]re|[Hh]ave|[Ww]ere) you (?:(?:currently|presently|now|ever|previously|formerly|been|or|are|have|were|you|directly),? ?)*"
+    r"employed (?:by|at|with) (?:the )?([A-Z][\w&.'-]+)")
+
+
+def _employed_elsewhere(question: str, facts: Any) -> bool:
+    """Asked about a named company that is not the operator's own employer."""
+    m = _EMPLOYED_BY_NAMED.match(question or "")
+    own = norm(str(facts.values.get("current_company") or ""))
+    return bool(m and own and norm(m.group(1)) not in own.split())
+
 
 #: Past outside work for the company: "In the past 24 months, have you held any independent contractor
 #: or consultant roles with Blue Yonder?" (2026-12-24: the work-mode rule had said Yes).
@@ -2051,6 +2068,10 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     # is true" (I agree / I do not agree) was taken for the resume box and never asked (Palo Alto, 2026-12-24).
     matched = [(f, None if k == "resume" and f.get("options") and (f.get("type") or "") in _CHOICE_TYPES else k)
                for f, k in matched]
+    # "Are you living in or currently located in any of the sanctioned countries or regions?" (Amazon,
+    # 2026-12-24) got the "based in any place: Yes" rule: a false declaration. Never by that rule.
+    matched = [(f, None if k in ("based_in_place", "relocate", "relocation", "willing_to_relocate")
+                and _SANCTIONED.search(norm(f"{question_text(f)} {f.get('context') or ''}")) else k) for f, k in matched]
     # A date box is never a Yes / No question: "Start Date of Work Permit" got "Yes" from the work
     # permit words (HCLTech, 2026-12-16), and the site marked it invalid.
     matched = [(f, None if k in _YES_NO_KEYS and ((f.get("type") or "") == "date"
@@ -2071,6 +2092,8 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         # employment type": a follow-up to a No -- left empty, or its "None" / "Not applicable" option.
         matched = [(f, "employed_here_followup" if _EMPLOYED_FOLLOWUP.search(norm(mask_company(question_text(f), names)))
                     and _named_company(question_text(f), names) else k) for f, k in matched]
+    matched = [(f, "employed_here" if k in (None, "current_company") and {"yes", "no"} <= {norm(str(o)) for o in f.get("options") or []}
+                and _employed_elsewhere(question_text(f), facts) else k) for f, k in matched]
     matched = [(f, "employed_here" if k in (None, "skill_experience", "current_company")
                 and _EMPLOYED_HERE_PRONOUN.match(norm(question_text(f))) else k) for f, k in matched]
     # "If Yes, then provide your employee ID, else enter N/A" after "Have you worked with HCL in the
