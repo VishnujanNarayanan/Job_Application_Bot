@@ -1543,6 +1543,43 @@
   const isCategory = (it) => !it.querySelector('input') && !!it.querySelector('svg');
   const shownItems = () => [...document.querySelectorAll(PROMPT_ITEM)].filter(visible);
 
+  // The list draws its rows bit by bit, and only those in view: Citi's was read as "Advertising,
+  // Agency" the moment it opened (2026-12-24). Every row: waited for until no more come, then
+  // scrolled through. ``find``: stop at that row, left in view to be pressed.
+  const listScroller = () => [...document.querySelectorAll('[data-automation-id="activeListContainer"], [data-automation-id="activeListContainer"] *')]
+    .find((e) => e.clientHeight > 20 && e.scrollHeight > e.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+  async function everyItem(find) {
+    const seen = new Map();
+    const take = () => {
+      for (const it of shownItems()) {
+        const label = itemLabel(it);
+        if (label && !seen.has(label)) seen.set(label, isCategory(it));
+        if (find !== undefined && label === find) return it;
+      }
+      return null;
+    };
+    let hit = take();
+    for (let quiet = 0, t = 0; !hit && quiet < 4 && t < 20; t++) {
+      const n0 = seen.size;
+      await sleep(80);
+      hit = take();
+      quiet = seen.size === n0 ? quiet + 1 : 0;
+    }
+    const box = !hit && listScroller();
+    if (box) {
+      box.scrollTop = 0;
+      for (let t = 0; t < 40 && !hit; t++) {
+        await sleep(90);
+        hit = take();
+        if (hit || box.scrollTop + box.clientHeight >= box.scrollHeight - 2) break;
+        box.scrollTop += Math.max(30, box.clientHeight * 0.8);
+      }
+      if (!hit) { await sleep(90); hit = take(); }
+      if (!hit) box.scrollTop = 0;
+    }
+    return find !== undefined ? hit : [...seen].map(([label, category]) => ({ label, category }));
+  }
+
   // Read in parts when one field's 8 s are not enough (Accenture's nine categories): what was read
   // is kept for the page, and the next pass goes on from the next category.
   const promptTrees = new Map();
@@ -1556,17 +1593,17 @@
     const st = promptTrees.get(key) || { tree: null, done: new Set(), top: null };
     promptTrees.set(key, st);
     if (!st.top) {
-      st.top = shownItems().map((it) => ({ label: itemLabel(it), category: isCategory(it) }));
+      st.top = await everyItem();
       st.tree = st.top.filter((t) => !t.category).map((t) => ({ label: t.label, path: [] }));
     }
     for (const cat of st.top.filter((t) => t.category && !st.done.has(t.label))) {
       if (Date.now() >= deadline - 600) return { tree: st.tree, whole: false };
-      const item = shownItems().find((it) => itemLabel(it) === cat.label);
+      const item = await everyItem(cat.label);
       if (!item) return { tree: st.tree, whole: false };
       const before = listNow();
       pressOn(item.querySelector('[data-automation-id="promptOption"]') || item);
       if (!await until(() => listNow() && listNow() !== before, 2000)) return { tree: st.tree, whole: false };
-      for (const it of shownItems()) st.tree.push({ label: itemLabel(it), path: [cat.label] });
+      for (const it of await everyItem()) st.tree.push({ label: it.label, path: [cat.label] });
       st.done.add(cat.label);
       // Back to the top level: closed and opened again.
       el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -1635,12 +1672,13 @@
     if (tree && tree.length) {
       el.__jabTree = tree;
       const found = pickFromTree(tree, wants);
+      trace('tree ' + JSON.stringify(tree.slice(0, 60).map((t) => t.path.concat(t.label).join(' > '))));
       trace('tree of ' + tree.length + ' options; pick ' + JSON.stringify(found && [found.want, found.hit.path, found.hit.label]));
       if (!found) { close(); return false; }
       for (const step of [...found.hit.path, found.hit.label]) {
         let item = null;
-        for (let t = 0; t < 30 && !item; t++) {
-          item = shownItems().find((it) => itemLabel(it) === step);
+        for (let t = 0; t < 5 && !item; t++) {
+          item = await everyItem(step);
           if (!item) await sleep(POLL_MS);
         }
         if (!item) { trace('lost ' + step); close(); return false; }

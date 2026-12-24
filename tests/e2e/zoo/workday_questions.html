@@ -44,6 +44,9 @@ zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dat
   // ?tree=jll: JLL's (2026-12-18), its careers page under a "Company Website" category.
   const tree = /tree=jll/.test(location.search)
     ? {"Company Website": ["JLL Careers"], "Job Boards": ["LinkedIn", "Naukri"], "Referral": ["Employee Referral"]}
+    // ?tree=citi: two rows at first, the rest after a moment and only those in view (2026-12-24).
+    : /tree=citi/.test(location.search) ? {"Advertising": ["Billboard"], "Agency": ["Agency One", "Agency Two"], "Campus": ["Fair"],
+       "Employee": ["Referral"], "Event": ["Meetup"], "Social Media": ["Facebook"], "Website": ["Citi Careers Site", "Indeed"]}
     : {"Advertising & Marketing": ["Ad on Website", "Email"], "Job Boards": ["51job", "LinkedIn", "Naukri"],
        "Other": ["Acquisition or Accenture Affiliate", "Not Listed"], "Social Media": ["Facebook", "Twitter"]};
   const input = document.getElementById('source--source'), box = document.getElementById('srcbox');
@@ -57,7 +60,13 @@ zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dat
         + '<div data-automation-id="promptOption" data-automation-label="' + t + '">' + t + '</div>' + (kids ? '<span><svg width="8" height="8"></svg></span>' : '') + '</div>';
       row.addEventListener('click', () => setTimeout(() => kids ? show(kids.map((k) => [k, null])) : pick(t), 120)); list.appendChild(row); }
     document.body.appendChild(list); };
-  const top = () => show(Object.entries(tree));
+  const showLate = (items) => { show(items.slice(0, 2)); const list = document.querySelector('[data-automation-id="activeListContainer"]');
+    const rows = () => { const at = list.scrollTop; show(items); const now = document.querySelector('[data-automation-id="activeListContainer"]'); return now; };
+    setTimeout(() => { if (!list.isConnected) return; const full = rows(); full.style.cssText = 'height:90px;overflow-y:auto;position:relative';
+      const all = [...full.children]; const pad = document.createElement('div'); pad.style.height = all.length * 40 + 'px'; full.replaceChildren(pad);
+      const draw = () => { pad.replaceChildren(...all.filter((r, i) => { r.style.cssText = 'position:absolute;height:40px;top:' + i * 40 + 'px';
+        return i * 40 < full.scrollTop + 90 && i * 40 + 40 > full.scrollTop; })); }; full.addEventListener('scroll', draw); draw(); }, 200); };
+  const top = () => (/tree=citi/.test(location.search) ? showLate : show)(Object.entries(tree));
   // ?draft=1: a saved application shows its old answer, which Workday then drops (JLL 2026-12-18).
   if (/draft=1/.test(location.search)) { pick('Stale Answer'); setTimeout(() => { const ul = box.querySelector('ul'); if (ul) ul.remove(); }, 2500); }
   input.addEventListener('click', top);

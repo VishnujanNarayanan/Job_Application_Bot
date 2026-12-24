@@ -398,3 +398,13 @@ def test_a_list_that_fills_late_is_read_again_and_no_longer_asked(zoo) -> None:
     asked = page.evaluate("() => window.__jabFallbacks")
     assert [d["question"].rstrip("*").strip() for d in asked] == ["Dialect strength"], asked
     assert asked[0]["section"].startswith("Languages") and asked[0]["all_options"] == ["Select One", "Foo", "Bar"], asked
+
+
+def test_a_list_drawn_bit_by_bit_is_read_whole(zoo) -> None:
+    """Citi (2026-12-24): How Did You Hear was read as its first two rows ("Advertising", "Agency"),
+    none fit, and the job stopped. The rows still to come and those out of view are read too."""
+    zoo.job = {"found": True, "company": "Citi", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+    page = zoo.open("https://citi.wd5.myworkdayjobs.com/en-US/2/job/x/apply/applyManually?tree=citi", "workday_questions.html")
+    zoo.settle(page, 9000)
+    chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
+    assert chips == ["Citi Careers Site"], page.evaluate("() => window.__jabPromptTrace")
