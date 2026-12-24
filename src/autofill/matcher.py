@@ -312,6 +312,22 @@ def scale_pick(options: list[str]) -> str | None:
     return sorted(zip(ranks, real))[-2][1]
 
 
+_AGE_BELOW = re.compile(r"\b(?:under|below|younger than|less than)\s+(?:the age of\s+)?(\d{1,2})\b")
+_AGE_FROM = re.compile(r"\b(\d{1,2})\s*(?:years?(?: of age| old)?\s*)?(?:or|and)\s+(?:over|above|older)\b")
+
+
+def _age_statement(options: list[str], age: int) -> str | None:
+    """The one bracket written as a sentence that is true at this age ("I confirm that I am age 16 or
+    over, but under the age of 18"; Nike, 2026-12-24). None unless exactly one is."""
+    true = []
+    for o in options:
+        n = norm(o)
+        below, start = [int(x) for x in _AGE_BELOW.findall(n)], [int(x) for x in _AGE_FROM.findall(n)]
+        if (below or start) and all(age < x for x in below) and all(age >= x for x in start):
+            true.append(o)
+    return true[0] if len(true) == 1 else None
+
+
 def pick_option(options: list[str], candidates: list[Any]) -> str | None:
     """The form's own option for an answer, or None. Never the nearest guess."""
     placeholders = _table()[2]
@@ -1481,7 +1497,8 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         age = age_on(born, today)
         if key == "adult":
             return ("Yes" if age >= 18 else "No"), "fill"
-        return Answer(str(age), [age]), "fill"
+        said = _age_statement([str(o) for o in f.get("options") or []], age)
+        return Answer(str(age), [said, age] if said else [age]), "fill"
     if key in ("work_authorization", "sponsorship"):
         home = norm(str(v.get("citizenship") or ""))
         if not home:

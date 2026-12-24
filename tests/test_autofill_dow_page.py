@@ -57,3 +57,17 @@ def test_a_list_that_mentions_the_resume_is_a_question_not_the_upload(ftype) -> 
     assert ask([saved])["value"] == "I agree"
     upload = match_form([{"ref": "u", "label": "Resume/CV", "type": "file", "options": [], "required": True}], Facts(values={}, answers=[]), JOB)[0]
     assert upload["action"] == "resume"
+
+
+BRACKETS = ["I confirm that I am under the age of 16", "I confirm that I am age 16 or over, but under the age of 18",
+            "I confirm that I am age 18 or over"]
+
+
+@pytest.mark.parametrize("born, options, want", [
+    ("2002-05-09", BRACKETS, BRACKETS[2]), ("2010-01-01", BRACKETS, BRACKETS[1]), ("2012-01-01", BRACKETS, BRACKETS[0]),
+    ("2002-05-09", ["18-24", "25-34"], "18-24"),
+    ("2002-05-09", ["18 or over", "21 or over"], None),            # two are true: not guessed
+])
+def test_an_age_bracket_is_worked_out_from_the_birth_date(born, options, want) -> None:
+    f = [{"ref": "r", "label": "Please indicate your age bracket below:", "type": "combobox", "options": options, "required": True}]
+    assert match_form(f, Facts(values={"date_of_birth": born}, answers=[]), JOB, today=date(2026, 12, 24))[0].get("value") == want
