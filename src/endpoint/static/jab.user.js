@@ -551,6 +551,20 @@
     return ref;
   }
 
+  // One number per box, the same in every pass (its ref changes): a box filled in a later pass is
+  // no longer waiting for an answer (Dow's Degree, 2026-12-24: filled, and still asked).
+  const fieldNos = new WeakMap();
+  let fieldSeq = 0;
+  function fieldNo(el) {
+    if (!el) return 0;
+    if (!fieldNos.has(el)) fieldNos.set(el, ++fieldSeq);
+    return fieldNos.get(el);
+  }
+  function answeredNow(el) {
+    const at = el && fieldNos.get(el);
+    if (at) window.__jabFallbacks = window.__jabFallbacks.filter((x) => x.at !== at || x.answer !== null);
+  }
+
   // Where a question sits, for the AI that answers it: the heading over it and the other questions
   // under that heading, with what a list there already shows. "OVERALL" alone was answered from the
   // years of experience; it was a language's level (Genpact, 2026-12-24).
@@ -1340,6 +1354,12 @@
       if ((f.label || '').length < 50 && /^(your |current |previous |most recent )?(location|city|address|town|school|university|college|institut\w*|employer|company)( name)?\b/i.test(f.label || '')) { f.typeahead = true; continue; }
       try {
         const opts = await peekOptions(el);
+        // Only its "Select One": the list isn't there yet (Dow's Degree follows its School,
+        // 2026-12-24). Read again in the next passes, a few times at most.
+        if (opts.length && opts.every((o) => /^(-+ *)?((please )?(select|choose)( one| an option)?)?[ .-]*$/i.test(clean(o)))
+            && (el.__jabEmptyReads = (el.__jabEmptyReads || 0) + 1) <= 3) {
+          readLeft = true; f.later = true; continue;
+        }
         if (opts.length) { f.options = opts; r.options = opts; if (formButton && el.closest('fieldset')) el.__jabOptions = opts; } else f.typeahead = true;
       } catch (e) { /* left as it was */ }
     }
@@ -2179,14 +2199,14 @@
         // Nothing guessed: asked as it is; the box stays empty and the job waits.
         window.__jabFallbacks.push({ question: decision.question || '', answer: null,
           type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20),
-          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.el || (r.radios || [])[0]) });
+          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]) });
         totals.missing++;
         return mark(decision.ref, 'jab-missing', 'asked on Telegram');
       }
       if (fb !== null && fb !== undefined) {
         window.__jabFallbacks.push({ question: decision.question || '', answer: String(fb),
           type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20),
-          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.el || (r.radios || [])[0]) });
+          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]) });
         return apply(Object.assign({}, decision, { action: 'review', value: fb, fallback: true }), resume);
       }
     }
@@ -2264,6 +2284,7 @@
       totals.optional++;
       return mark(decision.ref, 'jab-optional', 'could not choose: ' + v);
     }
+    answeredNow(r.els[0]);
     if (a === 'review') {
       totals.review++;
       mark(decision.ref, 'jab-review', 'filled; please check');

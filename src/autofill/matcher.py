@@ -1172,6 +1172,9 @@ def _as_entry_field(f: dict[str, Any], v: dict[str, Any]) -> dict[str, Any]:
     return {**f, "group": f"Work Experience {idx + 1}", "label": f"{side} {f.get('label')}"}
 
 
+_ENTRY_DESCRIPTION = re.compile(r"((role|job|work|position) )?(description|responsibilities)( of (role|job|work|duties))?")
+
+
 def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | None:
     """A field inside "Work Experience 2" / "Education 1": that entry of the profile."""
     m = _SECTION.match(norm(f.get("group") or ""))
@@ -1221,7 +1224,10 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
                                 and not words & {"title", "employer", "company", "organization", "organisation", "designation"}):
         return ("Yes" if w["current"] else "No"), "fill"
     if "description" in words or "responsibilities" in words:
-        return None
+        # What the operator did there: never an answer saved for another question. Dow's "Role
+        # Description" got "I'm especially excited about ..." (2026-12-24), saved for LinkedIn's "What
+        # aspect of the role description interests you?". The resume says it; left empty.
+        return None, "unknown"
     if words & {"title", "position", "designation", "role"}:
         return w["title"], "fill"
     if words & {"company", "employer", "organization", "organisation"}:
@@ -2024,6 +2030,10 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
             # "ECTC upto 32LPA"): it steps aside and the rules answer (#290).
             asked = None
         f = _as_entry_field(f, facts.values)
+        what_done = bool(_ENTRY_DESCRIPTION.fullmatch(norm(f.get("label") or ""))
+                         and _SECTION.match(norm(f.get("group") or "")))
+        if what_done:
+            asked = None
         grouped = None if asked is not None and asked_score >= SAME else _group_answer(f, facts.values)
         if asked is not None and asked_score >= SAME:
             value = Answer(asked["answer"], asked.get("choose") or [], False)
@@ -2072,7 +2082,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                 and (m := _SAYS_NA.search(question)):
             # Nothing better known, and the question says what to enter when it doesn't apply.
             value, action, source = _na_form(m.group("val")), "review", "rule:says_na"
-        if value is None and action == "unknown" and question:
+        if value is None and action == "unknown" and question and not what_done:
             # Not a known key, or a known key with no value: the operator's own answers.
             own, score = _operator_answer(question, f.get("options"), facts, site, companies=names)
             if own is not None:

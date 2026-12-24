@@ -384,3 +384,15 @@ def test_a_draft_answer_that_goes_empty_is_filled_on_a_retry(zoo) -> None:
     page.evaluate("() => window.__jabRescan(true)")
     zoo.settle(page, 6000)
     assert chips() == ["JLL Careers"]
+
+
+def test_a_list_that_fills_late_is_read_again_and_no_longer_asked(zoo) -> None:
+    """Dow (2026-12-24): Degree held only "Select One" when read, was filled in a later pass, and was
+    still sent to Telegram. A question nothing answers is asked with the section it sits in."""
+    page = zoo.open("https://dow.wd1.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_late_list.html",
+                    auto={"jobId": "job-1", "noFiles": True, "neverSkip": True})
+    page.wait_for_timeout(5000)
+    assert "Bachelor" in page.inner_text("#deg")
+    asked = page.evaluate("() => window.__jabFallbacks")
+    assert [d["question"].rstrip("*").strip() for d in asked] == ["Dialect strength"], asked
+    assert asked[0]["section"].startswith("Languages") and asked[0]["all_options"] == ["Select One", "Foo", "Bar"], asked
