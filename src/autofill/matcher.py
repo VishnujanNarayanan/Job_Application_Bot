@@ -2091,6 +2091,9 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     # is true" (I agree / I do not agree) was taken for the resume box and never asked (Palo Alto, 2026-12-24).
     matched = [(f, None if k == "resume" and f.get("options") and (f.get("type") or "") in _CHOICE_TYPES else k)
                for f, k in matched]
+    # A Yes / No about a number is not the number's box ("Is your Aadhaar linked with your mobile
+    # number?", Concentrix 2026-12-24): the saved answers have it.
+    matched = [(f, None if k == "phone" and {"yes", "no"} <= {norm(str(o)) for o in f.get("options") or []} else k) for f, k in matched]
     # "Are you living in or currently located in any of the sanctioned countries or regions?" (Amazon,
     # 2026-12-24) got the "based in any place: Yes" rule: a false declaration. Never by that rule.
     matched = [(f, None if k in ("based_in_place", "relocate", "relocation", "willing_to_relocate")
