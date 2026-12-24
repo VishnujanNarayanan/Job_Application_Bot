@@ -16,6 +16,7 @@
 <div><label for="skills">Please list your domain skills:*</label><input id="skills" type="text" maxlength="60" aria-required="true"></div>
 <button type="button">Continue</button></main>
 <script>
+if (/draft=no/.test(location.search)) document.getElementById('rel-NO').checked = true;  // an earlier run's answer
 document.querySelectorAll('button[data-opts]').forEach((b) => { const ul = b.nextElementSibling;
   const shut = () => { ul.replaceChildren(); ul.setAttribute('aria-hidden', 'true'); b.setAttribute('aria-expanded', 'false'); };
   b.addEventListener('click', () => { if (b.getAttribute('aria-expanded') === 'true') return shut();

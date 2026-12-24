@@ -18,3 +18,11 @@ def test_amazon_dropdowns_radios_and_short_boxes(zoo) -> None:  # noqa: F811
     assert page.input_value("#skills") == "Data engineering with Python and SQL."
     sent = {f["label"].strip(" *"): f for name, body in zoo.calls if name == "/autofill/match" for f in body["fields"]}
     assert "Country/Region" in sent and sent["Are you willing to relocate?"]["options"] == ["Yes", "No"], list(sent)
+
+
+def test_a_saved_drafts_wrong_choice_is_answered_again(zoo) -> None:  # noqa: F811
+    """An earlier run's wrong answer stays ticked in Amazon's saved draft (2026-12-24)."""
+    zoo.job = {"found": True, "company": "Amazon", "role": "Data Engineer", "location": "Chennai, TN, IND"}
+    page = zoo.open(URL + "?draft=no", "amazon_basic.html", auto={"jobId": "job-1", "noFiles": True, "neverSkip": True})
+    zoo.settle(page, 3000)
+    assert (page.is_checked("#rel-YES"), page.is_checked("#rel-NO")) == (True, False)

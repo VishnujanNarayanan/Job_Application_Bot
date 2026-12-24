@@ -978,7 +978,12 @@
         continue;
       }
       const groupHad = g.els.some((e) => e.checked);
-      if (groupHad && !OVERWRITE) { g.els.forEach((e) => handled.add(e)); continue; }
+      // The bot's own saved draft at Amazon is answered again: an earlier run's wrong "Yes" to the
+      // sanctioned countries stayed ticked (2026-12-24). Once per page, and only for the bot.
+      const redoDraft = groupHad && g.type === 'radio' && AUTO && /(^|\.)atoz\.amazon(\.work)?$/.test(location.hostname)
+        && !g.els.some((e) => e.__jabRedone);
+      if (redoDraft) g.els.forEach((e) => { e.__jabRedone = true; });
+      if (groupHad && !OVERWRITE && !redoDraft) { g.els.forEach((e) => handled.add(e)); continue; }
       const opts = g.els.map(optionLabel);
       if (g.type === 'checkbox' && g.els.length === 1) {
         const el = g.els[0];
