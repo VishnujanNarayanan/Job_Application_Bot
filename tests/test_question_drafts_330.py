@@ -9,7 +9,9 @@ from src.autoapply import drafts, questions
 def bot(monkeypatch, tmp_path):
     sent, learned, updates = [], [], []
     monkeypatch.setattr(questions, "STORE", tmp_path / "questions.json")
+    monkeypatch.setattr(questions, "auto_answer_on", lambda: False)  # these test asking; auto-answer has its own tests
     monkeypatch.setenv("TELEGRAM_QUESTIONS_BOT_TOKEN", "t")
+    monkeypatch.delenv("QUESTIONS_RELAY_URL", raising=False)  # the laptop's relay: never in tests
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
 
     def call(method, **payload):
@@ -262,3 +264,40 @@ def test_an_answer_that_begins_one_option_is_that_option() -> None:
     assert drafts._one_of("Yes", opts) == opts[1]
     assert drafts._one_of("No", opts) == opts[2]
     assert drafts._one_of("Yes", ["Yes, full time", "Yes, part time", "No"]) is None  # two begin so
+
+
+# --- answered on the spot (operator, 2026-12-23) -------------------------------------------
+
+
+def test_a_suggested_answer_is_saved_at_once_and_the_operator_is_told(bot, monkeypatch) -> None:
+    sent, learned, _ = bot
+    monkeypatch.setattr(questions, "auto_answer_on", lambda: True)
+    monkeypatch.setattr(drafts, "draft", lambda q, job=None: {"answer": "Yes", "source": "facts", "by": "llm"})
+    ids = questions.ask([{"question": "Are you willing to work from Hyderabad?", "options": ["Yes", "No"]}], JOB)
+    assert questions.unanswered(ids) == []
+    assert learned and learned[0]["value"] == "Yes"
+    text = next(p["text"] for m, p in sent if m == "sendMessage")
+    assert text.startswith("🤖 Answered for you (Acme — Data Engineer)") and "→ Yes" in text
+    q = questions.load()["questions"][0]
+    assert q["auto"] is True and q["by"] == "llm"
+
+
+def test_a_question_nothing_can_answer_is_still_asked(bot, monkeypatch) -> None:
+    sent, learned, _ = bot
+    monkeypatch.setattr(questions, "auto_answer_on", lambda: True)
+    monkeypatch.setattr(drafts, "draft", lambda q, job=None: None)
+    ids = questions.ask([{"question": "Does any near relative work here?", "options": ["Yes", "No"]}], JOB)
+    assert questions.unanswered(ids) == ids
+    assert not learned
+    assert not any("Answered for you" in p.get("text", "") for m, p in sent)
+
+
+def test_open_questions_are_answered_by_the_backlog_pass(bot, monkeypatch) -> None:
+    sent, learned, _ = bot
+    monkeypatch.setattr(questions, "auto_answer_on", lambda: False)
+    monkeypatch.setattr(drafts, "draft", lambda q, job=None: {"answer": "15", "source": "facts", "by": "llm"})
+    ids = questions.ask([{"question": "Notice period in days?"}], JOB)
+    assert questions.unanswered(ids) == ids          # asked, as before
+    answered, left = questions.answer_open()
+    assert (answered, left) == (1, 0)
+    assert learned[-1]["value"] == "15"

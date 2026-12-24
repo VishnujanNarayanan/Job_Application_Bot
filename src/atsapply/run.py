@@ -41,6 +41,7 @@ STATE = ROOT / "data" / "atsapply" / "state.json"
 LOCK = ROOT / "data" / "atsapply" / "loop.lock"
 HOME = "about:blank"
 MAX_ATTEMPTS = 3
+MAX_REFUSALS = 6  # refusals naming a newly required field, not counted as tries (see report)
 #: Tried again (3 tries within a day). Every other outcome is final: closed, needs an
 #: account, a CAPTCHA or an emailed code (a person must step in), applied, and
 #: "unconfirmed" (Submit was pressed: never sent twice).
@@ -223,7 +224,8 @@ def _label(job: dict) -> str:
 def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     """Keep the outcome in the state and tell the operator on Telegram (the LinkedIn bots for now)."""
     from src.autoapply import questions
-    from src.autoapply.run import _defaults_text, mark_applied, notify, notify_photo, notify_review
+    from src.autoapply.run import _defaults_text, mark_applied, notify_photo, tell
+    from src.match_status import plain, when
 
     now = datetime.now().astimezone()
     if outcome.status == "waiting" and (again := questions.answered_before(outcome.asks, job)):
@@ -233,58 +235,93 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     if outcome.status == "waiting":
         # Unapplied until answered: not "tried", so it is applied once every answer is in.
         qids = questions.ask(outcome.asks, job)
-        notify_photo(f"⏳ Not applied yet ({_label(job)}): {_title(job)}\nWaiting for your answer on the questions bot:\n"
-                     + "\n".join("• " + q[:120] for q in outcome.questions[:5]) + f"\n{job['url']}", outcome.screenshot)
+        if questions.unanswered(qids):  # nothing could answer these: the operator is asked
+            tell(job["job_id"], f"❓ Job Bot ({_label(job)}) is waiting on your answer on the questions bot:\n"
+                 + "\n".join("• " + plain(q[:120]) for q in outcome.questions[:5]),
+                 f"⚠️ Not applied yet ({_label(job)}): {_title(job)}\nNo answer found for:\n"
+                 + "\n".join("• " + q[:120] for q in outcome.questions[:5])
+                 + f"\nAnswer it on the questions bot.\n{job['url']}", photo=outcome.screenshot)
         state.setdefault("waiting", {})[job["job_id"]] = {"job": job, "questions": qids, "since": now.isoformat()}
         save_state(state)
         return
     state.get("waiting", {}).pop(job["job_id"], None)
     key = "dry_tried" if dry else "tried"
     before = state.get(key, {}).get(job["job_id"], {})
+    attempts = int(before.get("attempts") or 0) + 1
+    # A refusal that names a field the bot hadn't been told was required (Ashby shows some required
+    # questions as optional) is progress, not a failed try: the field is now known as required and is
+    # answered next time. GridUnity used its 3 tries on three such fields (2026-12-23). At most
+    # MAX_REFUSALS of these, so a form that keeps refusing still stops.
+    refusals = int(before.get("refusals") or 0)
+    named = {q for q in outcome.questions or [] if q.startswith("Now required: ")}
+    if outcome.status == "skipped" and named and not named <= set(before.get("questions") or []) \
+            and refusals < MAX_REFUSALS:
+        attempts, refusals = attempts - 1, refusals + 1
     record = {"status": outcome.status, "detail": outcome.detail, "at": before.get("at") or now.isoformat(),
-              "attempts": int(before.get("attempts") or 0) + 1, "last": now.isoformat(), "site": job["site"],
+              "attempts": attempts, "refusals": refusals, "last": now.isoformat(), "site": job["site"],
               "role": job["role"], "company": job["company"], "screenshot": outcome.screenshot,
-              "questions": outcome.questions}
+              "questions": outcome.questions, "resume": getattr(outcome, "resume", "")}
     state.setdefault(key, {})[job["job_id"]] = record
     title, label = _title(job), _label(job)
     retry = ""
+    again = outcome.status in RETRY_STATUSES and record["attempts"] < MAX_ATTEMPTS
     if outcome.status in RETRY_STATUSES:
         n = record["attempts"]
-        retry = f"\nTried {n} of {MAX_ATTEMPTS}; " + ("it will try again." if n < MAX_ATTEMPTS else "it won't try again.")
+        if record["refusals"] > int(before.get("refusals") or 0):
+            again = True
+            retry = "\nThe site named a required field it hadn't shown as required; it will try again with it."
+        else:
+            retry = f"\nTried {n} of {MAX_ATTEMPTS}; " + ("it will try again." if n < MAX_ATTEMPTS else "it won't try again.")
+    why = plain(outcome.detail)
+    shot = dict(title=f"{label}: {title}", photo=outcome.screenshot)
     if outcome.status == "applied":
         mark_applied(job["job_id"])
         day = now.strftime("%Y-%m-%d")
         today = state.setdefault("days", {}).setdefault(day, {"applied": 0})
         today["applied"] = int(today.get("applied", 0)) + 1
+        defaults = _defaults_text(outcome.defaults)
         text = (f"✅ Applied ({label}): {title}\n{job['url']}\nApplied on company sites today: {today['applied']}"
-                + _defaults_text(outcome.defaults))
-        if outcome.review or outcome.review_text:
-            notify_review(text, outcome.review, outcome.review_text, job["job_id"])
-        else:
-            notify(text)
+                + defaults)
+        tell(job["job_id"], f"✅ Applied by Job Bot ({label}), {when(now)}" + (f"\n{plain(defaults)}" if defaults else ""),
+             text, title=f"Applied ({label}): {title}", shots=outcome.review, review_text=outcome.review_text,
+             photo=None if (outcome.review or outcome.review_text) else outcome.screenshot)
     elif outcome.status == "dry_run":
         notify_photo(f"🧪 Dry run ({label}), ready to submit: {title}\n{job['url']}", outcome.screenshot)
     elif outcome.status == "ineligible":
-        notify_photo(f"🚫 Not applied ({label}): {title}\nWhy: {outcome.detail}.\n{job['url']}", outcome.screenshot)
+        tell(job["job_id"], f"🚫 Job Bot didn't apply ({label}): {why}",
+             f"🚫 Not applied ({label}): {title}\nWhy: {outcome.detail}.\n{job['url']}", **shot)
     elif outcome.status == "closed":
-        log.info("atsapply_closed", job_id=job["job_id"])  # nothing to tell: the job is gone
+        log.info("atsapply_closed", job_id=job["job_id"])  # no message: the job is gone
+        tell(job["job_id"], f"🚫 Closed: {label} says the job is no longer open", None)
     elif outcome.status == "login":
-        notify_photo(f"🔒 Not applied ({label}): {title}\nThe site wants an account first; apply by hand if you want it.\n"
-                     f"{job['url']}", outcome.screenshot)
+        tell(job["job_id"], f"✋ Apply by hand: {label} wants an account first",
+             f"🔒 Not applied ({label}): {title}\nThe site wants an account first; apply by hand if you want it.\n"
+             f"{job['url']}", **shot)
     elif outcome.status == "captcha":
-        notify_photo(f"🧩 Not applied ({label}): {title}\nThe site showed a CAPTCHA; apply by hand if you want it.\n"
-                     f"{job['url']}", outcome.screenshot)
+        tell(job["job_id"], f"✋ Apply by hand: {label} showed a CAPTCHA",
+             f"🧩 Not applied ({label}): {title}\nThe site showed a CAPTCHA; apply by hand if you want it.\n"
+             f"{job['url']}", **shot)
     elif outcome.status == "email_code":
-        notify_photo(f"✉️ Not finished ({label}): {title}\nThe site emailed a code to confirm the application; "
-                     f"apply by hand if you want it.\n{job['url']}", outcome.screenshot)
+        tell(job["job_id"], f"✋ Apply by hand: {label} emailed a code to confirm the application",
+             f"✉️ Not finished ({label}): {title}\nThe site emailed a code to confirm the application; "
+             f"apply by hand if you want it.\n{job['url']}", **shot)
     elif outcome.status == "unconfirmed":
-        notify_photo(f"❓ Submitted? ({label}): {title}\nIt pressed Submit but saw no confirmation, so it won't try again. "
-                     f"Check your email for the company's confirmation.\n{job['url']}", outcome.screenshot)
-    elif outcome.status == "skipped":
-        qs = "\n".join("• " + q for q in outcome.questions[:6])
-        notify_photo(f"⏭ Not applied ({label}): {title}\nWhy: {outcome.detail}\n{qs}\n{job['url']}{retry}", outcome.screenshot)
+        tell(job["job_id"], f"❓ Submitted? Job Bot ({label}) pressed Submit but saw no confirmation; "
+             "check your email for the company's",
+             f"❓ Submitted? ({label}): {title}\nIt pressed Submit but saw no confirmation, so it won't try again. "
+             f"Check your email for the company's confirmation.\n{job['url']}", **shot)
     else:
-        notify_photo(f"⚠ Not applied ({label}): {title}\nWhy: {outcome.detail}\n{job['url']}{retry}", outcome.screenshot)
+        qs = "\n".join("• " + q for q in outcome.questions[:6]) if outcome.status == "skipped" else ""
+        head = "⏭" if outcome.status == "skipped" else "⚠"
+        if record["refusals"] > int(before.get("refusals") or 0):
+            status = f"⏳ Job Bot ({label}) will try again: the site named a required field it hadn't shown as required"
+        elif again:
+            status = f"⏳ Job Bot ({label}) will try again (tried {record['attempts']} of {MAX_ATTEMPTS}): {why}"
+        else:
+            status = f"✋ Apply by hand: Job Bot ({label}) couldn't: {why}"
+        tell(job["job_id"], status + ("\n" + plain(qs) if qs else ""),
+             f"{head} Not applied ({label}): {title}\nWhy: {outcome.detail}\n" + (f"{qs}\n" if qs else "")
+             + f"{job['url']}{retry}", **shot)
     save_state(state)
 
 
@@ -464,6 +501,26 @@ def site_loop(kind: str) -> None:
         time.sleep(idle)
 
 
+def mark_matches(kinds: list[str]) -> None:
+    """Each new match message says whether Job Bot will apply or it needs a hand application,
+    and one that aged out of the queue untried says so (#323). Never raises."""
+    from src import match_status
+
+    try:
+        with _state_locked():
+            state = load_state()
+        skip = set(state.get("tried", {})) | set(state.get("waiting", {}))
+        c = cfg()
+        hours = float(c.get("max_match_age_hours", 48))
+        held = [str(h).lower() for h in (c.get("hold_boards") or [])]
+        marked = match_status.mark_new(kinds, skip, held=held, hours=hours)
+        expired = match_status.expire_unreached(skip, hours=hours)
+        if marked or expired:
+            log.info("atsapply_matches_marked", marked=marked, expired=expired)
+    except Exception as exc:  # noqa: BLE001 - a status line never stops the bots
+        log.warning("atsapply_mark_failed", error=str(exc)[:300])
+
+
 def loop() -> None:
     """Non-stop while the laptop is on: one process (and Edge) per ATS in ``sites``, each
     started again if it stops. A site with many matches never holds up another. One copy at
@@ -496,6 +553,7 @@ def loop() -> None:
                     if pr is not None:
                         log.warning("atsapply_site_restart", site=k, code=pr.returncode)
                     procs[k] = subprocess.Popen(_cli("loop", "--site", k), env={**os.environ, "PYTHONUNBUFFERED": "1"})
+            mark_matches(kinds)
             time.sleep(30)
     finally:
         for pr in procs.values():

@@ -24,6 +24,8 @@ def sent(monkeypatch, tmp_path):
     monkeypatch.setattr(li, "notify", lambda t: out.append(("text", t)))
     monkeypatch.setattr(li, "notify_photo", lambda t, p: out.append(("photo", t)))
     monkeypatch.setattr(li, "notify_review", lambda t, s, r, j: out.append(("review", t)))
+    # An outcome edits the match message (#323): (kind, fallback message, status line).
+    monkeypatch.setattr(li, "tell", lambda job_id, status, fallback, **kw: out.append(("tell", fallback, status, kw)))
     monkeypatch.setattr(li, "mark_applied", lambda j: out.append(("marked", j)))
     return out
 
@@ -44,8 +46,10 @@ def test_applied_is_marked_counted_and_reported(sent) -> None:
     state: dict = {}
     runner.report(state, JOB, Outcome("applied", "ok", review=["x.png"], review_text="Name: Test"), dry=False)
     assert ("marked", JOB["job_id"]) in sent
-    kind, text = next(s for s in sent if s[0] == "review")
+    _, text, status, kw = next(s for s in sent if s[0] == "tell")
     assert text.startswith("✅ Applied (Greenhouse): Acme — Data Engineer")
+    assert status.startswith("✅ Applied by Job Bot (Greenhouse), ")
+    assert kw["shots"] == ["x.png"] and kw["review_text"] == "Name: Test"
     assert state["tried"][JOB["job_id"]]["status"] == "applied"
     assert list(state["days"].values())[0]["applied"] == 1
 
@@ -61,25 +65,43 @@ def test_a_closed_job_is_recorded_quietly(sent) -> None:
     state: dict = {}
     runner.report(state, JOB, Outcome("closed", "gone"), dry=False)
     assert state["tried"][JOB["job_id"]]["status"] == "closed"
-    assert sent == []
+    assert sent == [("tell", None, "🚫 Closed: Greenhouse says the job is no longer open", {})]  # no new message
 
 
 def test_a_waiting_job_is_asked_and_not_tried(sent, monkeypatch) -> None:
     import src.autoapply.questions as q
 
     monkeypatch.setattr(q, "ask", lambda asks, job: ["q1"])
+    monkeypatch.setattr(q, "unanswered", lambda ids: list(ids))  # nothing could answer it
     state: dict = {}
     runner.report(state, JOB, Outcome("waiting", "1 question", questions=["Notice period?"],
                                       asks=[{"question": "Notice period?"}]), dry=False)
     assert state["waiting"][JOB["job_id"]]["questions"] == ["q1"]
     assert "tried" not in state
-    assert sent[0][1].startswith("⏳ Not applied yet (Greenhouse)")
+    assert sent[0][1].startswith("⚠️ Not applied yet (Greenhouse)")
+    assert sent[0][2] == "❓ Job Bot (Greenhouse) is waiting on your answer on the questions bot:\n• Notice period?"
+
+
+def test_a_job_whose_questions_were_answered_on_the_spot_sends_no_alert(sent, monkeypatch) -> None:
+    import src.autoapply.questions as q
+
+    monkeypatch.setattr(q, "ask", lambda asks, job: ["q1"])
+    monkeypatch.setattr(q, "unanswered", lambda ids: [])  # the AI answered it
+    state: dict = {}
+    runner.report(state, JOB, Outcome("waiting", "1 question", questions=["Notice period?"],
+                                      asks=[{"question": "Notice period?"}]), dry=False)
+    assert state["waiting"][JOB["job_id"]]["questions"] == ["q1"]  # picked up as ready on the next pass
+    assert sent == []
 
 
 def test_failures_say_how_many_tries_are_left(sent) -> None:
     state: dict = {}
     runner.report(state, JOB, Outcome("error", "no Submit button found"), dry=False)
     assert "Tried 1 of 3; it will try again." in sent[-1][1]
+    assert sent[-1][2] == "⏳ Job Bot (Greenhouse) will try again (tried 1 of 3): no Submit button found"
+    for _ in range(2):
+        runner.report(state, JOB, Outcome("error", "no Submit button found"), dry=False)
+    assert sent[-1][2] == "✋ Apply by hand: Job Bot (Greenhouse) couldn't: no Submit button found"
 
 
 def test_each_ats_has_its_own_edge(monkeypatch) -> None:
@@ -213,3 +235,26 @@ def test_an_empty_queue_opens_no_edge(monkeypatch) -> None:
     monkeypatch.setattr(edge, "attached", lambda: opened.append(1))
     assert runner._work(lambda: [], dry=True) == []
     assert opened == []
+
+
+def test_a_refusal_naming_a_new_required_field_is_not_a_used_try(sent) -> None:
+    state: dict = {}
+    for n in range(3):
+        runner.report(state, JOB, Outcome("skipped", "the site refused the form",
+                                          questions=[f"Now required: Question {n}?"]), dry=False)
+    rec = state["tried"][JOB["job_id"]]
+    assert rec["attempts"] == 0 and rec["refusals"] == 3
+    assert "it will try again with it" in sent[-1][1]
+    assert sent[-1][2].startswith("⏳ Job Bot (Greenhouse) will try again: the site named a required field")
+    # the same field refused again: no progress, a try is used
+    runner.report(state, JOB, Outcome("skipped", "the site refused the form", questions=["Now required: Question 2?"]), dry=False)
+    assert state["tried"][JOB["job_id"]]["attempts"] == 1
+
+
+def test_refusals_stop_counting_as_progress_after_the_ceiling(sent) -> None:
+    state: dict = {}
+    for n in range(runner.MAX_REFUSALS + 2):
+        runner.report(state, JOB, Outcome("skipped", "the site refused the form",
+                                          questions=[f"Now required: Q{n}?"]), dry=False)
+    rec = state["tried"][JOB["job_id"]]
+    assert rec["refusals"] == runner.MAX_REFUSALS and rec["attempts"] == 2

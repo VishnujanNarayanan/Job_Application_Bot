@@ -58,6 +58,11 @@ log = structlog.get_logger(__name__)
 
 UA = "Mozilla/5.0 (job-application-bot; personal use)"
 PAUSES = (120, 600)  # seconds after the 1st and 2nd 429; the 3rd stops the lane
+# A browser lane (ats_poll.browser) is throttled now and then, not blocked (runner probe,
+# 2026-12-21: 3 scattered 429s in 23 requests stopped it after 7 boards under PAUSES). It waits
+# a little and asks again, and stops only when that many 429s come in a row (operator, 2026-12-22).
+BROWSER_PAUSE_S = 30
+BROWSER_STOP_AFTER = 3
 SAFE_DELAY = 1.0  # a lane's delay after any 429
 TIMEOUT = 40
 TIER_HOURS = {"hot": 1.0, "active": 3.0, "quiet": 12.0}
@@ -75,6 +80,9 @@ EMPTY_ONCE = "empty list (held open once)"
 CANARY = "zzqx-no-such-board-7f3k"
 # Oracle's canary is a real site: Oracle's own careers site.
 ORACLE_CANARY = "eeho.fa.us2.oraclecloud.com/CX_45001"
+WORKDAY_CANARY_RETRY_S = 30  # wait before asking the Workday canary a second time after a 429
+# The browser lane's Workday canary: a real, stable board (Workday's own careers site).
+WORKDAY_REAL_CANARY = "workday/wd5/Workday"
 
 
 class LaneStopped(Exception):
@@ -92,9 +100,14 @@ class Lane:
         # Characters of response body read, to show what 304s save (#112).
         self.bytes = 0
         self.throttled = 0
+        self.streak = 0  # 429s in a row; any other answer resets it
+        # The last answer's status (-1: network error), for the canary's log line (#381).
+        self.last_status: int | None = None
         self._last = 0.0
         # One lane only, never split across hosts (``ats_poll.slow``: Workday, 2026-12-18).
         self.single = False
+        # Requests made from a real browser page (``ats_poll.browser``, #343/#381).
+        self.browser = False
         if get is None or post is None:
             session = requests.Session()
             session.headers["User-Agent"] = UA
@@ -130,14 +143,24 @@ class Lane:
                 r = send(url, timeout=TIMEOUT, **extra)
                 status, body = r.status_code, r.text
             except requests.RequestException:
+                self.last_status = -1
                 return -1, "", None
+            self.last_status = status
             self.bytes += len(body)
             if status != 429:
+                self.streak = 0
                 return status, body, (getattr(r, "headers", None) or {}).get("ETag")
             self.throttled += 1
+            self.streak += 1
             self.delay = max(self.delay, SAFE_DELAY)
             if not patient:
                 return status, body, None
+            if self.browser:
+                if self.streak >= BROWSER_STOP_AFTER:
+                    raise LaneStopped(self.name)
+                log.warning("ats_throttled", ats=self.name, pause_s=BROWSER_PAUSE_S, in_a_row=self.streak)
+                self.sleep(BROWSER_PAUSE_S)
+                continue
             if self.throttled > len(PAUSES):
                 raise LaneStopped(self.name)
             log.warning("ats_throttled", ats=self.name, pause_s=PAUSES[self.throttled - 1])
@@ -450,6 +473,8 @@ def _fetch_successfactors(lane: Lane, board: Board, res: BoardResult, *, max_pag
     oldest = datetime.now(timezone.utc) - timedelta(days=7)
     for page in range(max_pages):
         status, body, _ = lane.fetch(ats.list_url("successfactors", board.board_id), body=ats.sf_search_body(page))
+        if status == 401 and page == 0:   # a classic site: the JSON search is off (#371)
+            return _fetch_sf_classic(lane, board, res, max_pages=max_pages)
         if status != 200:
             res.error = f"HTTP {status}"
             return res
@@ -458,6 +483,34 @@ def _fetch_successfactors(lane: Lane, board: Board, res: BoardResult, *, max_pag
         dated = [p.posted_at for p in rows if p.posted_at]
         # Newest first: once a page reaches postings older than a week, stop.
         if not rows or (dated and min(dated) < oldest) or (page + 1) * ats.SF_PAGE >= ats.sf_total(json.loads(body)):
+            break
+    res.complete = False
+    return res
+
+
+SF_CLASSIC_UNDATED_PAGES = 8   # a site with no dates (EY): its newest 200 India jobs
+
+
+def _fetch_sf_classic(lane: Lane, board: Board, res: BoardResult, *, max_pages: int) -> BoardResult:
+    """A classic SuccessFactors career site (#371): the HTML search for India,
+    newest first, until postings are older than a week, the total, or the page
+    cap (8 pages when the site shows no dates). Never complete, like the JSON one."""
+    oldest = datetime.now(timezone.utc) - timedelta(days=7)
+    start = 0
+    for page in range(max_pages):
+        status, body = lane.get(ats.sf_classic_url(board.board_id, start))
+        if status != 200:
+            res.error = f"HTTP {status}"
+            return res
+        rows = ats.parse_sf_classic(board.board_id, body)
+        if page == 0 and not rows and "jobTitle-link" not in body and "data-row" not in body:
+            res.error = "not a SuccessFactors search page"
+            return res
+        res.postings += [p for p in rows if p.country == "IN" or ats.place(p) != "elsewhere"]
+        dated = [p.posted_at for p in rows if p.posted_at]
+        start += len(rows)
+        if (not rows or (dated and min(dated) < oldest) or start >= ats.sf_classic_total(body)
+                or (not dated and page + 1 >= SF_CLASSIC_UNDATED_PAGES)):
             break
     res.complete = False
     return res
@@ -546,16 +599,19 @@ def fetch_detail(lane: Lane, posting: ats.Posting) -> bool:
     return True
 
 
-def run_lanes(lanes: dict[str, Lane], work: dict[str, list], fn: Callable, budget_s: float | None) -> list:
+def run_lanes(lanes: dict[str, Lane], work: dict[str, list], fn: Callable, budget_s: float | None,
+              budgets: dict[str, float] | None = None) -> list:
     """``fn(lane, item)`` over each ATS's items, one thread per ATS; returns
-    ``(item, result)`` pairs. Items a lane did not reach are left out."""
+    ``(item, result)`` pairs. Items a lane did not reach are left out.
+    ``budgets``: seconds for an ATS of its own ({"workday": 2400}), else ``budget_s``."""
     out: dict[str, list] = {name: [] for name in work}
     started = time.monotonic()
 
     def run(name: str) -> None:
         lane = lanes[name]
+        limit = (budgets or {}).get(name.split("#", 1)[0], budget_s)
         for item in work[name]:
-            if budget_s is not None and time.monotonic() - started > budget_s:
+            if limit is not None and time.monotonic() - started > limit:
                 log.info("ats_lane_budget_reached", ats=name, done=len(out[name]), of=len(work[name]))
                 break
             try:
@@ -618,8 +674,19 @@ def canary_ok(lane: Lane) -> bool:
     Anything else (429, 403, a 200 with jobs, a network error) means the ATS
     is not answering normally."""
     if lane.name == "workday":
-        board = f"{CANARY}/wd5/External"
-        status, _body, _ = lane.fetch(ats.list_url("workday", board), patient=False, body=ats.workday_search())
+        # Through a real browser (ats_poll.browser) a made-up tenant's page is sent to Workday's
+        # maintenance page, the same as a real outage (run 2026-12-21): ask a real, stable board
+        # instead and expect its job list, as Oracle's canary does.
+        real = getattr(lane, "browser", False)
+        board = WORKDAY_REAL_CANARY if real else f"{CANARY}/wd5/External"
+        status, body, _ = lane.fetch(ats.list_url("workday", board), patient=False, body=ats.workday_search())
+        if status == 429:
+            # A fresh runner's very first Workday request is often refused, the next ones
+            # answered (probes, 2026-12-21): ask once more before skipping Workday for the run.
+            lane.sleep(WORKDAY_CANARY_RETRY_S)
+            status, body, _ = lane.fetch(ats.list_url("workday", board), patient=False, body=ats.workday_search())
+        if real:
+            return status == 200 and '"jobPostings"' in body
         return status in (404, 422)
     if lane.name in ("successfactors", "avature", "phenom", "xmlfeed", "goldman"):
         # Employer-hosted sites: no shared "no such board" answer to ask for.
@@ -651,7 +718,8 @@ def canary_ok(lane: Lane) -> bool:
 
 
 def fetch_lists(boards: list[Board], lanes: dict[str, Lane], *, budget_s: float,
-                sr_max_pages: int = 30, delay: float = 1.0, stats=None, parallel: int = 1) -> list[BoardResult]:
+                sr_max_pages: int = 30, delay: float = 1.0, stats=None, parallel: int = 1,
+                budgets: dict[str, float] | None = None) -> list[BoardResult]:
     """Each ATS's boards; an ATS whose canary fails is skipped for the run
     (its boards stay due)."""
     by_ats: dict[str, list] = {}
@@ -660,12 +728,14 @@ def fetch_lists(boards: list[Board], lanes: dict[str, Lane], *, budget_s: float,
     for name in list(by_ats):
         lanes.setdefault(name, Lane(name, delay))
         if not canary_ok(lanes[name]):
-            log.error("ats_canary_failed", ats=name, boards_left_due=len(by_ats[name]))
+            log.error("ats_canary_failed", ats=name, boards_left_due=len(by_ats[name]),
+                      status=getattr(lanes[name], "last_status", None))
             if stats is not None:
                 stats.atses_skipped.append(name)
             del by_ats[name]
     work = split_by_host(by_ats, lanes, parallel=parallel, delay=delay)
-    pairs = run_lanes(lanes, work, lambda lane, b: fetch_board(lane, b, sr_max_pages=sr_max_pages), budget_s)
+    pairs = run_lanes(lanes, work, lambda lane, b: fetch_board(lane, b, sr_max_pages=sr_max_pages), budget_s,
+                      budgets=budgets)
     return [res for _b, res in pairs]
 
 

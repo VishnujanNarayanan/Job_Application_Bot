@@ -45,6 +45,7 @@ from src.autofill.facts import load_facts
 from src.autofill.learn import record_submission
 from src.autofill.matcher import ats_of, match_form
 from src.config import resolve_endpoint_base_url, settings
+from urllib.parse import quote  # a job id may hold a space ("ashby-par technology-...", 2026-12-23)
 
 log = structlog.get_logger(__name__)
 
@@ -346,7 +347,7 @@ def match(req: MatchRequest, request: Request,
     resume = None
     if any(d["action"] == "resume" for d in decisions):
         if req.job_id:
-            resume = {"url": f"{_base_url(request)}/resume/{req.job_id}.pdf",
+            resume = {"url": f"{_base_url(request)}/resume/{quote(req.job_id, safe='')}.pdf",
                       "filename": settings.resume_filename}
         elif DEFAULT_RESUME.is_file():
             # No job tag (a form opened by hand): the operator's general resume (#215 A2).

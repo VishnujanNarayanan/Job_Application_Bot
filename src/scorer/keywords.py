@@ -327,13 +327,15 @@ def _without_never(tok: str, norm_text: str) -> str:
     return norm_text
 
 
-def matches(tok: str, norm_text: str) -> bool:
+def matches(tok: str, norm_text: str, *, sense: bool = True) -> bool:
     """``hit``, widened by spelling rules and keyword families. ``norm_text`` MUST
     already be normalised.
 
     A sense skill ("Oracle", "Windows", "Power") in one of the operator's own
     profile lines counts only where the line uses it in its skill sense
-    (``registry.shown_in_profile``)."""
+    (``registry.shown_in_profile``). ``sense=False`` skips that judgement: the
+    words alone decide (the profile's own phrase checks, which must give the same
+    answer whether or not the line was registered before)."""
     keys = match_keys(tok)
     # A longer name that is another product or field (config/keyword_never.yaml,
     # #191) does not prove the skill inside it: "Azure DevOps" is not Azure.
@@ -341,6 +343,8 @@ def matches(tok: str, norm_text: str) -> bool:
     found = hit(tok, norm_text) or (bool(keys) and not keys.isdisjoint(_ngram_keys(norm_text)))
     if not found:
         return False
+    if not sense:
+        return True
     from src.state import registry
 
     if registry.shown_in_profile(tok, norm_text) is not False:

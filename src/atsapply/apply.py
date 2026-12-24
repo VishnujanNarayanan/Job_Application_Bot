@@ -28,6 +28,7 @@ from pathlib import Path
 from src.atsapply import demanded, sites
 from src.autoapply.linkedin import ENDPOINT, GM_SHIM, SCRIPT, Outcome, _forward
 from src.config import settings
+from urllib.parse import quote  # a job id may hold a space ("ashby-par technology-...", 2026-12-23)
 
 log = structlog.get_logger(__name__)
 
@@ -193,7 +194,7 @@ def _upload_resume(page, job_id: str, selector: str = "input[type=file]") -> Non
     import urllib.request
 
     try:
-        with urllib.request.urlopen(f"{ENDPOINT}/resume/{job_id}.pdf", timeout=60) as r:
+        with urllib.request.urlopen(f"{ENDPOINT}/resume/{quote(job_id, safe='')}.pdf", timeout=60) as r:
             data = r.read()
         path = Path(tempfile.mkdtemp()) / settings.resume_filename
         path.write_bytes(data)
@@ -207,6 +208,58 @@ def _upload_resume(page, job_id: str, selector: str = "input[type=file]") -> Non
         time.sleep(4)  # the site reads the file (and may prefill from it)
     except Exception as exc:  # noqa: BLE001 - checked right after
         log.warning("atsapply_direct_upload_failed", job_id=job_id, error=str(exc)[:200])
+
+
+_BOX_FILES_JS = """async () => {
+    const roots = [document];
+    for (let i = 0; i < roots.length; i++)
+        for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
+    const b64 = async (x) => {
+        const buf = new Uint8Array(await x.arrayBuffer());
+        let s = '';
+        for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+        return btoa(s); };
+    const boxed = [];
+    for (const f of roots.flatMap(r => [...r.querySelectorAll('input[type=file]')]))
+        for (const x of (f.files || []))
+            if (/\\.pdf$/i.test(x.name) || x.type === 'application/pdf') boxed.push(await b64(x));
+    const attached = [];
+    for (const x of (window.__jabAttached || [])) attached.push(await b64(x));
+    return {boxed, attached}; }"""
+
+
+def resume_check(page, job_id: str) -> tuple[str, str]:
+    """Is the résumé in the form's upload box this job's tailored one (#353)? Every tailored PDF
+    has the same name, so the file's content is compared: its fingerprint against the job's PDF.
+    ("verified", fingerprint): the box holds it. ("attached", fingerprint): the site emptied its
+    box once read (Greenhouse), and what the userscript handed it was this job's. ("wrong", what
+    is there): never submitted. ("unread", why): nothing to read, or the PDF couldn't be fetched."""
+    import base64
+    import urllib.request
+
+    from src.resume_fingerprint import fingerprint
+
+    try:
+        found = page.evaluate(_BOX_FILES_JS) or {}
+        boxed = [fingerprint(base64.b64decode(b)) for b in found.get("boxed") or []]
+        attached = [fingerprint(base64.b64decode(b)) for b in found.get("attached") or []]
+    except Exception as exc:  # noqa: BLE001
+        return "unread", f"the upload box couldn't be read: {str(exc)[:80]}"
+    if not (boxed or attached):
+        return "unread", "no PDF in the upload box, none attached by the userscript"
+    try:
+        with urllib.request.urlopen(f"{ENDPOINT}/resume/{quote(job_id, safe='')}.pdf", timeout=60) as r:
+            mine = fingerprint(r.read())
+    except Exception as exc:  # noqa: BLE001
+        return "unread", f"the job's PDF couldn't be fetched: {str(exc)[:80]}"
+    if boxed:
+        if mine in boxed:
+            return "verified", mine
+        return "wrong", f"the PDF in the upload box ({', '.join(boxed)}) is not this job's ({mine})"
+    # The site emptied its box once it read the file (Greenhouse): what was handed to it.
+    if mine in attached:
+        return "attached", mine
+    return "wrong", f"the PDF attached ({', '.join(attached)}) is not this job's ({mine})"
 
 
 def stale_resume(text: str, stem: str, today=None) -> bool:
@@ -686,12 +739,23 @@ _SR_HOSTS = ("spl-autocomplete[id^=question_], spl-multiselect-autocomplete[id^=
 
 
 def _sr_items(page, host) -> list[str]:
-    """An autocomplete's options: open it (it lists all with no text typed), read, close."""
+    """An autocomplete's options: open it (it lists all with no text typed), read, close. The list
+    loads late: read until it shows (up to ~3 s), else clicked once more; an empty read made the
+    matcher answer a CTC list with the bare figure "6" (NielsenIQ, 2026-12-23)."""
     try:
-        host.locator("input").first.click(timeout=3000)
-        time.sleep(1.0)
         items = page.locator("spl-dropdown-item:visible")
-        out = [re.sub(r"\s+", " ", items.nth(i).text_content() or "").strip() for i in range(min(items.count(), 200))]
+        out: list[str] = []
+        for attempt in range(2):
+            host.locator("input").first.click(timeout=3000)
+            for _ in range(6):
+                time.sleep(0.5)
+                if items.count():
+                    break
+            out = [re.sub(r"\s+", " ", items.nth(i).text_content() or "").strip() for i in range(min(items.count(), 200))]
+            if out:
+                break
+            page.keyboard.press("Escape")
+            time.sleep(0.3)
         page.keyboard.press("Escape")
         time.sleep(0.3)
         return [o for o in out if o]
@@ -699,10 +763,54 @@ def _sr_items(page, host) -> list[str]:
         return []
 
 
+def _sr_match(page, job_id: str, fields: list[dict]) -> dict[str, dict]:
+    """The endpoint's decisions for SmartRecruiters fields, by ref."""
+    body = {"url": page.url, "job_id": job_id, "auto": True,
+            "fields": [{k: f[k] for k in ("ref", "label", "type", "options", "required")} for f in fields]}
+    r = _forward_ats({"url": f"{ENDPOINT}/autofill/match", "method": "POST",
+                      "headers": {"Content-Type": "application/json", "X-JAB": "1"}, "data": json.dumps(body)})
+    return {d["ref"]: d for d in json.loads(r.get("text") or "{}").get("decisions", [])}
+
+
+#: The form's own list of its questions (``sr-screening-questions-form``'s ``definition``):
+#: id -> {label, type}. A field's text is not its question: a currency box reads "USD" (its
+#: addon) and a date box its month list "Jan Feb ... Dec" (Miratech, Sopra Steria, 2026-12-23).
+_SR_DEFINITION_JS = """() => { const out = {}; const walk = (root) => {
+  for (const el of root.querySelectorAll('*')) {
+    if (el.shadowRoot) walk(el.shadowRoot);
+    if (el.tagName !== 'SR-SCREENING-QUESTIONS-FORM') continue;
+    try { for (const q of JSON.parse(el.getAttribute('definition') || '{}').questions || [])
+      out['question_' + q.id] = { label: q.label || '', type: q.type || '' }; } catch (e) {}
+  } }; walk(document); return out; }"""
+
+
+def _sr_definition(page) -> dict[str, dict]:
+    try:
+        return page.evaluate(_SR_DEFINITION_JS) or {}
+    except Exception:  # noqa: BLE001 - labels then come from the fields' own text
+        return {}
+
+
+def _sr_label(host, text: str, defs: dict[str, dict]) -> str:
+    """The question's label from the form's definition when the field is in it; a currency
+    question names its currency ("... (in USD)"), so the salary rules convert to it."""
+    d = defs.get(host.get_attribute("id") or "")
+    if not d or not d.get("label"):
+        return text
+    label = d["label"].strip()
+    if d.get("type") == "currency":
+        unit = re.sub(r"\s+", " ", host.locator("[slot=after], .c-spl-number-field-input-addon").first.text_content()
+                      if host.locator("[slot=after], .c-spl-number-field-input-addon").count() else "").strip()
+        if unit and unit.lower() not in label.lower():
+            label = f"{label} (in {unit})"
+    return label
+
+
 def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
     """Read, match and fill SmartRecruiters' question components. Returns what must be asked on
     Telegram (unknown questions, unsure answers), in the userscript's fallback / doubt shape."""
     hosts = page.locator(_SR_HOSTS)
+    defs = _sr_definition(page)
     found = []
     for i in range(hosts.count()):
         h = hosts.nth(i)
@@ -713,6 +821,7 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
             text = re.sub(r"\s+", " ", h.text_content() or "").strip()
             if not text:
                 text = re.sub(r"^select\s+", "", h.get_attribute("aria-label") or "", flags=re.I).strip()
+            text = _sr_label(h, text, defs)
             if not text:
                 continue
             required = h.get_attribute("required") is not None
@@ -738,11 +847,7 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
             continue
     if not found:
         return []
-    body = {"url": page.url, "job_id": job_id, "auto": True,
-            "fields": [{k: f[k] for k in ("ref", "label", "type", "options", "required")} for f in found]}
-    r = _forward_ats({"url": f"{ENDPOINT}/autofill/match", "method": "POST",
-                      "headers": {"Content-Type": "application/json", "X-JAB": "1"}, "data": json.dumps(body)})
-    decisions = {d["ref"]: d for d in json.loads(r.get("text") or "{}").get("decisions", [])}
+    decisions = _sr_match(page, job_id, found)
     asks = []
     for f in found:
         d = decisions.get(f["ref"]) or {}
@@ -754,6 +859,16 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
                 asks.append({"question": f["label"], "answer": None, "type": f["type"], "options": f["options"][:20]})
             continue
         ok = _sr_fill(page, hosts.nth(f["i"]), f, value, log)
+        if not ok and f["type"] in ("select", "multiselect"):
+            # The list read too early (or not at all): matched again against the list as it shows
+            # now, and filled once more (NielsenIQ's CTC bands got the bare "6", 2026-12-23).
+            listed = _sr_items(page, hosts.nth(f["i"]))
+            if listed and listed != f["options"]:
+                f = {**f, "options": listed}
+                again = _sr_match(page, job_id, [f]).get(f["ref"]) or {}
+                if again.get("action") in ("fill", "review") and again.get("value") not in (None, "", []):
+                    action, value = again["action"], again["value"]
+                    ok = _sr_fill(page, hosts.nth(f["i"]), f, value, log)
         if log:
             log.info("atsapply_smartrecruiters_question", question=f["label"][:80], value=str(value)[:60], filled=ok)
         if not ok:
@@ -1305,8 +1420,25 @@ def _sr_multi(page, host, value) -> bool:
         time.sleep(0.5)
         page.keyboard.press("Escape")
         time.sleep(0.3)
-        ok = ok and norm(texts[j]) in norm(re.sub(r"\s+", " ", host.text_content() or ""))
+        ok = ok and any(norm(t).startswith(norm(texts[j])) for t in _sr_tags(host))
     return ok
+
+
+#: The picks a multi-select shows: its chips (SPL-TAG) inside its shadow roots. Its plain text never
+#: holds them, so a pick that took was called failed (LinkedIn's "worked at LinkedIn or Microsoft?":
+#: "Not Applicable" picked, the job ended "a known answer didn't go in", 2026-12-23).
+_SR_TAGS_JS = """h => { const roots = [h]; if (h.shadowRoot) roots.push(h.shadowRoot); const out = [];
+  for (let i = 0; i < roots.length; i++) for (const el of roots[i].querySelectorAll('*')) {
+    if (el.shadowRoot) roots.push(el.shadowRoot);
+    if (el.tagName === 'SPL-TAG') out.push((el.textContent || '').replace(/\\s+/g, ' ').replace(/Remove[\\s\\S]*$/, '').trim()); }
+  return out; }"""
+
+
+def _sr_tags(host) -> list[str]:
+    try:
+        return [t for t in host.evaluate(_SR_TAGS_JS) if t]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _sr_fill(page, host, f: dict, value, log=None) -> bool:
@@ -2243,7 +2375,15 @@ def find_next(page):
 
 
 def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
-    """Apply to one job (``job``: job_id, site, url, apply_url). Never guesses."""
+    """Apply to one job (``job``: job_id, site, url, apply_url). Never guesses. The outcome says
+    which résumé the form carried (``resume``, #353)."""
+    note: dict = {}
+    outcome = _apply(page, job, dry_run=dry_run, log=log, note=note)
+    outcome.resume = note.get("resume", "")
+    return outcome
+
+
+def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
     job_id = job["job_id"]
     site = sites.SITES.get(sites.kind(job["site"]))
     if site is None:
@@ -2264,6 +2404,14 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         if captcha(page):  # a bot wall in place of the page (DataDome): a person's job, never retried
             return Outcome("captcha", "the site showed a CAPTCHA instead of the form",
                            record_failure(page, job_id, "captcha", "CAPTCHA instead of the form", job_url=job.get("url", "")))
+        # A page the site flow didn't recognise may be the site saying the job is gone (HCLTech's
+        # "You can't view this job because it's not available": 3 tries as "no form", 2026-12-23).
+        try:
+            gone = bool(sites.CLOSED.search(_text(page, 6000)))
+        except Exception:  # noqa: BLE001 - the page is read as a failure below
+            gone = False
+        if gone:
+            return Outcome("closed", "the site says the job is closed", _shot(page, job_id, "closed"))
         return _fail(page, job, "no-form", "error", "no application form found on the page")
     try:
         closed = page.evaluate(_COOKIES_JS)
@@ -2366,6 +2514,13 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
             _upload_resume(page, job["job_id"])
         if step == 0 and resume_attached(page, settings.resume_filename) is False:
             return _fail(page, job, "resume", "skipped", "the tailored resume did not upload")
+        if step == 0:
+            # Which résumé is in the box, by its content (#353): another job's never goes out.
+            seen, detail = resume_check(page, job_id)
+            note["resume"] = f"{seen} {detail}" if seen in ("verified", "attached") else seen
+            log.info("atsapply_resume_check", job_id=job_id, result=seen, detail=detail[:160])
+            if seen == "wrong":
+                return _fail(page, job, "resume-wrong", "skipped", "the resume in the upload box is not this job's")
         nxt = None
         if sites.kind(job["site"]) == "successfactors":
             # The step can redraw itself after a choice (a skeleton for a few seconds): Next is

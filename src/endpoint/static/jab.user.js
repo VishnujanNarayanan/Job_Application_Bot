@@ -1424,7 +1424,7 @@
     return local.length ? local : [...document.querySelectorAll('[role="option"]')].filter(visible);
   }
 
-  async function typeahead(el, search, full) {
+  async function typeahead(el, search, full, wider = true) {
     const want = n(search);
     // The rest of the answer ("Kerala", "India") tells "Kochi, Ernakulam, Keralam, IND" from "Kochi, JPN":
     // each of its words whose first three letters begin a word of the suggestion counts.
@@ -1463,6 +1463,15 @@
         el.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true }));
       }
       if (await pick(16) && await kept()) return true;
+    }
+    // The list knows no such city: some only list countries (Silver's Ashby location offers "India"
+    // and nothing for "Kochi", 2026-12-23). Try the wider parts of the answer, region then country.
+    if (wider) {
+      const parts = String(full).split(',').map((x) => x.trim()).filter(Boolean);
+      for (const part of parts.slice(1)) {
+        if (n(part) === want) continue;
+        if (await typeahead(el, part, part, false)) return true;
+      }
     }
     // No list came: keep the full answer typed, for a person to confirm.
     setNative(el, full);
@@ -1628,7 +1637,14 @@
 
   // Resume boxes already given the PDF on this page (page path + the box's question).
   const resumeSent = new Set();
-  const pdfFile = (blob, filename) => new File([blob], filename, { type: 'application/pdf' });
+  // Every PDF handed to the page is kept (window.__jabAttached): the bot fingerprints what went in
+  // when the site empties its box once read (Greenhouse), to record which résumé went (#353).
+  window.__jabAttached = window.__jabAttached || [];
+  const pdfFile = (blob, filename) => {
+    const file = new File([blob], filename, { type: 'application/pdf' });
+    if (window.__jabAttached.length < 5) window.__jabAttached.push(file);
+    return file;
+  };
 
   function attach(el, blob, filename) {
     const dt = new DataTransfer();
@@ -1677,6 +1693,19 @@
   // An "Upload a CV" / "+" button whose file input appears only in the dialog it
   // opens (SuccessFactors, iCIMS, Taleo attachment fields).
   const RESUME_WORDS = /\b(resume|résumé|cv|curriculum vitae)\b/i;
+  // The heading of the field an upload sits in names another document ("Cover Letter" over a box
+  // whose own words are only "Attach": Greenhouse put the resume in both, 2026-12-23).
+  const OTHER_DOCUMENT = /\b(cover(ing)? letter|motivation letter|photo|picture|transcript|certificate|portfolio)\b/i;
+  function notResumeUpload(el) {
+    let box = el;
+    for (let d = 0; box && d < 5; d++, box = box.parentElement) {
+      const head = clean(textOf(box)).slice(0, 120);
+      if (RESUME_WORDS.test(head)) return false;
+      if (OTHER_DOCUMENT.test(head)) return true;
+      if (head.length > 120) break;
+    }
+    return false;
+  }
   function uploadButtons() {
     const out = [];
     const seenBoxes = new Set();
@@ -2028,7 +2057,10 @@
     if (totals.review) bits.push(`<span class="k" style="background:#e0a000"></span>${totals.review} to check`);
     if (totals.missing) bits.push(`<span class="k" style="background:#d93025"></span>${totals.missing} required, no answer`);
     if (totals.optional) bits.push(`<span class="k" style="border:1px dashed #5b8def"></span>${totals.optional} optional, no answer`);
-    if (totals.unseen) bits.push(`<span class="k" style="border:1px dashed #9aa0a6"></span>${totals.unseen} not recognised (sent to Job Bot)`);
+    // SuccessFactors / SmartRecruiters draw their questions as components this script can't read:
+    // the bot fills them itself right after, so they are not "not recognised" (operator, 2026-12-23).
+    const botFills = /sapsf|successfactors|smartrecruiters/i.test(location.host);
+    if (totals.unseen) bits.push(`<span class="k" style="border:1px dashed #9aa0a6"></span>${totals.unseen} ` + (botFills ? 'left for Job Bot to fill' : 'not recognised (sent to Job Bot)'));
     if (totals.resume) bits.push(totals.resume);
     return (bits.join(' · ') || 'nothing to fill') + '<br><small>Review the form and submit it yourself.</small>';
   }
@@ -2050,6 +2082,7 @@
     const a = decision.action;
     if (a === 'skip') return;
     if (a === 'resume' && NO_FILES) return;  // auto-apply: the bot uploads the tailored PDF itself
+    if (a === 'resume' && el && notResumeUpload(el)) return;  // a cover letter's box never gets the resume
     if (a === 'resume') {
       // Once per field per page: Rippling empties its file input after it reads the resume (the
       // file lives on in its own chip), so every later scan saw an empty Resume box and sent it

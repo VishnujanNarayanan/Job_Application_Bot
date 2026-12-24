@@ -228,6 +228,22 @@ def _bucket_up(real: list[str], days: float) -> str | None:
     return best[1] if best else None
 
 
+def _bare_days_option(real: list[str], days: float) -> str | None:
+    """Options that are only numbers ("0", "15", "30"; Wipro's "Notice Period (in days)") are
+    days: the exact one, else the smallest above, never one picked by a shared digit (a saved
+    "0-15 days" took "0", 2026-12-21)."""
+    nums = []
+    placeholders = _table()[2]
+    for opt in real:
+        m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*", str(opt))
+        if m:
+            nums.append((float(m.group(1)), opt))
+        elif norm(opt) and norm(opt) not in placeholders:
+            return None  # a list that mixes in words is read by _duration_option / pick_option
+    above = sorted((n, o) for n, o in nums if n >= days)
+    return above[0][1] if above else None
+
+
 def _duration_option(real: list[str], days: float) -> str | None:
     """A duration against options in any unit: "15 days" picks "Less than 1 month"."""
     for opt in real:
@@ -330,7 +346,25 @@ def pick_option(options: list[str], candidates: list[Any]) -> str | None:
             return hit
         if hit := _polarity_option(real, c):
             return hit
+        if hit := _lead_option(real, str(cand)):
+            return hit
     return None
+
+
+_LEAD = re.compile(r"\s*(yes|no|maybe)\s*[-\u2013\u2014:,]\s*\S", re.IGNORECASE)
+
+
+def _lead_option(real: list[str], cand: str) -> str | None:
+    """An answer saved from another wording of the same list: "Yes - I'm looking forward to the
+    new office" against "Yes - I'm excited to work in the new office" (Nasuni's two adverts,
+    2026-12-23). Picked only when the answer and exactly one option open with the same
+    Yes / No / Maybe and a dash."""
+    m = _LEAD.match(cand)
+    if not m:
+        return None
+    lead = m.group(1).lower()
+    hits = [o for o in real if (n := _LEAD.match(o)) and n.group(1).lower() == lead]
+    return hits[0] if len(hits) == 1 else None
 
 
 # ---------------------------------------------------------------------------
@@ -346,7 +380,8 @@ _CURRENCY_OF = (("USD", r"\busd\b|\bus ?\$|\bdollars?\b|\$"), ("EUR", r"\beur\b|
                 ("GBP", r"\bgbp\b|\bpounds?\b|£"), ("AED", r"\baed\b|\bdirhams?\b"), ("SGD", r"\bsgd\b"),
                 ("AUD", r"\baud\b"), ("CAD", r"\bcad\b"), ("CHF", r"\bchf\b|\bfrancs?\b"),
                 ("SAR", r"\bsar\b"), ("QAR", r"\bqar\b"), ("HKD", r"\bhkd\b"), ("NZD", r"\bnzd\b"),
-                ("MYR", r"\bmyr\b|\bringgit\b"))  # not yen: ¥ is yuan too, asked
+                ("MYR", r"\bmyr\b|\bringgit\b"),
+                ("CNY", r"\bcny\b|\brmb\b|\byuan\b|\brenminbi\b"))  # by name only: ¥ is yen too, asked
 
 
 def _rates() -> dict[str, float]:
@@ -552,6 +587,29 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if not opt_in and (f.get("type") or "") in ("select", "combobox", "radio", "button") and opts_n <= {"yes", "no"} \
             and _AGREE_ASK.match(norm(f.get("label") or "")) and _POLICY.search(norm(f.get("label") or "")):
         return "consent_box"
+    # A notice to acknowledge (no question about the candidate), all kept on file as compliance
+    # (operator, 2026-12-15) -- these held jobs for days (2026-12-23):
+    #  - a list with one "I acknowledge ..." option among others (Octane's lie-detector notice:
+    #    "I acknowledge I received this notice / I do not reside in Massachusetts");
+    #  - a list whose options weren't read, under a notice ("The interview may be recorded ...",
+    #    "A Note on AI in the Hiring Process", "Have you read our Privacy Policy?"): "Yes" / "I acknowledge";
+    #  - a required single box under a notice ("... a clear background check", "update your spam filter").
+    lab_only = " ".join([f.get("label") or "", f.get("context") or ""])
+    if not opt_in and _is_notice(lab_only):
+        ftype = f.get("type") or ""
+        opts = [str(o) for o in f.get("options") or [] if not _PLACEHOLDER_OPTION.match(str(o))]
+        refusal = any(_REFUSE.search(o) and (_ACK_WORD.search(o) or _CONSENT_OPTION.search(o)) for o in opts)
+        # A compliance notice with an opt-out ("I understand and provide consent." / "I do not consent
+        # to a recorded interview.", EarnIn): required consent is given (operator, 2026-12-15). A plain
+        # "I agree / I do not agree" to something else (a background check) is still asked.
+        if refusal and f.get("required") and _COMPLIANCE.search(lab_only) and \
+                any(_ACK_WORD.search(o) and not _REFUSE.search(o) for o in opts):
+            refusal = False
+        if ftype in ("select", "combobox", "radio") and not refusal and (
+                any(_ACK_WORD.search(o) and not _REFUSE.search(o) for o in opts) or not opts):
+            return "consent_box"  # a list offering "I do not agree" is a real choice: asked
+        if ftype == "checkbox" and f.get("required"):
+            return "consent_box"
     # A texting / marketing opt-in offered as a choice ("Yes - I consent to receiving text messages" /
     # "No - I do not consent"): always the refusal. Rippling greys "Apply" until it has an answer,
     # though it is not marked required: every Rippling job stopped at "no Submit button" (#328).
@@ -572,8 +630,12 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "based_in_place"
     # "Does this (salary range / hybrid setup) fit your expectations?" Yes / No: Yes (operator,
     # 2026-12-10).
-    if opts_n and opts_n <= {"yes", "no", "select an option", "select", ""} \
-            and _FITS_EXPECTATIONS.search(norm(f.get("label") or f.get("context") or "")):
+    # A text box asking it as a yes/no question takes the same "Yes" ("Is the compensation range ...
+    # within your expectatons?", Miter's Ashby form, 2026-12-23).
+    fits_q = norm(f.get("label") or f.get("context") or "")
+    if _FITS_EXPECTATIONS.search(fits_q) and (
+            (opts_n and opts_n <= {"yes", "no", "select an option", "select", ""})
+            or (not opts_n and (f.get("type") or "") in ("text", "textarea", "") and re.match(r"(is|are|does|do|will|would) ", fits_q))):
         return "fits_expectations"
     # "Did you graduate in 2021/2022/2023/2024?": a year filter, answered from the
     # graduation year, never from a plain "have you graduated" answer.
@@ -681,7 +743,10 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
     score = 0.0
     if qc and ac:
         score = len(qc & ac) / len(qc | ac)
-        if score < SAME and len(a.split()) >= 2 and _has_phrase(q, ask):
+        # Not a small fragment of a paragraph: "[For more information]" (a heading saved as a
+        # question) is inside a data-processing notice and filled it with its "Acknowledged" as
+        # an unticked box (TopLegal, 2026-12-23).
+        if score < SAME and len(a.split()) >= 2 and _has_phrase(q, ask) and (len(qc) <= 15 or len(ac) * 4 >= len(qc)):
             score = SAME + len(a) / 1000
         # The same phrase with filler words between ("working from office" in "... working from the
         # office?", 6sense 2026-12-17: a saved answer missed, the question asked): its content words
@@ -847,6 +912,15 @@ def _yes_no_into_box(entry: dict[str, Any], question: str, options: Any) -> bool
     return norm(str(entry.get("answer") or "")) in _YES_NO and bool(_WH_ASK.search(norm(question)))
 
 
+def _unit_of(text: str) -> tuple[str, str]:
+    """The currency and pay period a question names ("", "" when none): ("USD", "month")."""
+    code = next((c for c, pat in _CURRENCY_OF if re.search(pat, text or "", re.I)), "")
+    n = norm(text or "")
+    period = ("month" if re.search(r"\b(per month|monthly|a month)\b", n) else
+              "hour" if re.search(r"\b(per hour|hourly)\b", n) else "")
+    return code, period
+
+
 def _operator_answer(question: str, options: Any, facts: Facts,
                      site: str = "", asked_only: bool = False,
                      companies: Any = ()) -> tuple[dict[str, Any] | None, float]:
@@ -877,6 +951,19 @@ def _operator_answer(question: str, options: Any, facts: Facts,
         # The company asking now and the one asked then are both said as "company".
         names = [*companies, *([entry["company_name"]] if entry.get("company_name") else [])]
         q_cmp = mask_company(question, names) if names else question
+        if str(entry.get("source") or "").startswith("answers:") and entry.get("key") is not None:
+            # The operator's own rule (answers file): its phrases are keywords, as a field key's are --
+            # one in the question, whole words, and none of its "not:" phrases ("convicted" in "Have
+            # you ever been convicted of a crime?", 2026-12-23; a long question used to miss it).
+            nq = norm(q_cmp)
+            if any(_has_phrase(nq, n) for n in entry.get("not") or []):
+                continue
+            hit = [a for a in entry["asks"] if _has_phrase(nq, mask_company(a, names) if names else a)]
+            if hit and not (pay_side(question) and pay_side(hit[0]) and pay_side(question) != pay_side(hit[0])):
+                score = SAME + max(len(h) for h in hit) / 1000
+                if score >= best[1]:
+                    best = (entry, score)
+                continue
         for raw_ask in entry["asks"]:
             ask = mask_company(raw_ask, names) if names else raw_ask
             side, ask_side = pay_side(question), pay_side(ask)
@@ -885,6 +972,10 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             if _PAY_NOT_AMOUNT.search(norm(ask)) and _PAY.search(norm(ask)) \
                     and not _PAY_NOT_AMOUNT.search(norm(question)):
                 continue  # "Is your salary negotiable?" Yes never fills a box asking for the salary
+            if _unit_of(question) != _unit_of(ask) and _unit_of(question) != ("", ""):
+                # A figure saved for "What are your expectations?" (700000 rupees a year) never fills
+                # one asked "(monthly gross) (in USD)" (Miratech, 2026-12-23): another currency or period.
+                continue
             score = question_score(q_cmp, ask, options, entry.get("options"))
             # Entries are oldest first: on a tie the newest answer wins (the
             # operator answered "based in Bengaluru?" Yes, then No).
@@ -1178,6 +1269,23 @@ def _opt_out(f: dict[str, Any]) -> str | None:
     return no[0] if len(no) == 1 and len(opts) > 1 else None
 
 
+_NOTICE = re.compile(
+    r"\b(privacy (policy|notice|statement)|may be recorded|recorded in various formats|note on (ai|artificial intelligence)|"
+    r"artificial intelligence .{0,40}(tools|hiring)|background check|spam filter|lie detector|"
+    r"data (protection|processing|transfer)|terms (and conditions|of use)|applicant (privacy|notice)|"
+    r"i acknowledge|please acknowledge|acknowledg\w+ (that|receipt|this))\b", re.I)
+_COMPLIANCE = re.compile(r"\b(privacy (policy|notice|statement)|may be recorded|recorded in various formats|recorded interview|"
+                         r"note on (ai|artificial intelligence)|artificial intelligence|data (protection|processing|transfer)|"
+                         r"lie detector|applicant (privacy|notice))\b", re.I)
+_ASKS_ABOUT_YOU = re.compile(r"^\W*((are|do|did|have|has|were|was|will|would|can|could|is) you\b(?!.{0,40}\b(read|agree|acknowledg\w*|accept|consent|understand)\b)"
+                             r"|(what|which|how|describe|tell|please describe|list)\b)", re.I)
+
+
+def _is_notice(text: str) -> bool:
+    """A notice or policy to acknowledge, not a question about the candidate ("Are you ...?")."""
+    return bool(_NOTICE.search(text or "")) and not _ASKS_ABOUT_YOU.search(text or "")
+
+
 def _only_acknowledgement(f: dict[str, Any]) -> bool:
     """A required choice whose every real option agrees ("I acknowledge this"), about consent or the
     options say so themselves: the one answer a compliance question allows."""
@@ -1224,7 +1332,7 @@ _PLACE_ALIASES = (("bengaluru", "bangalore"), ("gurugram", "gurgaon"), ("mumbai"
 
 
 _FITS_EXPECTATIONS = re.compile(r"\b(fit|fits|align|aligns|match|matches|meet|meets|suit|suits|within|in line with)\b"
-                                r".{0,40}\b(your )?expectations?\b")
+                                r".{0,40}\b(your )?expectat\w*")  # "expectatons" (Miter) too
 
 
 def is_place_filter(question: str, options: Any = ()) -> bool:
@@ -1425,8 +1533,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         if (f.get("type") or "") == "checkbox_group":
             return (Answer(picks, picks), "fill") if picks else (None, "unknown")
         if (f.get("type") or "") in ("select", "combobox", "radio", "button"):
-            if not opts:  # a dropdown read before it was opened: its Yes, once it shows
-                return Answer("Yes", ["Yes", "I agree", "Agree", "I Accept", "Accept"]), "fill"
+            if not opts:  # a list not read: the usual agreeing answers, tried in this order
+                ack = ["Yes", "I acknowledge", "Acknowledge", "Acknowledged", "I agree", "Agree", "I understand",
+                       "I accept", "Accept", "Confirm", "I confirm"]
+                return Answer("Yes", ack), "fill"
             return (Answer(picks[0], picks), "fill") if picks else (None, "unknown")
         return True, "fill"
     if key == "fits_expectations":
@@ -1673,7 +1783,9 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
                 days = _as_days(str(t))
                 if days is None and re.fullmatch(r"\s*\d+(\.\d+)?\s*", str(t)):
                     days = float(str(t))
-                fit = _duration_option(options, days) if days is not None else None
+                fit = None
+                if days is not None:
+                    fit = _duration_option(options, days) or _bare_days_option(options, days)
                 if fit:
                     wanted = [fit] + wanted
                     break
@@ -1682,6 +1794,10 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
             # "How many years of X?" offered only Yes / No (Graphient): the form means "any
             # experience of X?", and the years rule never answers under 2, so Yes (#290).
             pick = pick_option(options, ["Yes"])
+        if pick is None and key in ("location", "city", "current_location") and len(options) <= 12:
+            # A list of the company's places that doesn't hold the operator's city ("San Francisco
+            # Bay area / New York City area / Remote", Miter): the operator works from India, so Remote.
+            pick = next((o for o in options if re.search(r"\bremote\b", norm(o)) and not _NEGATIVE.search(norm(o))), None)
         if pick is None and ftype == "combobox" and len(options) >= _PARTIAL_LIST:
             # A long list drawn in part (Wipro's countries stop before India at 100): the answer
             # is typed into its search and the suggestion it shows is picked (2026-12-16).
@@ -1860,10 +1976,11 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         value, action, source = (None, "unknown", None)
         # The operator's answer when the bot asked them (questions bot): for this wording it
         # beats the facts -- it is what a form rejected the facts' answer for.
-        # A location filter (from the job's place) and "fits your expectations?" (Yes) are
-        # answered by their rules, never from a saved answer.
+        # A location filter (from the job's place), "fits your expectations?" (Yes) and a consent
+        # box (always ticked: required acknowledgements, operator 2026-12-15) are answered by
+        # their rules, never from a saved answer.
         asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True, companies=names) \
-            if question and key not in ("based_in_place", "fits_expectations") else (None, 0.0)
+            if question and key not in ("based_in_place", "fits_expectations", "consent_box") else (None, 0.0)
         if asked is not None and ftype in _CHOICE_TYPES and f.get("options") and asked.get("answer") != LEAVE_EMPTY \
                 and pick_option([str(o) for o in f["options"]], [*(asked.get("choose") or []), asked["answer"]]) is None:
             # The saved answer isn't one of this field's options ("360000" saved over a Yes/No
@@ -1956,4 +2073,26 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                                            own.get("only_if_required", False)), act, None, facts):
                     decision = retry
         out.append(decision)
+    return _one_resume_box(fields, out)
+
+
+_RESUME_WORDS = re.compile(r"\b(resume|résumé|cv|curriculum vitae)\b", re.I)
+_NOT_RESUME_FILE = re.compile(r"\b(cover(ing)? letter|motivation letter|photo|picture|transcript|certificate|portfolio)\b", re.I)
+
+
+def _one_resume_box(fields: list[dict[str, Any]], out: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The resume goes in one upload box: the one that says resume / CV, else the first. A box read
+    only as "Attach" can be the cover letter's (Greenhouse's new layout put the resume in both, 2026-12-23),
+    and one whose words name another document never gets it."""
+    boxes = [i for i, d in enumerate(out) if d.get("action") == "resume"]
+    about = {i: " ".join(str(fields[i].get(k) or "") for k in ("label", "context", "name", "id")) for i in boxes}
+    for i in boxes:
+        if _NOT_RESUME_FILE.search(about[i]) and not _RESUME_WORDS.search(str(fields[i].get("label") or "")):
+            out[i] = {**out[i], "action": "skip", "reason": "an upload for another document, not the resume"}
+    boxes = [i for i in boxes if out[i].get("action") == "resume"]
+    if len(boxes) > 1:
+        keep = next((i for i in boxes if _RESUME_WORDS.search(about[i])), boxes[0])
+        for i in boxes:
+            if i != keep:
+                out[i] = {**out[i], "action": "skip", "reason": "the resume goes in one upload box"}
     return out

@@ -278,6 +278,74 @@ def test_successfactors_canary_is_skipped():
     assert poller.canary_ok(lane)
 
 
+
+# --- Classic SuccessFactors career sites (#371) ------------------------------------
+
+def _sfc_row(path, title, loc, date=None):
+    d = f'<td class="colDate hidden-phone"><span class="jobDate">\n\t\t{date}\n\t</span></td>' if date else '<td class="hidden-phone"></td>'
+    return f"""<tr class="data-row">
+  <td class="colTitle"><span class="jobTitle hidden-phone">
+    <a href="{path}" class="jobTitle-link">{title}</a></span>
+    <div class="jobdetail-phone visible-phone"><span class="jobTitle visible-phone">
+      <a class="jobTitle-link" href="{path}">{title}</a></span></div></td>
+  <td class="colLocation hidden-phone"><span class="jobLocation">
+      {loc}
+  </span></td>{d}</tr>"""
+
+
+def _sfc_page(rows, first, last, total):
+    return (f'<span class="paginationLabel" aria-label="Results {first} - {last}">Results <b>{first} – {last}</b>'
+            f' of <b>{total}</b></span><table>' + "".join(rows) + "</table>")
+
+
+def test_sf_classic_page_rows_brand_path_and_indiana():
+    page = _sfc_page([
+        _sfc_row("/ey/job/Chennai-Project-Consultant-600113/1459312933/", "Project Consultant &amp; Analyst",
+                 "Chennai, TN, IN, 600113"),
+        _sfc_row("/job/Indianapolis-Analyst-46204/1111/", "Analyst", "Indianapolis, IN, US, 46204"),
+    ], 1, 2, "4,067")
+    a, b = ats.parse_sf_classic("careers.ey.com", page)
+    assert a.posting_id == "1459312933" and a.title == "Project Consultant & Analyst"
+    assert a.url == "https://careers.ey.com/ey/job/Chennai-Project-Consultant-600113/1459312933/"
+    assert ats.place(a) == "india" and a.posted_at is None and ats.detail_url(a) == a.url
+    assert b.country is None and ats.place(b) == "elsewhere"     # Indiana is not India
+    assert ats.sf_classic_total(page) == 4067
+
+
+def test_successfactors_401_reads_the_classic_search_and_stops_at_a_week():
+    from datetime import timedelta
+    today = datetime.now(timezone.utc).strftime("%d %b %Y")
+    old = (datetime.now(timezone.utc) - timedelta(days=20)).strftime("%d %b %Y")
+    page0 = _sfc_page([_sfc_row(f"/job/Bengaluru-Role-{i}/{900 + i}/", f"Role {i}", "Bengaluru, IN", today)
+                       for i in range(25)], 1, 25, 60)
+    page1 = _sfc_page([_sfc_row("/job/Hyderabad-New/1000/", "Data Engineer", "Hyderabad, TG, IN", today),
+                       _sfc_row("/job/Pune-Old/1001/", "Old Role", "Pune, MH, IN", old)], 26, 50, 60)
+    lane, http = _lane("successfactors", (401, '{"error":{"message":"Error retrieving jobs"},"totalJobs":0}'),
+                       (200, page0), (200, page1))
+    res = poller.fetch_board(lane, poller.Board("successfactors", "careers.anz.com"))
+    assert res.error is None and not res.complete
+    assert len(http.calls) == 3                                   # JSON 401, then two pages; page 1 reached a week
+    assert "startrow=25" in str(http.calls[2]) and "locationsearch=India" in str(http.calls[1])
+    ids = {p.posting_id for p in res.postings}
+    assert len(ids) == 27 and {"900", "1000", "1001"} <= ids
+    ats.parse_detail(res.postings[0], '<span itemprop="description"><p>Own <b>Kafka</b> streams.</p></span>')
+    assert "Kafka" in res.postings[0].description
+
+
+def test_successfactors_classic_with_no_dates_stops_at_the_page_cap():
+    rows = lambda n: [_sfc_row(f"/job/Chennai-R/{n * 100 + i}/", "R", "Chennai, TN, IN") for i in range(25)]
+    answers = [(401, "{}")] + [(200, _sfc_page(rows(n), 1, 25, 4067)) for n in range(20)]
+    lane, http = _lane("successfactors", *answers)
+    res = poller.fetch_board(lane, poller.Board("successfactors", "careers.ey.com"))
+    assert len(http.calls) == 1 + poller.SF_CLASSIC_UNDATED_PAGES and len(res.postings) == 25 * poller.SF_CLASSIC_UNDATED_PAGES
+
+
+def test_successfactors_classic_other_page_is_an_error():
+    lane, _ = _lane("successfactors", (401, "{}"), (200, "<html><body>Welcome</body></html>"))
+    res = poller.fetch_board(lane, poller.Board("successfactors", "careers.example.com"))
+    assert res.error == "not a SuccessFactors search page" and not res.postings
+
+
 # --- Avature career portals (#160) --------------------------------------------------
 
 AV_PAGE = """

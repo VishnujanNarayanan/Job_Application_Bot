@@ -155,7 +155,17 @@ def classify(p: ats.Posting, rules: dict) -> str | None:
     family = role_family(p.title)
     if family in ("nontech", "exec", "manager"):
         return f"role:{family}"
+    if not in_focus(p.title, rules.get("focus_titles")):
+        return "role:off-focus"
     return None
+
+
+def in_focus(title: str, patterns) -> bool:
+    """``ats_poll.focus_titles``: the title names at least one of them (#373,
+    2026-12-22: data, DevOps and cloud roles only). No patterns = no focus."""
+    if not patterns:
+        return True
+    return any(re.search(pat, title or "", re.I) for pat in patterns)
 
 
 def too_old(posted_at: datetime | None, oldest: datetime | None) -> bool:
@@ -219,6 +229,7 @@ def rules_from(cfg, *, now: datetime | None = None) -> dict:
         "disallowed_regions": list(cfg.filters.get("disallowed_regions") or []),
         "min_pool_skills": int(a.get("min_pool_skills", 3)),
         "short_description_chars": int(a.get("short_description_chars", 500)),
+        "focus_titles": list(a.get("focus_titles") or []),
     }
 
 
@@ -228,10 +239,37 @@ def slow_lanes(lanes: dict, slow) -> None:
     """``ats_poll.slow``: ATSes read through one lane at their own pace ({ats: seconds between
     requests}), whatever ``delay_seconds`` and ``parallel_hosts`` say. Workday throttled eight lanes at
     two requests a second (2026-12-03) and is back at one lane, one request every few seconds."""
-    for name in (slow or {}):
-        lane = lanes.get(name) or ats_poller.Lane(name, float(slow[name]))
-        lane.delay = float(slow[name])
+    # The config section is a wrapper, not a dict (iterating it fails: KeyError 0, which stopped
+    # every poll on 2026-12-18): its plain dict.
+    slow = slow.as_dict() if hasattr(slow, "as_dict") else dict(slow or {})
+    for name, pace in slow.items():
+        lane = lanes.get(name) or ats_poller.Lane(name, float(pace))
+        lane.delay = float(pace)
         lane.single = True
+        lanes[name] = lane
+
+
+def list_budgets(by_ats) -> dict[str, float]:
+    """``ats_poll.time_budget_minutes_by_ats`` in seconds: an ATS with a window of its own."""
+    by_ats = by_ats.as_dict() if hasattr(by_ats, "as_dict") else dict(by_ats or {})
+    return {name: 60 * float(m) for name, m in by_ats.items()}
+
+
+def browser_lanes(lanes: dict, names, *, make=None) -> None:
+    """``ats_poll.browser``: ATSes whose requests are made from inside a real Edge page
+    (#343, #381). Workday throttles plain HTTP from GitHub's runners but answers real Edge
+    there (23 of 25 boards against 11 of 25, 2026-12-21). Pacing and 429 rules are the lane's own."""
+    import atexit
+
+    from src.scraper.browser_http import BrowserHttp
+
+    names = list(names or [])
+    for name in names:
+        http = (make or BrowserHttp)()
+        atexit.register(http.close)
+        lane = lanes.get(name) or ats_poller.Lane(name, 1.0)
+        lane._get, lane._post = http.get, http.post
+        lane.browser = True
         lanes[name] = lane
 
 
@@ -241,9 +279,12 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
     a = cfg.get("ats_poll") or {}
     now = now or datetime.now(timezone.utc)
     stats = stats if stats is not None else ats_poller.PollStats()
+    own_lanes = lanes is None  # lanes passed in (tests, replays) keep their own transport
     lanes = lanes if lanes is not None else {}
     delay = float(a.get("delay_seconds", 0.5))
     slow_lanes(lanes, a.get("slow") or {})
+    if own_lanes:
+        browser_lanes(lanes, a.get("browser") or [])
     rules = rules_from(cfg, now=now)
     # The config section is a wrapper, not a dict: read the keys it has.
     tiers = a.get("tier_hours") or {}
@@ -266,7 +307,8 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
     log.info("ats_poll_started", due=len(boards))
     results = ats_poller.fetch_lists(boards, lanes, budget_s=60 * float(a.get("time_budget_minutes", 10)),
                                      sr_max_pages=int(a.get("sr_max_pages", 30)), delay=delay, stats=stats,
-                                     parallel=int(a.get("parallel_hosts", 1)))
+                                     parallel=int(a.get("parallel_hosts", 1)),
+                                     budgets=list_budgets(a.get("time_budget_minutes_by_ats") or {}))
 
     candidates: list[tuple[ats.Posting, ats_poller.Board]] = []
     ledger = ats_poller.Ledger.load(session, results, now, tier_hours)

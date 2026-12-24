@@ -517,3 +517,39 @@ def test_notice_against_ranges_goes_by_days(facts, question) -> None:
     facts.values["notice_days"] = 15
     d = _one(facts, question, "select", options=MICRON_START)
     assert _fill(d) == ("fill", "Within 1 month after offer acceptance")
+
+
+def test_a_placeholder_option_does_not_make_two_questions_one() -> None:
+    """JLL (2026-12-18): both lists "Select One / Yes / No"; the relatives question got the background
+    check's Yes (and Accenture's non-compete a Yes the same way)."""
+    from src.autofill.matcher import question_score, SAME
+
+    o = ["Select One", "Yes", "No"]
+    assert question_score("Are you related to a current company employee?",
+                          "Are you willing to submit background checks required by company or our clients?", o, o) < SAME
+
+
+WIPRO_NOTICE = ["0", "15", "30", "45", "60", "90"]
+
+
+@pytest.mark.parametrize("answer", ["0-15 days", "0 - 15 days", "15 days", "15"])
+def test_notice_range_answer_against_bare_numbers_goes_by_days(facts, answer) -> None:
+    """Wipro's SuccessFactors "Notice Period (in days)" lists bare numbers (2026-12-21): a saved
+    "0-15 days" took "0" by its first digit, 16 applications told 0 days. A range is read by its
+    upper end, and bare numbers are days: 15."""
+    facts.values["notice_days"] = 15
+    facts.values["notice_period"] = answer
+    d = _one(facts, "Notice Period (in days)", "combobox", options=WIPRO_NOTICE)
+    assert _fill(d) == ("fill", "15")
+
+
+def test_notice_between_bare_numbers_takes_the_next_one_up(facts) -> None:
+    facts.values["notice_days"] = 20
+    d = _one(facts, "Notice Period (in days)", "select", options=WIPRO_NOTICE)
+    assert _fill(d) == ("fill", "30")
+
+
+def test_bare_number_notice_list_with_a_placeholder(facts) -> None:
+    facts.values["notice_days"] = 15
+    d = _one(facts, "Notice Period (in days)", "select", options=["Select One"] + WIPRO_NOTICE)
+    assert _fill(d) == ("fill", "15")
