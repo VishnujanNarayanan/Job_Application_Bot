@@ -2401,6 +2401,71 @@ def wd_resume(page, job_id: str, log) -> tuple[str, str] | None:
     return "failed", "Workday doesn't list the tailored resume after the upload"
 
 
+WD_SKILLS = 8  # most added to one form
+#: Words a skill's name may carry or not and stay the same skill ("Spark", "Apache Spark").
+_SKILL_EXTRAS = frozenset("apache amazon aws microsoft google programming language software".split())
+
+
+def _same_skill(a: str, b: str) -> bool:
+    from src.autofill.matcher import norm
+
+    x, y = norm(a).split(), norm(b).split()
+    return x == y or bool(set(x) - _SKILL_EXTRAS) and set(x) - _SKILL_EXTRAS == set(y) - _SKILL_EXTRAS
+
+
+def wd_skills(page, job: dict, log) -> list[str]:
+    """Workday's Skills box when the company requires one ("Type to Add Skills", Genpact,
+    2026-12-24: left empty, the step refused): the advert's skills the operator's bullets name,
+    each searched and picked only when Workday lists that very skill. Returns those added."""
+    box = page.locator('[data-automation-id=formField-skills] input[data-uxi-widget-type=selectinput]')
+    if not box.count() or box.first.get_attribute("aria-required") != "true":
+        return []
+    field = page.locator("[data-automation-id=formField-skills]").first
+    chips = field.locator("[data-automation-id=selectedItem]")
+    if chips.count():
+        return []
+    from src.autoapply import drafts
+
+    box, added, end = box.first, [], time.monotonic() + 60
+    options = page.locator("[data-automation-id=promptOption]:visible, [role=option]:visible")
+    for skill in drafts.proven_skills(job["job_id"], job.get("company") or ""):
+        if len(added) >= WD_SKILLS or time.monotonic() > end:
+            break
+        try:
+            before = chips.count()
+            box.click(timeout=4000)
+            box.fill(skill)
+            box.press("Enter")
+            hit = None
+            for _ in range(8):
+                page.wait_for_timeout(400)
+                if chips.count() > before:
+                    break  # the only match: Workday picks it on Enter
+                hit = next((i for i, t in enumerate(options.all_inner_texts()[:60]) if _same_skill(t, skill)), None)
+                if hit is not None:
+                    options.nth(hit).click(timeout=3000)
+                    page.wait_for_timeout(400)
+                    break
+            if chips.count() > before:
+                label = chips.last.locator("[data-automation-id=promptOption]")
+                got = (label.first if label.count() else chips.last).inner_text()
+                if _same_skill(got, skill):
+                    added.append(skill)
+                else:  # Workday picked something else by itself: taken out again
+                    chips.last.locator("[data-automation-id=DELETE_charm]").first.click(timeout=3000)
+            if box.input_value():
+                box.fill("")
+        except Exception as exc:  # noqa: BLE001 - the next skill
+            log.info("atsapply_workday_skill_failed", skill=skill, error=str(exc)[:120])
+    try:
+        box.press("Escape")
+        box.evaluate("e => e.blur()")
+    except Exception:  # noqa: BLE001
+        pass
+    log.info("atsapply_workday_skills", job_id=job["job_id"], added=added)
+    return added
+
+
 def _is_essay(d: dict) -> bool:
     from src.autoapply import drafts
 
@@ -2543,6 +2608,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 done = page.evaluate("() => window.__jabPasses || 0")
                 page.evaluate("() => window.__jabRescan && window.__jabRescan()")
                 wait_filled(page, after=done)
+            wd_skills(page, job, log)
             got = wd_resume(page, job_id, log)
             if got and got[0] == "failed":
                 return _fail(page, job, "resume", "skipped", "the tailored resume did not upload", [got[1]])

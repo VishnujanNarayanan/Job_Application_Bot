@@ -173,6 +173,21 @@ def _bullet_keys() -> tuple[frozenset[str], ...]:
     return tuple(frozenset(canonical_key(t) for t in _tools(b)) for _, b in bullets())
 
 
+def proven_skills(job_id: str, company: str = "", limit: int = 16) -> list[str]:
+    """The advert's skills the operator's own bullets name, in the advert's order: for a form's
+    "add your skills" box. The skill itself, never a comparable tool: this is a claim."""
+    from src.scorer.keywords import canonical_key
+
+    mine = frozenset().union(*_bullet_keys())
+    out, seen = [], set()
+    for t in _tools(advert([job_id]), company):
+        k = canonical_key(t)
+        if k in mine and k not in seen:
+            seen.add(k)
+            out.append(t)
+    return out[:limit]
+
+
 def bullet_answer(question: str, company: str = "") -> tuple[str, str] | None:
     """(answer, source) from the bullet proving the most asked tools; None if none proves one."""
     from src.scorer.keywords import canonical_key
