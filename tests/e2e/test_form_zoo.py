@@ -404,6 +404,16 @@ def test_a_list_that_fills_late_is_read_again_and_no_longer_asked(zoo) -> None:
     assert asked[0]["section"].startswith("Languages") and asked[0]["all_options"] == ["Select One", "Foo", "Bar"], asked
 
 
+def test_citizenship_goes_straight_to_the_home_country(zoo) -> None:
+    """Caterpillar (2026-12-24): a list of every country, drawn a few rows at a time, each holding
+    "Citizen (X)" and "Non-citizen (X)". Read as its first two rows, and left empty."""
+    zoo.job = {"found": True, "company": "Caterpillar", "role": "Data Engineer", "location": "Chennai, India"}
+    page = zoo.open("https://cat.wd5.myworkdayjobs.com/en-US/c/job/x/apply/applyManually?tree=citizen", "workday_questions.html")
+    zoo.settle(page, 6000)
+    chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
+    assert chips == ["Citizen (India)"], page.evaluate("() => window.__jabPromptTrace")
+
+
 def test_a_list_drawn_bit_by_bit_is_read_whole(zoo) -> None:
     """Citi (2026-12-24): How Did You Hear was read as its first two rows ("Advertising", "Agency"),
     none fit, and the job stopped. The rows still to come and those out of view are read too."""

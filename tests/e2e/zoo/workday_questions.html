@@ -45,8 +45,11 @@ zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dat
   const tree = /tree=jll/.test(location.search)
     ? {"Company Website": ["JLL Careers"], "Job Boards": ["LinkedIn", "Naukri"], "Referral": ["Employee Referral"]}
     // ?tree=citi: two rows at first, the rest after a moment and only those in view (2026-12-24).
+    // ?tree=citizen: a category per country, India far down (Caterpillar's Citizenship Status, 2026-12-24).
+    : /tree=citizen/.test(location.search) ? Object.fromEntries([...Array(98).keys()].map((i) => 'Country ' + i).toSpliced(70, 0, 'India')
+      .map((c) => [c, ['Non-citizen (' + c + ')', 'Citizen (' + c + ')']]))
     : /tree=few/.test(location.search) ? {"Advertising": ["Newspaper", "Outdoor"], "Agency": ["Agency Network"]}
-    : /tree=citi/.test(location.search) ? {"Advertising": ["Billboard"], "Agency": ["Agency One", "Agency Two"], "Campus": ["Fair"],
+    : /tree=citi(&|$)/.test(location.search) ? {"Advertising": ["Billboard"], "Agency": ["Agency One", "Agency Two"], "Campus": ["Fair"],
        "Employee": ["Referral"], "Event": ["Meetup"], "Social Media": ["Facebook"], "Website": ["Citi Careers Site", "Indeed"]}
     : {"Advertising & Marketing": ["Ad on Website", "Email"], "Job Boards": ["51job", "LinkedIn", "Naukri"],
        "Other": ["Acquisition or Accenture Affiliate", "Not Listed"], "Social Media": ["Facebook", "Twitter"]};
@@ -68,6 +71,7 @@ zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dat
       const all = [...full.children]; const pad = document.createElement('div'); pad.style.height = all.length * 40 + 'px'; full.replaceChildren(pad);
       const draw = () => { pad.replaceChildren(...all.filter((r, i) => { r.style.cssText = 'position:absolute;height:40px;top:' + i * 40 + 'px';
         return i * 40 < full.scrollTop + 90 && i * 40 + 40 > full.scrollTop; })); }; full.addEventListener('scroll', draw); draw(); }, 200); };
+  if (/tree=citizen/.test(location.search)) document.querySelector('label[for="source--source"]').textContent = 'Citizenship Status*';
   const top = () => (/tree=citi/.test(location.search) ? showLate : show)(Object.entries(tree));
   // ?draft=1: a saved application shows its old answer, which Workday then drops (JLL 2026-12-18).
   if (/draft=1/.test(location.search)) { pick('Stale Answer'); setTimeout(() => { const ul = box.querySelector('ul'); if (ul) ul.remove(); }, 2500); }

@@ -1662,6 +1662,28 @@
       const icon = (promptBox(el) || el.parentElement || document).querySelector('[data-automation-id="promptIcon"]');
       if (icon) { pressOn(icon); for (let t = 0; t < 15 && !shownItems().length; t++) await sleep(POLL_MS); }
     }
+    // An answer that names its category ("Citizen (India)" under "India"): gone to straight away. The
+    // list of every country is too long to read whole, and it arrives a few rows at a time
+    // (Caterpillar, 2026-12-24: read as Afghanistan and Aland Islands, and left empty). Only that very
+    // answer is taken, never its neighbour "Non-citizen (India)".
+    const homed = wants.map((w) => /^\S.*\(([^()]+)\)$/.exec(String(w).trim())).find(Boolean);
+    if (homed && shownItems().some(isCategory)) {
+      const reach = async (label, tries) => {
+        for (let t = 0; t < tries; t++) { const it = await everyItem(label); if (it) return it; await sleep(250); }
+        return null;
+      };
+      const home = await reach(homed[1], 5);
+      if (home && isCategory(home)) {
+        pressOn(home.querySelector('[data-automation-id="promptOption"]') || home);
+        const leaf = await reach(homed[0].trim(), 6);
+        if (leaf) pressOn(leaf.querySelector('input[type="checkbox"], input[type="radio"]') || leaf.querySelector('[data-automation-id="promptOption"]') || leaf);
+        for (let t = 0; leaf && t < 20 && !chosen(); t++) await sleep(POLL_MS);
+        trace('straight to ' + homed[1] + ': ' + (leaf ? 'pressed ' + homed[0] : 'no ' + homed[0]) + ', chosen ' + chosen());
+        close();
+        return chosen();
+      }
+      trace('no ' + homed[1] + ' in the list');
+    }
     // Read whole only a list of categories: a flat one (a Field of Study's hundreds) is searched.
     const read = el.__jabTree ? { tree: el.__jabTree, whole: true }
       : (shownItems().some(isCategory) ? await promptTree(el, listNow, deadline) : null);
