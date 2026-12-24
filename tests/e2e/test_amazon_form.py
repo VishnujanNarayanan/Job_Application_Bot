@@ -36,3 +36,20 @@ def test_a_question_that_left_the_page_is_not_asked(zoo) -> None:  # noqa: F811
     assert any("favourite moon" in q for q in page.evaluate(asked))
     page.evaluate("() => document.getElementById('follow').remove()")
     assert not any("favourite moon" in q for q in page.evaluate(asked))
+
+
+def test_an_expired_sign_in_goes_by_the_applicants_card(zoo, monkeypatch) -> None:  # noqa: F811
+    """The employees' login page has the applicants' "Log In" in a card below (2026-12-24)."""
+    import structlog
+
+    from src.atsapply import amazon
+
+    page = zoo.context.new_page()
+    html = """<h2>Log in</h2><input id="associate-login-input"><button type="submit">Continue</button>
+      <div data-testid="jobseeker-card"><h2>Log in to the Amazon A to Z public experience</h2>
+      <button type="button" onclick="document.body.innerHTML = '<input id=login-email>';
+        document.querySelector('#login-email').addEventListener('keydown', (e) => { if (e.key === 'Enter')
+          document.body.innerHTML = '<nav aria-label=\\'Application progress\\'>x</nav><main><h1>Resume</h1></main>'; })">Log In</button></div>"""
+    page.route("**/*", lambda r: r.fulfill(body=html, content_type="text/html"))
+    monkeypatch.setattr(amazon, "_to_resume", lambda p: True)
+    assert amazon.enter(page, URL, "t@example.com", structlog.get_logger(), limit_s=15) == "form"

@@ -24,6 +24,7 @@ SIGNIN = ROOT / "data" / "atsapply" / "amazon_signin.json"
 CODE_WAIT_H = 20
 _JOB = re.compile(r"(?:amazon\.jobs/(?:[\w-]+/)?jobs/|atoz\.amazon(?:\.work)?/[\w/-]*?jobs/(?:job|applications)/)(\d+)", re.I)
 CODE = re.compile(r"enter verification code|verify your email|sent a verification code", re.I)
+PUBLIC_LOGIN = "[data-testid='jobseeker-card'] button"
 APPLIED = re.compile(r"(you.ve|you have) already applied|already submitted (an|your) application|application (was |has been )?submitted", re.I)
 
 
@@ -75,7 +76,7 @@ def enter(page, url: str, email: str, log, limit_s: float = 60) -> str:
 
     page.goto(form_url(url), wait_until="domcontentloaded", timeout=60000)
     end = time.monotonic() + limit_s
-    emailed = pressed = False
+    emailed = pressed = public = False
     while time.monotonic() < end:
         time.sleep(0.7)
         text = _body(page)
@@ -83,7 +84,13 @@ def enter(page, url: str, email: str, log, limit_s: float = 60) -> str:
             return "code"
         if _seen(page, "nav[aria-label='Application progress']"):
             return "form" if _to_resume(page) else "none"
-        if _seen(page, "#login-email") and not emailed:
+        if not public and _seen(page, PUBLIC_LOGIN):
+            # An expired sign-in lands on the employees' login ("Enter your Amazon alias"); applicants
+            # go in by the card below it (2026-12-24).
+            page.locator(PUBLIC_LOGIN).first.click(timeout=8000, no_wait_after=True)
+            public = True
+            log.info("atsapply_amazon_public_login")
+        elif _seen(page, "#login-email") and not emailed:
             page.fill("#login-email", email)
             page.press("#login-email", "Enter", no_wait_after=True)
             emailed = True
@@ -102,7 +109,7 @@ def enter(page, url: str, email: str, log, limit_s: float = 60) -> str:
             return "applied"
         elif sites.CLOSED.search(text):
             return "closed"
-    return "login" if emailed or pressed or _seen(page, "#login-email") else "none"
+    return "login" if emailed or pressed or public or _seen(page, "#login-email") else "none"
 
 
 def _to_resume(page) -> bool:
