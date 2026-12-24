@@ -2663,6 +2663,12 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
         if captcha(page):
             return Outcome("captcha", "the site shows a CAPTCHA", record_failure(page, job_id, "captcha", "CAPTCHA before Submit",
                                                                                  job_url=job.get("url", "")))
+        # Looked for in everything asked and left empty, before any answer is worked out for it.
+        human = next((q for q in [d.get("question") or "" for d in fallbacks + doubts] + empty_required(page)
+                      if sites.HUMAN_CHECK.search(q)), None)
+        if human is not None:
+            return Outcome("captcha", "the form asks a person to show they are not a bot",
+                           _shot(page, job_id, "human-check"), [human[:200]])
         # A role that needs a US security clearance or US citizenship (DoD, government contractors):
         # the operator can't honestly get through it, so it is skipped, not asked (#290).
         clearance = next((q for q in [d.get("question") or "" for d in fallbacks + doubts] + [_text(page, 30000)]

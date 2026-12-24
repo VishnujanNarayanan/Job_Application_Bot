@@ -77,6 +77,11 @@ CAPTCHA_FRAMES = ("recaptcha/api2/bframe", "recaptcha/enterprise/bframe", "hcapt
 #: The invisible kind (size=invisible) is not one.
 CAPTCHA_BOXES = ("recaptcha/api2/anchor", "recaptcha/enterprise/anchor", "challenges.cloudflare.com")
 
+#: A question put there to keep bots out: "To help us prevent automated submissions, please select the
+#: word 'human'" (Blue Yonder, 2026-12-24). Like a CAPTCHA, a person's to answer: never filled.
+HUMAN_CHECK = re.compile(r"(prevent|stop|avoid|block|detect)\w* (automated|automatic|bot|robot|spam)\w*( submissions?| applications?)?"
+                         r"|(are|confirm|prove|verify)( that)? you( are|.re)? (a )?(human|not a (ro)?bot)|select the word .{0,3}human", re.I)
+
 #: A code sent to the operator's email before the application is accepted (some Greenhouse boards).
 EMAIL_CODE = re.compile(r"(security|verification|confirmation) code|code (was |has been )?sent to (your )?e-?mail"
                         r"|enter the \d+.character code", re.I)
