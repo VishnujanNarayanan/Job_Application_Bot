@@ -25,7 +25,6 @@ CODE_WAIT_H = 20
 _JOB = re.compile(r"(?:amazon\.jobs/(?:[\w-]+/)?jobs/|atoz\.amazon(?:\.work)?/[\w/-]*?jobs/(?:job|applications)/)(\d+)", re.I)
 CODE = re.compile(r"enter verification code|verify your email|sent a verification code", re.I)
 APPLIED = re.compile(r"(you.ve|you have) already applied|already submitted (an|your) application|application (was |has been )?submitted", re.I)
-UPLOADED = re.compile(r"resume successfully uploaded", re.I)
 
 
 def form_url(url: str) -> str:
@@ -133,17 +132,21 @@ def resume(page, job_id: str, log) -> tuple[str, str]:
     ("attached", fingerprint), or ("failed", why)."""
     from src.atsapply.apply import _upload_resume
 
-    replacing = bool(UPLOADED.search(_body(page)))
+    # A saved file shows as its name, "Uploaded: <when>" and Replace; the upload box is back only
+    # after Replace (a reopened draft, 2026-12-24).
+    replace = page.get_by_role("button", name=re.compile(r"^\s*replace\s*$", re.I))
+    _wait(lambda: replace.count() > 0 or page.locator("main input[type=file]").count() > 0, 10)
+    replacing = replace.count() > 0
     if replacing:
-        page.get_by_role("button", name=re.compile(r"^\s*replace\s*$", re.I)).first.click(timeout=8000)
-        if not _wait(lambda: not UPLOADED.search(_body(page)), 8):  # else the old file's words would pass for the new one's
-            return "failed", "Amazon kept the earlier resume"
+        replace.first.click(timeout=8000)
     if not _wait(lambda: page.locator("main input[type=file]").count() > 0, 10):
         return "failed", "no upload box on Amazon's Resume step"
+    if replace.count():  # else the old file's words would pass for the new one's
+        return "failed", "Amazon kept the earlier resume"
     put = _upload_resume(page, job_id, selector="main input[type=file]")
     if not put:
         return "failed", "the upload to Amazon reported an error"
-    if not _wait(lambda: UPLOADED.search(_body(page)) and settings.resume_filename in _body(page), 45):
+    if not _wait(lambda: replace.count() > 0 and settings.resume_filename in _body(page), 45):
         return "failed", "Amazon doesn't show the tailored resume after the upload"
     log.info("atsapply_amazon_resume", job_id=job_id, resume=put, replaced=replacing)
     return "attached", put
