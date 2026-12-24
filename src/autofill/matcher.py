@@ -561,6 +561,11 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if (_date_part(f) or (f.get("type") or "") in ("date", "text")) and re.match(
             r"(please )?(enter|provide|add|type|write|fill in|select) (today s|todays|the current) date\b", norm(f.get("label") or "")):
         return "today_fact"
+    # "Do you possess a valid residency permit in the country for which the position resides?" (HPE,
+    # 2026-12-24) with "Not Applicable": a citizen at home needs none, and "No" reads as no right to work.
+    if re.match(r"(do|have) you\b.*\b(residen(cy|ce|t)|work) permit\b", glab) and any(
+            norm(str(o)) in ("not applicable", "n a", "na") for o in f.get("options") or []):
+        return "permit_fact"
     # "Citizenship Status" (Medline), "Please indicate your citizenship (please select "Citizen" under
     # respective country ...)" (Intel, 2026-12-24): Workday's own list, "Citizen (India)" / "Non Citizen (India)".
     if re.fullmatch(r"(please (indicate|select|confirm) )?(your )?citizenship (status|please select citizen .*)", glab):
@@ -1526,7 +1531,7 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             return ("Yes" if age >= 18 else "No"), "fill"
         said = _age_statement([str(o) for o in f.get("options") or []], age)
         return Answer(str(age), [said, age] if said else [age]), "fill"
-    if key in ("work_authorization", "sponsorship"):
+    if key in ("work_authorization", "sponsorship", "permit_fact"):
         home = norm(str(v.get("citizenship") or ""))
         if not home:
             return None, "unknown"
@@ -1536,6 +1541,11 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         named = countries_in(question) or countries_in(re.sub(r"\bIND\b", "India", str(job.get("location") or "")))
         sure = bool(named) and (home not in named or len(named) == 1)
         abroad = sure and home not in named
+        if key == "permit_fact":
+            if abroad:
+                return "No", "fill"
+            na = next(o for o in f.get("options") or [] if norm(str(o)) in ("not applicable", "n a", "na"))
+            return Answer(str(na), [str(na)]), ("fill" if sure else "review")
         if key == "work_authorization":
             value = "No" if abroad else "Yes"
             # Asked as a list of grounds ("National of the country for which I am submitting the
@@ -1545,6 +1555,11 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
                 return Answer("Yes", own), "fill"
         else:
             value = "Yes" if abroad and v.get("sponsorship_abroad", True) else "No"
+            # "Indicate all countries for which you require sponsorship ... If this does not apply,
+            # indicate not applicable (N/A)" (HPE, 2026-12-24): a list of countries, never "No".
+            if value == "No" and not f.get("options") and re.search(r"\bindicate not applicable\b|\b(enter|write|indicate|put|type) n a\b",
+                                                                        norm(f"{f.get('label') or ''} {f.get('context') or ''}")):  # the whole label: the question is cut at 300
+                return "N/A", "fill"
         # No country in the question or the job: home is assumed, and outlined.
         return value, ("fill" if sure else "review")
     if key == "how_heard":
