@@ -204,6 +204,70 @@ def notify_photo(text: str, path: str | None) -> None:
     threading.Thread(target=send, daemon=True).start()
 
 
+def plain(text: object) -> str:
+    from src.match_status import plain as _plain
+
+    return _plain(text)
+
+
+def when():
+    from src.match_status import when as _when
+
+    return _when()
+
+
+def tell(job_id: str, status: str, fallback: str | None, *, title: str = "", shots: list[str] | None = None,
+         review_text: str = "", photo: str | None = None) -> None:
+    """An outcome, shown on the job's own match message (#323): ``status`` replaces its status
+    line. What was sent (``shots``, ``review_text``) or the failure's screenshot (``photo``) goes
+    to the review channel, linked from the line. Only when the match message can't be edited is
+    ``fallback`` sent as a new message, as before (None: nothing to send). Never raises."""
+    import threading
+
+    from src import match_status
+
+    def send() -> None:
+        link = None
+        sent = bool(shots or review_text)
+        try:
+            pics = list(shots or []) or ([photo] if photo else [])
+            if pics or review_text:
+                link = post_review(title, pics, review_text)
+            word = "What was sent" if sent else "Screenshot"
+            if match_status.set_status(job_id, status + (f"\n🔎 [{word}]({link})" if link else "")):
+                return
+        except Exception as exc:  # noqa: BLE001
+            from src.autoapply.questions import _redact
+
+            log.warning("match_status_failed", job_id=job_id, error=_redact(str(exc))[:200])
+        if fallback is None:
+            return
+        if link:
+            notify(fallback + f"\n\n🔎 {'See what was sent' if sent else 'Screenshot'} → {link}")
+        elif photo or shots:
+            _photo_now(fallback, photo or (shots or [None])[0])
+        else:
+            notify(fallback)
+
+    threading.Thread(target=send, daemon=True).start()
+
+
+def _photo_now(text: str, path: str | None) -> None:
+    """``notify_photo`` without its own thread."""
+    import os
+    from pathlib import Path as _P
+
+    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    try:
+        if token and chat and path and _P(path).exists():
+            body = _main_bot("sendPhoto", timeout=30, photo=path, data={"chat_id": chat, "caption": text[:1024]})
+            if body.get("ok"):
+                return
+    except Exception:  # noqa: BLE001
+        pass
+    notify(text)
+
+
 def done_ids(done: list[dict]) -> set[str]:
     return {d["job_id"] for d in done}
 
@@ -725,9 +789,11 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                         # Unapplied until answered: not "tried", so a later run applies it.
                         qids = questions.ask(outcome.asks, job)
                         if questions.unanswered(qids):  # nothing could answer these: the operator is asked
-                            notify_photo(f"⚠️ Not applied yet: {job['company']} — {job['role']}\nNo answer found for:\n"
-                                         + "\n".join("• " + q[:120] for q in outcome.questions[:5])
-                                         + f"\nAnswer it on the questions bot.\n{job['url']}", outcome.screenshot)
+                            tell(job["job_id"], "❓ Job Bot (Easy Apply) is waiting on your answer on the questions bot:\n"
+                                 + "\n".join("• " + plain(q[:120]) for q in outcome.questions[:5]),
+                                 f"⚠️ Not applied yet: {job['company']} — {job['role']}\nNo answer found for:\n"
+                                 + "\n".join("• " + q[:120] for q in outcome.questions[:5])
+                                 + f"\nAnswer it on the questions bot.\n{job['url']}", photo=outcome.screenshot)
                         state.setdefault("waiting", {})[job["job_id"]] = {"job": job, "questions": qids,
                                                                          "since": local.isoformat()}
                         done.append({**job, "status": "waiting", "detail": outcome.detail})
@@ -747,33 +813,45 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     state.setdefault("dry_tried" if dry else "tried", {})[job["job_id"]] = record
                     done.append({**job, **record})
                     title = f"{job['company']} — {job['role']}"
+                    why = plain(outcome.detail)
+                    again = outcome.status in RETRY_STATUSES and record["attempts"] < MAX_ATTEMPTS
+                    shot = dict(title=f"Easy Apply: {title}", photo=outcome.screenshot)
                     if outcome.status == "applied":
                         mark_applied(job["job_id"])
                         today = state.setdefault("days", {}).setdefault(day, {"applied": 0})
                         today["applied"] = int(today.get("applied", 0)) + 1
+                        defaults = _defaults_text(outcome.defaults)
                         text = (f"✅ Applied (Easy Apply): {title}\n{job['url']}"
                                 + (f"\nPosted {outcome.posted}" if outcome.posted else "")
                                 + f"\nApplied today: {today['applied']}"
                                 + (f"/{cap}" if cap else "")
-                                + _defaults_text(outcome.defaults))
-                        if outcome.review or outcome.review_text:
-                            notify_review(text, outcome.review, outcome.review_text, job["job_id"])
-                        else:
-                            notify(text)
+                                + defaults)
+                        tell(job["job_id"], f"✅ Applied by Job Bot (Easy Apply), {when()}"
+                             + (f"\n{plain(defaults)}" if defaults else ""),
+                             text, title=f"Applied (Easy Apply): {title}", shots=outcome.review,
+                             review_text=outcome.review_text,
+                             photo=None if (outcome.review or outcome.review_text) else outcome.screenshot)
                     elif outcome.status == "dry_run":
                         notify(f"🧪 Dry run, ready to submit: {title}\n{job['url']}\nScreenshot: {outcome.screenshot}"
                                + _defaults_text(outcome.defaults))
-                    elif outcome.status == "skipped":
-                        qs = "\n".join("• " + q for q in outcome.questions[:6])
-                        notify_photo(f"⏭ Not applied: {title}\nWhy: {outcome.detail}\n{qs}\n{job['url']}"
-                                     + _retry_note(record), outcome.screenshot)
                     elif outcome.status == "login":
                         notify("🔒 LinkedIn wants you to log in again in the Job Bot Edge:\n"
                                "python -m src.cli.autoapply login")
                         break
-                    elif outcome.status == "error":
-                        notify_photo(f"⚠ Not applied: {title}\nWhy: {outcome.detail}\n{job['url']}"
-                                     + _retry_note(record), outcome.screenshot)
+                    elif outcome.status == "not_easy_apply":
+                        tell(job["job_id"], "✋ Apply by hand: no Easy Apply on LinkedIn", None)
+                    elif outcome.status == "closed":
+                        tell(job["job_id"], "🚫 Closed: LinkedIn says the job is no longer accepting applications", None)
+                    elif outcome.status == "already_applied":
+                        tell(job["job_id"], "✅ Already applied on LinkedIn", None)
+                    elif outcome.status in RETRY_STATUSES:
+                        qs = "\n".join("• " + q for q in outcome.questions[:6]) if outcome.status == "skipped" else ""
+                        status = (f"⏳ Job Bot (Easy Apply) will try again (tried {record['attempts']} of {MAX_ATTEMPTS}): {why}"
+                                  if again else f"✋ Apply by hand: Job Bot (Easy Apply) couldn't: {why}")
+                        head = "⏭" if outcome.status == "skipped" else "⚠"
+                        tell(job["job_id"], status + ("\n" + plain(qs) if qs else ""),
+                             f"{head} Not applied: {title}\nWhy: {outcome.detail}\n" + (f"{qs}\n" if qs else "")
+                             + f"{job['url']}" + _retry_note(record), **shot)
                     save_state(state)
             finally:
                 edge.release(page)

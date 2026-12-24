@@ -323,6 +323,8 @@ def update_match_siblings(stored: dict, head_location: str | None,
     if not stored or not stored.get("id"):
         return False
     text = with_sibling_lines(stored.get("text") or "", head_location, siblings)
+    if stored.get("status"):  # what the bots did with it (#323) stays under it
+        text += "\n\n" + stored["status"]
 
     async def edit():
         async with Bot(token=_env_or_die("TELEGRAM_BOT_TOKEN")) as bot:
