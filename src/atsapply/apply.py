@@ -2172,7 +2172,7 @@ def _wd_enter(page, url: str) -> str:
     if WD_APPLIED.search(_text(page, 8000)):
         return "applied"
     if not page.locator(WD_FORM).count():
-        if wd_sign_in(page, url) != "form":
+        if wd_sign_in(page, url, log) != "form":
             return "login"
         _wd_language(page)
     _wd_wait(page, WD_FORM, 25)
