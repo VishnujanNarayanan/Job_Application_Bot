@@ -560,6 +560,7 @@ def record_failure(page, job_id: str, tag: str, detail: str, questions: list[str
             .map((e) => ({title: e.title || '', text: (e.closest('fieldset, div') || e).innerText.trim().slice(0, 200),
                           html: e.outerHTML.slice(0, 600)})).slice(0, 30)""")
         info["defaults"] = page.evaluate("() => window.__jabFallbacks || []")
+        info["search_boxes"] = page.evaluate("() => window.__jabPromptTrace || []")  # what each list offered
     except Exception as exc:  # noqa: BLE001 - keep what we have
         info["capture_error"] = str(exc)[:200]
     (folder / "failure.json").write_text(json.dumps(info, indent=1, ensure_ascii=False, default=str))

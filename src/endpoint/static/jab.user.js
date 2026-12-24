@@ -1604,11 +1604,18 @@
     // The list's whole shown text (textOf leaves controls out, and this list is all options).
     const listNow = () => [...document.querySelectorAll('[data-automation-id="activeListContainer"]')]
       .filter(visible).map((l) => (l.innerText || '').trim()).join('|');
-    const trace = (m) => { if (window.__jabTrace) console.log('[jab prompt] ' + m); };
+    // Kept for the bot, which logs it when the box is still empty in the end (Citi, 2026-12-24).
+    const trace = (m) => {
+      const said = (window.__jabPromptTrace = window.__jabPromptTrace || []);
+      said.push(clean(labelOf(el) || el.id || '').slice(0, 40) + ': ' + m);
+      if (said.length > 60) said.shift();
+      if (window.__jabTrace) console.log('[jab prompt] ' + m);
+    };
     const close = () => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     el.focus();
     pressOn(el);
     for (let t = 0; t < 25 && !shownItems().length; t++) await sleep(POLL_MS);
+    trace('opened: ' + JSON.stringify(shownItems().slice(0, 40).map((it) => itemLabel(it) + (isCategory(it) ? ' >' : ''))));
     if (!shownItems().length) {  // a press on the box didn't open it (Ingram Micro): its list icon
       const icon = (promptBox(el) || el.parentElement || document).querySelector('[data-automation-id="promptIcon"]');
       if (icon) { pressOn(icon); for (let t = 0; t < 15 && !shownItems().length; t++) await sleep(POLL_MS); }

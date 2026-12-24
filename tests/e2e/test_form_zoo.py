@@ -369,6 +369,8 @@ def test_how_did_you_hear_picks_inside_a_named_category(zoo) -> None:
                     "workday_questions.html")
     chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
     assert chips == ["JLL Careers"]
+    # What the list offered is kept, for a failure's record (Citi, 2026-12-24).
+    assert any('"Company Website >"' in t for t in page.evaluate("() => window.__jabPromptTrace"))
 
 
 def test_a_draft_answer_that_goes_empty_is_filled_on_a_retry(zoo) -> None:
