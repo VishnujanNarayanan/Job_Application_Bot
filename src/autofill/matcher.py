@@ -1890,6 +1890,34 @@ def _upload_question(f: dict[str, Any]) -> dict[str, Any]:
     return {**f, "label": "Resume"}
 
 
+_LANGUAGE_BOX = re.compile(r"(select )?(a |your )?language( name)?( \d+)?")
+_ABILITY_BOX = re.compile(r"(speaking|spoken|reading|writing|written|listening|comprehension|understanding|translation)"
+                          r"( (skills?|level|proficiency|ability))?")
+_LEVEL_BOX = re.compile(r"overall( (level|proficiency|rating))?|proficiency( level)?|fluency( level)?|language level")
+_LANGUAGE_SCALE = re.compile(r"\b(a1|a2|b1|b2|c1|c2|native|mother tongue|fluent|bilingual)\b", re.I)
+_ANY_SCALE = re.compile(r"\b(beginner|basic|elementary|intermediate|advanced|proficient|fluent|native)\b", re.I)
+
+
+def _language_question(f: dict[str, Any]) -> dict[str, Any]:
+    """A Languages section's boxes carry one word each: "Language" over a list of languages, then
+    "OVERALL" / "Speaking" over a list of levels (Genpact's Workday, 2026-12-24: the first was sent
+    to Telegram, and the AI read the second as work experience: "Intermediate - B1"). They are read
+    as the questions the operator's answers know: which languages (English first), English level."""
+    if (f.get("type") or "") not in _CHOICE_TYPES:
+        return f
+    label = norm(f.get("label") or "")
+    options = [str(o) for o in f.get("options") or []]
+    asks = None
+    if _LANGUAGE_BOX.fullmatch(label) and any(norm(o).startswith("english") for o in options):
+        asks = "Languages"
+    else:
+        levels = sum(bool(_ANY_SCALE.search(o)) for o in options)
+        if levels >= 2 and (_ABILITY_BOX.fullmatch(label)
+                            or _LEVEL_BOX.fullmatch(label) and any(_LANGUAGE_SCALE.search(o) for o in options)):
+            asks = "English proficiency"
+    return {**f, "label": asks, "context": asks} if asks else f
+
+
 def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
                site: str = "", today: date | None = None,
                prefilled: list[str] | None = None, auto: bool = False) -> list[dict[str, Any]]:
@@ -1923,6 +1951,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     # a bare upload box on an application form is for.
     fields = [_upload_question(f) if (f.get("type") or "").lower() == "file"
               and _UPLOAD_ONLY.match(norm(f.get("label") or "")) else f for f in fields]
+    fields = [_language_question(f) for f in fields]
     matched = [(f, _key_for(f, extra)) for f in fields]
     # A visa's or work permit's country is not where the operator lives ("Country - Visa", HCLTech
     # 2026-12-16): the operator holds none, so it stays empty.
