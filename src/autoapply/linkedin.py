@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+import structlog
+
 from src.config import settings
 from urllib.parse import quote  # a job id may hold a space ("ashby-par technology-...", 2026-12-23)
 
@@ -73,6 +75,7 @@ class Outcome:
     posted: str = ""       # "35 minutes ago", as the job page says (last: positional callers never reach it)
     review: list[str] = field(default_factory=list)     # the Review page, top to bottom, as pictures
     review_text: str = ""                               # and as text: every answer that was sent
+    resume: str = ""       # which résumé went (#353): "verified <fingerprint>", "unread", "wrong"
 
 
 def _pause(lo: float = 0.7, hi: float = 1.8) -> None:
@@ -292,6 +295,118 @@ def _selected_resume(modal) -> str:
         return ''; }""")
 
 
+_CARD_FILE_JS = """(m, pick) => {
+    const radios = [...m.querySelectorAll('input[type=radio], [role=radio]')];
+    const card = (r) => { let c = r; for (let i = 0; c && i < 6 && !/\\.(pdf|docx?)/i.test(c.innerText || ''); i++) c = c.parentElement; return c; };
+    const link = (c) => { const a = c && c.querySelector('a[href*="ambry"]'); return a ? a.href : ''; };
+    if (pick === null) {
+        const on = radios.find(r => r.checked || r.getAttribute('aria-checked') === 'true');
+        return on ? link(card(on)) : null;
+    }
+    return radios.map(r => ({href: link(card(r)), text: (card(r) && card(r).innerText || '')})); }"""
+
+log = structlog.get_logger()
+
+#: Which résumé each job's application carried (#353): "verified <fingerprint>" / "unread".
+RESUME_SEEN: dict[str, str] = {}
+
+
+def _card_file(page, href: str) -> bytes | None:
+    """The file behind a résumé card (LinkedIn's own copy), or None."""
+    try:
+        r = page.context.request.get(href, timeout=60000)
+        body = r.body() if r.ok else b""
+        return body if body[:4] == b"%PDF" else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def selected_is_mine(page, modal, job_id: str, mine: bytes, today: str, stem: str) -> bool | None:
+    """Is the selected résumé card this job's tailored PDF (#353)? Every card has the same file
+    name, and several are dated today, so its file is downloaded and compared by content.
+
+    A card LinkedIn has stored links to its file. The one just uploaded has no link yet (seen
+    2026-12-24; every older card had one): selected, it is this upload. When another job's card
+    is selected, the card with this job's file, or the fresh one, is selected instead.
+    True: the selected card is this job's. False: it is another's and no card could be put right.
+    None: its file couldn't be read (asked again until time is up)."""
+    from src.resume_fingerprint import fingerprint
+
+    want = fingerprint(mine)
+    _MINE[job_id] = want
+    href = modal.evaluate(_CARD_FILE_JS, None)
+    if href is None:
+        return None  # nothing selected yet
+    if href == "":
+        RESUME_SEEN[job_id] = "uploaded"  # the fresh upload, selected: checked again once sent
+        return True
+    data = _card_file(page, href)
+    if data is None:
+        RESUME_SEEN[job_id] = "unread"
+        return None
+    if fingerprint(data) == want:
+        RESUME_SEEN[job_id] = f"verified {want}"
+        return True
+    log.warning("autoapply_resume_not_mine", job_id=job_id, selected=fingerprint(data), want=want)
+    cards = modal.evaluate(_CARD_FILE_JS, True) or []
+    radios = modal.query_selector_all("input[type=radio], [role=radio]")
+    for i, c in enumerate(cards[:12]):
+        text = c.get("text") or ""
+        if c.get("href") == href or stem not in text or today not in text or i >= len(radios):
+            continue
+        if c.get("href"):
+            got = _card_file(page, c["href"])
+            if got is None or fingerprint(got) != want:
+                continue
+        try:
+            radios[i].click(force=True)
+        except Exception:  # noqa: BLE001
+            radios[i].evaluate("e => e.click()")
+        time.sleep(0.8)
+        if modal.evaluate(_CARD_FILE_JS, None) == c.get("href"):
+            RESUME_SEEN[job_id] = f"verified {want}" if c.get("href") else "uploaded"
+            return True
+    RESUME_SEEN[job_id] = "wrong"
+    return False
+
+
+#: This job's tailored PDF fingerprint, for the check once sent.
+_MINE: dict[str, str] = {}
+
+
+def sent_resume(page, job_id: str, job_url: str) -> str:
+    """The résumé LinkedIn holds for an application just sent (#353): the job page's "View
+    resume" file, compared by content with this job's. "verified <fp>" / "wrong <fp>" / ""."""
+    from src.resume_fingerprint import fingerprint
+
+    want = _MINE.pop(job_id, None)
+    if not want:
+        return ""
+    look = None
+    try:  # a tab of its own: the application's page is left as it is
+        look = page.context.new_page()
+        look.goto(job_url, wait_until="domcontentloaded", timeout=60000)
+        _pause(3.0, 5.0)
+        href = look.get_by_role("link", name="View resume").first.get_attribute("href", timeout=10000)
+        data = _card_file(look, href) if href else None
+    except Exception as exc:  # noqa: BLE001 - the application is sent; this only records it
+        log.warning("autoapply_sent_resume_unread", job_id=job_id, error=str(exc)[:150])
+        return ""
+    finally:
+        if look is not None:
+            try:
+                look.close()
+            except Exception:  # noqa: BLE001
+                pass
+    if data is None:
+        return ""
+    got = fingerprint(data)
+    if got != want:
+        log.error("autoapply_sent_wrong_resume", job_id=job_id, sent=got, want=want)
+        return f"wrong {got}"
+    return f"verified {want}"
+
+
 def upload_tailored(page, modal, job_id: str, filename: str) -> bool:
     """Upload this job's tailored PDF and make sure it is the selected resume.
 
@@ -318,11 +433,21 @@ def upload_tailored(page, modal, job_id: str, filename: str) -> bool:
         el.files = dt.files; el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true}));
     }""", {"b64": pdf["b64"], "name": filename})
     stem, today = filename.rsplit(".", 1)[0], _today_us()
-    for _ in range(60):  # the upload takes a moment
+    mine = base64.b64decode(pdf["b64"])
+    deadline = time.monotonic() + 30
+    seen = False
+    while time.monotonic() < deadline:  # the upload takes a moment
         time.sleep(0.3)
         chosen = _selected_resume(modal)
         if stem in chosen and today in chosen:
-            return True
+            # A card named and dated like it may be another job's from today (2026-12-24: right
+            # after the upload LinkedIn still had the 13:16 job's card selected): checked by its
+            # file's content, again until the new upload is the one selected and readable.
+            seen = selected_is_mine(page, modal, job_id, mine, today, stem)
+            if seen:
+                return True
+            time.sleep(1.5)
+            continue
         # Uploaded but not selected: pick the card dated today.
         card = modal.evaluate_handle("""(m, a) => [...m.querySelectorAll('input[type=radio], [role=radio]')].find(r => {
             let c = r; for (let i = 0; c && i < 6 && !(c.innerText || '').includes(a.stem); i++) c = c.parentElement;
@@ -333,7 +458,9 @@ def upload_tailored(page, modal, job_id: str, filename: str) -> bool:
                 el.click(force=True)
             except Exception:  # noqa: BLE001
                 pass
-    return False
+    # Out of time. A card whose file LinkedIn never let us read is taken as before (its name and
+    # today's date), and recorded as unread; one shown to be another job's never is.
+    return seen is None
 
 
 def _primary(modal):
@@ -604,7 +731,14 @@ def _signature(modal) -> str:
 
 
 def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcome:
+    RESUME_SEEN.pop(job_id, None)
+    _MINE.pop(job_id, None)
     out = _easy_apply(page, job_id, job_url, dry_run=dry_run, log=log)
+    out.resume = RESUME_SEEN.pop(job_id, "")
+    if out.status == "applied":
+        # What the employer got, read back from LinkedIn's copy: the only exact check once sent.
+        out.resume = sent_resume(page, job_id, job_url) or out.resume
+    _MINE.pop(job_id, None)
     if not out.posted:
         out.posted = _POSTED.get(job_id, "")
     return out

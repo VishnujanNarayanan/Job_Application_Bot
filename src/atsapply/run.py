@@ -260,7 +260,7 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     record = {"status": outcome.status, "detail": outcome.detail, "at": before.get("at") or now.isoformat(),
               "attempts": attempts, "refusals": refusals, "last": now.isoformat(), "site": job["site"],
               "role": job["role"], "company": job["company"], "screenshot": outcome.screenshot,
-              "questions": outcome.questions}
+              "questions": outcome.questions, "resume": getattr(outcome, "resume", "")}
     state.setdefault(key, {})[job["job_id"]] = record
     title, label = _title(job), _label(job)
     retry = ""
