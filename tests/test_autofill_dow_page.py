@@ -41,3 +41,19 @@ def test_a_citizen_picks_the_nationals_ground_at_home_only(ftype) -> None:
     assert ask("Navi Mumbai, India") == ([GROUNDS[0]] if ftype == "checkbox_group" else GROUNDS[0])
     assert ask("Navi Mumbai (IND)") == ask("IND-Pune-Office") == ask("Navi Mumbai, India")
     assert ask("Berlin, Germany") not in (GROUNDS[0], [GROUNDS[0]])
+
+
+CERTIFY = ("By applying, you commit to accurate information, especially in what you present on your resume. I certify that all "
+           "information provided in my application, resume, and accompanying materials is true. Falsification found during the "
+           "background check process may be grounds for refusal to hire.")
+
+
+@pytest.mark.parametrize("ftype", ["combobox", "select", "radio"])
+def test_a_list_that_mentions_the_resume_is_a_question_not_the_upload(ftype) -> None:
+    f = {"ref": "r", "label": CERTIFY, "context": CERTIFY, "type": ftype, "options": ["I agree", "I do not agree"], "required": True}
+    ask = lambda answers=(): match_form([f], Facts(values={}, answers=list(answers)), JOB, site="workday/x", auto=True)[0]
+    assert ask()["action"] == "unknown"                       # asked, not passed over
+    saved = {"key": None, "asks": [CERTIFY], "answer": "I agree", "source": "learned:l1", "trusted": True, "asked": True}
+    assert ask([saved])["value"] == "I agree"
+    upload = match_form([{"ref": "u", "label": "Resume/CV", "type": "file", "options": [], "required": True}], Facts(values={}, answers=[]), JOB)[0]
+    assert upload["action"] == "resume"
