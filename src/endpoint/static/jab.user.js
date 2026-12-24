@@ -986,6 +986,11 @@
       const legend = box && box.tagName === 'FIELDSET' && box.querySelector('legend');
       const lb = box && box.getAttribute('aria-labelledby');
       let question = (legend && textOf(legend)) || (lb && byIds(lb)) || '';
+      // Workday draws the boxes in a grid inside the question's own field: the question is that
+      // field's legend (Dow's "Are you legally eligible to work ...", never seen, 2026-12-24).
+      const owner = !question && box && box.closest('[data-automation-id^="formField-"]');
+      const ownLegend = owner && owner.querySelector('legend');
+      if (ownLegend && [...owner.querySelectorAll('input:not([type="hidden"]), select, textarea')].every((e) => g.els.includes(e))) question = textOf(ownLegend);
       if (!question && box) question = contextOf(g.els[0], opts);
       const ftype = g.type === 'radio' ? 'radio' : 'checkbox_group';
       fields.push({
@@ -994,7 +999,7 @@
         // Ashby marks a group required only with a class on its title (its "*" is drawn by CSS):
         // read as optional, "Which office is commutable" and "Where did you hear" were left
         // empty and the site refused the form (Lilt, Silver; #328).
-        required: g.els.some((e) => e.required) || /[*✱]/.test(question) || titleRequired(box),
+        required: g.els.some((e) => e.required || e.getAttribute('aria-required') === 'true') || /[*✱]/.test(question) || titleRequired(box),
       });
     }
     // A box inside a job's block (beside its Company / Title boxes): which job it is, so
@@ -1439,7 +1444,7 @@
       // A button shows what was chosen: it must be this one that changed.
       if (!ownsList && el.tagName === 'BUTTON') {
         for (let t = 0; t < 10 && n(textOf(el) || el.textContent || '') !== hitText; t++) await sleep(100);
-        if (n(textOf(el) || el.textContent || '') !== hitText) return false;
+        if (n(textOf(el) || el.textContent || '') !== hitText) return null;  // pressed, not taken
       }
       return true;
     }
@@ -2295,6 +2300,13 @@
       if (b) { b.click(); ok = true; }
     } else if (r.kind === 'combobox') {
       ok = await chooseCombo(el, String(v), decision.alts);
+      if (el.tagName === 'BUTTON' && ok !== false) {
+        // The press can miss, or be dropped as the page redraws: one of Intel's nine questions went
+        // back to "Select One" and the job stopped (2026-12-24). Then picked once more.
+        for (let t = 0; t < 6 && ok && readValue(r); t++) await sleep(50);
+        for (let t = 0; t < 8 && !readValue(r); t++) await sleep(100);
+        if (!readValue(r)) ok = await chooseCombo(el, String(v), decision.alts);
+      }
       // A school the site's list doesn't have (Greenhouse lists no UPES): its "Other" entry.
       if (!ok && /^(school|university|college|institut\w*)( name)?\b/i.test(decision.question || labelOf(el) || '')) {
         ok = await chooseCombo(el, 'Other', ['Other (not listed)', 'Not listed', 'Others']);

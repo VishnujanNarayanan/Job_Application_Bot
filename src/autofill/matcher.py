@@ -1002,8 +1002,19 @@ _DATE_FORMATS = (("dd/mm/yyyy", "%d/%m/%Y"), ("mm/dd/yyyy", "%m/%d/%Y"), ("yyyy-
                  ("yyyy/mm/dd", "%Y/%m/%d"))
 
 
+_DATE_PART = re.compile(r"dateSection(Month|Day|Year)", re.I)
+
+
+def _date_part(f: dict[str, Any]) -> str | None:
+    """"month" / "day" / "year" for one box of Workday's split date, else None."""
+    m = _DATE_PART.search(f"{f.get('automation_id') or ''} {f.get('id') or ''}")
+    return m.group(1).lower() if m else None
+
+
 def date_text(d: date, f: dict[str, Any]) -> str:
     """A date as this field wants it: ISO for a date picker, the format its hint shows, else "9 May 2002"."""
+    if part := _date_part(f):
+        return {"month": f"{d.month:02d}", "day": f"{d.day:02d}", "year": str(d.year)}[part]
     if (f.get("type") or "") == "date":
         return d.isoformat()
     hint = re.sub(r"\s+", "", f"{f.get('placeholder') or ''} {f.get('label') or ''}".lower())
@@ -1427,6 +1438,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
               today: date) -> tuple[Any, str] | None:
     """(value, action) for answers worked out per form, or None when ``key`` isn't one."""
     question = question_text(f)
+    if key == "notice_period" and (_date_part(f) or f.get("type") == "date"):
+        # "When are you available to start? Please account for any notice period": a date is asked
+        # (Dow, 2026-12-24: "15 days" in its three boxes was taken as 12/15/2015).
+        key = "start_date"
     if key == "notice_period" and v.get("notice_period") is not None:
         return v["notice_period"], "fill"  # written out in the answers file
     if key in ("notice_period", "start_date"):
@@ -1478,6 +1493,11 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         abroad = sure and home not in named
         if key == "work_authorization":
             value = "No" if abroad else "Yes"
+            # Asked as a list of grounds ("National of the country for which I am submitting the
+            # application", "I hold a work visa"; Dow, 2026-12-24): at home, the citizen's own.
+            own = [str(o) for o in f.get("options") or [] if re.search(r"\b(national|citizen)\b.*\b(the|this) country\b", norm(str(o)))]
+            if sure and not abroad and len(own) == 1:
+                return Answer("Yes", own), "fill"
         else:
             value = "Yes" if abroad and v.get("sponsorship_abroad", True) else "No"
         # No country in the question or the job: home is assumed, and outlined.
@@ -1829,6 +1849,10 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
     if isinstance(v, list):
         v = ", ".join(str(x) for x in v)
     v = str(v)
+    if _date_part(f) and not re.fullmatch(r"\d{1,4}", v.strip()):
+        # Typed into one box of a split date, any other text leaves its digits there: a wrong date.
+        decision.update(action="unknown", reason="the answer is not a part of a date")
+        return False
     if ftype == "number":
         v = _number(v)
         if v is None:
