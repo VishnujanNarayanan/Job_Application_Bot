@@ -1,0 +1,26 @@
+<!doctype html><html><body><main><h1>Basic details</h1>
+<!-- As atoz.amazon's (2026-12-24): each dropdown keeps an empty, hidden listbox; its button is named by its
+     label and itself; the question of the radios is a <label> in the legend, tied to the first one. -->
+<style>ul[role=listbox]{border:1px solid #ccc;margin:0;padding:4px;min-height:6px;width:200px}</style>
+<div><label id="country-label" for="country">Country/Region<span aria-hidden="true">*</span></label>
+<button type="button" id="country-toggle-button" aria-haspopup="listbox" aria-expanded="false" aria-required="true"
+ aria-labelledby="country-label country-toggle-button" data-opts="Afghanistan|Iceland|India|Indonesia">Select country/region</button>
+<ul id="country-menu" role="listbox" aria-hidden="true"></ul></div>
+<div><label id="loc-label" for="loc">Preferred work location</label>
+<button type="button" id="loc-toggle-button" aria-haspopup="listbox" aria-expanded="false" aria-required="false"
+ aria-labelledby="loc-label loc-toggle-button" data-opts="Bangalore|Chennai">Select an option</button>
+<ul id="loc-menu" role="listbox" aria-hidden="true"></ul></div>
+<fieldset><legend><label for="rel-YES">Are you willing to relocate?</label></legend>
+<label for="rel-YES">Yes<input type="radio" name="rel" id="rel-YES" value="YES"></label>
+<label for="rel-NO">No<input type="radio" name="rel" id="rel-NO" value="NO"></label></fieldset>
+<div><label for="skills">Please list your domain skills:*</label><input id="skills" type="text" maxlength="60" aria-required="true"></div>
+<button type="button">Continue</button></main>
+<script>
+document.querySelectorAll('button[data-opts]').forEach((b) => { const ul = b.nextElementSibling;
+  const shut = () => { ul.replaceChildren(); ul.setAttribute('aria-hidden', 'true'); b.setAttribute('aria-expanded', 'false'); };
+  b.addEventListener('click', () => { if (b.getAttribute('aria-expanded') === 'true') return shut();
+    ul.setAttribute('aria-hidden', 'false'); b.setAttribute('aria-expanded', 'true');
+    ul.replaceChildren(...b.dataset.opts.split('|').map((t) => { const li = document.createElement('li'); li.setAttribute('role', 'option');
+      li.textContent = t; li.addEventListener('click', () => { b.textContent = t; setTimeout(shut, 300); }); return li; })); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') shut(); }); });
+</script></body></html>

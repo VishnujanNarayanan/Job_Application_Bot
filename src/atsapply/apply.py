@@ -2515,7 +2515,7 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
         if not question:
             continue
         q = {"question": question, "options": [str(o) for o in d.get("all_options") or d.get("options") or []],
-             "type": d.get("type") or "", "section": d.get("section") or "",
+             "type": d.get("type") or "", "section": d.get("section") or "", "limit": int(d.get("limit") or 0),
              "company": job.get("company"), "jobs": [job["job_id"]]}
         k = drafts.kind(q)
         if k == "essay":

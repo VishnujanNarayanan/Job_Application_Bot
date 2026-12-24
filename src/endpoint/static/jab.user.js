@@ -1134,7 +1134,20 @@
     return changed;
   };
 
+  // A box that takes so many characters (Amazon's 200, 2026-12-24): words are cut at the last whole
+  // sentence, else phrase or word, that fits. Anything without spaces (a link, a number) is left whole.
+  function fitLength(text, max) {
+    if (!(max > 0) || text.length <= max || !/\s/.test(text.slice(0, max))) return text;
+    const head = text.slice(0, max + 1);
+    for (const re of [/^[\s\S]*[.!?](?=\s)/, /^[\s\S]*(?=[,;]\s)/, /^[\s\S]*(?=\s)/]) {
+      const m = head.match(re);
+      if (m && m[0].length <= max && m[0].length >= max * 0.6) return m[0].trim();
+    }
+    return text.slice(0, max).trim();
+  }
+
   function typeInto(el, value) {
+    value = fitLength(String(value), el.maxLength);
     el.focus();
     setNative(el, value);
     fire(el, 'input');
@@ -2337,14 +2350,16 @@
         // Nothing guessed: asked as it is; the box stays empty and the job waits.
         window.__jabFallbacks.push({ question: decision.question || '', answer: null,
           type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20),
-          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]) });
+          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]),
+          limit: r.els[0].maxLength > 0 ? r.els[0].maxLength : 0 });
         totals.missing++;
         return mark(decision.ref, 'jab-missing', 'asked on Telegram');
       }
       if (fb !== null && fb !== undefined) {
         window.__jabFallbacks.push({ question: decision.question || '', answer: String(fb),
           type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20),
-          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]) });
+          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]),
+          limit: r.els[0].maxLength > 0 ? r.els[0].maxLength : 0 });
         return apply(Object.assign({}, decision, { action: 'review', value: fb, fallback: true }), resume);
       }
     }
