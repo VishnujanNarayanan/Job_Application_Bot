@@ -45,11 +45,13 @@ zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dat
   const tree = /tree=jll/.test(location.search)
     ? {"Company Website": ["JLL Careers"], "Job Boards": ["LinkedIn", "Naukri"], "Referral": ["Employee Referral"]}
     // ?tree=citi: two rows at first, the rest after a moment and only those in view (2026-12-24).
+    : /tree=few/.test(location.search) ? {"Advertising": ["Newspaper", "Outdoor"], "Agency": ["Agency Network"]}
     : /tree=citi/.test(location.search) ? {"Advertising": ["Billboard"], "Agency": ["Agency One", "Agency Two"], "Campus": ["Fair"],
        "Employee": ["Referral"], "Event": ["Meetup"], "Social Media": ["Facebook"], "Website": ["Citi Careers Site", "Indeed"]}
     : {"Advertising & Marketing": ["Ad on Website", "Email"], "Job Boards": ["51job", "LinkedIn", "Naukri"],
        "Other": ["Acquisition or Accenture Affiliate", "Not Listed"], "Social Media": ["Facebook", "Twitter"]};
   const input = document.getElementById('source--source'), box = document.getElementById('srcbox');
+  const hidden = /tree=few/.test(location.search) ? ["Citi Careers Site", "Careers Fair"] : [];  // only its search finds these
   const pick = (t) => { let ul = box.querySelector('ul'); if (!ul) { ul = document.createElement('ul'); ul.setAttribute('data-automation-id', 'selectedItemList'); box.appendChild(ul); }
     const li = document.createElement('li'); li.innerHTML = '<div role="option" data-automation-id="selectedItem"><p data-automation-id="promptOption">' + t + '</p></div>'; ul.appendChild(li); close(); input.value = ''; };
   const close = () => document.querySelectorAll('[data-automation-id="activeListContainer"]').forEach((l) => l.remove());
@@ -71,7 +73,7 @@ zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dat
   if (/draft=1/.test(location.search)) { pick('Stale Answer'); setTimeout(() => { const ul = box.querySelector('ul'); if (ul) ul.remove(); }, 2500); }
   input.addEventListener('click', top);
   input.addEventListener('keydown', (e) => { if (e.key === 'Escape') return close(); if (e.key !== 'Enter') return;
-    const q = input.value.trim().toLowerCase(); const leaves = Object.values(tree).flat().filter((l) => l.toLowerCase().includes(q));
+    const q = input.value.trim().toLowerCase(); const leaves = Object.values(tree).flat().concat(hidden).filter((l) => l.toLowerCase().includes(q));
     if (q && leaves.length === 1) return pick(leaves[0]);
     if (q && leaves.length > 1) return show(leaves.map((l) => [l, null]));
     top(); });

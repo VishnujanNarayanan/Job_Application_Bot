@@ -1675,11 +1675,43 @@
     }
     const tree = read && read.tree;
     if (tree && tree.length) {
+      const until = Date.now() + 14000;
       el.__jabTree = tree;
       const found = pickFromTree(tree, wants);
       trace('tree ' + JSON.stringify(tree.slice(0, 60).map((t) => t.path.concat(t.label).join(' > '))));
       trace('tree of ' + tree.length + ' options; pick ' + JSON.stringify(found && [found.want, found.hit.path, found.hit.label]));
-      if (!found) { close(); return false; }
+      if (!found) {
+        // The list shows only part of what its search finds (Citi: "Newspaper", "Outdoor" and an
+        // agency, 2026-12-24): the usual names are searched, and what comes back is read.
+        const lists = [...document.querySelectorAll('[data-automation-id="activeListContainer"]')].filter(visible);
+        trace('list ' + JSON.stringify(lists.map((l) => [l.clientHeight, l.scrollHeight, clean(l.innerText).slice(0, 200)])));
+        for (const word of ['career', 'website', 'job', 'internet', 'online', 'linkedin', 'other']) {
+          if (Date.now() >= until) break;
+          const was = listNow();
+          el.focus();
+          setNative(el, word);
+          fire(el, 'input');
+          for (const t of ['keydown', 'keypress', 'keyup']) {
+            el.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+          }
+          for (let t = 0; t < 14 && listNow() === was && !chosen(); t++) await sleep(100);
+          if (chosen()) { trace('search ' + word + ': picked by the page'); close(); return true; }
+          const rows = (await everyItem()).filter((x) => !x.category).map((x) => ({ label: x.label, path: [] }))
+            .filter((x) => !tree.some((k) => k.label === x.label));
+          trace('search ' + word + ': ' + JSON.stringify(rows.slice(0, 12).map((x) => x.label)));
+          const got = rows.length && pickFromTree(rows, wants);
+          const item = got && await everyItem(got.hit.label);
+          if (item) {
+            pressOn(item.querySelector('input[type="checkbox"], input[type="radio"]') || item.querySelector('[data-automation-id="promptOption"]') || item);
+            for (let t = 0; t < 20 && !chosen(); t++) await sleep(POLL_MS);
+            if (chosen()) { close(); return true; }
+          }
+        }
+        setNative(el, '');
+        fire(el, 'input');
+        close();
+        return false;
+      }
       for (const step of [...found.hit.path, found.hit.label]) {
         let item = null;
         for (let t = 0; t < 5 && !item; t++) {

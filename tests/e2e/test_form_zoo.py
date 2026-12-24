@@ -412,3 +412,12 @@ def test_a_list_drawn_bit_by_bit_is_read_whole(zoo) -> None:
     zoo.settle(page, 9000)
     chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
     assert chips == ["Citi Careers Site"], page.evaluate("() => window.__jabPromptTrace")
+
+
+def test_a_list_showing_few_choices_is_searched_for_more(zoo) -> None:
+    """Citi (2026-12-24): the list shows two adverts and an agency, none true. Its search finds more."""
+    zoo.job = {"found": True, "company": "Citi", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+    page = zoo.open("https://citi.wd5.myworkdayjobs.com/en-US/2/job/x/apply/applyManually?tree=few", "workday_questions.html")
+    zoo.settle(page, 9000)
+    chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
+    assert chips == ["Citi Careers Site"], page.evaluate("() => window.__jabPromptTrace")
