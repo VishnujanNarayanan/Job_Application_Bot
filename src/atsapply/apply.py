@@ -25,7 +25,7 @@ import structlog
 from datetime import datetime
 from pathlib import Path
 
-from src.atsapply import demanded, sites
+from src.atsapply import amazon, demanded, sites
 from src.autoapply.linkedin import ENDPOINT, GM_SHIM, SCRIPT, Outcome, _forward
 from src.config import settings
 from urllib.parse import quote  # a job id may hold a space ("ashby-par technology-...", 2026-12-23)
@@ -1542,6 +1542,10 @@ def _open_form(page, site: sites.Site, url: str) -> str:
         _sf_switch(page, url)
     if site.name == "workday":
         return _wd_enter(page, url)
+    if site.name == "amazon":
+        from src.autofill.facts import load_facts
+
+        return amazon.enter(page, url, str((load_facts().values or {}).get("email") or ""), log)
     try:
         resp = page.goto(url, wait_until="domcontentloaded", timeout=60000)
     except Exception as exc:  # noqa: BLE001
@@ -2537,6 +2541,7 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
 
 #: Most pages a form in steps may have before its Submit.
 MAX_STEPS = 5
+AMAZON_MAX_STEPS = 12
 NEXT = re.compile(r"^\s*(next|continue|next step|save and continue|save & continue|proceed)\s*$", re.I)
 #: What the page is now (its visible fields' ids and labels): unchanged after Next = not moved on.
 _FIELDS_SIG_JS = """() => { const roots=[document]; for (let i=0;i<roots.length;i++) for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
@@ -2586,6 +2591,9 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
     if state == "verify":
         return Outcome("login", "the account is made: press the link in the company's email to confirm it, then it can apply",
                        _shot(page, job["job_id"], "verify"))
+    if state == "code":
+        return Outcome("signin", "Amazon emailed a sign-in code: type it in the Job Bot Edge window titled \"Amazon IdPrism\"",
+                       _shot(page, job_id, "code"))
     if state == "refused":
         return Outcome("login", "the site made no account and refused the sign-in: an older account there may have another "
                        "password; reset it to the bot's (WORKDAY_PASSWORD)", _shot(page, job_id, "refused"))
@@ -2616,11 +2624,22 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
     except Exception:  # noqa: BLE001 - already exposed on this page
         pass
     workday = sites.kind(job["site"]) == "workday"
-    _inject(page, job_id, no_files=workday)
+    on_amazon = sites.kind(job["site"]) == "amazon"
+    if on_amazon:  # its Resume step has only the upload: done here, then the form's own steps
+        put, detail = amazon.resume(page, job_id, log)
+        if put == "failed":
+            return _fail(page, job, "resume", "skipped", "the tailored resume did not upload", [detail])
+        note["resume"] = f"{put} {detail}"
+        first = find_next(page)
+        if first is not None:
+            first.click(timeout=10000)
+        if first is None or not amazon.go_on(page, "Resume"):
+            return _fail(page, job, "next-refused", "skipped", "the site refused the form", ["Resume: no way on to the next step"])
+    _inject(page, job_id, no_files=workday or on_amazon)
     wait_filled(page)
     # A form in steps (SmartRecruiters: details, then the company's questions): each page is filled
     # and checked like a one-page form, then "Next"; Submit only on the last one.
-    for step in range(WD_MAX_STEPS if sites.kind(job["site"]) == "workday" else MAX_STEPS):
+    for step in range(WD_MAX_STEPS if workday else AMAZON_MAX_STEPS if on_amazon else MAX_STEPS):
         lever_location(page, log)
         if step == 0 and sites.kind(job["site"]) == "smartrecruiters":
             time.sleep(3)  # the resume is read, its entries opened
@@ -2716,9 +2735,9 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
         if step == 0 and resume_attached(page, settings.resume_filename) is False \
                 and sites.kind(job["site"]) == "successfactors":
             _upload_resume(page, job["job_id"])
-        if step == 0 and resume_attached(page, settings.resume_filename) is False:
+        if step == 0 and not on_amazon and resume_attached(page, settings.resume_filename) is False:
             return _fail(page, job, "resume", "skipped", "the tailored resume did not upload")
-        if step == 0 and not workday:  # Workday's box comes on a later step: wd_resume, above
+        if step == 0 and not workday and not on_amazon:  # Workday's box comes on a later step: wd_resume, above
             # Which résumé is in the box, by its content (#353): another job's never goes out.
             seen, detail = resume_check(page, job_id)
             note["resume"] = f"{seen} {detail}" if seen in ("verified", "attached") else seen
@@ -2739,6 +2758,8 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             submit, nxt = wd_footer(page, site)
             if submit is not None:
                 break
+        if on_amazon:
+            nxt = find_next(page)
         # A SuccessFactors step with "Next" is not the last: no waiting for a Submit it doesn't have.
         submit = wait_for_button(page, site.submit) if nxt is None else None
         if submit is not None:
@@ -2747,7 +2768,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
         if nxt is None:
             break
         url_before, fields_before = page.url, page.evaluate(_FIELDS_SIG_JS)
-        step_before = _wd_step_name(page) if workday else None
+        step_before = _wd_step_name(page) if workday else amazon.step_name(page) if on_amazon else None
         if sites.kind(job["site"]) == "successfactors":
             _sf_unstick(page)
         try:
@@ -2783,12 +2804,17 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             if not moved:
                 return _fail(page, job, "next-refused", "skipped", "the site refused the form",
                              wd_errors(page) + problems(page) + empty_required(page))
+        if on_amazon:
+            if not amazon.go_on(page, step_before):
+                return _fail(page, job, "next-refused", "skipped", "the site refused the form",
+                             problems(page) + empty_required(page) or [f"{step_before}: Continue did nothing"])
+            log.info("atsapply_amazon_step", job_id=job_id, step=amazon.step_name(page))
         time.sleep(2.5)
         try:
             page.wait_for_load_state("networkidle", timeout=10000)
         except Exception:  # noqa: BLE001
             pass
-        if not workday and page.url == url_before and page.evaluate(_FIELDS_SIG_JS) == fields_before:
+        if not workday and not on_amazon and page.url == url_before and page.evaluate(_FIELDS_SIG_JS) == fields_before:
             # Still the same page: it refused to move on (a box it wants is empty).
             return _fail(page, job, "next-refused", "skipped", "the site refused the form",
                          problems(page) + empty_required(page))

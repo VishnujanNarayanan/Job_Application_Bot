@@ -55,6 +55,8 @@ SITES: dict[str, Site] = {
     # Workday (#343): Review's own "Submit"; then "Application Submitted" (or Candidate Home).
     "workday": Site("workday", SUBMIT, re.compile(GENERIC_SUCCESS.pattern + r"|application submitted|you.ve applied"
                                                   r"|successfully submitted|/userHome\b", re.I)),
+    # Amazon (atoz.amazon): "Submit application" on its last step, Review & submit.
+    "amazon": Site("amazon", SUBMIT, re.compile(GENERIC_SUCCESS.pattern + r"|application submitted", re.I)),
 }
 
 #: The job is gone: the site says so, or sends us to its list of openings.
