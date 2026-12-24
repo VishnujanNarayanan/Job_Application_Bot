@@ -5,6 +5,8 @@ import json
 from types import SimpleNamespace
 
 import pytest
+
+pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
 
 from src.atsapply import apply as A
