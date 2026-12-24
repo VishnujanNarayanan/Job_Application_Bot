@@ -141,21 +141,50 @@ def candidates(tried: dict, waiting: dict, *, now: datetime | None = None) -> li
     kinds = [f"ats:{s}" for s in cfg().get("sites") or []]
     if not kinds:
         return []
+    fronts = ["ats:phenom"] if "ats:workday" in kinds and "ats:phenom" not in kinds else []
     with session_scope() as s:
         rows = s.execute(
             select(Applied.job_id, Applied.final_score, Applied.built_at, AllJobs.role, AllJobs.company,
                    AllJobs.job_url, AllJobs.job_url_direct, AllJobs.site, AllJobs.location)
             .join(AllJobs, AllJobs.job_id == Applied.job_id)
-            .where(AllJobs.site.in_(kinds), Applied.user_status == "pending", Applied.built_at >= since)
+            .where(AllJobs.site.in_(kinds + fronts), Applied.user_status == "pending", Applied.built_at >= since)
             .order_by(Applied.built_at.desc(), Applied.final_score.desc().nullslast())
         ).all()
+        rows = [r for r in rows if sites.routed(r.site, r.job_url_direct) in kinds]
+        known = [] if not any(sites.routed(r.site, r.job_url_direct) == "ats:workday" for r in rows) else s.execute(
+            select(Applied.job_id, Applied.user_status, AllJobs.job_url, AllJobs.job_url_direct, AllJobs.site)
+            .join(AllJobs, AllJobs.job_id == Applied.job_id)
+            .where(AllJobs.site.in_(["ats:workday", "ats:phenom"]))).all()
+    rows = _one_each(rows, known, {**tried, **waiting})
     # Jobs in mainland China are skipped (operator, 2026-12-10).
     return [job_of(r) for r in rows if r.job_id not in tried and r.job_id not in waiting and r.job_url
             and not sites.in_china(getattr(r, "location", None))]
 
 
+def _one_each(rows: list, known: list, handled: dict) -> list:
+    """One Workday job matched twice (Abbott's own board and its Phenom front, 2026-12-22) is applied
+    to once: Workday's own match is kept, unless the other was already handled."""
+    twins: dict = {}
+    for k in known:
+        if key := sites.workday_key(k.job_url_direct) or sites.workday_key(k.job_url):
+            twins.setdefault(key, []).append(k)
+    out, taken = [], set()
+    for r in rows:
+        key = sites.workday_key(r.job_url_direct) or sites.workday_key(r.job_url)
+        others = [t for t in twins.get(key, []) if t.job_id != r.job_id] if key else []
+        if key and (key in taken or any(
+                t.user_status != "pending" or t.job_id in handled
+                or (sites.kind(r.site) == "phenom" and sites.kind(t.site) == "workday") for t in others)):
+            continue
+        if key:
+            taken.add(key)
+        out.append(r)
+    return out
+
+
 def job_of(r) -> dict:
-    return {"job_id": r.job_id, "role": r.role or "", "company": r.company or "", "site": r.site,
+    return {"job_id": r.job_id, "role": r.role or "", "company": r.company or "",
+            "site": sites.routed(r.site, r.job_url_direct),
             "url": r.job_url, "apply_url": sites.apply_url(r.site, r.job_id, r.job_url, r.job_url_direct),
             "score": r.final_score}
 

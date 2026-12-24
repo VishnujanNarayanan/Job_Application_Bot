@@ -87,6 +87,27 @@ def kind(site: str) -> str:
     return (site or "").split(":", 1)[-1]
 
 
+_WD_JOB = re.compile(r"^https?://([\w-]+)\.(?:[\w-]+\.)?myworkdayjobs\.com/.*/job/(?:.*/)?[^/?#]*_([^/_?#]+?)(?:/apply)?/?(?:[?#].*)?$", re.I)
+
+
+def routed(site: str, job_url_direct: str | None) -> str:
+    """The kind of site the application is really made on. A Phenom career site is only a front: its
+    Apply button leads to the company's Workday (Cisco, Roche, State Street; 2026-12-24)."""
+    if kind(site) == "phenom" and _WD_JOB.match(job_url_direct or ""):
+        return "ats:workday"
+    return site
+
+
+def workday_key(url: str | None) -> tuple[str, str] | None:
+    """(company, requisition) of a Workday job's address: the same job however it was found. The
+    posting's own ending ("_R-10408866-1") is not part of the requisition."""
+    m = _WD_JOB.match(url or "")
+    if not m:
+        return None
+    req = re.sub(r"(?<=\d)-\d{1,2}$", "", m.group(2))
+    return m.group(1).lower(), req.lower()
+
+
 def apply_url(site: str, job_id: str, job_url: str, job_url_direct: str | None = None) -> str:
     """Where the application form is.
 
@@ -99,6 +120,8 @@ def apply_url(site: str, job_id: str, job_url: str, job_url_direct: str | None =
         m = re.match(r"^greenhouse-(.+)-(\d+)$", job_id or "")
         if m:
             return f"https://job-boards.greenhouse.io/embed/job_app?for={quote(m.group(1))}&token={m.group(2)}"
+    if k == "phenom" and kind(routed(site, job_url_direct)) == "workday":
+        return re.sub(r"/apply/?(?=$|[?#])", "", job_url_direct)  # the job's page, as Workday's own jobs
     if k in ("lever", "ashby", "workable", "recruitee") and job_url_direct:
         return job_url_direct  # the form itself (/apply, /application, /c/new)
     return job_url_direct or job_url
