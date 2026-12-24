@@ -26,16 +26,18 @@ window.events = [];
 function wire() {
   const on = (id, f) => { const b = document.querySelector('[data-automation-id=' + id + ']'); if (b) b.onclick = f; };
   on('signInSubmitButton', () => { events.push('signin');
-    if (mode === 'refused' && !window.made) show(SIGNIN + '<div data-automation-id=errorMessage>Wrong email or password</div>');
+    if ((mode === 'refused' && !window.made) || mode === 'silent') show(SIGNIN + '<div data-automation-id=errorMessage>Wrong email or password</div>');
     else show('', 0), show(FORM, 4000); });            // blank while the form loads
   on('createAccountLink', () => { events.push('to-create'); show(CREATE, 500); });
   on('signInLink', () => { events.push('to-signin'); show(SIGNIN, 500); });
   on('createAccountSubmitButton', () => { events.push('create');
-    if (mode === 'exists') show(CREATE + '<div>An account with this email already exists</div>', 300);
+    if (mode === 'silent') show(SIGNIN, 300);
+    else if (mode === 'verify') show(SIGNIN + '<div role=alert>An email has been sent to you. Please verify your account.</div>', 300);
+    else if (mode === 'exists') show(CREATE + '<div>An account with this email already exists</div>', 300);
     else { window.made = true; show(FORM, 2000); } });
 }
 // The login page itself arrives late (Crowe: blank, then the page).
-if (mode === 'exists') show(CREATE, 3000); else show(SIGNIN, 3000);
+if (['exists', 'silent', 'verify'].includes(mode)) show(CREATE, 3000); else show(SIGNIN, 3000);
 </script></body>"""
 
 
@@ -101,3 +103,17 @@ def test_a_covered_create_button_is_pressed_itself(page):
         style="position:absolute;top:0;left:0;width:300px;height:40px;z-index:9">cookies</a>""")
     A._wd_press_create(page, _Log())
     assert page.evaluate("window.hit") == "create"
+
+
+def test_an_account_silently_not_made_is_tried_once(page):
+    """Citi 2026-12-24: Create Account sent back to Sign In without a word, the sign-in refused."""
+    page.goto("https://acme.wd3.myworkdayjobs.com/en-US/careers/login?mode=silent")
+    assert A.wd_sign_in(page, page.url, _Log()) == "refused"
+    assert page.evaluate("window.events") == ["create", "signin"]
+    assert not A.WD_ACCOUNTS.exists()
+
+
+def test_a_new_account_waiting_on_its_email_is_remembered(page):
+    page.goto("https://acme.wd3.myworkdayjobs.com/en-US/careers/login?mode=verify")
+    assert A.wd_sign_in(page, page.url, _Log()) == "verify"
+    assert json.loads(A.WD_ACCOUNTS.read_text()) == {"acme.wd3/careers": "email"}

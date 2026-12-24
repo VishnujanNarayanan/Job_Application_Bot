@@ -2116,7 +2116,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
     in to). One loop: each round the page's state is read and acted on; nothing tried is taken
     for failed until the page says so, and a route that worked is kept for the company, so the
     next job there goes straight to it. Returns "form"; "verify" when the company sent an email
-    to confirm the new account; or "login" when it needs the operator otherwise (a Google password
+    to confirm the new account; "refused" when it neither made an account nor let the bot in; or "login" when it needs the operator otherwise (a Google password
     or code, or no way in within the limit)."""
     from src.autofill.facts import load_facts
 
@@ -2136,7 +2136,8 @@ def wd_sign_in(page, url: str, log=None) -> str:
                 _wd_remember(tenant, used)
             return "form"
         if state == "verify":
-            return "verify"  # the account is made; the company's email holds a link to press
+            _wd_remember(tenant, "email")  # made: the next job here signs in, never creates again
+            return "verify"  # the company's email holds a link to press
         n = tries.get(state, 0)
         tries[state] = n + 1
         google = page.locator("[data-automation-id=GoogleSignInButton]")
@@ -2179,6 +2180,11 @@ def wd_sign_in(page, url: str, log=None) -> str:
             continue
         if state == "signin":
             sent = tries.get("signin-sent", 0)
+            if sent >= 1 and tries.get("create", 0) >= 1:
+                # Create Account was taken without a word, then the sign-in refused (Citi, 2026-12-24:
+                # most likely an older account here with another password). Once is enough: more
+                # tries could lock it.
+                return "refused"
             if sent >= 1 and known != "email" and tries.get("to-create", 0) == 0 \
                     and page.locator("[data-automation-id=createAccountLink]").count():
                 # Signing in was refused and no account is known here: one is made (LSEG).
@@ -2491,6 +2497,9 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
     if state == "verify":
         return Outcome("login", "the account is made: press the link in the company's email to confirm it, then it can apply",
                        _shot(page, job["job_id"], "verify"))
+    if state == "refused":
+        return Outcome("login", "the site made no account and refused the sign-in: an older account there may have another "
+                       "password; reset it to the bot's (WORKDAY_PASSWORD)", _shot(page, job_id, "refused"))
     if state == "login":
         return Outcome("login", "the site wants an account before applying", _shot(page, job_id, "login"))
     if state == "none":
