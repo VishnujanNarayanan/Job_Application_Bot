@@ -1802,6 +1802,9 @@ def _named_company(question: str, names: Any) -> bool:
     return norm(mask_company(question, names)).split().count("company") > norm(question).split().count("company")
 
 
+#: Places under sanctions or embargo: a legal declaration, never "I'm based there, yes".
+_SANCTIONED = re.compile(r"\b(sanction(s|ed)?|embargo(es|ed)?|restricted countr(y|ies)|north korea|crimea|donetsk|luhansk|cuba|iran|syria)\b")
+
 #: Asked by the company itself: is or was the applicant its employee ("company" is its name, masked).
 _EMPLOYED_HERE = re.compile(
     r"^(are|have|were|do|did) you (currently |ever |previously |presently |now |already )?(been )?"
@@ -1877,6 +1880,10 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     # 2026-12-16): the operator holds none, so it stays empty.
     matched = [(f, None if k == "country" and re.search(r"\b(visa|permit|passport)\b", norm(question_text(f))) else k)
                for f, k in matched]
+    # "Are you living in or currently located in any of the sanctioned countries or regions?" (Amazon,
+    # 2026-12-24) got the "based in any place: Yes" rule: a false declaration. Never by that rule.
+    matched = [(f, None if k in ("based_in_place", "relocate", "relocation", "willing_to_relocate")
+                and _SANCTIONED.search(norm(f"{question_text(f)} {f.get('context') or ''}")) else k) for f, k in matched]
     # A date box is never a Yes / No question: "Start Date of Work Permit" got "Yes" from the work
     # permit words (HCLTech, 2026-12-16), and the site marked it invalid.
     matched = [(f, None if k in _YES_NO_KEYS and ((f.get("type") or "") == "date"
