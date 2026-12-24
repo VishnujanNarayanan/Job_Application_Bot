@@ -42,3 +42,18 @@ def test_never_pressed_where_it_could_submit(page, now, attrs, words) -> None:
     assert not A._wd_press_again(page, STEP)
     assert not A._wd_press_again(page, now)
     assert page.evaluate("window.presses") == 0
+
+
+ERRORS = """<div data-automation-id=errorHeading><ol><li><h4>Error - Page Error</h4>
+<div>%s</div></li></ol></div>"""
+
+
+def test_the_sites_own_error_list_is_read(page) -> None:
+    page.set_content(PAGE % (STEP, "", "Save and Continue"))
+    assert A.wd_errors(page) == []
+    page.set_content(ERRORS % "You can't proceed with the job application because the job is no longer posted.")
+    [said] = A.wd_errors(page)
+    assert said.startswith("Site: Error - Page Error You can't proceed") and A.sites.CLOSED.search(said)
+    page.set_content(ERRORS % "The field From is required and must have a value.")
+    [said] = A.wd_errors(page)
+    assert "From is required" in said and not A.sites.CLOSED.search(said)

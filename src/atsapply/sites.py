@@ -59,7 +59,7 @@ SITES: dict[str, Site] = {
 
 #: The job is gone: the site says so, or sends us to its list of openings.
 CLOSED = re.compile(
-    r"no longer (open|available|accepting|active)|(job|position|posting|role)( ad| advert| listing)? (has been |has |is )?(closed|filled|expired)"
+    r"no longer (open|available|accepting|active|posted)|(job|position|posting|role)( ad| advert| listing)? (has been |has |is )?(closed|filled|expired)"
     r"|job you are looking for (is|was)|couldn.?t find (that|this|the) job|page (you.re looking for )?(was )?not found"
     r"|\b404\b.{0,40}not found|this job (is )?(no longer|not) available"
     # HCLTech (SuccessFactors): "You can't view this job because it's not available at this time."

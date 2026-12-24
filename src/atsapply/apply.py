@@ -2331,6 +2331,15 @@ def _wd_moved(page, before: str, limit_s: float = 40) -> bool:
     return _wd_step_name(page) != before
 
 
+def wd_errors(page) -> list[str]:
+    """Workday's own "Errors Found" list, as shown at the top of a step it refused."""
+    try:
+        found = page.locator("[data-automation-id=errorHeading] li:visible").all_inner_texts()
+    except Exception:  # noqa: BLE001 - redrawing
+        return []
+    return ["Site: " + re.sub(r"\s+", " ", t).strip()[:200] for t in found if t.strip()]
+
+
 def _wd_press_again(page, step: str) -> bool:
     """Next pressed once more where the first press did nothing and no error shows: a list still open
     takes the first press only to close (Intel's disability list, 2026-12-24). The step and the
@@ -2743,6 +2752,9 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             # shows the next step; refused only on its error, or the button back with no move
             # (Accenture, 2026-12-18: judged at 2.5 s, mid-save, as "refused").
             moved = _wd_moved(page, step_before)
+            if not moved and any(sites.CLOSED.search(e) for e in wd_errors(page)):
+                # Taken down while it was being filled: "the job is no longer posted" (Genpact, 2026-12-24).
+                return Outcome("closed", "the site says the job is closed", _shot(page, job_id, "closed"))
             if not moved and problems(page):
                 # Refused for a field (a draft's How Did You Hear looked answered and was left; JLL
                 # 2026-12-18): Workday draws it again with its error, a pass fills it, Next again.
@@ -2762,7 +2774,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 moved = _wd_moved(page, step_before)
             if not moved:
                 return _fail(page, job, "next-refused", "skipped", "the site refused the form",
-                             problems(page) + empty_required(page))
+                             wd_errors(page) + problems(page) + empty_required(page))
         time.sleep(2.5)
         try:
             page.wait_for_load_state("networkidle", timeout=10000)
