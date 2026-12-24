@@ -2331,6 +2331,20 @@ def _wd_moved(page, before: str, limit_s: float = 40) -> bool:
     return _wd_step_name(page) != before
 
 
+def _wd_press_again(page, step: str) -> bool:
+    """Next pressed once more where the first press did nothing and no error shows: a list still open
+    takes the first press only to close (Intel's disability list, 2026-12-24). The step and the
+    button's words are read in the same breath as the press: on Review the same button is Submit."""
+    return bool(page.evaluate("""step => {
+        const now = [...document.querySelectorAll('[data-automation-id=progressBarActiveStep]')]
+            .map(e => e.innerText).join(' ').trim();
+        const b = document.querySelector('[data-automation-id=pageFooterNextButton]');
+        if (!step || now !== step || !b || b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
+        if (/review/i.test(now) || !/^\\s*(save and continue|next|continue)\\s*$/i.test(b.innerText || '')) return false;
+        b.click(); return true;
+    }""", step))
+
+
 def wd_footer(page, site):
     """Workday's own footer button: Submit on the last step, else Next (Save and Continue)."""
     btn = page.locator("[data-automation-id=pageFooterNextButton]:visible")
@@ -2743,6 +2757,9 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                     except Exception:  # noqa: BLE001
                         btn.first.evaluate("e => e.click()")
                     moved = _wd_moved(page, step_before)
+            elif not moved and _wd_press_again(page, step_before):
+                log.info("atsapply_next_again", job_id=job_id, step=step + 1, why=["no move, no error"])
+                moved = _wd_moved(page, step_before)
             if not moved:
                 return _fail(page, job, "next-refused", "skipped", "the site refused the form",
                              problems(page) + empty_required(page))
