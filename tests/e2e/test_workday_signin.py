@@ -75,3 +75,29 @@ def test_a_known_account_goes_straight_to_sign_in(page):
     page.goto("https://acme.wd3.myworkdayjobs.com/en-US/careers/login?mode=exists")
     assert A.wd_sign_in(page, page.url, _Log()) == "form"
     assert page.evaluate("window.events") == ["to-signin", "signin"]     # never tries to create again
+
+
+def test_create_is_pressed_even_when_the_page_moves_under_it(page):
+    """Citi 2026-12-24: a rule line drawn late pushes Sign In to where Create Account was."""
+    page.goto("https://acme.wd3.myworkdayjobs.com/en-US/careers/login?mode=exists")
+    page.set_content("""<div id=top></div>
+      <input type=checkbox checked data-automation-id=createAccountCheckbox>
+      <div style="position:relative;height:40px"><button aria-hidden=true data-automation-id=createAccountSubmitButton
+        style="width:300px;height:40px">Create Account</button><div data-automation-id=click_filter role=button
+        style="position:absolute;inset:0;width:300px"></div></div>
+      <button data-automation-id=signInLink style="width:300px;height:40px">Sign In</button>
+      <script>window.hit = [];
+        document.querySelector('[data-automation-id=click_filter]').onclick = () => hit.push('create');
+        document.querySelector('[data-automation-id=signInLink]').onclick = () => hit.push('signin-link');
+        setTimeout(() => { document.getElementById('top').style.marginTop = '-40px'; }, 300);</script>""")
+    A._wd_press_create(page, _Log())
+    assert page.evaluate("window.hit") == ["create"]
+
+
+def test_a_covered_create_button_is_pressed_itself(page):
+    page.set_content("""<button data-automation-id=createAccountSubmitButton onclick="window.hit='create'"
+        style="position:absolute;top:0;left:0;width:300px;height:40px">Create Account</button>
+      <a data-automation-id=cookieBanner onclick="window.hit='banner'"
+        style="position:absolute;top:0;left:0;width:300px;height:40px;z-index:9">cookies</a>""")
+    A._wd_press_create(page, _Log())
+    assert page.evaluate("window.hit") == "create"

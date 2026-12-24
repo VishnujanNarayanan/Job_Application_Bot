@@ -2033,6 +2033,70 @@ def _wd_settled_after(page, before: str, limit_s: float = 10) -> None:
             return
 
 
+#: What a click at the middle of Create Account would land on: the button (or the cover Workday lays
+#: over it, click_filter), or something else, by its automation id.
+_WD_AIM_JS = """(sel) => {
+    const b = document.querySelector(sel);
+    if (!b) return 'gone';
+    b.scrollIntoView({block: 'center'});
+    const r = b.getBoundingClientRect();
+    const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!at) return 'nothing';
+    const cover = at.closest('[data-automation-id=click_filter]');
+    if (b.contains(at) || at.contains(b) || (cover && cover.parentElement && cover.parentElement.contains(b))) return 'button';
+    const named = at.closest('[data-automation-id]');
+    return (named && named.getAttribute('data-automation-id')) || at.tagName.toLowerCase();
+}"""
+
+
+def _wd_press_create(page, log=None) -> None:
+    """Create Account pressed, and what came of it logged: where the click lands once the page has
+    stopped moving, whether the consent is ticked, and the site's own replies (path and status only).
+    Citi, 2026-12-24: the page went from Create Account to Sign In with no account made and no
+    email; the click was aimed by position, unchecked, a few lines above the Sign In link."""
+    replies: list[str] = []
+
+    def heard(r) -> None:
+        try:
+            if r.request.method == "POST" and "myworkday" in r.url:
+                replies.append(f"{urllib.parse.urlparse(r.url).path[-60:]} {r.status}")
+        except Exception:  # noqa: BLE001
+            pass
+
+    page.on("response", heard)
+    try:
+        aim = page.evaluate(_WD_AIM_JS, WD_CREATE)
+        for _ in range(6):  # still moving (a password rule shown, a box ticked): until two looks agree
+            time.sleep(0.4)
+            again = page.evaluate(_WD_AIM_JS, WD_CREATE)
+            if again == aim == "button":
+                break
+            aim = again
+        tick = page.locator("input[data-automation-id=createAccountCheckbox]")
+        ticked = tick.first.is_checked() if tick.count() else None
+        button = page.locator(WD_CREATE).first
+        if aim == "button":
+            cover = button.locator("xpath=..").locator("[data-automation-id=click_filter]")
+            target = cover.first if cover.count() else button
+            try:
+                target.click(timeout=5000, no_wait_after=True)  # waits until it is still and uncovered
+            except Exception:  # noqa: BLE001
+                button.evaluate("e => e.click()", timeout=3000)
+        else:
+            button.evaluate("e => e.click()", timeout=3000)  # covered: never a click by position
+        for _ in range(16):
+            if replies:
+                break
+            page.wait_for_timeout(500)
+        if log:
+            log.info("atsapply_wd_create", aim=aim, ticked=ticked, replies=replies[:6], said=_wd_said(page))
+    except Exception as exc:  # noqa: BLE001 - mid-navigation: the next round looks again
+        if log:
+            log.info("atsapply_wd_create", error=str(exc)[:160], replies=replies[:6])
+    finally:
+        page.remove_listener("response", heard)
+
+
 def _wd_said(page, email: str = "") -> str:
     """The message a Workday account page shows (a refusal, "verify your account"), for the log;
     the operator's address is left out."""
@@ -2108,7 +2172,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
             tick = page.locator("input[data-automation-id=createAccountCheckbox]")
             if tick.count() and not tick.first.is_checked():
                 _safe_click(tick.first)
-            _safe_click(page.locator(WD_CREATE).first)
+            _wd_press_create(page, log)
             used = "email"
             _wd_settled_after(page, state)
             continue
