@@ -742,6 +742,9 @@ _IF_FOREIGN = re.compile(r"^if you are (not )?(an? )?(foreign national|non citiz
 #: "... the name and address you provide matches exactly with the name on your Aadhaar card" (Bristol Myers
 #: Squibb, 2026-12-25): a statement to confirm, not the address box. The operator's own rule answers it.
 _NAME_ON_CARD = re.compile(r"\bname\b.*\b(match\w*|exactly as|same as|as per)\b.*\b(aadha\w*|pan|passport|government)\b")
+#: "Please enter your current work location" (Bank of America, 2026-12-25): where the applicant is now, not
+#: the job's place or a preferred one, which "work location" alone can mean.
+_WORK_LOCATION = re.compile(r"(please )?((enter|confirm|provide|specify|state|select|mention) )?(what is )?(your )?(current|present) work location( city)?")
 #: "Do you hold the professional certifications and/or clearance as outlined in the job description?" (PwC)
 _ADVERTS_CERTIFICATES = re.compile(r"\b(certifications?|clearance)\b.*\b(outlined|listed|described|specified|mentioned|stated|required) (in|by) "
                                    r"(the|this) (job|role|position|advert\w*|posting)")
@@ -755,6 +758,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return None
     if yes_no and _NAME_ON_CARD.search(norm(f.get("label") or "")):
         return None
+    if _WORK_LOCATION.fullmatch(norm(f.get("label") or "")):
+        return "location"
     if _ADVERTS_CERTIFICATES.search(norm(f.get("label") or "")):
         return "adverts_certificates"
     glab = norm(f.get("label") or f.get("context") or "")

@@ -45,3 +45,16 @@ def test_the_advert_column_is_read() -> None:
     from src.state.models import AllJobs
     assert "AllJobs.jd_text" in __import__("inspect").getsource(__import__("src.endpoint.autofill", fromlist=["x"])._job_facts)
     assert hasattr(AllJobs, "jd_text")
+
+
+def test_the_current_work_location_is_where_the_applicant_is() -> None:
+    facts = Facts(values={"location": "Testville, Kerala, India", "city": "Testville", "country": "India"}, answers=[])
+
+    def said(label, options=()):
+        return match_form([{"ref": "q", "label": label, "type": "combobox" if options else "textarea", "options": list(options),
+                            "required": True}], facts, {"company": "Acme", "location": "Chennai, India"}, site="workday/acme", auto=True)[0]
+    d = said("Please enter your current work location")
+    assert d["action"] == "fill" and "Testville" in d["value"]
+    assert said("Please confirm your current work location", ["Chennai", "Mumbai", "Other"]).get("value") in (None, "Other")
+    assert "Testville" not in str(said("Please select your preferred work location").get("value"))
+    assert "Testville" not in str(said("Work location").get("value"))
