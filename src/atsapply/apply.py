@@ -2840,6 +2840,37 @@ def put_answers(page, job_id: str, answered: list[dict], read_again, log) -> lis
     return out
 
 
+PRACTICE_ONLY = Path(__file__).resolve().parents[2] / "data" / "atsapply" / "practice_only.txt"
+
+
+def practice_only(job_id: str) -> None:
+    """This job's saved application holds placeholders: it is never sent."""
+    if not is_practice_only(job_id):
+        PRACTICE_ONLY.parent.mkdir(parents=True, exist_ok=True)
+        with PRACTICE_ONLY.open("a", encoding="utf-8") as f:
+            f.write(job_id + "\n")
+
+
+def is_practice_only(job_id: str) -> bool:
+    return PRACTICE_ONLY.exists() and job_id in PRACTICE_ONLY.read_text(encoding="utf-8").split("\n")
+
+
+def placeholders(page, job_id: str, asks: list[dict], kept: list[dict], log) -> list[dict]:
+    """A placeholder in each question's box, and the question kept for the operator. Returns those
+    whose box took none: the run stops there."""
+    from src.autofill.matcher import norm
+
+    put = []
+    for d in asks:
+        opts = [str(o) for o in d.get("all_options") or d.get("options") or [] if norm(str(o)) not in ("", "select one", "select")]
+        value = opts[0] if opts else ("1" if (d.get("type") or "") == "number" else "To be confirmed")
+        kept.append({k: v for k, v in d.items() if k != "ai_answer"})
+        put.append({**d, "ai_answer": value})
+        _RUN_ANSWERS.append({"question": d.get("question") or "", "value": value})
+    log.info("atsapply_placeholders", job_id=job_id, questions=[(d.get("question") or "")[:80] for d in asks])
+    return put_answers(page, job_id, put, lambda: [], log)
+
+
 #: Most pages a form in steps may have before its Submit.
 MAX_STEPS = 5
 NEXT = re.compile(r"^\s*(next|continue|next step|save and continue|save & continue|proceed)\s*$", re.I)
@@ -2867,6 +2898,8 @@ def find_next(page):
 def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
     """Apply to one job (``job``: job_id, site, url, apply_url). Never guesses. The outcome says
     which résumé the form carried (``resume``, #353)."""
+    if not dry_run and is_practice_only(job["job_id"]):
+        return Outcome("skipped", "a practice run left placeholders in this application")
     note: dict = {}
     _RUN_ANSWERS.clear()
     said = None
@@ -3015,6 +3048,12 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                         if (d.get("question") or "").strip().lower() not in {(x.get("question") or "").strip().lower() for x in answered}] + stuck
             else:
                 asks = [d for d in asks if not d.get("doubt") or _is_essay(d)]
+        if asks and dry_run and os.environ.get("JAB_PRACTICE_THROUGH"):
+            # A practice run that goes on to the last step (operator, 2026-12-25): every step's questions in one
+            # run, not one step's per run. Placeholders stay in the site's saved application: never sent.
+            practice_only(job_id)
+            kept = note.setdefault("unanswered", [])
+            asks = kept if placeholders(page, job_id, asks, kept, log) else []
         if asks:
             # Unknown questions and unconfirmed answers: never sent. The job waits for the operator.
             for d in asks:
@@ -3159,6 +3198,12 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                          "resume box the bot knows, and the review page names none")
         note["resume"] = "unread"
     review, review_text = record_review(page, job_id)
+    if dry_run and note.get("unanswered"):
+        asks = note["unanswered"]
+        return Outcome("waiting", f"{len(asks)} question(s) need your answer, found on every step", _shot(page, job_id, "waiting"),
+                       [d.get("question") or "" for d in asks], asks=asks)
+    if not dry_run and is_practice_only(job_id):  # asked again right before the press
+        return Outcome("skipped", "a practice run left placeholders in this application")
     if dry_run:
         submit.scroll_into_view_if_needed()
         return Outcome("dry_run", "filled; stopped before Submit", _shot(page, job_id, "ready-to-submit"),

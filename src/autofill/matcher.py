@@ -1460,7 +1460,10 @@ def school_answer(full: str) -> "Answer":
     a list's own "Other" (Accenture's Workday knew no "... (UPES), Dehradun", 2026-12-18)."""
     plain = re.sub(r"\s*\([^)]*\)", "", full).split(",")[0].strip()
     short = re.findall(r"\(([A-Za-z.&]{2,10})\)", full)
-    alts = [x for x in dict.fromkeys([plain, *short, full, "Other", "Not Listed", "Others"]) if x]
+    # A list that writes "&" finds nothing for "and", and the other way round (Cisco, 2026-12-25).
+    amp = re.sub(r"\band\b", "&", plain) if re.search(r"\band\b", plain) else plain.replace("&", "and")
+    alts = [x for x in dict.fromkeys([plain, *short, full, amp, "Other", "Not Listed", "Others", "School Not Listed",
+                                      "Unlisted", "University Not Listed"]) if x]
     return Answer(alts[0], alts)
 
 

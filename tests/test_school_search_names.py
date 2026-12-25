@@ -7,6 +7,7 @@ def test_school_names_go_plain_short_full_then_other() -> None:
     a = school_answer("University of Petroleum and Energy Studies (UPES), Dehradun")
     assert a.choose[:3] == ["University of Petroleum and Energy Studies", "UPES",
                             "University of Petroleum and Energy Studies (UPES), Dehradun"]
+    assert "University of Petroleum & Energy Studies" in a.choose  # Cisco's list may write "&" (2026-12-25)
     assert "Other" in a.choose
 
 
