@@ -225,7 +225,8 @@ fields:
            "available to join in days", "availability to join in days", "joining in days",
            # Micron's Workday (2026-12-18)
            "when would you be available if an offer was accepted", "when would you be available to start",
-           "when can you start", "earliest start", "earliest you can join", "available to start"]
+           "when can you start", "earliest start", "earliest you can join", "available to start",
+           "when would you be able to start", "when will you be able to start"]
     not: ["are you serving", "currently serving", "buyout", "buy out", "negotiable", "last working", "last work day", "last workday", "relieving date", "date of relieving", "privacy notice", "notice of",
           "notice at collection", "read the", "acknowledge", "agree"]
   start_date:

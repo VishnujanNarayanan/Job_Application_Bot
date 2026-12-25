@@ -714,6 +714,28 @@ def _is_marketing(f: dict[str, Any]) -> bool:
     return bool(_opt_out(f)) and not (policy and policy.start() < m.start())
 
 
+#: "Start Date with Most Recent/Current Employer", "Start Date in Current Role": the newest job's.
+_CURRENT_JOB_START = re.compile(
+    r"^(your )?(start|joining|hire) date (with|in|at|of|for) (your |the )?((most recent|current|present|latest|last|or) ?)+ "
+    r"?(employer|role|job|position|company|employment|organi[sz]ation)( (month|day|year))?$")
+_WHEN_START = re.compile(r"\bwhen (would|could|can|will|are) you (be )?(able |available |ready |free )?(to )?(start|begin|commence|join)\b")
+#: Keys whose answer is a date worked out from today or the profile: a figure the bot saved for one of
+#: its boxes is stale, or was another box's.
+_DATED_KEYS = frozenset({"start_date", "today_fact", "current_job_start"})
+
+
+def _pay_basis(f: dict[str, Any]) -> str | None:
+    """The yearly option, when all a pay question's options do is name a basis ("Annual Gross Salary" /
+    "Monthly Gross Salary"): the saved figures are yearly."""
+    opts = [str(o) for o in f.get("options") or [] if not _PLACEHOLDER_OPTION.match(norm(str(o)))]
+    year, other = r"\b(annual(ly)?|yearly|per (annum|year))\b", r"\b(month(ly)?|hour(ly)?|week(ly)?|dail?y|day)\b"
+    if len(opts) < 2 or any(re.search(r"\d", o) for o in opts) or not _PAY.search(norm(f.get("label") or f.get("context") or "")) \
+            or not all(bool(re.search(year, norm(o))) != bool(re.search(other, norm(o))) for o in opts):
+        return None
+    yearly = [o for o in opts if re.search(year, norm(o))]
+    return yearly[0] if len(yearly) == 1 else None
+
+
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
         return None
@@ -722,6 +744,12 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if glab in ("title", "salutation", "prefix", "name prefix") and \
             any(norm(str(o)) in ("mr", "ms", "mrs") for o in f.get("options") or []):
         return "salutation_fact"
+    if _CURRENT_JOB_START.match(glab):
+        return "current_job_start"
+    if _WHEN_START.search(glab) and (_date_part(f) or f.get("type") == "date"):
+        return "start_date"
+    if _pay_basis(f):
+        return "pay_basis"
     # "In which country/region do you have citizenship?" (Amazon, 2026-12-24) was read as the state.
     if re.fullmatch(r"(your )?(nationality|citizenship|country of citizenship)"
                     r"|(in )?(which|what) (country|countries)( or region| region)? (do you (have|hold)( your)? citizenship( in)?|are you a citizen of)", glab):
@@ -948,6 +976,23 @@ def _option_set(options: Any) -> frozenset[str]:
 _BARE_WORDS = frozenset({"yes", "no", "y", "n", "none", "na", "nil", "other", "others", "not"})
 
 
+#: Words that make two otherwise equal labels two boxes ("... month" / "... day", "From" / "To").
+_PARTS = tuple(frozenset(x.split()) for x in ("month day year", "from to", "first last middle", "min max minimum maximum", "start end"))
+
+
+def twins(a: str, b: str) -> bool:
+    """Two boxes of one question, told apart by a part's name only: never the same question."""
+    x, y = norm(a).split(), norm(b).split()
+    if not x or not y:
+        return False
+    if x[-1] != y[-1] and {x[-1], y[-1]} <= _PARTS[0]:
+        return True
+    if max(len(x), len(y)) >= 5 and (x[:-1] == y and x[-1] in _PARTS[0] or y[:-1] == x and y[-1] in _PARTS[0]):
+        return True  # the whole date, and one part of it
+    dx, dy = set(x) - set(y), set(y) - set(x)
+    return bool(dx and dy) and any(dx | dy <= part for part in _PARTS)
+
+
 def question_score(question: str, ask: str, options: Any = (), ask_options: Any = ()) -> float:
     """How surely a stored question ``ask`` is the same as ``question``.
 
@@ -967,6 +1012,8 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
         return 0.0
     if q == a:
         return 2.0
+    if twins(q, a):
+        return 0.0
     qc, ac = _content(question), _content(ask)
     score = 0.0
     if qc and ac:
@@ -976,23 +1023,6 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
         # an unticked box (TopLegal, 2026-12-23).
         if score < SAME and len(a.split()) >= 2 and _has_phrase(q, ask) and (len(qc) <= 15 or len(ac) * 4 >= len(qc)):
             score = SAME + len(a) / 1000
-#: Words that make two otherwise equal labels two boxes ("... month" / "... day", "From" / "To").
-_PARTS = tuple(frozenset(x.split()) for x in ("month day year", "from to", "first last middle", "min max minimum maximum", "start end"))
-
-
-def twins(a: str, b: str) -> bool:
-    """Two boxes of one question, told apart by a part's name only: never the same question."""
-    x, y = norm(a).split(), norm(b).split()
-    if not x or not y:
-        return False
-    if x[-1] != y[-1] and {x[-1], y[-1]} <= _PARTS[0]:
-        return True
-    if max(len(x), len(y)) >= 5 and (x[:-1] == y and x[-1] in _PARTS[0] or y[:-1] == x and y[-1] in _PARTS[0]):
-        return True  # the whole date, and one part of it
-    dx, dy = set(x) - set(y), set(y) - set(x)
-    return bool(dx and dy) and any(dx | dy <= part for part in _PARTS)
-
-
         # The same phrase with filler words between ("working from office" in "... working from the
         # office?", 6sense 2026-12-17: a saved answer missed, the question asked): its content words
         # in order, side by side among the question's. Only a short phrase (2-4 words, a word of
@@ -1012,8 +1042,6 @@ def twins(a: str, b: str) -> bool:
         if score < LIKELY and small <= big and len(big) - len(small) <= 2 and not small <= _BARE_WORDS \
                 and any(len(w) >= 3 for w in small):
             score = LIKELY
-    if twins(q, a):
-        return 0.0
     qo, ao = _option_set(options), _option_set(ask_options)
     if (len(qo) >= 3 and len(ao) >= 3 and not qo <= _COMMON_OPTIONS
             and len(qo & ao) / len(qo | ao) >= 0.8 and qc & ac):
@@ -1269,10 +1297,26 @@ _DATE_FORMATS = (("dd/mm/yyyy", "%d/%m/%Y"), ("mm/dd/yyyy", "%m/%d/%Y"), ("yyyy-
 _DATE_PART = re.compile(r"dateSection(Month|Day|Year)", re.I)
 
 
+#: The same said by the label's last word: "Start Date in Most Recent/Current Role month", "When are you
+#: available to start? day". Not "Graduation year", nor "How many days ... in a month".
+_DATE_PART_SAID = re.compile(r"^(?!how )(?=.*\b(when|dates?)\b)(\w+ ){2,}(month|day|year)$")
+
+
 def _date_part(f: dict[str, Any]) -> str | None:
     """"month" / "day" / "year" for one box of Workday's split date, else None."""
     m = _DATE_PART.search(f"{f.get('automation_id') or ''} {f.get('id') or ''}")
-    return m.group(1).lower() if m else None
+    if m:
+        return m.group(1).lower()
+    m = _DATE_PART_SAID.match(norm(f.get("label") or "")) if not f.get("group") else None
+    return m.group(3) if m else None
+
+
+def date_answer(d: date, f: dict[str, Any]) -> Any:
+    """:func:`date_text`, and for one part of a date the ways a list writes it ("June", "Jun", "6")."""
+    text, part = date_text(d, f), _date_part(f)
+    if part == "month":
+        return Answer(text, [d.strftime("%B"), d.strftime("%b"), text, str(d.month)])
+    return Answer(text, [text, str(d.day)]) if part == "day" else text
 
 
 def date_text(d: date, f: dict[str, Any]) -> str:
@@ -1718,7 +1762,7 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
     if key == "notice_period" and v.get("notice_period") is not None:
         return v["notice_period"], "fill"  # written out in the answers file
     if key == "today_fact":
-        return date_text(today, f), "fill"
+        return date_answer(today, f), "fill"
     if key in ("notice_period", "start_date"):
         days = v.get("notice_days")
         if days is None:
@@ -1739,7 +1783,14 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             if (f.get("type") or "") == "number":
                 return Answer(str(days), choose), "fill"
             return Answer(f"{days} days", choose), "fill"
-        return date_text(today + timedelta(days=days), f), "fill"
+        return date_answer(today + timedelta(days=days), f), "fill"
+    if key == "current_job_start":
+        rows = v.get("_work") or []
+        start = rows[0]["start"] if rows else None
+        if start is None or (start[1] is None and _date_part(f) != "year"):
+            return None, "unknown"
+        # A profile knows the month: the 1st, where a day is asked.
+        return date_answer(date(start[0], start[1] or 1, 1), f), "fill"
     if key in ("date_of_birth", "age", "adult"):
         born = _as_date(v.get("date_of_birth"))
         if born is None:
@@ -1849,6 +1900,9 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         if re.search(r"\b(relocat\w*|shifts?|travel\w*)\b", around) and v.get("willing_to_relocate"):
             return "Yes", "review"
         return None, "unknown"
+    if key == "pay_basis":
+        pick = _pay_basis(f)
+        return (Answer(pick, [pick]), "fill") if pick else (None, "unknown")
     if key == "salary_currency":
         cur = str(v.get("salary_currency") or "INR")
         names = {"INR": ["INR", "Indian Rupee", "INR - Indian Rupee", "Indian Rupee (INR)", "Rupee", "Rupees", "₹"]}
@@ -2471,9 +2525,9 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         by_place = key in _BY_COUNTRY_KEYS or bool(_RIGHTS.search(norm(question)) and _JOB_PLACE.search(norm(question))
                                                    and not countries_in(question))
         at_home = by_place and _job_countries(job) == {norm(str(facts.values.get("citizenship") or ""))}
-        not_bots = by_place and not at_home
+        not_bots = (by_place and not at_home) or key in _DATED_KEYS
         asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True, companies=names,
-                                              own_only=not_bots or key in _BY_COUNTRY_KEYS) \
+                                              own_only=not_bots or key in _BY_COUNTRY_KEYS or key == "pay_basis") \
             if question and key not in ("based_in_place", "fits_expectations", "consent_box") else (None, 0.0)
         if asked is not None and ftype in _CHOICE_TYPES and f.get("options") and asked.get("answer") != LEAVE_EMPTY \
                 and pick_option([str(o) for o in f["options"]], [*(asked.get("choose") or []), asked["answer"]]) is None:
