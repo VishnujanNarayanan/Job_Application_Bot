@@ -44,6 +44,8 @@ FREE = ["groq", "gemini-free"]  # the ATS rule: free tiers only, never the paid 
 # What the LLM never answers: facts only the operator holds, private data, declarations.
 _NEVER = re.compile(
     r"\b(gender|pronoun|sex\b|sexual|orientation|race|racial|ethnic\w*|veteran|disabilit\w*|religio\w*|caste|"
+    # Where the applicant was born: "City of Birth" (PwC, 2026-12-25) was guessed from the address.
+    r"(city|town|place|country|state|region|territory|province|district) of birth|birth ?(place|city|country)|(were you|you were) born|"
     r"date of birth|\bage\b|national id|aadha?a?r|\bpan\b|passport|ssn|social security|nationality|citizenship|"
     r"employee id|uan|username|user name|telegram|chess|email|e mail|phone|mobile|address|pin ?code|zip|"
     r"salary|ctc|cctc|ectc|compensation|bonus|stipend|pay\b|package|lpa|usd|inr|leaves?\b|encash\w*|"

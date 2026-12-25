@@ -58,3 +58,12 @@ def test_the_current_work_location_is_where_the_applicant_is() -> None:
     assert said("Please confirm your current work location", ["Chennai", "Mumbai", "Other"]).get("value") in (None, "Other")
     assert "Testville" not in str(said("Please select your preferred work location").get("value"))
     assert "Testville" not in str(said("Work location").get("value"))
+
+
+@pytest.mark.parametrize("label, blocked", [
+    ("City of Birth", True), ("Country / Territory of Birth", True), ("Region of Birth", True), ("Place of birth", True),
+    ("Where were you born?", True), ("Birthplace", True), ("Which city do you live in?", False), ("Country", False),
+])
+def test_where_the_applicant_was_born_is_never_guessed(label, blocked) -> None:
+    from src.autoapply.drafts import _NEVER
+    assert bool(_NEVER.search(label)) == blocked
