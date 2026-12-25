@@ -2540,7 +2540,8 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     # The amount's box after the one asking its basis, sent together or once the basis is filled in.
     asks_wanted = any(_wanted_pay_basis(t) for t in prefilled or [])
     # The currency may stand between them (NCR).
-    fields = [{**f, "_after_pay_basis": True} if asks_wanted or any(_wanted_pay_basis(question_text(g)) for g in fields[max(0, i - 2):i]) else f
+    fields = [{**f, "_after_pay_basis": True} if asks_wanted or any(_wanted_pay_basis(question_text(g)) for g in fields[max(0, i - 2):i]) \
+              or any(_wanted_pay_basis(q) for q in f.get("before") or []) else f
               for i, f in enumerate(fields)]
     matched = [(f, _key_for(f, extra)) for f in fields]
     # A visa's or work permit's country is not where the operator lives ("Country - Visa", HCLTech

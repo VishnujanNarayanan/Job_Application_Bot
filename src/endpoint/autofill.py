@@ -71,6 +71,8 @@ class FormField(BaseModel):
     type: str = Field("", max_length=40)
     options: list[str] = Field(default_factory=list, max_length=400)
     required: bool = False
+    #: The questions just above it on the page.
+    before: list[str] = Field(default_factory=list, max_length=5)
     #: The job block a box sits in (its Company / Title boxes' values): its dates are that job's.
     entry_company: str = Field("", max_length=300)
     entry_title: str = Field("", max_length=300)

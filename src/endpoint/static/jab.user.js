@@ -609,6 +609,15 @@
     return !!block && /\b(country|code|dial\w*|isd)\b/i.test(label + ' ' + (el.id || '') + ' ' + (el.name || ''));
   }
 
+  // The two questions above a Workday box. Each box can be sent by itself, and "Please Enter Salary amount"
+  // says which salary only by the question before it (NCR, 2026-12-25).
+  function questionsBefore(box) {
+    if (!box) return [];
+    const all = [...document.querySelectorAll('[data-automation-id^="formField-"]')];
+    return all.slice(Math.max(0, all.indexOf(box) - 2), all.indexOf(box))
+      .map((b) => { const q = b.querySelector('legend, label'); return q ? clean(textOf(q) || '').slice(0, 400) : ''; }).filter(Boolean);
+  }
+
   function groupOf(el) {
     if (/(^|\.)greenhouse\.io$/.test(location.hostname) && el.id) {
       let m = el.id.match(GH_EDU);
@@ -953,7 +962,7 @@
         name: el.name || '', id: el.id || '', automation_id: el.getAttribute('data-automation-id') || '',
         autocomplete: phoneCodeBox(el, label) ? 'tel-country-code' : (el.getAttribute('autocomplete') || ''), type: ftype, options,
         placeholder: el.getAttribute('placeholder') || '', group: groupOf(el),
-        field_id: (fieldBox && fieldBox.getAttribute('data-automation-id')) || '',
+        field_id: (fieldBox && fieldBox.getAttribute('data-automation-id')) || '', before: questionsBefore(fieldBox),
         // A drop zone's own label says nothing; the "*" sits on the heading above it.
         required: requiredOf(el, label) || (isFile && /[*✱]/.test(context)) || !!(fieldBox && isRequiredBox(el)),
       };

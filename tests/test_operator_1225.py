@@ -163,3 +163,11 @@ def test_a_page_of_policy_is_answered_by_its_last_question() -> None:
 def test_a_long_question_does_not_refuse_the_page() -> None:
     from src.endpoint.autofill import FormField
     assert FormField(ref="q", label="x" * 5000, context="y" * 5000)
+
+
+def test_the_amount_sent_alone_knows_the_question_above_it() -> None:
+    facts = Facts(values={"expected_ctc": "1200000"}, answers=[])
+    f = {"ref": "b", "label": "Please Enter Salary amount", "type": "text", "options": [], "required": True}
+    say = lambda f: match_form([f], facts, {"company": "Acme"}, site="workday/acme", auto=True)[0].get("value")  # noqa: E731
+    assert "12" in str(say({**f, "before": ["What is your Desired Annual Gross /Monthly Gross Salary?*", "Salary Currency*"]}))
+    assert say({**f, "before": ["Current Annual / Monthly Gross Salary?*"]}) is None
