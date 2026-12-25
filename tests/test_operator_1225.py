@@ -144,3 +144,22 @@ def test_the_currency_may_stand_between_the_basis_and_the_amount() -> None:
                       {"ref": "b", "label": "Please Enter Salary amount", "type": "text", "options": [], "required": True}], facts, {"company": "Acme"},
                      site="workday/acme", auto=True)
     assert "12" in str(out[-1].get("value"))
+
+
+def test_a_page_of_policy_is_answered_by_its_last_question() -> None:
+    policy = "Acme has a policy of zero tolerance and an address for complaints. " * 40
+    whole = policy + "Examples include a Chief Information Officer (CIO) Senior Investment Officer Are you a relative of a current Public Official? *"
+    rel = {"asks": ["are you a relative of"], "not": [], "answer": "No", "choose": ["No"], "key": "relatives", "options": [], "source": "answers:relatives", "trusted": True}
+    facts = Facts(values={"address": "1 Test Road"}, answers=[rel])
+
+    def d(label, f=facts):
+        return match_form([{"ref": "q", "label": label, "type": "combobox", "options": ["Yes", "No"], "required": True}], f, {"company": "Acme"},
+                          site="workday/acme", auto=True)[0]
+    assert (d(whole)["value"], d(whole)["question"]) == ("No", "Are you a relative of a current Public Official?")
+    before = Facts(values={}, answers=[{**rel, "asks": [whole[:300]], "answer": "Yes", "choose": ["Yes"]}])
+    assert d(whole, before)["value"] == "Yes"  # the operator's own answer to the whole text
+
+
+def test_a_long_question_does_not_refuse_the_page() -> None:
+    from src.endpoint.autofill import FormField
+    assert FormField(ref="q", label="x" * 5000, context="y" * 5000)

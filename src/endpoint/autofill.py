@@ -57,8 +57,9 @@ _MAX_FIELDS = 400
 
 class FormField(BaseModel):
     ref: str = Field(..., max_length=64)
-    label: str = Field("", max_length=2000)
-    context: str = Field("", max_length=2000)
+    # One question over the limit refused the whole page's answers (State Street's 2,310 letters, 2026-12-25).
+    label: str = Field("", max_length=20000)
+    context: str = Field("", max_length=20000)
     name: str = Field("", max_length=300)
     id: str = Field("", max_length=300)
     automation_id: str = Field("", max_length=300)
@@ -91,7 +92,7 @@ Value = str | list[str] | bool | None
 
 
 class SubmittedField(BaseModel):
-    question: str = Field("", max_length=2000)
+    question: str = Field("", max_length=20000)
     type: str = Field("", max_length=40)
     options: list[str] = Field(default_factory=list, max_length=400)
     #: What the field holds at submit, and what the autofill put there (None: nothing).

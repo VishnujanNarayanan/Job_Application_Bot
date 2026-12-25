@@ -2489,6 +2489,19 @@ def _language_question(f: dict[str, Any]) -> dict[str, Any]:
     return {**f, "label": asks, "context": asks} if asks else f
 
 
+def _last_question(f: dict[str, Any], facts: Facts) -> dict[str, Any]:
+    """A page of policy that ends in its question ("... Are you a relative of a current Public Official?",
+    State Street, 2026-12-25): that question is the field's; the words before it matched an address box.
+    One answered before under its whole text stays as it is."""
+    whole = (f.get("label") or f.get("context") or "").strip()
+    if len(whole) <= 1000:
+        return f
+    m = re.search(r"(?:^|[.!:;)\]]\s+|\s)((?:Are|Do|Does|Did|Have|Has|Is|Will|Would|Can|Were|Was|If|Please|What|Which)\b[^.!?]{12,300}\?)[\s*]*$", whole)
+    if not m or any(question_score(whole, a) >= 2 for x in facts.answers for a in x.get("asks") or [] if len(a) > 200):
+        return f
+    return {**f, "label": m.group(1), "context": ""}
+
+
 def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
                site: str = "", today: date | None = None,
                prefilled: list[str] | None = None, auto: bool = False) -> list[dict[str, Any]]:
@@ -2499,6 +2512,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     so a correction lands on the answer it corrects.
     """
     job = job or {}
+    fields = [_last_question(f, facts) for f in fields]
     names = company_names(job, site)
     keys = field_keys()
     extra: dict[str, list[str]] = {}
