@@ -14,6 +14,7 @@ job and tells the operator.
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import math
@@ -74,6 +75,44 @@ US_CLEARANCE = re.compile(
 
 def cfg():
     return settings.atsapply
+
+
+def _secrets() -> list[str]:
+    """Every password in the environment, longest first."""
+    found = {v for k, v in os.environ.items() if "PASSWORD" in k.upper()} | {wd_password()}
+    return sorted((v for v in found if len(v or "") >= 4), key=len, reverse=True)
+
+
+def _scrub(text: str) -> str:
+    """``text`` without any password, as it is written or as HTML, JSON or an address writes it."""
+    for secret in _secrets():
+        quoted = json.dumps(secret)[1:-1]
+        for form in {secret, quoted, json.dumps(quoted)[1:-1], html.escape(secret), html.escape(secret, quote=False),
+                     html.escape(secret, quote=False).replace('"', "&quot;"), quote(secret), quote(secret, safe="")}:
+            text = text.replace(form, "(secret)")
+    return text
+
+
+def _scrubbed(value):
+    """``_scrub`` for everything inside a record."""
+    if isinstance(value, str):
+        return _scrub(value)
+    if isinstance(value, dict):
+        return {k: _scrubbed(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_scrubbed(v) for v in value]
+    return value
+
+
+def _type_secret(box, value: str) -> None:
+    """A password typed into its box. Playwright's error quotes what it was typing, so its own
+    error is dropped (not even kept as this one's cause) and ours says only what happened."""
+    try:
+        box.fill(value)
+        return
+    except Exception as exc:  # noqa: BLE001
+        kind = type(exc).__name__
+    raise RuntimeError(f"the password box could not be filled ({kind})")
 
 
 def _safe(job_id: str) -> str:
@@ -555,14 +594,15 @@ def record_failure(page, job_id: str, tag: str, detail: str, questions: list[str
     except Exception:  # noqa: BLE001
         pass
     try:
-        (folder / "page.html").write_text(page.content())
+        (folder / "page.html").write_text(_scrub(page.content()))
         info["marked"] = page.evaluate("""() => [...document.querySelectorAll('.jab-missing, .jab-optional, .jab-unknown, .jab-unseen, [title^="Job Bot"]')]
             .map((e) => ({title: e.title || '', text: (e.closest('fieldset, div') || e).innerText.trim().slice(0, 200),
                           html: e.outerHTML.slice(0, 600)})).slice(0, 30)""")
         info["defaults"] = page.evaluate("() => window.__jabFallbacks || []")
         info["search_boxes"] = page.evaluate("() => window.__jabPromptTrace || []")  # what each list offered
     except Exception as exc:  # noqa: BLE001 - keep what we have
-        info["capture_error"] = str(exc)[:200]
+        info["capture_error"] = _scrub(str(exc))[:200]
+    info = _scrubbed(info)
     (folder / "failure.json").write_text(json.dumps(info, indent=1, ensure_ascii=False, default=str))
     with (FAILURES / "index.jsonl").open("a") as fh:
         fh.write(json.dumps({k: info[k] for k in ("at", "job_id", "tag", "detail", "questions")}
@@ -1785,7 +1825,7 @@ def _sf_enter_once(page, url: str = "") -> str:
         if not (password and email):
             return "login"
         page.locator("input[name=username], #username").first.fill(email)
-        page.locator("input[type=password]").first.fill(password)
+        _type_secret(page.locator("input[type=password]").first, password)
         # Not waited on: the next page can hang on "Loading..." (2026-12-17: 30 s, then the job
         # failed); _sf_wait below watches for the form.
         page.locator("input[type=password]").first.press("Enter", no_wait_after=True)
@@ -1943,7 +1983,10 @@ def wd_password() -> str:
 def _wd_fill(page, auto_id: str, value: str) -> None:
     box = page.locator(f"input[data-automation-id={auto_id}]").first
     box.click(timeout=5000)
-    box.fill(value)
+    if "password" in auto_id.lower():
+        _type_secret(box, value)
+    else:
+        box.fill(value)
 
 
 def _safe_click(loc) -> None:
@@ -2563,7 +2606,15 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
     """Apply to one job (``job``: job_id, site, url, apply_url). Never guesses. The outcome says
     which résumé the form carried (``resume``, #353)."""
     note: dict = {}
-    outcome = _apply(page, job, dry_run=dry_run, log=log, note=note)
+    said = None
+    try:
+        outcome = _apply(page, job, dry_run=dry_run, log=log, note=note)
+    except Exception as exc:  # noqa: BLE001 - passed on, unless its text holds a password
+        said = _scrub(str(exc))
+        if said == str(exc):
+            raise
+    if said is not None:
+        raise RuntimeError(said)  # outside the except: the first error isn't carried along
     outcome.resume = note.get("resume", "")
     return outcome
 
