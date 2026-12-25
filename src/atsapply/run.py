@@ -302,6 +302,17 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     from src.match_status import plain, when
 
     now = datetime.now().astimezone()
+    if dry and outcome.status not in ("dry_run", "applied"):
+        # A practice run keeps to itself: its questions and failures went to the operator as if a real
+        # application had stopped (half of all questions asked on 2026-12-24 and 25).
+        state.setdefault("dry_tried", {})[job["job_id"]] = {
+            "status": outcome.status, "detail": outcome.detail, "at": now.isoformat(), "last": now.isoformat(), "attempts": 1,
+            "site": job["site"], "role": job["role"], "company": job["company"], "screenshot": outcome.screenshot,
+            "questions": outcome.questions,
+            "asks": [{k: a.get(k) for k in ("question", "options", "type", "answer")} for a in outcome.asks or []]}
+        log.info("atsapply_practice_stopped", job_id=job["job_id"], status=outcome.status, questions=outcome.questions[:12])
+        save_state(state)
+        return
     if outcome.status == "waiting" and (again := questions.answered_before(outcome.asks, job)):
         # Answered already, yet asked again: the answer didn't go in. Never asked twice; the job is
         # an error (retried a few times, then left), and the operator hears which box.
@@ -354,9 +365,14 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
         today = state.setdefault("days", {}).setdefault(day, {"applied": 0})
         today["applied"] = int(today.get("applied", 0)) + 1
         defaults = _defaults_text(outcome.defaults)
-        text = (f"✅ Applied ({label}): {title}\n{job['url']}\nApplied on company sites today: {today['applied']}"
+        # Both counts on the match message too: they were only on the message sent when it can't be edited
+        # (operator, 2026-12-25). The second one is this job's own site only.
+        here = sum(1 for r in state.get("tried", {}).values() if r.get("status") == "applied"
+                   and r.get("site") == job["site"] and str(r.get("last") or "").startswith(day))
+        counts = f"Applied today: {today['applied']} on all ATSs, {here} on {label}"
+        text = (f"✅ Applied ({label}): {title}\n{job['url']}\n{counts}"
                 + defaults)
-        tell(job["job_id"], f"✅ Applied by Job Bot ({label}), {when(now)}" + (f"\n{plain(defaults)}" if defaults else ""),
+        tell(job["job_id"], f"✅ Applied by Job Bot ({label}), {when(now)}\n{counts}" + (f"\n{plain(defaults)}" if defaults else ""),
              text, title=f"Applied ({label}): {title}", shots=outcome.review, review_text=outcome.review_text,
              photo=None if (outcome.review or outcome.review_text) else outcome.screenshot)
     elif outcome.status == "dry_run":
@@ -372,6 +388,11 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
              f"🔒 Not applied ({label}): {title}\nThe site wants an account first; apply by hand if you want it.\n"
              f"Why: {outcome.detail}\n"
              f"{job['url']}", **shot)
+    elif outcome.status == "captcha" and outcome.questions:
+        asked = plain(outcome.questions[0][:200])
+        tell(job["job_id"], f"✋ Apply by hand: Job Bot ({label}) was stopped by a bot-check question:\n• {asked}",
+             f"🤖 Not applied ({label}): {title}\nStopped by a bot-check question:\n• {outcome.questions[0][:200]}\n"
+             f"Apply by hand if you want it.\n{job['url']}", **shot)
     elif outcome.status == "captcha":
         tell(job["job_id"], f"✋ Apply by hand: {label} showed a CAPTCHA",
              f"🧩 Not applied ({label}): {title}\nThe site showed a CAPTCHA; apply by hand if you want it.\n"

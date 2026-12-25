@@ -1183,6 +1183,10 @@ def _option_band(option: str) -> tuple[float, float] | None:
     v = _lpa(m.group(1), unit)
     if v is None and float(m.group(1)) < 100:
         v = float(m.group(1))  # a bare "3" in a list of LPA bands
+    if v is not None and re.match(r"\W*(less than|below|under|upto|within|<)", t):  # "Less than 5 lacs" holds 3.6 (Dr Reddy's)
+        return (0.0, v)
+    if v is not None and re.match(r"\W*(more than|above|over|greater than|>)", t):
+        return (v, math.inf)
     return (v, v) if v is not None else None
 
 
@@ -1875,7 +1879,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
                 if fit:
                     choose.insert(0, fit)
             choose += ["Immediate", "Immediately", "Immediate joiner"]
-            if (f.get("type") or "") == "number":
+            # "Notice Period (Days required to Join)" is a box for the number, though it is type=text: "0 days" was
+            # refused as empty (athenahealth, 2026-12-25).
+            in_days = not opts and re.search(r"\b(in days|days required|(number|no) of days|how many days|notice period days)\b", norm(question))
+            if (f.get("type") or "") == "number" or in_days:
                 return Answer(str(days), choose), "fill"
             return Answer(f"{days} days", choose), "fill"
         return date_answer(today + timedelta(days=days), f), "fill"
@@ -2553,7 +2560,8 @@ def _upload_question(f: dict[str, Any]) -> dict[str, Any]:
 
 
 _LANGUAGE_BOX = re.compile(r"(select )?(a |your )?language( name)?( \d+)?")
-_ABILITY_BOX = re.compile(r"(speaking|spoken|reading|writing|written|listening|comprehension|understanding|translation)"
+_ABILITY = r"(speaking|spoken|reading|writing|written|listening|comprehension|understanding|translation)"
+_ABILITY_BOX = re.compile(_ABILITY + r"((,| and| or| &)? " + _ABILITY + r")*"
                           r"( (skills?|level|proficiency|ability))?")
 _LEVEL_BOX = re.compile(r"overall( (level|proficiency|rating))?|proficiency( level)?|fluency( level)?|language level")
 _LANGUAGE_SCALE = re.compile(r"\b(a1|a2|b1|b2|c1|c2|native|mother tongue|fluent|bilingual)\b", re.I)
@@ -2577,7 +2585,49 @@ def _language_question(f: dict[str, Any]) -> dict[str, Any]:
         if levels >= 2 and (_ABILITY_BOX.fullmatch(label)
                             or _LEVEL_BOX.fullmatch(label) and any(_LANGUAGE_SCALE.search(o) for o in options)):
             asks = "English proficiency"
-    return {**f, "label": asks, "context": asks} if asks else f
+    return {**f, "label": asks, "context": asks, "_english_level": asks == "English proficiency"} if asks else f
+
+
+def _english_level(options: list[str], facts: Facts) -> str | None:
+    """The level of English the operator saved, on this form's scale: their answer or its other names in
+    their order, else the scale's top short of "Native". It was read as a rating of a skill, and went out as
+    "Intermediate" (Bank of America's "Written and Spoken", 2026-12-25)."""
+    saved = next((a for a in facts.answers if a.get("key") == "english" and a.get("answer")), None)
+    if saved is None:
+        return None
+    for want in [saved["answer"], *(saved.get("choose") or [])]:
+        if (hit := next((o for o in options if norm(o) == norm(str(want))), None)) is not None:
+            return hit
+    for want in [saved["answer"], *(saved.get("choose") or [])]:  # "Advanced - C1", "3 - Advanced"
+        if (hit := next((o for o in options if re.search(rf"\b{re.escape(norm(str(want)))}\b", norm(o))
+                         and not re.search(r"\bnative\b", o, re.I)), None)) is not None:
+            return hit
+    ranked = [(r, o) for o in options if not re.search(r"\b(native|mother tongue)\b", o, re.I)
+              and (r := max((v for k, v in _SCALE_RANK.items() if re.search(rf"\b{re.escape(k)}\b", norm(o))), default=None)) is not None]
+    return max(ranked)[1] if ranked else None
+
+
+_FLUENT_BOX = re.compile(r"i am fluent in this language", re.I)
+
+
+#: "Have you ever worked for us? If yes, please provide your email and ID": what a Yes would have to add.
+_IF_YES_TAIL = re.compile(r"(?<=\?)\s*\(?\s*if\s+(?:yes|so)\b[^?]*$", re.I)
+_BARE_SELECT = re.compile(r"(?:please )?(?:select|choose)(?: one| an option)?")
+
+
+def _plain_choice(f: dict[str, Any], facts: Facts) -> dict[str, Any]:
+    """A list read by what it offers: a Yes / No list asks only the question before "If yes, please provide
+    ..." (Rakuten's relatives went to the details' rule, Johnson & Johnson's to the email's, 2026-12-25), and
+    "Please Select One" over Male / Female asks the gender (NVIDIA). One answered before under its whole
+    text stays as it is."""
+    offered = {norm(str(o)) for o in f.get("options") or []}
+    label = str(f.get("label") or "")
+    if {"yes", "no"} <= offered and len(cut := _IF_YES_TAIL.sub("", label).strip()) >= 12 and cut != label.strip() \
+            and not any(norm(a) == norm(label) for x in facts.answers for a in x.get("asks") or []):
+        return {**f, "label": cut}
+    if {"male", "female"} <= offered and _BARE_SELECT.fullmatch(norm(label)) and not (f.get("context") or "").strip():
+        return {**f, "label": "Gender"}
+    return f
 
 
 def _last_question(f: dict[str, Any], facts: Facts) -> dict[str, Any]:
@@ -2693,6 +2743,28 @@ def _says_enough(question: str, value: Any, entry: dict[str, Any], score: float)
 def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
                site: str = "", today: date | None = None,
                prefilled: list[str] | None = None, auto: bool = False) -> list[dict[str, Any]]:
+    """:func:`_match_form`, with "is a bot or an AI applying?" left to the operator, whatever rule or saved answer fits."""
+    from src.autofill.who_applies import asks_who_applies
+
+    def english(f: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
+        """The Languages section's level box and its "fluent" tick (its language is English: the first one saved)."""
+        g = _language_question(f)
+        level = _english_level([str(o) for o in g.get("options") or []], facts) if g.get("_english_level") else None
+        if f.get("type") == "checkbox" and _FLUENT_BOX.match((f.get("label") or "").strip()):
+            level = True if (_english_level(["Fluent", "Intermediate"], facts) == "Fluent") else None
+        if level is None:
+            return d
+        return {"ref": f.get("ref"), "key": "english", "question": question_text(f), "source": "answers:english",
+                "required": bool(f.get("required")), "action": "fill", "value": level}
+
+    return [{"ref": d.get("ref"), "action": "unknown", "key": None, "reason": "asks who is applying: only the operator answers"}
+            if d.get("action") == "fill" and asks_who_applies(question_text(f), ask_ai=auto) else english(f, d)
+            for f, d in zip(fields, _match_form(fields, facts, job, site, today, prefilled, auto))]
+
+
+def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
+               site: str = "", today: date | None = None,
+               prefilled: list[str] | None = None, auto: bool = False) -> list[dict[str, Any]]:
     """One decision per field, in the order sent.
 
     Each decision carries ``source``: where its answer came from ("fact:email",
@@ -2700,7 +2772,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     so a correction lands on the answer it corrects.
     """
     job = job or {}
-    fields = [_last_question(f, facts) for f in fields]
+    fields = [_plain_choice(_last_question(f, facts), facts) for f in fields]
     if not _job_countries(job):
         # The advert says "Remote": the form's own questions say where. Wellth's asked "authorized to work in the
         # United States?" (No) and then plain "require sponsorship?", answered No: together, untrue.

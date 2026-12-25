@@ -262,7 +262,7 @@ fields:
   expected_ctc:
     asks: ["expected ctc", "expected salary", "expected compensation", "desired salary", "salary expectation",
            "salary expectations", "expected package", "compensation expectation", "compensation expectations",
-           "desired compensation", "expected annual ctc", "expected annual salary", "salary requirement",
+           "desired compensation", "desired annual base salary", "desired base salary", "desired annual salary", "expected annual ctc", "expected annual salary", "salary requirement",
            "salary requirements", "desired pay", "expected pay", "ctc expected", "what are your salary",
            "expected gross pay", "expected gross salary", "expected gross", "expected gross ctc", "gross pay expected", "ctc expectation", "ctc expectations",
            "ectc", "expected yearly", "expected yearly compensation", "expected total compensation",

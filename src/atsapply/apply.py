@@ -27,6 +27,7 @@ import structlog
 from datetime import datetime
 from pathlib import Path
 
+from src.autofill.who_applies import asks_who_applies
 from src.atsapply import demanded, sites
 from src.autoapply.linkedin import ENDPOINT, GM_SHIM, SCRIPT, Outcome, _forward
 from src.config import settings
@@ -2869,7 +2870,7 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
             done.append(d)
             log.info("atsapply_doubt_kept", job_id=job["job_id"], question=question[:120], answer=str(d["answer"])[:80])
             continue
-        got = drafts.draft(q, job) if k else None
+        got = drafts.draft(q, job)  # k None: only from a saved fact (known_facts)
         answer = got.get("answer") if got else None
         if answer in (None, "", []):
             log.info("atsapply_ai_skipped", job_id=job["job_id"], question=question[:120], kind=k,
@@ -3126,7 +3127,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                                                                                  job_url=job.get("url", "")))
         # Looked for in everything asked and left empty, before any answer is worked out for it.
         human = next((q for q in [d.get("question") or "" for d in fallbacks + doubts] + empty_required(page)
-                      if sites.HUMAN_CHECK.search(q)), None)
+                      if asks_who_applies(q)), None)
         if human is not None:
             return Outcome("captcha", "the form asks a person to show they are not a bot",
                            _shot(page, job_id, "human-check"), [human[:200]])

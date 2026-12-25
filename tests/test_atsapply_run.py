@@ -54,6 +54,31 @@ def test_applied_is_marked_counted_and_reported(sent) -> None:
     assert list(state["days"].values())[0]["applied"] == 1
 
 
+def test_the_match_message_counts_todays_applications_in_all_and_on_this_site(sent) -> None:
+    """The edited message had lost the day's count (operator, 2026-12-25)."""
+    today, old = datetime.now().astimezone(), datetime.now().astimezone() - timedelta(days=2)
+    done = lambda site, at, status="applied": {"status": status, "site": site, "last": at.isoformat(), "attempts": 1}  # noqa: E731
+    state = {"days": {f"{today:%Y-%m-%d}": {"applied": 3}},
+             "tried": {"g1": done(JOB["site"], today), "w1": done("ats:workday", today), "w2": done("ats:workday", today),
+                       "g2": done(JOB["site"], old), "g3": done(JOB["site"], today, "skipped")}}
+    runner.report(state, JOB, Outcome("applied", "ok"), dry=False)
+    _, text, status, _ = next(s for s in sent if s[0] == "tell")
+    assert status.splitlines()[1] == "Applied today: 4 on all ATSs, 2 on Greenhouse"
+    assert "Applied today: 4 on all ATSs, 2 on Greenhouse" in text
+
+
+def test_a_practice_run_that_stops_tells_and_asks_nobody(sent, monkeypatch) -> None:
+    """Its questions went to Telegram and its jobs into the waiting list (2026-12-25)."""
+    from src.autoapply import questions
+    monkeypatch.setattr(questions, "ask", lambda *a, **k: pytest.fail("a practice run asked the operator"))
+    for status in ("waiting", "login", "error"):
+        state: dict = {}
+        out = Outcome(status, "stopped", questions=["Which team?"], asks=[{"question": "Which team?", "options": ["A", "B"]}])
+        runner.report(state, JOB, out, dry=True)
+        assert sent == [] and "waiting" not in state and "tried" not in state
+        assert state["dry_tried"][JOB["job_id"]]["asks"][0]["question"] == "Which team?"
+
+
 def test_dry_runs_keep_their_own_list(sent) -> None:
     state: dict = {}
     runner.report(state, JOB, Outcome("dry_run", "filled"), dry=True)
@@ -327,3 +352,12 @@ def test_the_worker_counts_a_page_that_is_always_down(sent, monkeypatch) -> None
     tried = runner.load_state()["tried"]
     assert tried["workday-b"]["status"] == "applied" and tried["workday-a"]["attempts"] == runner.MAX_ATTEMPTS
     assert seen[:2] == ["a", "b"] and len(seen) < 10
+
+
+def test_a_bot_check_question_is_named_on_the_message(sent) -> None:
+    runner.report({}, JOB, Outcome("captcha", "asks who applies", questions=["Did you use AI for this application?"]), dry=False)
+    assert sent[-1][2] == ("✋ Apply by hand: Job Bot (Greenhouse) was stopped by a bot-check question:\n"
+                           "• Did you use AI for this application?")
+    assert "Stopped by a bot-check question" in sent[-1][1]
+    runner.report({}, JOB, Outcome("captcha", "the site shows a CAPTCHA"), dry=False)
+    assert sent[-1][2] == "✋ Apply by hand: Greenhouse showed a CAPTCHA"

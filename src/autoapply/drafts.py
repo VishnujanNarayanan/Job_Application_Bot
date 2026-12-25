@@ -35,11 +35,13 @@ import structlog
 import yaml
 from pydantic import BaseModel, Field
 
+from src.autofill.who_applies import FOR_THE_AI, asks_who_applies
+
 log = structlog.get_logger()
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILE_YAML = ROOT / "master_profile.yaml"
-FREE = ["groq", "gemini-free"]  # the ATS rule: free tiers only, never the paid account (PR #147)
+FREE = ["groq", "gemini-free", "openrouter"]  # free tiers only, never the paid account (PR #147); OpenRouter (openrouter/free) last
 
 # What the LLM never answers: facts only the operator holds, private data, declarations.
 _NEVER = re.compile(
@@ -57,7 +59,10 @@ _NEVER = re.compile(
     r"felony|lawsuit|litigation|background check|clearance|visa|sponsor\w*|work (permit|authori[sz]ation)|"
     r"right to work|accommodations?|referr\w*|referred|computer(?! (science|engineering|applications?|vision|systems?|related))|laptop|ram\b|ssd|post employment)\b", re.I)
 # A follow-up ("If yes, please describe"): its parent question is not shown, so it is not guessed at.
-_FOLLOW_UP = re.compile(r"^\W*(if (yes|so|no|applicable|any|other|you (have|are|answered|selected|chose)))\b", re.I)
+_FOLLOW_UP = re.compile(r"^\W*(if (yes|so|no|applicable|any|other|you (have|are|answered|selected|chose)))\b|"
+                        r"^\W*(please )?(provide|give|add|enter|specify)( us)?( with)?( any| the| more| further| additional)* (details?|explanation|information)( below| here)?\W*$|"
+                        # One box of a date ("To month" got 6, the month the job began, Jabil 2026-12-25).
+                        r"^\W*(from|to|start|end)( date)? (day|month|year|date)\W*$", re.I)
 # The bullet answers "experience with X" asks, not "how would you design" or "how many years".
 _EXPERIENCE = re.compile(r"\b(experience\w*|used|using|worked|work with|hands on|familiar\w*|proficien\w*|knowledge|exposure|expertise)\b", re.I)
 _HOW_MANY = re.compile(r"\bhow (many|much|long)\b|\byears?\b", re.I)
@@ -325,7 +330,8 @@ Rules:
 - Essays (any question wanting a sentence or more) are ALWAYS answered: can_answer true, 1-2 sentences, first person, plain, from the bullets and facts shown. An approach or design question: the approach their bullets show. "Why us / what excites you / what interests you": tie one thing in the advert to one thing in the profile. An opinion or personal question: a short, friendly, professional answer.
 - If an essay asks about a tool, product, credential or experience the context does not show, say so honestly in a few words and give the closest real experience (e.g. "I haven't used Rust in production; my back-end work is in Python, where I built ..."). Never claim what the context does not show.
 - Short answers: as short as the question allows.
-- "source" names what you used: a saved answer, "bullets", "facts", "advert"."""
+- "source" names what you used: a saved answer, "bullets", "facts", "advert".
+- can_answer is false for this: """ + FOR_THE_AI
 
 
 def _prompt(q: dict[str, Any], job: dict[str, Any], facts: Any, ad: str, k: str) -> str:
@@ -415,9 +421,18 @@ def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | Non
 def draft(q: dict[str, Any], job: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """A suggestion for question ``q`` ({"answer", "source", "by"}), or None to ask plainly."""
     job = job or {}
+    if asks_who_applies(q.get("question") or ""):
+        return None  # is a bot or an AI applying: only the operator says
     k = kind(q)
     if k is None:
-        return None
+        # Never made up; but asked for a fact that is saved, in other words, it is that fact.
+        try:
+            from src.autoapply import known_facts
+
+            return known_facts.answer(q, job)
+        except Exception as exc:  # noqa: BLE001 - asked, as before
+            log.warning("known_facts_failed", id=q.get("id"), error=str(exc)[:200])
+            return None
     if k == "essay":
         got = bullet_answer(q["question"], str(job.get("company") or q.get("company") or ""))
         if got:

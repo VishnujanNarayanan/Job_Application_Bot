@@ -128,3 +128,14 @@ def pytest_collection_modifyitems(config, items) -> None:
     if drop:
         config.hook.pytest_deselected(items=drop)
     items[:] = keep
+
+
+@pytest.fixture(autouse=True)
+def _who_applies_offline(monkeypatch, tmp_path):
+    """No test asks an AI who is applying, or keeps its decision among the live ones."""
+    from src.autofill import who_applies
+
+    def offline(text):
+        raise RuntimeError("no AI in tests")
+    monkeypatch.setattr(who_applies, "_ask", offline)
+    monkeypatch.setattr(who_applies, "KEPT", tmp_path / "who_applies.json")
