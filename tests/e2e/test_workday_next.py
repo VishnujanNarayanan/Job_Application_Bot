@@ -5,6 +5,7 @@ import structlog
 pytest.importorskip("playwright.sync_api")
 
 from src.atsapply import apply as A  # noqa: E402
+from src.config import settings  # noqa: E402
 from tests.e2e.test_atsapply_zoo import _job, board  # noqa: E402,F401
 from tests.e2e.test_form_zoo import browser  # noqa: E402,F401 - the shared browser fixture
 
@@ -62,12 +63,12 @@ def test_the_sites_own_error_list_is_read(page) -> None:
 
 
 SLOW_SAVE = """<div data-automation-id=applyFlowXPage><ol><li data-automation-id=progressBarActiveStep>%s</li></ol>
-<div id=e></div><p>text</p></div><button data-automation-id=pageFooterNextButton>Save and Continue</button><script>
+<div id=e></div><p>Resume/CV: RESUME_NAME</p></div><button data-automation-id=pageFooterNextButton>Save and Continue</button><script>
 window.submitted = 0; const [b, li, e] = ['button', 'li', '#e'].map(s => document.querySelector(s));
 b.onclick = () => { if (b.textContent === 'Submit') { window.submitted++; return; }
   e.innerHTML = '<div role=alert data-automation-id=errorMessage>Error: could not save, retrying</div>';
   setTimeout(() => { e.innerHTML = ''; li.textContent = 'current step 5 of 5 Review'; b.textContent = 'Submit'; }, 2500); };
-</script>""" % STEP
+</script>""".replace("RESUME_NAME", settings.resume_filename) % STEP
 
 
 def test_a_practice_run_never_submits_when_the_page_moves_on_by_itself(board, monkeypatch) -> None:  # noqa: F811

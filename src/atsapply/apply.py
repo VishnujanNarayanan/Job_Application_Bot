@@ -2526,6 +2526,38 @@ def wd_open_sections(page, log, job_id: str) -> bool:
     return opened
 
 
+#: The upload box and the files listed under a heading for the resume ("Resume/CV", "Upload your CV",
+#: "Curriculum Vitae"), each marked for the bot. Never the box for a cover letter or other documents.
+#: Returns {box, listed}: is there such a box; is the file (``stem``) listed under such a heading.
+_WD_RESUME_JS = """(stem) => {
+    const names = (e) => { const g = e.closest('[role=group][aria-labelledby], [data-automation-id^="formField-"]');
+        if (!g) return '';
+        const by = (g.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean);
+        const said = by.map(i => (document.getElementById(i) || {}).textContent || '').join(' ');
+        const head = said.trim() ? '' : ((g.querySelector('h2, h3, h4, h5, legend, label') || {}).textContent || '');
+        return [...by, g.getAttribute('data-automation-id') || '', said, head].join(' ').replace(/[-_\\/]+/g, ' '); };
+    const cv = (e) => /(^|[^a-z])(resume|r\u00e9sum\u00e9|cv|curriculum vitae|lebenslauf)(?![a-z])/i.test(names(e));
+    document.querySelectorAll('[data-jab-resume]').forEach(e => e.removeAttribute('data-jab-resume'));
+    const box = [...document.querySelectorAll('input[data-automation-id=file-upload-input-ref]')].find(cv);
+    if (box) box.setAttribute('data-jab-resume', '1');
+    const listed = [...document.querySelectorAll('[data-automation-id=file-upload-item]')]
+        .some(e => (e.textContent || '').includes(stem) && cv(e));
+    return {box: !!box, listed}; }"""
+
+
+def wd_resume_on_review(page, limit_s: float = 8) -> bool:
+    """Workday's Review names the attached resume: for an application whose earlier steps, saved
+    before, this run never passed through."""
+    stem = settings.resume_filename.rsplit(".", 1)[0]
+    end = time.monotonic() + limit_s
+    while True:
+        if stem and stem in _text(page, 60000):
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.5)
+
+
 def wd_resume(page, job_id: str, log) -> tuple[str, str] | None:
     """Workday's Resume/CV box (on My Experience): the tailored PDF, once. The bot puts it in the
     box's own file input; Workday lists each upload ("Successfully Uploaded!") and keeps every copy,
@@ -2536,18 +2568,14 @@ def wd_resume(page, job_id: str, log) -> tuple[str, str] | None:
     application must not go on without it (#353)."""
     # Only the Resume/CV section's box: PUMA's questions page has a second one ("cover letter or
     # other documents"), which got the resume as well (2026-12-18).
-    section = page.locator('[role=group][aria-labelledby="Resume/CV-section"], [data-automation-id=formField-resume], '
-                           '[role=group][aria-labelledby*="Resume" i]')
-    box = section.locator("input[data-automation-id=file-upload-input-ref]")
-    if not box.count():
-        return None
     stem = settings.resume_filename.rsplit(".", 1)[0]
+    found = page.evaluate(_WD_RESUME_JS, stem)
     listed = page.locator("[data-automation-id=file-upload-item]").filter(has_text=stem)
-    if listed.count():
+    if found["listed"] or (found["box"] and listed.count()):
         return "unread", "already listed on this job's saved application"
-    put = _upload_resume(page, job_id, selector='[role=group][aria-labelledby="Resume/CV-section"] input[data-automation-id=file-upload-input-ref], '
-                   '[data-automation-id=formField-resume] input[data-automation-id=file-upload-input-ref], '
-                   '[role=group][aria-labelledby*="Resume" i] input[data-automation-id=file-upload-input-ref]')
+    if not found["box"]:
+        return None
+    put = _upload_resume(page, job_id, selector="input[data-jab-resume]")
     for _ in range(30 if put else 4):
         if page.locator("[data-automation-id=file-upload-item]").filter(has_text=stem).filter(
                 has_text=re.compile(r"successfully uploaded", re.I)).count():
@@ -2953,6 +2981,13 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             wait_filled(page, after=done)
     if submit is None:
         return _fail(page, job, "no-submit", "error", "no Submit button found")
+    if workday and not note.get("resume"):
+        # No step this run went through held it: a saved application opened past My Experience shows
+        # it on Review. Shown nowhere, nothing is sent (the box may go by a name not known here).
+        if not wd_resume_on_review(page):
+            return _fail(page, job, "no-resume", "skipped", "no resume is attached to the application: no step had a "
+                         "resume box the bot knows, and the review page names none")
+        note["resume"] = "unread"
     review, review_text = record_review(page, job_id)
     if dry_run:
         submit.scroll_into_view_if_needed()
