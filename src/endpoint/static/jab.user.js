@@ -375,6 +375,24 @@
       if (l && textOf(l)) return textOf(l);
     }
     const aria = el.getAttribute('aria-label');
+    // A dropdown button whose aria-label is its own value ("No Required", "Select One Required",
+    // Workday): the question is the fieldset's legend, whatever is chosen (a draft's "No" read as
+    // the question "No Required" was left alone, Accenture's work authorisation, 2026-12-18).
+    const ownValue = aria && el.getAttribute('aria-haspopup') === 'listbox'
+      && /\brequired\s*$/i.test(aria) && n(aria.replace(/\s*required\s*$/i, '')) === n(textOf(el));
+    if (aria && !PLACEHOLDER.test(aria) && !ownValue) return clean(aria);
+    // A placeholder for a name (Workday's questionnaire dropdowns: aria-label " Select One
+    // Required"): the question is the legend of the fieldset around it, often longer than
+    // labelNear takes (Accenture's run to 230 characters, 2026-12-18).
+    // A box with no label of its own, alone in a fieldset (Workday's questions: "What are your
+    // salary expectations? Please add the annual value in the currency ..." read as its last
+    // sentence alone, and answered "INR", PUMA, 2026-12-18): the whole legend is its question.
+    const ownFs = el.closest('fieldset');
+    const alone = ownFs && [...ownFs.querySelectorAll('input:not([type=hidden]), select, textarea, button[aria-haspopup]')]
+      .filter((x) => visible(x) && !(x.tagName === 'INPUT' && x.closest('div') && x.previousElementSibling && x.previousElementSibling.matches('button[aria-haspopup]'))).length === 1;
+    const fs = (aria || alone) && ownFs;
+    const legend = fs && fs.querySelector(':scope > legend');
+    if (legend && textOf(legend)) return textOf(legend).replace(/\s*[*✱]+\s*$/, '').trim();
     if (aria) return clean(aria);
     // Not a tooltip this script wrote itself.
     const title = /^Job Bot/.test(el.getAttribute('title') || '') ? '' : el.getAttribute('title');
@@ -391,9 +409,11 @@
     for (let depth = 0; node && depth < 7; depth++, node = node.parentElement) {
       if (node.tagName === 'FORM' || node === document.body) break;
       const legend = node.tagName === 'FIELDSET' && node.querySelector('legend');
-      if (legend && textOf(legend)) return textOf(legend).slice(0, 300);
+      // Whole, not its first 300 letters: Abbott's question says what its options A, B and C mean after
+      // that, and one was picked blind (2026-12-25). The server takes 2,000.
+      if (legend && textOf(legend)) return textOf(legend).slice(0, 1900);
       const lb = node.getAttribute('aria-labelledby');
-      if (lb && byIds(lb, rootOf(node))) return byIds(lb, rootOf(node)).slice(0, 300);
+      if (lb && byIds(lb, rootOf(node))) return byIds(lb, rootOf(node)).slice(0, 1900);
       let t = textOf(node);
       for (const x of exclude || []) t = t.replace(x, ' ');
       t = clean(t);
@@ -521,6 +541,7 @@
 
   let siteExtra = [];  // selectors of controls learned on this site (fields you filled that the scan missed)
   const handled = new WeakSet();
+  const keptAsHad = [];  // fields left alone as already answered (see __jabRescan)
   const prefilled = new Set();  // labels of fields already answered (the phone code Workday pre-selects)
   let refSeq = 0;
   const refs = new Map();
@@ -530,6 +551,43 @@
     els.forEach((e) => handled.add(e));
     refs.set(ref, Object.assign({ kind, els }, extra || {}));
     return ref;
+  }
+
+  // One number per box, the same in every pass (its ref changes): a box filled in a later pass is
+  // no longer waiting for an answer (Dow's Degree, 2026-12-24: filled, and still asked).
+  const fieldNos = new WeakMap();
+  let fieldSeq = 0;
+  function fieldNo(el) {
+    if (!el) return 0;
+    if (!fieldNos.has(el)) fieldNos.set(el, ++fieldSeq);
+    return fieldNos.get(el);
+  }
+  function answeredNow(el) {
+    const at = el && fieldNos.get(el);
+    if (at) window.__jabFallbacks = window.__jabFallbacks.filter((x) => x.at !== at || x.answer !== null);
+  }
+
+  // Where a question sits, for the AI that answers it: the heading over it and the other questions
+  // under that heading, with what a list there already shows. "OVERALL" alone was answered from the
+  // years of experience; it was a language's level (Genpact, 2026-12-24).
+  function sectionOf(el) {
+    try {
+      let node = el && el.parentElement;
+      for (let depth = 0; node && node !== document.body && depth < 14; depth++, node = node.parentElement) {
+        const h = node.querySelector(':scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > div > h2, :scope > div > h3, :scope > div > h4, :scope > div > h5');
+        const title = h && !h.contains(el) ? clean(h.textContent) : '';
+        if (!title || title.length > 80) continue;
+        const near = [...node.querySelectorAll('select, input:not([type=hidden]):not([type=file]), textarea, button[aria-haspopup=listbox]')]
+          .filter((c) => c !== el).slice(0, 12).map((c) => {
+            const said = clean(labelOf(c) || '').slice(0, 60);
+            const shown = c.tagName === 'BUTTON' ? clean(c.textContent).slice(0, 40)
+              : c.tagName === 'SELECT' && c.value ? clean((c.selectedOptions[0] || {}).textContent || '').slice(0, 40) : '';
+            return said && shown && shown !== said ? said + ' = ' + shown : said;
+          }).filter((t, i, all) => t && all.indexOf(t) === i).slice(0, 6);
+        return title + (near.length ? ' (also asked there: ' + near.join('; ') + ')' : '');
+      }
+    } catch (e) { /* only a hint */ }
+    return '';
   }
 
   // "Work Experience 1", "Education 2": the repeated section a field sits in.
@@ -549,6 +607,16 @@
     const block = el.closest('.phone-input, .iti, [class*="phone-input"], [class*="phoneInput"], [class*="PhoneInput"]')
       || ((fs) => fs && /\b(phone|mobile)\b/i.test(clean((fs.querySelector('legend') || {}).textContent || '')) ? fs : null)(el.closest('fieldset'));
     return !!block && /\b(country|code|dial\w*|isd)\b/i.test(label + ' ' + (el.id || '') + ' ' + (el.name || ''));
+  }
+
+  // The two questions above a Workday box. Each box can be sent by itself, and "Please Enter Salary amount"
+  // says which salary only by the question before it (NCR, 2026-12-25).
+  const seenBoxes = new Set();  // questionnaire boxes this script has looked at on this page
+  function questionsBefore(box) {
+    if (!box) return [];
+    const all = [...document.querySelectorAll('[data-automation-id^="formField-"]')];
+    return all.slice(Math.max(0, all.indexOf(box) - 2), all.indexOf(box))
+      .map((b) => { const q = b.querySelector('legend, label'); return q ? clean(textOf(q) || '').slice(0, 400) : ''; }).filter(Boolean);
   }
 
   function groupOf(el) {
@@ -690,6 +758,28 @@
     return boxKeys.get(box);
   }
 
+  // A trap's words speak to a robot or a human. "Leave blank if none" / "Do not fill this if you are a
+  // fresher" are instructions to an applicant: the box is filled or asked.
+  const HONEYPOT_WORDS = new RegExp([
+    /\b(ro)?bots? only\b/,
+    /\bif you.?re (an? )?human\b/,
+    /\b(leave|ignore|skip|do not (fill|enter|complete)|don.?t (fill|enter|complete))\b.{0,80}\bif you (are|aren.?t) (not )?(an? )?(real )?(human|person|(ro)?bot)\b/,
+    /\bif you (are|aren.?t) (not )?(an? )?(real )?(human|person|(ro)?bot)\b.{0,30}\b(leave|ignore|skip|do not (fill|enter|complete)|don.?t (fill|enter|complete))\b/,
+    /\b(humans?|real (people|persons?|users?)|human (users?|applicants?|visitors?)) (should|must|please|do not|don.?t|leave|ignore|skip)\b/,
+    /\b(leave|do not (fill|enter|complete)|don.?t (fill|enter|complete))\b.{0,80}\b(trap|catch|stop|prevent|detect|block|deter|fool)\w* .{0,20}\b((ro)?bots?|spam\w*)\b/,
+    /\b(trap|catch|stop|prevent|detect|block|deter|fool)\w* .{0,20}\b((ro)?bots?|spam\w*)\b.{0,80}\b(leave|do not (fill|enter|complete)|don.?t (fill|enter|complete))\b/,
+  ].map((r) => r.source).join('|'), 'i');
+  // The whole label, with no condition: a box that asks for nothing.
+  const HONEYPOT_BARE = /^\W*(please )?(leave|keep) (this )?(field |box |input )?(blank|empty)\W*$/i;
+  function honeypot(el) {
+    if (/beecatcher|honeypot|hpot/i.test((el.getAttribute('data-automation-id') || '') + ' ' + (el.className || '') + ' ' + (el.id || ''))) return true;
+    // Only the field's own small box: a whole form holding the trap's words is not a trap.
+    const box = el.closest('[data-automation-id^="formField"]') || el.parentElement;
+    const own = box && textOf(box).length <= 250 ? textOf(box) : '';
+    const said = [el.getAttribute('aria-label') || '', el.labels && el.labels[0] ? textOf(el.labels[0]) : '', own];
+    return HONEYPOT_WORDS.test(said.join(' ')) || said.some((t) => HONEYPOT_BARE.test(t));
+  }
+
   function scan() {
     const fields = [];
     const groups = new Map();
@@ -710,6 +800,10 @@
       // A listbox button (Workday's dropdowns) is a question, though its type is "button".
       if (NATIVE.test(el.tagName) && el.tagName !== 'BUTTON' && SKIP_TYPES.includes(type)) continue;
       if (/captcha/i.test((el.name || '') + (el.id || '') + (el.className || ''))) continue;
+      // A trap for bots (a honeypot): never filled, or the application reads as a robot's.
+      // Workday's "beecatcher" ("Enter website. This input is for robots only, do not enter if
+      // you're human", PUMA's Create Account, 2026-12-18), and any box that says so.
+      if (honeypot(el)) { handled.add(el); continue; }
       // A date picker's own parts are no question: its wrapper around the real box
       // (SmartRecruiters' trigger holds the From box, and its text is the month list
       // "Jan Feb Mar ... Dec"), and the calendar's month grid and year spinner (#290).
@@ -835,13 +929,31 @@
         groups.get(key).els.push(el);
         continue;
       }
-      const had = hasValue(el) && !isFile;
-      if (had && !OVERWRITE) { handled.add(el); prefilled.add(labelOf(el)); continue; }
+      // A Workday question's dropdown is answered again even when a saved application holds a value:
+      // the draft can hold a wrong one (Accenture's work authorisation read "No", 2026-12-18).
+      const redo = /myworkday(jobs|site)?\.com$/.test(location.hostname)
+        && el.matches('button[aria-haspopup="listbox"]') && (!!el.closest('fieldset')
+          // The nationality too, by the bots: drafts kept "British Indian Ocean Territory" (PwC, M&G, Medline 2026-12-25).
+          || (!!AUTO && /^personalInfo\w*--(nationality|citizenship)/i.test(el.id || '')));
+      const had = hasValue(el) && !isFile && !redo;
+      // So is a box to type in, once, when the page first shows it filled: a draft kept "INR" as the
+      // salary from before the rule was right (Bank of America, 2026-12-25). With no answer known it stays.
+      // The bots only: by hand, what the box holds may be the operator's own typing. Noted only once it holds
+      // something: Workday draws the box empty and puts the draft's text in later (Roche).
+      const again = AUTO && had && !redo && /myworkday(jobs|site)?\.com$/.test(location.hostname) && /Questionnaire--/.test(el.id || '')
+        && !/dateSection/i.test((el.id || '') + (el.getAttribute('data-automation-id') || '')) && !seenBoxes.has(el.id);
+      if (had && /Questionnaire--/.test(el.id || '')) seenBoxes.add(el.id);
+      if (had && !OVERWRITE && !again) { handled.add(el); prefilled.add(labelOf(el) || contextOf(el, []).slice(0, 300)); keptAsHad.push(el); continue; }
       if (isFile && hasValue(el)) { handled.add(el); continue; }
 
       let label = labelOf(el);
       const dp = datePart(el);
-      if (dp) label = clean(dp.of + ' ' + dp.part);
+      // A whole statement over a date box asks for the date in its last sentence ("... Please enter
+      // today's date on your acknowledgement.", PayPal 2026-12-24); cut short, it never got there.
+      if (dp) {
+        const last = dp.of.length > 150 ? (dp.of.match(/[^.!?]+[.!?]*[\s*]*$/) || [''])[0].trim() : '';
+        label = clean((/\bdate\b/i.test(last) ? last : dp.of) + ' ' + dp.part);
+      }
       const combo = el.getAttribute('role') === 'combobox' || el.getAttribute('aria-haspopup') === 'listbox'
         || el.getAttribute('aria-autocomplete') === 'list';
       let ftype = el.tagName === 'SELECT' ? (el.multiple ? 'multiselect' : 'select')
@@ -860,7 +972,7 @@
         name: el.name || '', id: el.id || '', automation_id: el.getAttribute('data-automation-id') || '',
         autocomplete: phoneCodeBox(el, label) ? 'tel-country-code' : (el.getAttribute('autocomplete') || ''), type: ftype, options,
         placeholder: el.getAttribute('placeholder') || '', group: groupOf(el),
-        field_id: (fieldBox && fieldBox.getAttribute('data-automation-id')) || '',
+        field_id: (fieldBox && fieldBox.getAttribute('data-automation-id')) || '', before: questionsBefore(fieldBox),
         // A drop zone's own label says nothing; the "*" sits on the heading above it.
         required: requiredOf(el, label) || (isFile && /[*✱]/.test(context)) || !!(fieldBox && isRequiredBox(el)),
       };
@@ -913,6 +1025,11 @@
       const legend = box && box.tagName === 'FIELDSET' && box.querySelector('legend');
       const lb = box && box.getAttribute('aria-labelledby');
       let question = (legend && textOf(legend)) || (lb && byIds(lb)) || '';
+      // Workday draws the boxes in a grid inside the question's own field: the question is that
+      // field's legend (Dow's "Are you legally eligible to work ...", never seen, 2026-12-24).
+      const owner = !question && box && box.closest('[data-automation-id^="formField-"]');
+      const ownLegend = owner && owner.querySelector('legend');
+      if (ownLegend && [...owner.querySelectorAll('input:not([type="hidden"]), select, textarea')].every((e) => g.els.includes(e))) question = textOf(ownLegend);
       if (!question && box) question = contextOf(g.els[0], opts);
       const ftype = g.type === 'radio' ? 'radio' : 'checkbox_group';
       fields.push({
@@ -921,7 +1038,7 @@
         // Ashby marks a group required only with a class on its title (its "*" is drawn by CSS):
         // read as optional, "Which office is commutable" and "Where did you hear" were left
         // empty and the site refused the form (Lilt, Silver; #328).
-        required: g.els.some((e) => e.required) || /[*✱]/.test(question) || titleRequired(box),
+        required: g.els.some((e) => e.required || e.getAttribute('aria-required') === 'true') || /[*✱]/.test(question) || titleRequired(box),
       });
     }
     // A box inside a job's block (beside its Company / Title boxes): which job it is, so
@@ -1054,6 +1171,46 @@
     el.blur();
     fire(el, 'blur');
   }
+
+  // A text box that shows its answer while Workday's own copy of the form has none: Philips' School
+  // was on the screen, and refused as "required and must have a value" (2026-12-25). Workday keeps
+  // the box's value attribute the same as its own copy, so an empty one gives it away. The box is
+  // emptied first: the same words put in again are no change, and the page would not hear them.
+  const retyped = new WeakMap();
+  const lostText = (el) => FORMS.has(el) && el.isConnected && !el.disabled && !!(el.value || '').trim()
+    && (el.getAttribute('value') === '' || (el.getAttribute('aria-invalid') === 'true'
+      && (el.getAttribute('aria-describedby') || '').split(/\s+/).some((id) => {
+        const e = id && document.getElementById(id);
+        return e && /required and must have a value/i.test(e.textContent);
+      })));
+  // The boxes still lost after that, marked for the driver to type into with real keys (Roche's page heard
+  // nothing a script put in, 2026-12-25). Returns their texts, in the order of the marks.
+  window.__jabLost = () => {
+    document.querySelectorAll('[data-jab-lost]').forEach((e) => e.removeAttribute('data-jab-lost'));
+    if (!/(^|\.)myworkday(jobs|site)?\.com$/i.test(location.hostname)) return [];
+    return deepAll('input, textarea').filter((e) => lostText(e) && e.getAttribute('role') !== 'spinbutton')
+      .map((e, i) => { e.setAttribute('data-jab-lost', String(i)); return e.value; });
+  };
+  window.__jabRetype = async () => {
+    let count = 0;
+    if (!/(^|\.)myworkday(jobs|site)?\.com$/i.test(location.hostname)) return count;
+    // A textarea has no value attribute: only the site's own "required" beside its text tells it was lost
+    // (The Hartford's "desired start date", 2026-12-25).
+    for (const el of deepAll('input, textarea')) {
+      const tries = retyped.get(el) || 0;
+      if (tries >= 3 || !lostText(el)) continue;
+      retyped.set(el, tries + 1);
+      const text = el.value;
+      el.focus();
+      setNative(el, '');
+      fire(el, 'input');
+      await sleep(50);
+      typeInto(el, text);
+      await sleep(50);
+      count++;
+    }
+    return count;
+  };
 
   const n = (t) => clean(t).toLowerCase().replace(/[^a-z0-9+]+/g, ' ').trim();
 
@@ -1207,7 +1364,7 @@
     const box = input.closest('[class*="control" i]') || input.parentElement;
     const now = () => deepAll('[role="option"]').filter((o) => visible(o) && !o.closest('#' + PANEL_ID));
     const before = new Set(now());
-    const tries = [
+    const tries = el.tagName === 'BUTTON' ? [() => pressOn(el)] : [
       () => pressOn(box || input),
       () => { input.focus(); input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, bubbles: true })); },
       () => { const b = input.parentElement && input.parentElement.querySelector('button'); if (b) pressOn(b); },
@@ -1240,11 +1397,19 @@
     for (let i = 0; i < 20 && list.length; i++) {
       await sleep(100);
       const again = texts(read());
-      if (key(again) === key(list) && (key(list) !== peekOptions.last || i >= 15)) break;
+      // A button's list is only ever options that came with its own press (``before``): the same
+      // Yes / No as the last one is its own, read at once (JLL's twelve took the whole budget).
+      if (key(again) === key(list) && (el.tagName === 'BUTTON' || key(list) !== peekOptions.last || i >= 15)) break;
       list = again;
     }
     peekOptions.last = key(list);
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+    // A button's list that Escape leaves open (Workday): the button pressed again shuts it.
+    if (el.tagName === 'BUTTON') {
+      await sleep(120);
+      if (el.getAttribute('aria-expanded') === 'true' || read().length) pressOn(el);
+      for (let i = 0; i < 10 && read().length; i++) await sleep(100);
+    }
     if (input.blur) input.blur();
     await sleep(80);
     return list.slice(0, 300);
@@ -1253,20 +1418,33 @@
   // Each dropdown of this pass with no options read yet: its options (or that it is a typeahead).
   // Within a time budget, so a page of many lists still fills.
   async function readDropdowns(fields) {
-    const until = Date.now() + 15000;
+    const until = Date.now() + ((AUTO && AUTO.readBudgetMs) || 15000);  // tests set a small one
     for (const f of fields) {
-      if (Date.now() > until) break;
       if (f.type !== 'combobox' || (f.options && f.options.length)) continue;
       const r = refs.get(f.ref);
       const el = r && r.els[0];
-      if (!el || el.tagName === 'BUTTON' || !visible(el)) continue;
+      // Read in an earlier pass: kept on a question's button (a fixed list; never a State that
+      // follows its Country).
+      if (el && el.__jabOptions) { f.options = el.__jabOptions; continue; }
+      if (Date.now() > until) { readLeft = true; f.later = true; continue; }  // the rest in the next pass
+      // A button that opens a list is read too when it is a form's question (Workday's: their
+      // options went to the rules and to Telegram as none, 2026-12-18); never a header menu.
+      const formButton = el.tagName === 'BUTTON' && el.getAttribute('aria-haspopup') === 'listbox'
+        && !el.closest('header, [data-automation-id="utilityMenuButton"]') && !!el.closest('fieldset, [data-automation-id^="formField"]');
+      if (!el || (el.tagName === 'BUTTON' && !formButton) || !visible(el)) continue;
       // A location / city box only ever offers what is typed.
       // So does a school or employer box: its list is a few hundred of thousands, read by typing.
       // Only a box NAMED so: "How did you hear about our company?" is an ordinary list.
       if ((f.label || '').length < 50 && /^(your |current |previous |most recent )?(location|city|address|town|school|university|college|institut\w*|employer|company)( name)?\b/i.test(f.label || '')) { f.typeahead = true; continue; }
       try {
         const opts = await peekOptions(el);
-        if (opts.length) { f.options = opts; r.options = opts; } else f.typeahead = true;
+        // Only its "Select One": the list isn't there yet (Dow's Degree follows its School,
+        // 2026-12-24). Read again in the next passes, a few times at most.
+        if (opts.length && opts.every((o) => /^(-+ *)?((please )?(select|choose)( one| an option)?)?[ .-]*$/i.test(clean(o)))
+            && (el.__jabEmptyReads = (el.__jabEmptyReads || 0) + 1) <= 3) {
+          readLeft = true; f.later = true; continue;
+        }
+        if (opts.length) { f.options = opts; r.options = opts; if (formButton && el.closest('fieldset')) el.__jabOptions = opts; } else f.typeahead = true;
       } catch (e) { /* left as it was */ }
     }
   }
@@ -1279,6 +1457,30 @@
     // 1. Open it: a click shows the whole list on most pick-lists (SuccessFactors, Workday).
     // react-select opens from its control box, not from the input inside it (Greenhouse's School).
     const control = input && input.closest('[class*="select__control"], [class*="-control"]');
+    // A dropdown that names no list of its own (Workday's question buttons): the list still open
+    // from the one before is closed first, or its options are taken for this one's (Accenture,
+    // 2026-12-18: the non-compete's "No" went into the work-authorisation question above it).
+    const ownsList = (input || el).getAttribute('aria-controls') || (input || el).getAttribute('aria-owns');
+    if (!ownsList && el.tagName === 'BUTTON') {
+      const stale = () => deepAll('[role="listbox"]').filter((l) => visible(l) && !l.closest('#' + PANEL_ID)
+        && !l.matches('[data-automation-id="selectedItemList"]') && !l.contains(el));
+      const esc = (t) => t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+      for (let t = 0; t < 15 && stale().length; t++) {
+        esc(document.activeElement || document.body);
+        stale().forEach(esc);
+        // Escape doesn't close every list (GE Vernova's Country stayed open and every dropdown
+        // after it was given up, 2026-12-18): its own button pressed again shuts it, else a press
+        // beside the form.
+        if (t === 3 || t === 8) {
+          document.querySelectorAll('button[aria-haspopup="listbox"][aria-expanded="true"]').forEach((b) => {
+            if (b !== el && !b.closest('header, [data-automation-id="utilityMenuButton"]')) pressOn(b);
+          });
+        }
+        if (t === 6 || t === 11) pressOn(document.querySelector('h2, h3, [data-automation-id="pageFooter"]') || document.body);
+        await sleep(120);
+      }
+      if (stale().length) return false;
+    }
     // Already open (a search before this one left it so): a press would close it.
     if ((input || el).getAttribute('aria-expanded') !== 'true') pressOn(control && control.contains(input) ? control : (input || el));
     let hit = await waitOption(input || el, wants, 800, deadline);
@@ -1315,8 +1517,14 @@
     }
     if (hit) {
       const inner = hit.querySelector('a, [role="menuitem"]');
+      const hitText = n(textOf(hit) || hit.textContent || '');
       pressOn(inner || hit);
       await sleep(200);
+      // A button shows what was chosen: it must be this one that changed.
+      if (!ownsList && el.tagName === 'BUTTON') {
+        for (let t = 0; t < 10 && n(textOf(el) || el.textContent || '') !== hitText; t++) await sleep(100);
+        if (n(textOf(el) || el.textContent || '') !== hitText) return null;  // pressed, not taken
+      }
       return true;
     }
     // Close the list without choosing. Escape never submits. Emptied first: clearing the search
@@ -1404,10 +1612,298 @@
   // list, which is searched again.
   const PROMPT_OPTS = '[data-automation-id="promptOption"], [data-automation-id="promptLeafNode"], [role="option"]';
 
+  // A search that found nothing: Workday says "No Items." in the list it opens.
+  const promptEmpty = () => [...document.querySelectorAll('[data-automation-id="activeListContainer"], [role="listbox"]')]
+    .some((l) => visible(l) && /^\s*no (items|results|matches)\b/i.test(textOf(l)));
+
+  // Workday's search-and-pick list, read whole: a click shows its top level, where a category
+  // (a chevron, no tick box) opens its own options in place (Accenture's How Did You Hear: nine
+  // categories, "Not Listed" under Other). Every option with its category, read once per field.
+  const PROMPT_ITEM = '[data-automation-id="activeListContainer"] [data-automation-id="menuItem"]';
+  const itemLabel = (it) => {
+    const o = it.querySelector('[data-automation-id="promptOption"]');
+    return ((o && (o.getAttribute('data-automation-label') || o.textContent)) || it.textContent || '').trim();
+  };
+  const isCategory = (it) => !it.querySelector('input') && !!it.querySelector('svg');
+  const shownItems = () => [...document.querySelectorAll(PROMPT_ITEM)].filter(visible);
+
+  // The list draws its rows bit by bit, and only those in view: Citi's was read as "Advertising,
+  // Agency" the moment it opened (2026-12-24). Every row: waited for until no more come, then
+  // scrolled through. ``find``: stop at that row, left in view to be pressed.
+  const listScroller = () => [...document.querySelectorAll('[data-automation-id="activeListContainer"], [data-automation-id="activeListContainer"] *')]
+    .find((e) => e.clientHeight > 20 && e.scrollHeight > e.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+  async function everyItem(find) {
+    const seen = new Map();
+    const take = () => {
+      for (const it of shownItems()) {
+        const label = itemLabel(it);
+        if (label && !seen.has(label)) seen.set(label, isCategory(it));
+        if (find !== undefined && label === find) return it;
+      }
+      return null;
+    };
+    let hit = take();
+    for (let quiet = 0, t = 0; !hit && quiet < 4 && t < 20; t++) {
+      const n0 = seen.size;
+      await sleep(80);
+      hit = take();
+      quiet = seen.size === n0 ? quiet + 1 : 0;
+    }
+    const box = !hit && listScroller();
+    if (box) {
+      box.scrollTop = 0;
+      for (let t = 0; t < 40 && !hit; t++) {
+        await sleep(90);
+        hit = take();
+        if (hit || box.scrollTop + box.clientHeight >= box.scrollHeight - 2) break;
+        box.scrollTop += Math.max(30, box.clientHeight * 0.8);
+      }
+      if (!hit) { await sleep(90); hit = take(); }
+      if (!hit) box.scrollTop = 0;
+    }
+    return find !== undefined ? hit : [...seen].map(([label, category]) => ({ label, category }));
+  }
+
+  // Read in parts when one field's 8 s are not enough (Accenture's nine categories): what was read
+  // is kept for the page, and the next pass goes on from the next category.
+  const promptTrees = new Map();
+  async function promptTree(el, listNow, deadline) {
+    const until = async (test, ms) => {
+      const end = Math.min(deadline, Date.now() + ms);
+      while (Date.now() < end) { if (test()) return true; await sleep(50); }
+      return test();
+    };
+    const key = location.pathname + '|' + (labelOf(el) || el.id || '');
+    const st = promptTrees.get(key) || { tree: null, done: new Set(), top: null };
+    promptTrees.set(key, st);
+    // Read again each time: the first look can hold only the first rows (Philips' and Syneos' lists were
+    // read as two categories of nine, and an untrue source was picked, 2026-12-25).
+    const topUp = async () => {
+      if (!st.top) { st.top = []; st.tree = []; }
+      for (const t of await everyItem()) {
+        if (st.top.some((k) => k.label === t.label)) continue;
+        st.top.push(t);
+        if (!t.category) st.tree.push({ label: t.label, path: [] });
+      }
+    };
+    await topUp();
+    for (;;) {
+      let cat = st.top.find((t) => t.category && !st.done.has(t.label));
+      if (!cat) {
+        await topUp();
+        cat = st.top.find((t) => t.category && !st.done.has(t.label));
+        if (!cat) break;
+      }
+      if (Date.now() >= deadline - 600) return { tree: st.tree, whole: false };
+      const item = await everyItem(cat.label);
+      if (!item) return { tree: st.tree, whole: false };
+      const before = listNow();
+      pressOn(item.querySelector('[data-automation-id="promptOption"]') || item);
+      if (!await until(() => listNow() && listNow() !== before, 2000)) return { tree: st.tree, whole: false };
+      for (const it of await everyItem()) st.tree.push({ label: it.label, path: [cat.label] });
+      st.done.add(cat.label);
+      // Back to the top level: closed and opened again.
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await sleep(80);
+      el.focus();
+      pressOn(el);
+      if (!await until(() => shownItems().some((it) => itemLabel(it) === st.top[0].label), 2000)) return { tree: st.tree, whole: false };
+    }
+    return { tree: st.tree, whole: true };
+  }
+
+  // The first of ``wants`` the list has: the same name, else a name holding it or held by it.
+  function pickFromTree(tree, all) {
+    // A board by name only after the company's own site, also where that is a category ("JLL Careers").
+    const board = (x) => /^linked ?in$/.test(n(String(x)));
+    const wants = all.filter((x) => !board(x));
+    const last = all.filter(board);
+    if (wants.length && last.length) return pickFromTree(tree, wants) || pickFromTree(tree, last);
+    if (!wants.length) wants.push(...last);
+    // "India" / "Indian" is never "British Indian Ocean Territory" (M&G, Medline 2026-12-24).
+    if (wants.some((x) => /^indian?$/.test(n(String(x))))) tree = tree.filter((t) => !/indian ocean|american indian/.test(n(t.label)));
+    for (const want of wants) {
+      const w = n(String(want));
+      const hit = tree.find((t) => n(t.label) === w)
+        || (/^(others?|online|internet|website)$/.test(w)  // one loose word, only where the option opens with it
+          // ("Facebook, Twitter or other social network" was taken for "Other", Philips 2026-12-25)
+          ? tree.find((t) => n(t.label).startsWith(w + ' ') && !/^\s*others?\s*[(:-]/i.test(t.label))  // "Other (Conference)" says a conference (RIB)
+          : w.length >= 4 && tree.find((t) => n(t.label).includes(w) || (n(t.label).length >= 4 && w.includes(n(t.label)))));
+      if (hit) return { want, hit };
+    }
+    // A choice that names a category ("Company website": JLL lists "JLL Careers" under "Company
+    // Website", 2026-12-18): its first option.
+    for (const want of wants) {
+      const w = n(String(want));
+      const hit = tree.find((t) => t.path.some((c) => n(c) === w))
+        || (w.length >= 4 && tree.find((t) => t.path.some((c) => n(c).length >= 4 && (n(c).includes(w) || w.includes(n(c))))));
+      // Its first option only when that is no more than the category said again, or an own page: under
+      // "Job Board" the first is one board among many, never used ("104.com", Syneos 2026-12-25).
+      if (hit && /job ?boards?|job sites?|social|online|internet|other/i.test(hit.path.join(' ')) ) {
+        const under = tree.filter((t) => t.path.join('|') === hit.path.join('|'));
+        const own = under.find((t) => /linked ?in/i.test(t.label)) || under.find((t) => /^(other|others|not listed|any)\b/i.test(t.label))
+          || under.find((t) => t.path.some((c) => n(c) === n(t.label)));
+        if (own) return { want, hit: own };
+        continue;
+      }
+      if (hit) {
+        // Several under the company's own site: the one that says so, not the first ("Kinapse, a Syneos
+        // Health Company", 2026-12-25). None says so: the next choice.
+        const under = tree.filter((t) => t.path.join('|') === hit.path.join('|'));
+        const own = under.length > 1 && /site|career/i.test(hit.path.join(' '))
+          ? under.find((t) => /career|web ?site|\bsite\b/i.test(t.label)) : hit;
+        if (own) return { want, hit: own };
+      }
+    }
+    return null;
+  }
+
   async function choosePrompt(el, wants) {
     const deadline = Date.now() + FIELD_BUDGET_MS;
     const box = promptBox(el);
     const chosen = () => !!(box && box.querySelector('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li'));
+    // The list's whole shown text (textOf leaves controls out, and this list is all options).
+    const listNow = () => [...document.querySelectorAll('[data-automation-id="activeListContainer"]')]
+      .filter(visible).map((l) => (l.innerText || '').trim()).join('|');
+    // Kept for the bot, which logs it when the box is still empty in the end (Citi, 2026-12-24).
+    const trace = (m) => {
+      const said = (window.__jabPromptTrace = window.__jabPromptTrace || []);
+      said.push(clean(labelOf(el) || el.id || '').slice(0, 40) + ': ' + m);
+      if (said.length > 60) said.shift();
+      if (window.__jabTrace) console.log('[jab prompt] ' + m);
+    };
+    const close = () => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    el.focus();
+    pressOn(el);
+    for (let t = 0; t < 25 && !shownItems().length; t++) await sleep(POLL_MS);
+    trace('opened: ' + JSON.stringify(shownItems().slice(0, 40).map((it) => itemLabel(it) + (isCategory(it) ? ' >' : ''))));
+    if (!shownItems().length) {  // a press on the box didn't open it (Ingram Micro): its list icon
+      const icon = (promptBox(el) || el.parentElement || document).querySelector('[data-automation-id="promptIcon"]');
+      if (icon) { pressOn(icon); for (let t = 0; t < 15 && !shownItems().length; t++) await sleep(POLL_MS); }
+    }
+    // An answer that names its category ("Citizen (India)" under "India"): gone to straight away. The
+    // list of every country is too long to read whole, and it arrives a few rows at a time
+    // (Caterpillar, 2026-12-24: read as Afghanistan and Aland Islands, and left empty). Only that very
+    // answer is taken, never its neighbour "Non-citizen (India)".
+    const homed = wants.map((w) => /^\S.*\(([^()]+)\)$/.exec(String(w).trim())).find(Boolean);
+    if (homed && shownItems().some(isCategory)) {
+      const reach = async (label, tries) => {
+        for (let t = 0; t < tries; t++) { const it = await everyItem(label); if (it) return it; await sleep(250); }
+        return null;
+      };
+      const home = await reach(homed[1], 2);
+      if (home && isCategory(home)) {
+        pressOn(home.querySelector('[data-automation-id="promptOption"]') || home);
+        const leaf = await reach(homed[0].trim(), 6);
+        if (leaf) pressOn(leaf.querySelector('input[type="checkbox"], input[type="radio"]') || leaf.querySelector('[data-automation-id="promptOption"]') || leaf);
+        for (let t = 0; leaf && t < 20 && !chosen(); t++) await sleep(POLL_MS);
+        trace('straight to ' + homed[1] + ': ' + (leaf ? 'pressed ' + homed[0] : 'no ' + homed[0]) + ', chosen ' + chosen());
+        close();
+        return chosen();
+      }
+      const sc = listScroller();
+      trace('no ' + homed[1] + ' in the list; scrolls ' + JSON.stringify(sc && [sc.scrollTop, sc.clientHeight, sc.scrollHeight]) + ', shown '
+        + JSON.stringify(shownItems().map(itemLabel).slice(-2)));
+      // The real list never scrolled past its first rows (Medline, 2026-12-24): searched instead.
+      const answer = homed[0].trim();
+      el.focus();
+      setNative(el, answer);
+      fire(el, 'input');
+      for (const t of ['keydown', 'keypress', 'keyup']) {
+        el.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+      }
+      let row = null;
+      for (let t = 0; t < 30 && !row && !chosen(); t++) {
+        await sleep(100);
+        row = shownItems().find((it) => !isCategory(it) && itemLabel(it) === answer);
+      }
+      const found = shownItems().map(itemLabel).slice(0, 6);
+      if (row && !chosen()) pressOn(row.querySelector('input[type="checkbox"], input[type="radio"]') || row.querySelector('[data-automation-id="promptOption"]') || row);
+      for (let t = 0; row && t < 20 && !chosen(); t++) await sleep(POLL_MS);
+      trace('search ' + answer + ': ' + JSON.stringify(found) + ', chosen ' + chosen());
+      if (chosen()) { close(); return true; }
+      setNative(el, '');
+      fire(el, 'input');
+    }
+    // Read whole only a list of categories: a flat one (a Field of Study's hundreds) is searched.
+    const read = el.__jabTree ? { tree: el.__jabTree, whole: true }
+      : (shownItems().some(isCategory) ? await promptTree(el, listNow, deadline) : null);
+    if (read && !read.whole) {
+      // Not all read yet: the next pass goes on (an early pick could miss a better choice).
+      trace('tree read in part: ' + read.tree.length + ' options so far');
+      readLeft = true;  // the pass that ends now starts the next one itself (JLL 2026-12-18: none came)
+      retryEls.push(el);  // and scans this box again
+      close();
+      return false;
+    }
+    const tree = read && read.tree;
+    if (tree && tree.length) {
+      const until = Date.now() + 14000;
+      el.__jabTree = tree;
+      const found = pickFromTree(tree, wants);
+      trace('tree ' + JSON.stringify(tree.slice(0, 60).map((t) => t.path.concat(t.label).join(' > '))));
+      trace('tree of ' + tree.length + ' options; pick ' + JSON.stringify(found && [found.want, found.hit.path, found.hit.label]));
+      if (!found) {
+        // The list shows only part of what its search finds (Citi: "Newspaper", "Outdoor" and an
+        // agency, 2026-12-24): the usual names are searched, and what comes back is read.
+        const lists = [...document.querySelectorAll('[data-automation-id="activeListContainer"]')].filter(visible);
+        trace('list ' + JSON.stringify(lists.map((l) => [l.clientHeight, l.scrollHeight, clean(l.innerText).slice(0, 200)])));
+        for (const word of ['career', 'website', 'job', 'internet', 'online', 'linkedin', 'other']) {
+          if (Date.now() >= until) break;
+          const was = listNow();
+          el.focus();
+          setNative(el, word);
+          fire(el, 'input');
+          for (const t of ['keydown', 'keypress', 'keyup']) {
+            el.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+          }
+          for (let t = 0; t < 14 && listNow() === was && !chosen(); t++) await sleep(100);
+          if (chosen()) {
+            // Workday picks a lone result itself: kept only when it is one of the answers (Philips'
+            // "website" picked "Trade Show / Career Fair").
+            const item = box.querySelector('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li');
+            const said = clean((item && item.textContent) || '');
+            const good = !!pickFromTree([{ label: said, path: [] }], wants);
+            trace('search ' + word + ': picked by the page ' + JSON.stringify(said) + (good ? '' : ', not an answer: taken out'));
+            if (good) { close(); return true; }
+            const x = item && item.querySelector('[data-automation-id="DELETE_charm"], [aria-label*="remove" i], [aria-label*="delete" i], [role="button"], button');
+            if (x) pressOn(x); else { el.focus(); el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', keyCode: 8, bubbles: true })); }
+            for (let t = 0; t < 15 && chosen(); t++) await sleep(100);
+            if (chosen()) { close(); return false; }
+            continue;
+          }
+          const rows = (await everyItem()).filter((x) => !x.category).map((x) => ({ label: x.label, path: [] }))
+            .filter((x) => !tree.some((k) => k.label === x.label));
+          trace('search ' + word + ': ' + JSON.stringify(rows.slice(0, 12).map((x) => x.label)));
+          const got = rows.length && pickFromTree(rows, wants);
+          const item = got && await everyItem(got.hit.label);
+          if (item) {
+            pressOn(item.querySelector('input[type="checkbox"], input[type="radio"]') || item.querySelector('[data-automation-id="promptOption"]') || item);
+            for (let t = 0; t < 20 && !chosen(); t++) await sleep(POLL_MS);
+            if (chosen()) { close(); return true; }
+          }
+        }
+        setNative(el, '');
+        fire(el, 'input');
+        close();
+        return false;
+      }
+      for (const step of [...found.hit.path, found.hit.label]) {
+        let item = null;
+        for (let t = 0; t < 5 && !item; t++) {
+          item = await everyItem(step);
+          if (!item) await sleep(POLL_MS);
+        }
+        if (!item) { trace('lost ' + step); close(); return false; }
+        const tickBox = item.querySelector('input[type="checkbox"], input[type="radio"]');
+        pressOn(tickBox || item.querySelector('[data-automation-id="promptOption"]') || item);
+        await sleep(300);
+      }
+      for (let t = 0; t < 20 && !chosen(); t++) await sleep(POLL_MS);
+      close();
+      return chosen();
+    }
+    // No list to read (a box that lists only what is typed): each choice searched in turn.
     for (const want of wants) {
       if (Date.now() >= deadline) break;
       el.focus();
@@ -1416,27 +1912,27 @@
       for (const t of ['keydown', 'keypress', 'keyup']) {
         el.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
       }
-      for (let level = 0; level < 3 && !chosen(); level++) {
-        let hit = null;
-        const until = Math.min(deadline, Date.now() + 3000);
-        while (!hit && Date.now() < until) {
-          const opts = [...document.querySelectorAll(PROMPT_OPTS)].filter((o) => visible(o) && !o.closest('#' + PANEL_ID));
-          hit = bestOption(opts, [want]);
-          if (!hit) await sleep(POLL_MS);
-        }
-        if (!hit) break;
+      let hit = null;
+      const until = Math.min(deadline, Date.now() + 1500);  // then the next choice
+      while (!hit && Date.now() < until && !chosen()) {  // one match: Workday picks it on Enter
+        const opts = [...document.querySelectorAll(PROMPT_OPTS)].filter((o) => visible(o) && !o.closest('#' + PANEL_ID));
+        hit = bestOption(opts, [want]);
+        if (!hit && promptEmpty()) break;
+        if (!hit) await sleep(POLL_MS);
+      }
+      if (hit && !chosen()) {
         const tickBox = hit.querySelector('input[type="checkbox"], input[type="radio"]');
         pressOn(tickBox || hit);
         await sleep(500);
       }
-      if (chosen()) {
-        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        return true;
-      }
+      trace('search ' + JSON.stringify(want) + ': ' + (hit ? 'hit ' + JSON.stringify(clean(hit.textContent)) : 'none')
+        + ', shown ' + JSON.stringify([...document.querySelectorAll(PROMPT_OPTS)].filter(visible).map((o) => clean(o.textContent)).slice(0, 6))
+        + (promptEmpty() ? ' (empty)' : '') + ', chosen ' + chosen());
+      if (chosen()) { close(); return true; }
       setNative(el, '');
       fire(el, 'input');
     }
-    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    close();
     return false;
   }
 
@@ -1468,6 +1964,18 @@
     for (const type of ['dragenter', 'dragover', 'drop']) {
       zone.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
     }
+  }
+
+  // The resume is already on the page: its file name shown in the upload area (or anywhere on
+  // the page beside "uploaded"/"successfully"), as an upload list does once it has the file.
+  function resumeListed(el, filename) {
+    const stem = n(filename.replace(/\.pdf$/i, ''));
+    let area = el;
+    for (let d = 0; area && d < 6; d++, area = area.parentElement) {
+      const t = n(textOf(area));
+      if (t.includes(stem) && /\b(uploaded|successfully|attached|remove|delete)\b/.test(t)) return true;
+    }
+    return false;
   }
 
   // Did the page take the file? Its name, "uploaded", or a progress bar appears near it.
@@ -1819,6 +2327,12 @@
     p.appendChild(close);
   }
 
+  // Marked unanswered before, answered now (a page that draws nothing new keeps the mark, Thermo Fisher).
+  function unmark(r) {
+    const m = (r.markEl || r.els[0]).closest('.jab-missing');
+    if (m) { m.classList.remove('jab-missing'); m.removeAttribute('title'); }
+  }
+
   function mark(ref, cls, why) {
     const r = refs.get(ref);
     if (!r) return;
@@ -1883,6 +2397,12 @@
       // and "Apply" greyed for good (every Rippling job ended "no Submit button", #328).
       const once = location.pathname + '|' + (decision.question || decision.ref);
       if (resumeSent.has(once)) { totals.resume = totals.resume || 'resume attached'; return; }
+      // One resume box can show up as three fields (Workday: the file input, "Drop files here"
+      // and "Select files"): a page that already lists the file gets no second copy. Workday
+      // kept each one, 3 copies of the PDF in one application (2026-12-18).
+      if (resume && resumeListed(el, resume.filename)) {
+        resumeSent.add(once); totals.resume = totals.resume || 'resume attached'; return;
+      }
       if (!resume) {
         totals.resume = 'resume: attach it yourself (no match tag)';
         return mark(decision.ref, 'jab-missing', 'attach your resume');
@@ -1942,14 +2462,21 @@
       if (fb === ASK) {
         // Nothing guessed: asked as it is; the box stays empty and the job waits.
         window.__jabFallbacks.push({ question: decision.question || '', answer: null,
-          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20) });
+          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20),
+          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]) });
         totals.missing++;
+        // A draft's dropdown is asked again though it shows a choice: the answer goes over that choice,
+        // else the box stayed marked as unanswered with "No" in it (Thermo Fisher, 2026-12-25).
+        if (r.kind === 'combobox') { const held = readValue(r); if (!isEmpty(held)) r.guessed = held; }
         return mark(decision.ref, 'jab-missing', 'asked on Telegram');
       }
       if (fb !== null && fb !== undefined) {
         window.__jabFallbacks.push({ question: decision.question || '', answer: String(fb),
-          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20) });
-        return apply(Object.assign({}, decision, { action: 'review', value: fb, fallback: true }), resume);
+          type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20),
+          all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]) });
+        await apply(Object.assign({}, decision, { action: 'review', value: fb, fallback: true }), resume);
+        r.guessed = readValue(r);  // what the guess left in the box (putAnswers)
+        return;
       }
     }
     if (a === 'unknown') {
@@ -1992,6 +2519,13 @@
       if (b) { b.click(); ok = true; }
     } else if (r.kind === 'combobox') {
       ok = await chooseCombo(el, String(v), decision.alts);
+      if (el.tagName === 'BUTTON' && ok !== false) {
+        // The press can miss, or be dropped as the page redraws: one of Intel's nine questions went
+        // back to "Select One" and the job stopped (2026-12-24). Then picked once more.
+        for (let t = 0; t < 6 && ok && readValue(r); t++) await sleep(50);
+        for (let t = 0; t < 8 && !readValue(r); t++) await sleep(100);
+        if (!readValue(r)) ok = await chooseCombo(el, String(v), decision.alts);
+      }
       // A school the site's list doesn't have (Greenhouse lists no UPES): its "Other" entry.
       if (!ok && /^(school|university|college|institut\w*)( name)?\b/i.test(decision.question || labelOf(el) || '')) {
         ok = await chooseCombo(el, 'Other', ['Other (not listed)', 'Not listed', 'Others']);
@@ -2026,6 +2560,8 @@
       totals.optional++;
       return mark(decision.ref, 'jab-optional', 'could not choose: ' + v);
     }
+    answeredNow(r.els[0]);
+    unmark(r);
     if (a === 'review') {
       totals.review++;
       mark(decision.ref, 'jab-review', 'filled; please check');
@@ -2058,17 +2594,66 @@
     } catch (e) { /* no recipe: the generic scan alone */ }
   }
 
+  // The bots: boxes this script only guessed at, whose question now has an answer ({question,
+  // value, at}, see __jabRescan). A scan leaves a filled box alone, so the answer is put in here,
+  // and only over the guess itself: a box holding anything else was filled by someone.
+  let answers = [];
+  const sameValue = (a, b) => JSON.stringify([].concat(a)) === JSON.stringify([].concat(b));
+  const boxesOf = (a) => {
+    const here = [...refs.values()].filter((r) => r.els[0] && r.els[0].isConnected
+      && ((r.decision && r.decision.question) || '') === a.question);
+    const own = here.filter((r) => a.at && fieldNos.get(r.els[0]) === a.at);
+    return own.length ? own : here;
+  };
+  async function putAnswers() {
+    const todo = answers;
+    answers = [];
+    for (const a of todo) {
+      for (const r of boxesOf(a)) {
+        const now = readValue(r);
+        if (isEmpty(now) || isEmpty(r.guessed) || !sameValue(now, r.guessed)) continue;
+        const want = new Set([].concat(a.value).map((v) => n(String(v))));
+        // The answer is what the box holds already: nothing to choose.
+        if (r.kind === 'combobox' && want.size === 1 && want.has(n(String(now)))) { r.guessed = ''; r.filled = now; answeredNow(r.els[0]); unmark(r); continue; }
+        if (r.kind === 'checkbox_group') r.els.forEach((x) => { if (x.checked && !want.has(n(optionLabel(x)))) x.click(); });
+        if (r.kind === 'ariachecks') r.chips.forEach((x) => { if (ariaChecked(x) && !want.has(n(optText(x)))) x.click(); });
+        FORMS.delete(r.els[0]);  // the forms of the guess ("15 days", "15") are not the answer's
+        const d = Object.assign({}, r.decision, { action: 'fill', value: a.value, alts: [], source: 'run:llm' });
+        try { await apply(d, null); } catch (e) { /* __jabShows tells what the box holds */ }
+        const then = readValue(r);
+        if (!sameValue(then, now)) { r.decision = d; r.filled = isEmpty(then) ? null : then; r.guessed = ''; }
+      }
+    }
+  }
+  // What the boxes of each question show now, for the bot to check an answer went in ([] when the
+  // question is on the page no more). A box the site drew again is read by its label.
+  window.__jabShows = (asks) => asks.map((a) => {
+    const seen = boxesOf(a).map((r) => { try { return readValue(r); } catch (e) { return ''; } });
+    if (seen.length) return seen;
+    return keptAsHad.filter((x) => x.isConnected && clean(labelOf(x) || '') === a.question)
+      .map((x) => (x.tagName === 'SELECT' ? selectedText(x) : NATIVE.test(x.tagName) && x.tagName !== 'BUTTON' ? clean(x.value) : shownText(x)));
+  });
+
   async function pass() {
-    if (busy) return;
+    if (busy) { again = true; return; }  // one more pass once this one ends: the page changed under it
     busy = true;
     window.__jabBusy = true;
     try {
+      if (answers.length) await putAnswers();
       await loadRecipe();
+      if (AUTO) await window.__jabRetype();
       const fields = scan();
       if (!fields.length) { coverage(); if (totals.unseen) say(summary()); return; }
       // The bots only: they answer unattended, so a list is read before anything is chosen.
       // By hand, the operator sees the list, and filling stays as quick as it was.
       if (AUTO) await readDropdowns(fields);
+      // A list not read yet waits for the next pass: answered now, it would go out with no options.
+      for (let i = fields.length - 1; i >= 0; i--) {
+        if (!fields[i].later) continue;
+        const r = refs.get(fields[i].ref);
+        if (r) r.els.forEach((x) => retryEls.push(x));
+        fields.splice(i, 1);
+      }
       fields.forEach((f) => {
         const r = refs.get(f.ref);
         Object.assign(r, { required: f.required, ftype: f.type, options: f.options });
@@ -2107,10 +2692,25 @@
       say(summary());
     } finally {
       busy = false;
-      window.__jabBusy = false;
+      // Boxes left for a later pass are scanned again: each field's every element let go.
+      if (retryEls.length) {
+        const left = new Set(retryEls);
+        retryEls.length = 0;
+        for (const r of refs.values()) if (r.els.some((x) => left.has(x))) r.els.forEach((x) => handled.delete(x));
+      }
       window.__jabPasses = (window.__jabPasses || 0) + 1;
+      // A list read only in part goes on in a pass of its own (at most 8 in a row). The bot sees
+      // the page busy meanwhile, so it does not go on to Next with the field still empty.
+      if (readLeft && readRuns < 8) { readRuns += 1; again = true; } else if (!readLeft) readRuns = 0;
+      readLeft = false;
+      window.__jabBusy = again;
+      if (again) { again = false; setTimeout(pass, 300); }
     }
   }
+  let again = false;
+  let readLeft = false;
+  const retryEls = [];
+  let readRuns = 0;
 
   // Workday and other single-page forms swap in each step without a reload.
   let timer = null;
@@ -2119,6 +2719,28 @@
     clearTimeout(timer);
     timer = setTimeout(pass, 900);
   });
+
+  // The bot asks for a pass over a step drawn in place (Workday's pages).
+  // ``empties``: every required field still empty is looked at again, even one taken as done
+  // (a draft's How Did You Hear looked answered; Workday refused the step, JLL 2026-12-18).
+  // ``given``: answers for the boxes this script only guessed at (putAnswers).
+  window.__jabRescan = (empties, given) => {
+    if (given && given.length) answers = answers.concat(given);
+    if (empties) {
+      // Taken as answered when first seen: looked at again if it is empty now.
+      for (let i = keptAsHad.length - 1; i >= 0; i--) {
+        const x = keptAsHad[i];
+        if (!x.isConnected || !hasValue(x)) { handled.delete(x); keptAsHad.splice(i, 1); }
+      }
+      for (const r of refs.values()) {
+        if (!r.required || !r.els.some((x) => x.isConnected)) continue;
+        let v = '';
+        try { v = readValue(r); } catch (e) { v = ''; }
+        if (isEmpty(v)) r.els.forEach((x) => handled.delete(x));
+      }
+    }
+    clearTimeout(timer); timer = setTimeout(pass, 600);
+  };
 
   function run() {
     active = true;

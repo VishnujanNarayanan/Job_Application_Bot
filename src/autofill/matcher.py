@@ -52,8 +52,10 @@ _OTHER_CURRENCY = re.compile(r"\b(usd|eur|gbp|aud|cad|sgd|aed|dollars?|euros?|po
 # Normalisation
 # ---------------------------------------------------------------------------
 
+@lru_cache(maxsize=100_000)
 def norm(text: str | None) -> str:
-    """Lower-case words only: "What is your Notice Period?*" -> "what is your notice period"."""
+    """Lower-case words only: "What is your Notice Period?*" -> "what is your notice period".
+    Remembered: one form asks this of the same few thousand saved wordings over and over."""
     # Accents folded first: "Résumé" is "resume", not "r sum" (Rippling's upload, #290).
     t = unicodedata.normalize("NFKD", text or "")
     t = "".join(c for c in t if not unicodedata.combining(c)).lower().replace("&", " and ")
@@ -62,6 +64,7 @@ def norm(text: str | None) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+@lru_cache(maxsize=50_000)
 def _content(text: str) -> frozenset[str]:
     return frozenset(w for w in norm(text).split() if w not in _STOP)
 
@@ -76,15 +79,21 @@ def _in_order(words: list[str], part: list[str]) -> bool:
     return n > 0 and any(words[i:i + n] == part for i in range(len(words) - n + 1))
 
 
-def _has_phrase(label: str, phrase: str) -> bool:
-    """Whole-word phrase in a normalised label; a trailing ``*`` matches a word prefix, a
-    leading ``^`` only the label's start ("^have you": a yes/no question, not "where have you")."""
+@lru_cache(maxsize=20_000)
+def _phrase_pattern(phrase: str) -> re.Pattern[str] | None:
     start = phrase.startswith("^")
     p = norm(phrase.lstrip("^").rstrip("*"))
     if not p:
-        return False
+        return None
     tail = r"\w*" if phrase.endswith("*") else r"\b"
-    return re.search(rf"{'^' if start else ''}\b{re.escape(p)}{tail}", label) is not None
+    return re.compile(rf"{'^' if start else ''}\b{re.escape(p)}{tail}")
+
+
+def _has_phrase(label: str, phrase: str) -> bool:
+    """Whole-word phrase in a normalised label; a trailing ``*`` matches a word prefix, a
+    leading ``^`` only the label's start ("^have you": a yes/no question, not "where have you")."""
+    pattern = _phrase_pattern(phrase)
+    return pattern is not None and pattern.search(label) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -312,10 +321,40 @@ def scale_pick(options: list[str]) -> str | None:
     return sorted(zip(ranks, real))[-2][1]
 
 
+_AGE_BELOW = re.compile(r"\b(?:under|below|younger than|less than)\s+(?:the age of\s+)?(\d{1,2})\b")
+_AGE_FROM = re.compile(r"\b(\d{1,2})\s*(?:years?(?: of age| old)?\s*)?(?:or|and)\s+(?:over|above|older)\b")
+
+
+def _age_statement(options: list[str], age: int) -> str | None:
+    """The one bracket written as a sentence that is true at this age ("I confirm that I am age 16 or
+    over, but under the age of 18"; Nike, 2026-12-24). None unless exactly one is."""
+    true = []
+    for o in options:
+        n = norm(o)
+        below, start = [int(x) for x in _AGE_BELOW.findall(n)], [int(x) for x in _AGE_FROM.findall(n)]
+        if (below or start) and all(age < x for x in below) and all(age >= x for x in start):
+            true.append(o)
+    return true[0] if len(true) == 1 else None
+
+
+_OUTSIDE = re.compile(r"\b(outside|non|not|other than|except|excluding|elsewhere)\b")
+
+
+def _one_outside(a: str, b: str) -> bool:
+    """One says "outside" and the other doesn't: "Outside-USA", saved for one company, picked "USA" from
+    another's list of countries (2026-12-25)."""
+    short, long = sorted((a, b), key=len)
+    # Only where it stands before the shared words ("outside usa"), not later in a sentence ("yes, but not on weekends").
+    return bool(re.search(_OUTSIDE.pattern + r"( of| from)?( the)? " + re.escape(short) + r"\b", long)) and not _OUTSIDE.search(short)
+
+
 def pick_option(options: list[str], candidates: list[Any]) -> str | None:
     """The form's own option for an answer, or None. Never the nearest guess."""
     placeholders = _table()[2]
     real = [o for o in options if norm(o) not in placeholders]
+    # "Indian" sits inside "British Indian Ocean Territory" (M&G, Medline 2026-12-24) and "American Indian".
+    if any(norm(str(c)) in ("india", "indian") for c in candidates):
+        real = [o for o in real if not re.search(r"\bindian ocean\b|\bamerican indian\b", norm(o))]
     for cand in candidates:
         if cand is None or cand == "":
             continue
@@ -332,12 +371,12 @@ def pick_option(options: list[str], candidates: list[Any]) -> str | None:
             # "No preference" / "No restrictions" are not a No: they never pick a bare "No".
             if n == "no" and _NOT_A_NO.match(c):
                 continue
-            if n.startswith(c + " ") or c.startswith(n + " "):
+            if (n.startswith(c + " ") or c.startswith(n + " ")) and not _one_outside(n, c):
                 return o
         if len(c) >= 3:
             for o in real:
                 n = norm(o)
-                if len(n) >= 3 and (_has_phrase(n, c) or _has_phrase(c, n)):
+                if len(n) >= 3 and (_has_phrase(n, c) or _has_phrase(c, n)) and not _one_outside(n, c):
                     return o
         if isinstance(cand, (int, float)) or re.fullmatch(r"\d+(?:\.\d+)?", str(cand)):
             if hit := _numeric_option(real, float(cand)):
@@ -429,6 +468,9 @@ def salary_text(lpa: float, label: str, ftype: str, hint: str = "") -> tuple[str
     n = norm(raw)
     if _OTHER_CURRENCY.search(raw):
         return foreign_salary(lpa, raw)
+    # "Enter salary in full figures (e.g. For 6 Lakhs - enter 600000)" (Synechron): rupees, whatever unit the example names.
+    if re.search(r"\b(in )?full (figures?|amount|number)\b|\benter \d{5,}\b", n):
+        return str(round(lpa * 100000)), "annual rupees, as the label asks"
     if re.search(r"\b(lpa|l p a|lakh|lakhs|lac|lacs|lakh per annum|in l)\b", n):
         return _num(lpa), "in LPA, as the label asks"
     if re.search(r"\b(per month|monthly|month)\b", n):
@@ -493,7 +535,7 @@ def question_text(f: dict[str, Any]) -> str:
 
 # "If yes, please give their name and job title": a follow-up about someone or
 # something else. Never a profile fact; only the operator's own answers.
-_FOLLOW_UP = re.compile(r"^(if (yes|so|applicable|any|other)|if you (have|are|answered|selected|chose|do)"
+_FOLLOW_UP = re.compile(r"^(if (yes|no|so|applicable|any|other)|if you (have|are|answered|selected|chose|do)"
                         r"|if there|please (provide|specify|explain|give|share) (the )?details)\b")
 
 
@@ -515,16 +557,297 @@ _GENDER_ASK = re.compile(r"\b(gender|sex)\b")
 _NOT_GENDER = re.compile(r"\b(transgender|trans|lgbt\w*|queer|pronouns?|orientation|sexual|assigned at birth|same as)\b")
 
 
+#: Keys whose answer is a name (an employer, a job title), never a yes or no.
+_NAME_KEYS = frozenset({"current_company", "current_title"})
+#: A question asked of the person ("are you ...", "have you ..."), wherever it starts.
+#: "Where have you most recently worked?": a question word first asks for the name itself.
+_WH_ASK = re.compile(r"(where|what|which|who|whom|whose|how|when|name|list|enter|please)\b")
+_YES_NO_ASK = re.compile(r"\b(are|have|do|did|were|was) you\b|^(is|has|does|did) your\b")
+
+
+# ---------------------------------------------------------------------------
+# What a question about the right to work, or a statement to agree to, really says
+# ---------------------------------------------------------------------------
+
+def _sentences(text: str) -> list[tuple[str, bool]]:
+    """(normalised sentence, is it a question) for each sentence of a label."""
+    parts = re.split(r"(?<=[.?!;:])\s+(?=[\"'“‘(]?[A-Z])|(?<=\?)\s+|[\n•]+", re.sub(r"[ \t]+", " ", text or ""))
+    return [(n, "?" in p) for p in parts if (n := norm(p))]
+
+
+#: "... without restriction", "... without needing visa sponsorship": the plain question still.
+_WITHOUT = re.compile(r"\bwithout( \w+){0,6}? (restrict\w*|limit\w*|sponsor\w*|visas?|permits?|authori[sz]ation)\b")
+#: Words that turn "allowed to work" round: what forbids it, or a permission that was lost.
+_NOT_FREE = re.compile(
+    r"\b(non ?compet\w*|restrict\w*|limit(s|ing|ations?)|limited (to|by|right|permission|authori[sz]ation)|prevent\w*|prohibit\w*"
+    r"|preclud\w*|forbid\w*|forbade|barred|hinder\w*|imped\w*|competitors?|denied|refused|revoked|rejected|expir\w*|lost|unable"
+    r"|(not|never|cannot|(are|is|was|were|do|does|did|have|has|would|could|will|can|won)n? t)( \w+){0,2} "
+    r"(authori[sz]ed|allowed|permitted|eligible|entitled|able|have|hold|possess))\b")
+#: "allowed to work night shifts / overtime / from home": a way of working, not the right to work.
+_WAY_OF_WORKING = re.compile(
+    r"\bto( legally| lawfully)? work( (a|an|on|in|the|any|during|through|over))* (nights?|days?|evenings?|mornings?|rotational|rotating"
+    r"|weekends?|shifts?|overtime|holidays?|flexible|extra|long|longer|onsite|site|call|hybrid|\d+)\b")
+_FROM_AFAR = re.compile(r"\bto( legally| lawfully)? work (remote(ly)?|from (home|anywhere)|alone)\b")
+_RIGHT_PAPER = (r"(permits?|authori[sz]ations?|visas?|sponsor\w*|right to work|permission to work)")
+#: "Do you require a work permit ...?": Yes means the applicant has no right to work yet.
+_NEEDS_PAPER = re.compile(
+    r"\b(help|assist\w*|support)\b( \w+){0,8}? (visas?|work permits?)\b|"  # "require any help from Ensono to file visa for you?"
+    r"\b(you|i|applicant|candidate)\b( \w+){0,8}? (need|needs|needing|require|requires|requiring|apply for|obtain)\b"
+    r"(?! to (provide|show|present|submit|prove|demonstrate|verify|have|be))( \w+){0,8}? " + _RIGHT_PAPER + r"\b"
+    r"|^(is|will|would) (a |an |any )?(valid )?(work|residen\w+|employment) (permit|visa|authori[sz]ation)( \w+){0,3} (needed|required)\b")
+_NEEDS_NO_PAPER = re.compile(
+    r"\b(you|i)\b( \w+){0,4}? (not|never|no longer|don t|won t)( \w+){0,6}? (need|require|requiring|needing)\b( \w+){0,8}? " + _RIGHT_PAPER + r"\b"
+    r"|\b(able|allowed|permitted|authori[sz]ed|eligible|entitled|right|can|could|may|legally)\b.*\bwithout( \w+){0,6}? (sponsor\w*|visas?|permits?)\b")
+#: "Are you authorized to work in India or do you require sponsorship?": asked first is the right itself.
+_RIGHT_OR_NEED = re.compile(r"\b(authori[sz]ed|allowed|permitted|eligible|entitled|right|permit)\b.*\bor\b.*\b(need|require)")
+
+
+def _right_to_work_ask(text: str, ftype: str = "") -> str | None:
+    """What a label naming the right to work asks: "have" (Yes = free to work there), "need" (Yes =
+    papers are still needed), or None when neither answers it (a restriction, a non-compete, a shift,
+    a permit that was refused). The sentence that asks decides, not the ones explaining it."""
+    phrases = [p for spec in _table()[0] if spec.key in ("work_authorization", "sponsorship") for p in spec.asks]
+    said = [(n, q) for n, q in _sentences(text) if any(_has_phrase(n, p) for p in phrases) or _NEEDS_PAPER.search(n)]
+    said = [x for x in said if x[1]] or said or [(norm(text), False)]
+    senses = set()
+    for n, _ in said:
+        bare = _WITHOUT.sub(" ", n)
+        if _NEEDS_NO_PAPER.search(n):
+            senses.add("have")
+        elif _NOT_FREE.search(bare) or _WAY_OF_WORKING.search(bare) or (
+                _FROM_AFAR.search(bare) and not re.search(r"\bcountry\b", bare) and not countries_in(text)):
+            senses.add(None)
+        elif ftype in ("text", "textarea") and re.match(r"(what|when|why|who|how|which|where)\b", bare) and not re.search(r"\bwhat extent\b", bare):
+            senses.add(None)  # "What is the source of your right to work?" in a box: never "Yes"
+        elif _NEEDS_PAPER.search(bare) and not _RIGHT_OR_NEED.search(bare):
+            senses.add("need")
+        else:
+            senses.add("have")
+    return senses.pop() if len(senses) == 1 else None
+
+
+#: The job's own place, unnamed: "the country where this position is based", "the country you are applying to".
+_JOB_PLACE = re.compile(
+    r"\b(country|countries|location|region|state|place|nation|jurisdiction)\b( \w+){0,8}? "
+    r"(apply|applying|applied|application|position|job|role|vacancy|opening|based|located|employment|work|working|worked|resides)\b"
+    r"|\bwhere( \w+){0,3} (position|job|role|vacancy|opening)\b"
+    r"|\b(position|job|role|vacancy|opening) s (country|location)\b|\b(this|that|hiring|job|work) (country|location)\b")
+_RIGHTS = re.compile(r"\b(authori[sz]ed|authori[sz]ation|eligible|eligibility|entitled|right to|rights|legally|lawfully|permits?|visas?|sponsor|sponsorship"
+                     r"|citizens?|citizenship|nationals?|residents?|residency)\b")
+_HOME_ASK = re.compile(r"^(are|were) you (currently |also |already )?(a |an |the )?(legal |lawful |permanent |current )*(citizen|national|resident)\b")
+_ELSEWHERE = re.compile(r"\b(other than|another|different|any other|outside|besides|not (a|an|the)|ever)\b")
+
+
+def _of_the_jobs_country(question: str) -> str | None:
+    """"citizen" / "resident" when asked whether the applicant is one of the job's own country, unnamed."""
+    for n, _ in _sentences(question):
+        m = _HOME_ASK.match(n)
+        if m and _JOB_PLACE.search(n) and not _ELSEWHERE.search(n) and not countries_in(question):
+            return "resident" if m.group(5) == "resident" else "citizen"
+    return None
+
+
+def _job_countries(job: dict[str, Any] | None) -> set[str]:
+    """The countries a job's location names. One may carry only its country's code ("Navi Mumbai (IND)",
+    "IND-Pune"; Dow, 2026-12-24) or a city alone ("Bengaluru")."""
+    where = str((job or {}).get("location") or "")
+    found = countries_in(re.sub(r"\bIND\b", "India", where))
+    if not found and where:
+        from src.scraper.ats import in_india
+
+        if in_india(where):
+            return {"india"}
+    return found
+
+
+#: Keys answered from where the job is: an answer the bot saved for one job's country is no answer for another's.
+_BY_COUNTRY_KEYS = frozenset({"work_authorization", "sponsorship", "permit_fact", "permit_needed", "jobs_country_fact"})
+
+
+def _agreed_text(f: dict[str, Any]) -> str:
+    """What a tick or a Yes would say: the label, with the words around it when it is only "I agree"."""
+    label = f.get("label") or ""
+    if is_generic(label) or len(norm(label).split()) <= 4:
+        return f"{label}\n{f.get('context') or ''}"
+    return label
+
+
+#: "I acknowledge (that) I ...", "I confirm that my ...": what comes after says who it is about.
+_SAYS_OF_ME = re.compile(r"\b(acknowledge|confirm|declare|certify|agree|understand|attest|represent|affirm|warrant|accept|state)"
+                         r"( (and|or) \w+| hereby| below)*( that)? (i|my) ((\w+ ?){1,8})")
+#: ... reading, receiving, agreeing, answering truthfully: a compliance statement ...
+_OF_COMPLIANCE = re.compile(
+    r"^((have|has|had|am|also|hereby|fully|carefully|been|was|do|did|will|freely|voluntarily|personally) )*"
+    r"(read|review\w*|receiv\w*|understood|understand|agree\w*|consent\w*|acknowledg\w*|accept\w*|authori[sz]e|certify|confirm|declare|informed|notified|advised"
+    r"|offered|made aware|aware|provid\w*|given|giving|complet\w*|answer\w*|submit\w*|suppl\w*|enter\w*|shar\w*|disclos\w*|truthful\w*|honest\w*|applying|"
+    r"the (applicant|person|individual|candidate)|responsible|required|to|expected|asked|considered|contacted|voluntarily|have the right to (withdraw|request|access|object))\b")
+_OF_MY_FORM = re.compile(r"^((personal|submitted|electronic|typed|job|candidate|online|above|own) )*(information|data|details|answers?|responses?|application|profile|resume|cv|"
+                         r"statements?|submission|candidacy|participation|consent|signature|name|electronic|acceptance|agreement|acknowledg\w*|rights?|obligations?|duty|duties|responsibilit\w*|employment (is|will be|with|shall|would))\b")
+#: ... and a promise for later under "understand" / "acknowledge" is a notice ("I understand that I will receive ...").
+_LATER = re.compile(r"^(will|may|must|shall|should|can|could|would|cannot|might)\b")
+#: Terms of the job itself, each with its own answer: never agreed to as a policy is.
+_JOB_TERMS = re.compile(r"\b(notice period|days? notice|months? notice|(service|employment|training|year|month) bond|bond (of|for|period|agreement)|non ?compet\w*|non competition|relatives?"
+                        r"|family members?)\b")
+_WORK_TERMS = re.compile(r"\b(salary|ctc|lpa|pay cut|deduct\w*|relocat\w*|shifts?|overtime|weekends?|days? (a|per) week|day (work )?week|work from (the )?office|in (the )?office|on ?site|travel)\b")
+_SOUND = re.compile(r"\b(privacy|personal (data|information)|data (processing|protection|transfer)|true|accurate|correct|truthful|polic(y|ies)|code of conduct|gdpr|"
+                    r"terms (and conditions|of (use|service))|background)\b")
+#: "Do you understand and have you ever violated our policy?": a second question, about the applicant.
+_ALSO_ASKS = re.compile(r"\b(and|or) (have|are|did|do|were|has) you\b(?! (read|review\w*|agree|accept|consent|acknowledge|understand|understood))"
+                        r"|\b(have|has) (you|i) ever\b|\b(violated|breached)\b")
+
+
+def _about_the_applicant(text: str) -> bool:
+    """A statement of fact about the applicant, or a term of the job, worded as an agreement ("I acknowledge
+    I have a relative working here", "I agree to a 90 day notice period"): its answer is the applicant's
+    own, never the Yes that policies, data handling and "all of this is true" always get."""
+    for n, _ in _sentences(text):
+        for m in _SAYS_OF_ME.finditer(n):
+            rest = m.group(6).strip()
+            if len(rest.split()) < 2:
+                continue  # a label cut short ("... Should I agree, my informat"): says nothing yet
+            if m.group(5) == "my":
+                if not _OF_MY_FORM.match(rest):
+                    return True
+            elif _LATER.match(rest):
+                if m.group(1) not in ("understand", "acknowledge", "agree", "accept") and not _OF_COMPLIANCE.match(rest):
+                    return True
+            elif not _OF_COMPLIANCE.match(rest):
+                return True
+    n = norm(text)
+    if _ALSO_ASKS.search(n):
+        return True
+    return len(n.split()) <= 40 and bool(_JOB_TERMS.search(n) or (_WORK_TERMS.search(n) and not _SOUND.search(n)))
+
+
+def _is_marketing(f: dict[str, Any]) -> bool:
+    """Agreeing would sign up for messages: an optional opt-in, or one with a "No" to pick. A policy
+    that only mentions marketing further on is still the policy."""
+    said = f"{f.get('label') or ''} {f.get('context') or ''}"
+    m = _MARKETING.search(said)
+    if not m:
+        return False
+    if not f.get("required"):
+        return True
+    policy = _COMPLIANCE.search(said)
+    return bool(_opt_out(f)) and not (policy and policy.start() < m.start())
+
+
+#: "Start Date with Most Recent/Current Employer", "Start Date in Current Role": the newest job's.
+_CURRENT_JOB_START = re.compile(
+    r"^(your )?(start|joining|hire) date (with|in|at|of|for) (your |the )?((most recent|current|present|latest|last|or) ?)+ "
+    r"?(employer|role|job|position|company|employment|organi[sz]ation)( (month|day|year))?$")
+_WHEN_START = re.compile(r"\bwhen (would|could|can|will|are) you (be )?(able |available |ready |free )?(to )?(start|begin|commence|join)\b")
+#: Keys whose answer is a date worked out from today or the profile: a figure the bot saved for one of
+#: its boxes is stale, or was another box's.
+_DATED_KEYS = frozenset({"start_date", "today_fact", "current_job_start"})
+
+
+def _wanted_pay_basis(question: str) -> bool:
+    """"What is your Desired Annual Gross / Monthly Gross Salary?": the wanted pay, per year or per month."""
+    q = norm(question)
+    return bool(re.search(r"\b(annual|yearly)\b.*\bmonthly\b|\bmonthly\b.*\b(annual|yearly)\b", q)) and pay_side(q) == "expected"
+
+
+#: A statement to confirm that denies something: "I confirm that I have not been ...", "I have never been ...".
+_DENIAL = re.compile(r"^(i|we) ((hereby|do|can) )*((confirm|declare|certify|affirm|attest|state|warrant)( and (confirm|declare|certify|affirm|attest|warrant))? "
+                     r"(that )?)?((i|we) )?(have|am|do|was|were|had) (not|never)\b")
+
+
+def _says_no(value: Any) -> bool:
+    return norm(str(value.text if isinstance(value, Answer) else value)) == "no"
+
+
+def _asked_as_denial(entry: dict[str, Any] | None, question: str) -> bool:
+    """The operator's own answer to this very statement, or to one worded as a denial too."""
+    return bool(entry) and any(_DENIAL.match(norm(a)) for a in entry.get("asks") or [])
+
+
+def _pay_basis(f: dict[str, Any]) -> str | None:
+    """The yearly option, when all a pay question's options do is name a basis ("Annual Gross Salary" /
+    "Monthly Gross Salary"): the saved figures are yearly."""
+    opts = [str(o) for o in f.get("options") or [] if not _PLACEHOLDER_OPTION.match(norm(str(o)))]
+    year, other = r"\b(annual(ly)?|yearly|per (annum|year))\b", r"\b(month(ly)?|hour(ly)?|week(ly)?|dail?y|day)\b"
+    if len(opts) < 2 or any(re.search(r"\d", o) for o in opts) or not _PAY.search(norm(f.get("label") or f.get("context") or "")) \
+            or not all(bool(re.search(year, norm(o))) != bool(re.search(other, norm(o))) for o in opts):
+        return None
+    yearly = [o for o in opts if re.search(year, norm(o))]
+    return yearly[0] if len(yearly) == 1 else None
+
+
+#: "If you are a foreign national, will you ... require sponsorship?" (The Hartford, 2026-12-25): asked of
+#: everyone, with a Yes / No; not the follow-up to a question above.
+_IF_FOREIGN = re.compile(r"^if you are (not )?(an? )?(foreign national|non citizen|citizen)\b.*\bsponsor")
+#: "... the name and address you provide matches exactly with the name on your Aadhaar card" (Bristol Myers
+#: Squibb, 2026-12-25): a statement to confirm, not the address box. The operator's own rule answers it.
+_NAME_ON_CARD = re.compile(r"\bname\b.*\b(match\w*|exactly as|same as|as per)\b.*\b(aadha\w*|pan|passport|government)\b")
+#: "Please enter your current work location" (Bank of America, 2026-12-25): where the applicant is now, not
+#: the job's place or a preferred one, which "work location" alone can mean.
+_WORK_LOCATION = re.compile(r"(please )?((enter|confirm|provide|specify|state|select|mention) )?(what is )?(your )?(current|present) work location( city)?")
+#: "Have you ever been issued a Cisco Employee ID or Cisco email address?" (2026-12-25): worked there before.
+_ISSUED_ID = re.compile(r"(have you (ever |previously )?(been issued|had|held)|were you (ever )?issued) (an? )?(\w+ ){0,4}(employee (id|number)|email address|badge)\b")
+#: "Do you hold the professional certifications and/or clearance as outlined in the job description?" (PwC)
+_ADVERTS_CERTIFICATES = re.compile(r"\b(certifications?|clearance)\b.*\b(outlined|listed|described|specified|mentioned|stated|required) (in|by) "
+                                   r"(the|this) (job|role|position|advert\w*|posting)")
+
+
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
+    yes_no = {norm(str(o)) for o in f.get("options") or []} >= {"yes", "no"}
+    if yes_no and _IF_FOREIGN.match(norm(f.get("label") or "")):
+        return "sponsorship"
+    if yes_no and _ISSUED_ID.match(norm(f.get("label") or f.get("context") or "")):
+        return "employed_here"
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
         return None
+    if yes_no and _NAME_ON_CARD.search(norm(f.get("label") or "")):
+        return None
+    # "Please Enter Salary amount" after "Desired Annual Gross / Monthly Gross Salary?" (NCR, 2026-12-25).
+    # Alone it says neither current nor expected: asked.
+    if f.get("_after_pay_basis") and re.fullmatch(r"(please )?(enter|provide|specify|mention) (the |your )?salary( amount)?", norm(f.get("label") or "")):
+        return "expected_ctc"
+    if _WORK_LOCATION.fullmatch(norm(f.get("label") or "")):
+        return "location"
+    if _ADVERTS_CERTIFICATES.search(norm(f.get("label") or "")):
+        return "adverts_certificates"
     glab = norm(f.get("label") or f.get("context") or "")
     # "Title" offering Mr. / Ms. (HCLTech): a salutation, not the job title (2026-12-16).
     if glab in ("title", "salutation", "prefix", "name prefix") and \
             any(norm(str(o)) in ("mr", "ms", "mrs") for o in f.get("options") or []):
         return "salutation_fact"
-    if re.fullmatch(r"(your )?(nationality|citizenship|country of citizenship)", glab):
+    if _CURRENT_JOB_START.match(glab):
+        return "current_job_start"
+    if _WHEN_START.search(glab) and (_date_part(f) or f.get("type") == "date"):
+        return "start_date"
+    if _pay_basis(f):
+        return "pay_basis"
+    # "In which country/region do you have citizenship?" (Amazon, 2026-12-24) was read as the state.
+    if re.fullmatch(r"(your )?((primary |current )?nationality|citizenship|country of citizenship)"
+                    r"|(in )?(which|what) (country|countries)( or region| region)? (do you (have|hold)( your)? citizenship( in)?|are you a citizen of)", glab):
         return "nationality_fact"
+    # The date beside a signature: "Date : month" (Blue Yonder's attestation, 2026-12-24), "Date signed".
+    if (_date_part(f) or (f.get("type") or "") in ("date", "text")) and not f.get("group") and re.fullmatch(
+            r"(date|today s date|todays date|current date|(date signed|signed date|signature date|date of signature|signed on)( date)?)"
+            + (r"( (month|day|year))?" if _date_part(f) else ""), norm(f.get("label") or "")) and (
+            _date_part(f) or norm(f.get("label") or "") != "date"):
+        return "today_fact"
+    # "Please enter today's date on your acknowledgement." (PayPal, 2026-12-24)
+    if (_date_part(f) or (f.get("type") or "") in ("date", "text")) and re.match(
+            r"(please )?(enter|provide|add|type|write|fill in|select) (today s|todays|the current) date\b", norm(f.get("label") or "")):
+        return "today_fact"
+    if _of_the_jobs_country(f.get("label") or f.get("context") or ""):
+        return "jobs_country_fact"
+    # "Do you require a work permit to work in the United States?": needing one, not having one.
+    if re.search(r"\b(work|residen\w+|employment) permit\b", glab) and "sponsor" not in glab \
+            and _right_to_work_ask(f.get("label") or f.get("context") or "", f.get("type") or "") == "need":
+        return "permit_needed"
+    # "Do you possess a valid residency permit in the country for which the position resides?" (HPE,
+    # 2026-12-24) with "Not Applicable": a citizen at home needs none, and "No" reads as no right to work.
+    if re.match(r"(do|have) you\b.*\b(residen(cy|ce|t)|work) permit\b", glab) and not _NOT_FREE.search(glab) and any(
+            norm(str(o)) in ("not applicable", "n a", "na") for o in f.get("options") or []):
+        return "permit_fact"
+    # "Citizenship Status" (Medline), "Please indicate your citizenship (please select "Citizen" under
+    # respective country ...)" (Intel, 2026-12-24): Workday's own list, "Citizen (India)" / "Non Citizen (India)".
+    if re.fullmatch(r"(please (indicate|select|confirm) )?(your )?citizenship (status|please select citizen .*)", glab):
+        return "citizen_status_fact"
     # "Work Authorization Country" (Wipro): a country, not the yes/no "are you authorised" (2026-12-16).
     if re.fullmatch(r"(work |employment )?authori[sz]ation country|country of (work |employment )?authori[sz]ation", glab):
         return "country"
@@ -560,12 +883,26 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     # Compliance is always agreed to, never asked (operator, 2026-12-15, #328); an optional
     # marketing opt-in (SMS updates, newsletters, job alerts) is not compliance and stays empty.
     consent_text = " ".join([f.get("label") or "", f.get("context") or ""] + [str(o) for o in f.get("options") or []])
-    opt_in = _MARKETING.search(" ".join([f.get("label") or "", f.get("context") or ""])) and not f.get("required")
-    if not opt_in and (f.get("type") or "") in ("checkbox", "checkbox_group") and _CONSENT.search(consent_text):
+    # Nor is a statement of fact about the applicant ("I acknowledge I have a relative working here").
+    opt_in = _is_marketing(f)
+    no_consent = opt_in or _about_the_applicant(_agreed_text(f))
+    if not no_consent and (f.get("type") or "") in ("checkbox", "checkbox_group") and _CONSENT.search(consent_text):
         return "consent_box"
     # The same as a list with only an acknowledgement to choose ("Point of data transfer":
     # "I acknowledge this"; Greenhouse's "Acknowledgment of Data Transfer": "Acknowledge / Confirm").
-    if not opt_in and (f.get("type") or "") in ("select", "combobox", "radio") and _only_acknowledgement(f):
+    if not no_consent and (f.get("type") or "") in ("select", "combobox", "radio") and _only_acknowledgement(f):
+        return "consent_box"
+    # A consent asked as Yes / No ("I agree that PUMA may transfer my candidate profile to a
+    # candidate pool ...", Workday, 2026-12-18): agreed to, as a tick box would be. Only a statement
+    # of agreeing, never a fact to confirm ("I confirm I have 5 years ...").
+    opts_n = {norm(str(o)) for o in f.get("options") or []} - {"", "select one", "select", "please select"}
+    if not no_consent and (f.get("type") or "") in ("select", "combobox", "radio", "button") \
+            and _AGREE_STATEMENT.match(norm(f.get("label") or "")) and opts_n <= {"yes", "no"}:
+        return "consent_box"
+    # The same asked as a question about a policy or terms ("Have you read the Littelfuse Privacy
+    # Policy?", "Do you agree to the terms in our Privacy Policy?", 2026-12-18): Yes.
+    if not no_consent and (f.get("type") or "") in ("select", "combobox", "radio", "button") and opts_n <= {"yes", "no"} \
+            and _AGREE_ASK.match(norm(f.get("label") or "")) and _POLICY.search(norm(f.get("label") or "")):
         return "consent_box"
     # A notice to acknowledge (no question about the candidate), all kept on file as compliance
     # (operator, 2026-12-15) -- these held jobs for days (2026-12-23):
@@ -575,7 +912,7 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     #    "A Note on AI in the Hiring Process", "Have you read our Privacy Policy?"): "Yes" / "I acknowledge";
     #  - a required single box under a notice ("... a clear background check", "update your spam filter").
     lab_only = " ".join([f.get("label") or "", f.get("context") or ""])
-    if not opt_in and _is_notice(lab_only):
+    if not no_consent and _is_notice(lab_only):
         ftype = f.get("type") or ""
         opts = [str(o) for o in f.get("options") or [] if not _PLACEHOLDER_OPTION.match(str(o))]
         refusal = any(_REFUSE.search(o) and (_ACK_WORD.search(o) or _CONSENT_OPTION.search(o)) for o in opts)
@@ -630,6 +967,19 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         texts = [f.get("context") or ""]
     for t in texts:
         key, _ = _match_spec(norm(t), extra)
+        # "At your current employer, are you working on a project with Accenture?": a yes/no
+        # question that names the employer, not a box for its name (it was answered "Citesert",
+        # Accenture's Workday, 2026-12-18).
+        if key in ("work_authorization", "sponsorship"):
+            # "Do you have a non-compete that limits where you are allowed to work?" holds the words,
+            # not the question; "need authorization" and "without sponsorship" turn it round.
+            sense = _right_to_work_ask(t, f.get("type") or "")
+            if key == "work_authorization":
+                key = {"have": key, "need": "sponsorship" if "sponsor" in norm(t) else "permit_needed"}.get(sense or "")
+            elif any(_NEEDS_NO_PAPER.search(n) for n, _ in _sentences(t)) and sense == "have":
+                key = "work_authorization"
+        if key in _NAME_KEYS and _YES_NO_ASK.search(norm(t)) and not _WH_ASK.match(norm(t)):
+            key = None
         if key in ("current_ctc", "expected_ctc"):
             # The words decide, not the longest phrase: "CTC expected", "your CTC (expected)",
             # "current CTC" -- expected and current are never swapped.
@@ -695,6 +1045,23 @@ def _option_set(options: Any) -> frozenset[str]:
 _BARE_WORDS = frozenset({"yes", "no", "y", "n", "none", "na", "nil", "other", "others", "not"})
 
 
+#: Words that make two otherwise equal labels two boxes ("... month" / "... day", "From" / "To").
+_PARTS = tuple(frozenset(x.split()) for x in ("month day year", "from to", "first last middle", "min max minimum maximum", "start end"))
+
+
+def twins(a: str, b: str) -> bool:
+    """Two boxes of one question, told apart by a part's name only: never the same question."""
+    x, y = norm(a).split(), norm(b).split()
+    if not x or not y:
+        return False
+    if x[-1] != y[-1] and {x[-1], y[-1]} <= _PARTS[0]:
+        return True
+    if max(len(x), len(y)) >= 5 and (x[:-1] == y and x[-1] in _PARTS[0] or y[:-1] == x and y[-1] in _PARTS[0]):
+        return True  # the whole date, and one part of it
+    dx, dy = set(x) - set(y), set(y) - set(x)
+    return bool(dx and dy) and any(dx | dy <= part for part in _PARTS)
+
+
 def question_score(question: str, ask: str, options: Any = (), ask_options: Any = ()) -> float:
     """How surely a stored question ``ask`` is the same as ``question``.
 
@@ -707,6 +1074,7 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
     # Both sides alike: a stored question with brackets is the same question
     # ("Are you an OCI (Overseas Citizenship of India) Card Holder?" scored 0.5
     # against its own saved copy, and was asked again every time).
+    question_as_read, ask_as_saved = question or "", ask or ""
     question = re.sub(r"\([^)]*\)", " ", question or "") or question
     ask = re.sub(r"\([^)]*\)", " ", ask or "") or ask
     q, a = norm(question), norm(ask)
@@ -714,6 +1082,12 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
         return 0.0
     if q == a:
         return 2.0
+    # Saved when a question was read to its 300th letter only: the same question, now read whole.
+    if 285 <= len(ask_as_saved) <= 300 and len(question_as_read) > 300 and norm(question_as_read).startswith(
+            norm(ask_as_saved).rsplit(" ", 1)[0]):
+        return 2.0
+    if twins(q, a):
+        return 0.0
     qc, ac = _content(question), _content(ask)
     score = 0.0
     if qc and ac:
@@ -826,10 +1200,11 @@ def salary_option(options: list[str], lpa: float, side: str) -> str | None:
     return min(above, key=lambda ob: ob[1][0])[0] if above else None
 
 
+@lru_cache(maxsize=50_000)
 def pay_side(text: str) -> str | None:
     """Which salary a question asks for: "expected", "current", "both", or None (no salary).
     Expected and current are never swapped: a question naming one never gets the other."""
-    t = norm(text)
+    t = norm(_DO_NOT_SAY.sub(" ", text or ""))
     if not _PAY.search(t) and "ectc" not in t:
         return None
     exp, cur = bool(_EXPECTED_SIDE.search(t)), bool(_CURRENT_SIDE.search(t))
@@ -857,6 +1232,11 @@ def mask_company(text: str, names: Any) -> str:
     and "employed by Envoy Global before?" are one question, answered once for every company.
     A word goes when it is one of a name's words, or (4+ letters) part of a name run together
     ("Envoy" in the slug "envoyglobalinc"); "Inc", "Ltd"... go with it."""
+    return _mask_company(text, tuple(str(n) for n in names or ()))
+
+
+@lru_cache(maxsize=50_000)
+def _mask_company(text: str, names: tuple[str, ...]) -> str:
     text = re.sub(r"\([^)]*\)", " ", text or "") or text  # as question_score reads it
     words = {w for n in names or () for w in norm(str(n)).split() if len(w) >= 3 and w not in _STOP}
     joined = [norm(str(n)).replace(" ", "") for n in names or ()]
@@ -874,6 +1254,12 @@ def mask_company(text: str, names: Any) -> str:
     return " ".join(out)
 
 
+def _mask_phrase(phrase: str, names: Any) -> str:
+    """``mask_company`` for a rule's phrase, keeping what it says about where it may match: "^" (the
+    question's start) and a last "*" (a word's start), which the plain words lose."""
+    return ("^" if phrase.startswith("^") else "") + mask_company(phrase, names) + ("*" if phrase.rstrip().endswith("*") else "")
+
+
 # A Yes / No picked from a list never fills a box that asks for an amount or a name: the
 # operator ticked Yes on "How many years as an AI engineer 5+?" (two buttons on LinkedIn);
 # the same words as a text box elsewhere want a number, not "Yes".
@@ -887,6 +1273,7 @@ def _yes_no_into_box(entry: dict[str, Any], question: str, options: Any) -> bool
     return norm(str(entry.get("answer") or "")) in _YES_NO and bool(_WH_ASK.search(norm(question)))
 
 
+@lru_cache(maxsize=50_000)
 def _unit_of(text: str) -> tuple[str, str]:
     """The currency and pay period a question names ("", "" when none): ("USD", "month")."""
     code = next((c for c, pat in _CURRENCY_OF if re.search(pat, text or "", re.I)), "")
@@ -898,12 +1285,15 @@ def _unit_of(text: str) -> tuple[str, str]:
 
 def _operator_answer(question: str, options: Any, facts: Facts,
                      site: str = "", asked_only: bool = False,
-                     companies: Any = ()) -> tuple[dict[str, Any] | None, float]:
+                     companies: Any = (), own_only: bool = False) -> tuple[dict[str, Any] | None, float]:
     """The operator's entry for the most alike stored question, and how alike.
 
     ``companies``: the names of the company asking now. Both sides are compared with the
     company's name said as "company", so an answer given for one company serves them all.
-    An answer the operator gave on the questions bot holds for every company and site (#290)."""
+    An answer the operator gave on the questions bot holds for every company and site (#290).
+    ``own_only``: the answer depends on the job's country, so one the bot wrote itself for another
+    job is passed over, unless both questions name the same country."""
+    named = countries_in(question) if own_only else set()
     best: tuple[dict[str, Any] | None, float] = (None, 0.0)
     companies = list(companies or ())
     pay_q = bool(pay_side(question) or _PAY.search(norm(question)))
@@ -912,7 +1302,21 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             continue
         if asked_only and not entry.get("asked"):
             continue
+        said_by = norm(str(entry.get("company_name") or ""))
+        if entry.get("asked") and entry.get("by") == "llm" and len(said_by) > 3 and _has_phrase(norm(str(entry["answer"])), said_by) \
+                and said_by not in {norm(str(c)) for c in companies}:
+            continue  # "I'm excited to join Synechron because ...", saved for "Top 3 reasons to join us": never sent to another company
+        if entry.get("asked") and not str(entry.get("source") or "").startswith("answers:") and len(norm(question).split()) > 1 \
+                and all(len(norm(a).split()) == 1 for a in entry["asks"]):
+            continue  # a one-word label ("Experience": Fresher / Experience) is no part of a longer question (Synechron, 2026-12-25)
+        if own_only and entry.get("by") and not (named and any(countries_in(a) == named for a in entry["asks"])):
+            continue
         if _yes_no_into_box(entry, question, options):
+            continue
+        # Nor the reverse: the number saved for "Your Mobile Number?" never answers the Yes / No "Is your
+        # Aadhaar linked with your mobile number?" (Concentrix, 2026-12-24).
+        if {norm(str(o)) for o in options or []} - {"", "select one", "select"} == {"yes", "no"} \
+                and re.search(r"\d{6}|@", re.sub(r"[\s()-]", "", str(entry.get("answer") or ""))):
             continue
         if entry.get("company") and entry["company"] != site \
                 and entry["company"] not in {company_scope_key(site, c) for c in companies}:
@@ -933,7 +1337,7 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             nq = norm(q_cmp)
             if any(_has_phrase(nq, n) for n in entry.get("not") or []):
                 continue
-            hit = [a for a in entry["asks"] if _has_phrase(nq, mask_company(a, names) if names else a)]
+            hit = [a for a in entry["asks"] if _has_phrase(nq, _mask_phrase(a, names) if names else a)]
             if hit and not (pay_side(question) and pay_side(hit[0]) and pay_side(question) != pay_side(hit[0])):
                 score = SAME + max(len(h) for h in hit) / 1000
                 if score >= best[1]:
@@ -977,8 +1381,37 @@ _DATE_FORMATS = (("dd/mm/yyyy", "%d/%m/%Y"), ("mm/dd/yyyy", "%m/%d/%Y"), ("yyyy-
                  ("yyyy/mm/dd", "%Y/%m/%d"))
 
 
+_DATE_PART = re.compile(r"dateSection(Month|Day|Year)", re.I)
+
+
+#: The same said by the label's last word: "Start Date in Most Recent/Current Role month", "When are you
+#: available to start? day". Not "Graduation year", nor "When is your last working day?".
+_DATE_PART_SAID = re.compile(r"^(?!how )(?=.*\b(when|dates?)\b)(\w+ ){2,}"
+                             r"(?<!\bworking )(?<!\bwork )(?<!\blast )(?<!\bfirst )(?<!\bnext )(?<!\bwhich )(?<!\bwhat )(?<!\bper )(?<!\beach )(?<!\ba )"
+                             r"(month|day|year)$")
+
+
+def _date_part(f: dict[str, Any]) -> str | None:
+    """"month" / "day" / "year" for one box of Workday's split date, else None."""
+    m = _DATE_PART.search(f"{f.get('automation_id') or ''} {f.get('id') or ''}")
+    if m:
+        return m.group(1).lower()
+    m = _DATE_PART_SAID.match(norm(f.get("label") or "")) if not f.get("group") else None
+    return m.group(3) if m else None
+
+
+def date_answer(d: date, f: dict[str, Any]) -> Any:
+    """:func:`date_text`, and for one part of a date the ways a list writes it ("June", "Jun", "6")."""
+    text, part = date_text(d, f), _date_part(f)
+    if part == "month":
+        return Answer(text, [d.strftime("%B"), d.strftime("%b"), text, str(d.month)])
+    return Answer(text, [text, str(d.day)]) if part == "day" else text
+
+
 def date_text(d: date, f: dict[str, Any]) -> str:
     """A date as this field wants it: ISO for a date picker, the format its hint shows, else "9 May 2002"."""
+    if part := _date_part(f):
+        return {"month": f"{d.month:02d}", "day": f"{d.day:02d}", "year": str(d.year)}[part]
     if (f.get("type") or "") == "date":
         return d.isoformat()
     hint = re.sub(r"\s+", "", f"{f.get('placeholder') or ''} {f.get('label') or ''}".lower())
@@ -1050,7 +1483,19 @@ def _company_names(company: str) -> list[str]:
     return names
 
 
-_HEARD_DEFAULTS = ["Company website", "Company careers page", "Careers page", "Career site", "Careers website",
+def school_answer(full: str) -> "Answer":
+    """A school list is searched by name: the plain name, its short form, the name as written, then
+    a list's own "Other" (Accenture's Workday knew no "... (UPES), Dehradun", 2026-12-18)."""
+    plain = re.sub(r"\s*\([^)]*\)", "", full).split(",")[0].strip()
+    short = re.findall(r"\(([A-Za-z.&]{2,10})\)", full)
+    # A list that writes "&" finds nothing for "and", and the other way round (Cisco, 2026-12-25).
+    amp = re.sub(r"\band\b", "&", plain) if re.search(r"\band\b", plain) else plain.replace("&", "and")
+    alts = [x for x in dict.fromkeys([plain, *short, full, amp, "Other", "Not Listed", "Others", "School Not Listed",
+                                      "Unlisted", "University Not Listed"]) if x]
+    return Answer(alts[0], alts)
+
+
+_HEARD_DEFAULTS = ["Company website", "Corporate website", "Company careers page", "Corporate careers site", "Careers page", "Career site", "Careers website",
                    "Company site", "Website", "Job board", "Online", "Internet", "Other"]
 
 
@@ -1138,6 +1583,12 @@ def _as_entry_field(f: dict[str, Any], v: dict[str, Any]) -> dict[str, Any]:
     return {**f, "group": f"Work Experience {idx + 1}", "label": f"{side} {f.get('label')}"}
 
 
+_ENTRY_DESCRIPTION = re.compile(r"((role|job|work|position) )?(description|responsibilities)( of (role|job|work|duties))?")
+
+
+_ASKED_OF_YOU = re.compile(r"(are|were|do|did|have|had|will|would|can|could|may) you\b")
+
+
 def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | None:
     """A field inside "Work Experience 2" / "Education 1": that entry of the profile."""
     m = _SECTION.match(norm(f.get("group") or ""))
@@ -1149,6 +1600,10 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
     # its "to" is no end date.
     label = f.get("label") or f.get("context") or ""
     if len(norm(label).split()) > 5:
+        return None
+    # Nor is a short yes / no question ("Are you willing to relocate?": its "to" was taken for the end
+    # date of the current job and the box skipped, Nike 2026-12-24); "Are you currently employed here?" is.
+    if _ASKED_OF_YOU.match(norm(label)) and not re.search(r"\bcurrent(ly)?\b", norm(label)):
         return None
     # The label itself: in a section, "From" / "To" are the question, not filler.
     words = set(norm(label).split())
@@ -1187,7 +1642,12 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
                                 and not words & {"title", "employer", "company", "organization", "organisation", "designation"}):
         return ("Yes" if w["current"] else "No"), "fill"
     if "description" in words or "responsibilities" in words:
-        return None
+        # What the operator did there: never an answer saved for another question. Dow's "Role
+        # Description" got "I'm especially excited about ..." (2026-12-24), saved for LinkedIn's "What
+        # aspect of the role description interests you?". The resume says it, so an optional box stays
+        # empty; a required one (Alcon, 2026-12-24) gets that job's own bullets, word for word.
+        said = "\n".join(f"- {b}" for b in w.get("bullets") or [])
+        return (said, "fill") if said and f.get("required") and (f.get("type") or "") == "textarea" else (None, "unknown")
     if words & {"title", "position", "designation", "role"}:
         return w["title"], "fill"
     if words & {"company", "employer", "organization", "organisation"}:
@@ -1215,6 +1675,10 @@ _BUDGET = re.compile(r"\b(ectc|ctc|salary|budget|compensation|package|pay)\b.*\b
 
 _CONSENT = re.compile(r"\b(consent|privacy|agree|declare|declaration|acknowledg\w*|terms|accept|authori[sz]e|certify|attest|"
                       r"confirm that|true and (correct|accurate|complete)|best of my knowledge|i understand)\b", re.I)
+_AGREE_ASK = re.compile(r"(have you (read|reviewed|understood)|do you (agree|accept|consent|acknowledge|understand)|"
+                        r"did you (read|review)|will you (agree|accept))\b")
+_POLICY = re.compile(r"\b(privacy|policy|policies|notice(?! period)|terms|conditions|statement|data protection|gdpr)\b")
+_AGREE_STATEMENT = re.compile(r"(i |we )?(hereby )?(agree|consent|acknowledge|accept|authori[sz]e|give (my )?consent)\b")
 _CONSENT_OPTION = re.compile(r"\b(i )?(consent|agree|accept|acknowledge|confirm|declare|yes|authori[sz]e)\b", re.I)
 _REFUSE = re.compile(r"\b(not|don.t|do not|disagree|decline|no)\b", re.I)
 _ACK_WORD = re.compile(r"\b(acknowledg\w*|consent|agree|accept|confirm|understood|i understand)\b", re.I)
@@ -1383,8 +1847,14 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
               today: date) -> tuple[Any, str] | None:
     """(value, action) for answers worked out per form, or None when ``key`` isn't one."""
     question = question_text(f)
+    if key == "notice_period" and (_date_part(f) or f.get("type") == "date"):
+        # "When are you available to start? Please account for any notice period": a date is asked
+        # (Dow, 2026-12-24: "15 days" in its three boxes was taken as 12/15/2015).
+        key = "start_date"
     if key == "notice_period" and v.get("notice_period") is not None:
         return v["notice_period"], "fill"  # written out in the answers file
+    if key == "today_fact":
+        return date_answer(today, f), "fill"
     if key in ("notice_period", "start_date"):
         days = v.get("notice_days")
         if days is None:
@@ -1405,7 +1875,20 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             if (f.get("type") or "") == "number":
                 return Answer(str(days), choose), "fill"
             return Answer(f"{days} days", choose), "fill"
-        return date_text(today + timedelta(days=days), f), "fill"
+        return date_answer(today + timedelta(days=days), f), "fill"
+    if key == "adverts_certificates":
+        # The advert names none: "Not applicable" (operator, 2026-12-25). It names one, or was not read: asked.
+        na = [o for o in f.get("options") or [] if norm(str(o)) in ("not applicable", "n a", "na")]
+        if job.get("asks_certificates") is False and na:
+            return Answer(str(na[0]), na), "fill"
+        return None, "unknown"
+    if key == "current_job_start":
+        rows = v.get("_work") or []
+        start = rows[0]["start"] if rows else None
+        if start is None or (start[1] is None and _date_part(f) != "year"):
+            return None, "unknown"
+        # A profile knows the month: the 1st, where a day is asked.
+        return date_answer(date(start[0], start[1] or 1, 1), f), "fill"
     if key in ("date_of_birth", "age", "adult"):
         born = _as_date(v.get("date_of_birth"))
         if born is None:
@@ -1421,23 +1904,77 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             return date_text(born, f), "fill"
         age = age_on(born, today)
         if key == "adult":
-            return ("Yes" if age >= 18 else "No"), "fill"
-        return Answer(str(age), [age]), "fill"
-    if key in ("work_authorization", "sponsorship"):
+            # "Are you younger than 18 years old?" (GE HealthCare, 2026-12-25) was answered Yes.
+            under = _UNDER_AGE.search(norm(question_text(f)))
+            if under and not re.match(r"are you\b", norm(question_text(f))):
+                return None, "unknown"      # "If you are under 18, can you ...?"
+            return ("Yes" if (age >= 18) != bool(under) else "No"), "fill"
+        said = _age_statement([str(o) for o in f.get("options") or []], age)
+        return Answer(str(age), [said, age] if said else [age]), "fill"
+    if key == "jobs_country_fact":
+        # "Are you a citizen / resident of the country you are applying to?": true only when that is home.
+        # The job's country unknown: not answered, a Yes would be a guess.
+        kind = _of_the_jobs_country(f.get("label") or f.get("context") or "")
+        home = norm(str(v.get("citizenship" if kind == "citizen" else "country") or ""))
+        there = _job_countries(job)
+        if not home or not there or (home in there and len(there) > 1):
+            return None, "unknown"
+        return ("Yes" if home in there else "No"), "fill"
+    if key in ("work_authorization", "sponsorship", "permit_fact", "permit_needed"):
         home = norm(str(v.get("citizenship") or ""))
         if not home:
             return None, "unknown"
         # The countries the question names ("the United States or Canada": abroad when none of
         # them is home), else the job's.
-        named = countries_in(question) or countries_in(str(job.get("location") or ""))
+        named = countries_in(question) or _job_countries(job)
         sure = bool(named) and (home not in named or len(named) == 1)
         abroad = sure and home not in named
+        if key == "permit_needed":
+            if abroad:
+                return "Yes", "fill"
+            return Answer("No", ["No", "Not Applicable", "N/A"]), ("fill" if sure else "review")
+        if key == "permit_fact":
+            if abroad:
+                return "No", "fill"
+            na = next(o for o in f.get("options") or [] if norm(str(o)) in ("not applicable", "n a", "na"))
+            return Answer(str(na), [str(na)]), ("fill" if sure else "review")
         if key == "work_authorization":
             value = "No" if abroad else "Yes"
+            # Asked as a list of grounds ("National of the country for which I am submitting the
+            # application", "I hold a work visa"; Dow, 2026-12-24): at home, the citizen's own.
+            opts = [str(o) for o in f.get("options") or []]
+            own = [o for o in opts if re.search(r"\b(national|citizen)\b.*\b(the|this) country\b", norm(o))
+                   and not _NEGATIVE.search(norm(o)) and not re.search(r"\b(need|require)\b", norm(o))]
+            if sure and not abroad and len(own) == 1:
+                return Answer("Yes", own), "fill"
+            # Several kinds of Yes ("Yes, I hold a work visa" / "Yes, I am a citizen"): the citizen's, or
+            # the one that needs nothing more; never the first.
+            yes = [o for o in opts if re.match(r"yes\b", norm(o))]
+            if value == "Yes" and len(yes) > 1:
+                mine = [o for o in yes if re.search(r"\b(citizen|national)\b", norm(o)) and not _NEGATIVE.search(norm(o))]
+                fits = [o for o in mine if re.search(rf"\b{re.escape(home)}", norm(o))] \
+                    or [o for o in mine if not re.search(r"\b(citizen|national) of (?!the\b|this\b)", norm(o))] \
+                    or [o for o in yes if re.search(r"\b(without|not|no)\b.*\b(sponsor\w*|visa|permit|restrict\w*)\b", norm(o))] \
+                    or [o for o in yes if norm(o) == "yes"]
+                return (Answer("Yes", fits), "fill" if sure else "review") if len(fits) == 1 else (None, "unknown")
         else:
             value = "Yes" if abroad and v.get("sponsorship_abroad", True) else "No"
+            # "Indicate all countries for which you require sponsorship ... If this does not apply,
+            # indicate not applicable (N/A)" (HPE, 2026-12-24): a list of countries, never "No".
+            if value == "No" and not f.get("options") and re.search(r"\bindicate not applicable\b|\b(enter|write|indicate|put|type) n a\b",
+                                                                        norm(f"{f.get('label') or ''} {f.get('context') or ''}")):  # the whole label: the question is cut at 300
+                return "N/A", "fill"
         # No country in the question or the job: home is assumed, and outlined.
         return value, ("fill" if sure else "review")
+    if key == "can_do_job":
+        return Answer("Yes", ["Yes"]), "fill"
+    if key == "contract_staff":
+        return Answer("No", ["No"]), "fill"
+    if key == "visa_if_needed":
+        home = str(v.get("citizenship") or "").strip()
+        if not home or f.get("options") or (countries_in(question_text(f)) or _job_countries(job)) != {norm(home)}:
+            return None, "unknown"
+        return f"Not applicable (citizen of {home})", "fill"
     if key == "how_heard":
         site = str(job.get("site") or "").lower()
         prefs = [name for k, name in _BOARDS.items() if k in site]
@@ -1448,7 +1985,11 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         for company in _company_names(str(job.get("company") or "")):
             prefs += [f"{company} careers page", f"{company} careers website", f"{company} career site",
                       f"{company} careers", f"{company} website"]
-        prefs += [h for h in _HEARD_DEFAULTS if h not in prefs]
+        # The careers-page kinds, then Workday's "Other > Not Listed" (Accenture's tree has no careers
+        # page), before the loose words: a bare "Website" matched Accenture's "Ad on Website".
+        loose = ("Website", "Online", "Internet")
+        prefs += [h for h in _HEARD_DEFAULTS if h not in prefs and h not in loose and h != "Other"]
+        prefs += [h for h in ("Not Listed", "Other", "Others", *loose, "LinkedIn") if h not in prefs]
         return Answer(prefs[0], prefs), "fill"
     if key == "phone_country_code" and v.get("phone_country_code"):
         code, country = str(v["phone_country_code"]), str(v.get("country") or "")
@@ -1470,6 +2011,9 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         if re.search(r"\b(relocat\w*|shifts?|travel\w*)\b", around) and v.get("willing_to_relocate"):
             return "Yes", "review"
         return None, "unknown"
+    if key == "pay_basis":
+        pick = _pay_basis(f)
+        return (Answer(pick, [pick]), "fill") if pick else (None, "unknown")
     if key == "salary_currency":
         cur = str(v.get("salary_currency") or "INR")
         names = {"INR": ["INR", "Indian Rupee", "INR - Indian Rupee", "Indian Rupee (INR)", "Rupee", "Rupees", "₹"]}
@@ -1490,7 +2034,7 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         picks = [o for o in opts if _CONSENT_OPTION.search(o) and not re.search(r"\b(not|don.t|do not|disagree|decline)\b", o, re.I)]
         if (f.get("type") or "") == "checkbox_group":
             return (Answer(picks, picks), "fill") if picks else (None, "unknown")
-        if (f.get("type") or "") in ("select", "combobox", "radio"):
+        if (f.get("type") or "") in ("select", "combobox", "radio", "button"):
             if not opts:  # a list not read: the usual agreeing answers, tried in this order
                 ack = ["Yes", "I acknowledge", "Acknowledge", "Acknowledged", "I agree", "Agree", "I understand",
                        "I accept", "Accept", "Confirm", "I confirm"]
@@ -1513,6 +2057,8 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         return Answer("Yes", ["Yes", "Y", "True"]), "fill"
     if key == "employed_here":
         return Answer("No", ["No", "N", "False"]), "fill"
+    if key == "employed_there":
+        return Answer("Yes", ["Yes", "Y", "True"]), "fill"
     if key == "employed_here_followup":
         opts = [str(o) for o in f.get("options") or []]
         none = [o for o in opts if re.match(r"\s*(none|no\b|not applicable|n/?a\b|never|i have not|i haven.t|does not apply)", o, re.I)]
@@ -1560,7 +2106,9 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
     if key == "field_of_study" and v.get("field_of_study"):
         return _study_answer(str(v["field_of_study"])), "fill"
     if key == "university" and v.get("university"):
-        return Answer(str(v["university"]), [str(v["university"])]), "fill"
+        # A school list is searched by name: the plain name, its short form, the name as written,
+        # then a list's own "Other" (Accenture's Workday knew no "... (UPES), Dehradun", 2026-12-18).
+        return school_answer(str(v["university"])), "fill"
     if key == "willing_to_relocate" and norm(str(v.get(key) or "")) == "yes":
         return Answer("Yes, I'm open to relocating.", ["Yes"]), "fill"
     return None
@@ -1599,6 +2147,14 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
         if opts and pick is None:
             return None, "unknown"
         return Answer(pick or home, [x for x in (pick, home) if x]), "fill"
+    if key == "citizen_status_fact":
+        home = str(v.get("citizenship") or "").strip()
+        said = f"Citizen ({home})"
+        opts = [str(o) for o in f.get("options") or [] if not _PLACEHOLDER_OPTION.match(str(o))]
+        pick = next((o for o in opts if norm(o) == norm(said)), None)   # never "Non Citizen (India)"
+        if not home or (opts and pick is None):
+            return None, "unknown"
+        return Answer(pick or said, [pick or said]), "fill"
     if key == "gender_fact":
         # Male, from any list ("Male", "Man", "M"), never "Female": whole words. A dropdown that
         # leaves the picked option out of its list still gets "Male" to type and match.
@@ -1710,6 +2266,24 @@ def _typed_answer(key: str | None, wanted: list[Any], options: list[str], facts:
     return None
 
 
+_TONGUES = ("spanish", "french", "german", "portuguese", "italian", "dutch", "arabic", "mandarin", "chinese", "japanese",
+            "korean", "russian", "polish", "turkish", "hebrew", "swedish", "tagalog", "vietnamese", "thai", "indonesian")
+
+
+def _closest_words(wanted: list[Any], options: list[str], question: str, facts: Facts) -> tuple[list[Any], list[str]]:
+    """The answers and options with those left out that share a word and say something else: "Fluent" took
+    "fluent in both Spanish and English" (Globalli), "Asian" took "East Asian (Chinese / Japanese ...)" (Smartsheet)."""
+    known = norm(" ".join([question, str(facts.values.get("languages") or ""), *map(str, wanted)]))
+    left = [o for o in options if not any(re.search(rf"\b{t}\b", norm(o)) and t not in known for t in _TONGUES)] \
+        if re.search(r"\b(languages?|english|fluen\w*)\b", norm(question)) else options
+    options = left or options
+    if any(norm(str(w)) == "asian" for w in wanted) and not any(norm(o) == "asian" for o in options):
+        south = [o for o in options if re.search(r"\bsouth asian\b|\bindian\b(?! (or alaska|ocean))", norm(o)) and "american indian" not in norm(o)]
+        wanted = [*south, *wanted]
+        options = [o for o in options if not re.match(r"(east|south ?east|central|west) asian\b", norm(o))] or options
+    return wanted, options
+
+
 def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str, key: str | None,
            facts: Facts) -> bool:
     """Put ``value`` into ``decision`` as this field takes it. False: it doesn't fit."""
@@ -1745,6 +2319,7 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
                 if fit:
                     wanted = [fit] + wanted
                     break
+        wanted, options = _closest_words(wanted, options, decision.get("question") or "", facts)
         pick = pick_option(options, wanted)
         if pick is None and key == "years_experience" and {norm(o) for o in options} <= {"yes", "no"}:
             # "How many years of X?" offered only Yes / No (Graphient): the form means "any
@@ -1754,6 +2329,8 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
             # A list of the company's places that doesn't hold the operator's city ("San Francisco
             # Bay area / New York City area / Remote", Miter): the operator works from India, so Remote.
             pick = next((o for o in options if re.search(r"\bremote\b", norm(o)) and not _NEGATIVE.search(norm(o))), None)
+        if pick is None and key in ("location", "city", "current_location") and _WORK_LOCATION.match(norm(decision.get("question") or "")):
+            pick = next((o for o in options if norm(o) in ("other", "others", "not listed")), None)
         if pick is None and ftype == "combobox" and len(options) >= _PARTIAL_LIST:
             # A long list drawn in part (Wipro's countries stop before India at 100): the answer
             # is typed into its search and the suggestion it shows is picked (2026-12-16).
@@ -1779,6 +2356,10 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
     if isinstance(v, list):
         v = ", ".join(str(x) for x in v)
     v = str(v)
+    if _date_part(f) and not re.fullmatch(r"\d{1,4}", v.strip()):
+        # Typed into one box of a split date, any other text leaves its digits there: a wrong date.
+        decision.update(action="unknown", reason="the answer is not a part of a date")
+        return False
     if ftype == "number":
         v = _number(v)
         if v is None:
@@ -1809,8 +2390,90 @@ _SANCTIONED = re.compile(r"\b(sanction(s|ed)?|embargo(es|ed)?|restricted countr(
 _EMPLOYED_HERE = re.compile(
     r"^(are|have|were|do|did) you (currently |ever |previously |presently |now |already )?(been )?"
     r"(employed|working|work|worked|an employee|a current employee|a former employee|an ex employee|a former|an ex)"
-    r"( (at|for|with|by|in|of))? (the )?company\b")
+    r"( (at|for|with|by|in|of))? (the )?company\b(?!.*\bcompetitors?\b)")
 
+
+#: Both tenses in one: "Are you currently or have you previously been directly employed, accepted an
+#: offer, or contracted with Intel or an Intel subsidiary?" (Intel's Workday, 2026-12-24).
+_EMPLOYED_HERE_EITHER = re.compile(
+    r"^(are|have|were|do) you (currently |presently |now |ever |previously |been )*or (have|were|are|did) you (ever |previously |formerly |currently |now )*"
+    r"(been )?(directly )?(employed|worked|work|contracted|an employee)\b"
+    r"(?!.*\b(competitors?|customers?|clients?|vendors?|partners?|auditors?|government)\b)[\w ]{0,60}? ?\b(at|for|with|by|of) (the )?company\b")
+
+#: Employment at a company named outright ("employed by Concentrix or a subsidiary?" on a job listed as
+#: "CNX", 2026-12-24). The name as written: its capital tells it from "a competitor" or "any agency".
+_EMPLOYED_BY_NAMED = re.compile(
+    r"^\W*(?:[Aa]re|[Hh]ave|[Ww]ere) you (?:(?:currently|presently|now|ever|previously|formerly|been|or|are|have|were|you|directly),? ?)*"
+    r"employed (?:by|at|with) (?:the )?([A-Z][\w&.'-]+)")
+
+
+#: Asked about today only ("Are you currently employed by ...?"), nothing about the past.
+_PAST_TOO = re.compile(r"\b(ever|previous\w*|former\w*|before|past|have you|were you|did you|been|ex)\b")
+#: Someone else's employer, or another company measured against the one named ("a competitor of Acme").
+_OTHER_PARTY = re.compile(r"\b(competitors?|customers?|clients?|vendors?|suppliers?|partners?|auditors?|relatives?|family|spouse)\b", re.I)
+
+
+def _employer_named(text: str, facts: Any) -> tuple[bool, bool] | None:
+    """(surely, is it the current one) for the profile's employer that ``text`` names, else None. Not
+    surely: only the start of the name is there, or more follows it ("Acme" / "Acme Analytics")."""
+    rows = facts.values.get("_employers")
+    if rows is None:
+        rows = [{"company": w.get("company"), "current": w.get("current")} for w in facts.values.get("_work") or []]
+    rows = [*rows]
+    now = str(facts.values.get("current_company") or "")
+    if now and not any(norm(str(r["company"])) == norm(now) for r in rows):
+        rows.append({"company": now, "current": True})
+    maybe = None
+    for r in rows:
+        names = [n for n in _company_names(str(r.get("company") or "")) if norm(n)]
+        for name in names:
+            words = r"\W+".join(re.escape(w) for w in re.findall(r"\w+", name))
+            for m in re.finditer(rf"(?<!\w){words}(?!\w)", text or "", re.I):
+                if not m.group(0)[:1].isupper() and not m.group(0)[:1].isdigit():
+                    continue  # "target" the word, not Target the company
+                after = re.match(r"[ \t]+([A-Z][\w&.-]*)", text[m.end():])
+                if after is None or _LEGAL.fullmatch(" " + after.group(1)):
+                    return True, bool(r.get("current"))
+                maybe = maybe or (False, bool(r.get("current")))
+        first = re.match(r"\w+", names[-1]) if names else None
+        if first and len(first.group(0)) >= 3 and re.search(rf"(?<!\w){re.escape(first.group(0))}(?!\w)", text or "") and first.group(0)[:1].isupper():
+            maybe = maybe or (False, bool(r.get("current")))
+    return maybe
+
+
+def _employed_by(question: str, facts: Any) -> str | None:
+    """Asked whether the applicant is or was employed by a company it names: "employed_there" for any
+    employer in the profile, "employed_here" (No) for none of them, None when it can't be told.
+    "Currently employed by ...?" is about the current employer only."""
+    m = _EMPLOYED_BY_NAMED.match(question or "")
+    if not m or not (facts.values.get("current_company") or facts.values.get("_employers")):
+        return None
+    asked = re.split(r"[?;]|\.\s", question[m.start(1):])[0]
+    if _OTHER_PARTY.search(asked):
+        return None
+    known = _employer_named(asked, facts)
+    if known is None:
+        return "employed_here"
+    sure, current = known
+    if not _PAST_TOO.search(norm(question)):
+        return "employed_here" if sure and not current else None
+    return "employed_there" if sure else None
+
+
+#: Past outside work for the company: "In the past 24 months, have you held any independent contractor
+#: or consultant roles with Blue Yonder?" (2026-12-24: the work-mode rule had said Yes).
+_CONTRACTED_HERE = re.compile(
+    r"^(in the (past|last) [\w ]{1,20}? )?(have|had|did) you (ever |previously |currently )?"
+    r"(been |held |hold |work |worked |consulted |contracted |provided |performed |acted )"
+    r"[\w ]{0,60}?\b(contractor|consultant|consulted|contracted|consulting|contracting|freelancer?)\b[\w ]{0,30}? (with|for|at|to) (the )?company\b"
+    r"|^(have|did) you (ever |previously )?(consulted?|contracted?|freelanced?) (with|for|at) (the )?company\b")
+
+#: The same without its name: "Did you work here before?" (Littelfuse's Workday, 2026-12-18),
+#: "Have you ever worked for us?", "Are you a former employee of this company?".
+_EMPLOYED_HERE_PRONOUN = re.compile(
+    r"^(are|have|were|do|did) you (currently |ever |previously |presently |now |already )?(been )?"
+    r"(employed|working|work|worked|an employee|a current employee|a former employee|an ex employee|a former|an ex)"
+    r"( (at|for|with|by|in|of))? (here|us|this company|our company|this organi[sz]ation|our organi[sz]ation|this firm|our firm)\b(?!.*\bcompetitors?\b)")
 
 #: A question only for someone who is or was the hiring company's employee ("company" is its name, masked).
 _EMPLOYED_FOLLOWUP = re.compile(
@@ -1822,7 +2485,7 @@ _EMPLOYED_FOLLOWUP = re.compile(
 
 
 #: Keys whose answer is Yes or No.
-_YES_NO_KEYS = {"work_authorization", "sponsorship", "employed_here", "adult", "relocate", "relocation", "willing_to_relocate"}
+_YES_NO_KEYS = {"work_authorization", "sponsorship", "permit_needed", "jobs_country_fact", "employed_here", "employed_there", "adult", "relocate", "relocation", "willing_to_relocate"}
 
 
 #: The ID an ex-employee is asked for, only "if yes" (the employed-here question just before it).
@@ -1835,11 +2498,144 @@ _UPLOAD_ONLY = re.compile(r"^((drag|drop|select|choose|browse|upload|attach|clic
                           r"docx|pdf|rtf|odt|txt|allowed|types?|formats?|accepted|supported)\b ?)*$")
 
 
+#: "If No, then please provide further detail below": the mirror of "If yes, ...", for a parent answered No.
+_IF_NO = re.compile(r"^if (your answer (is|was) |you (answered|selected|said|chose) |answered )?no\b")
+
+
 def _upload_question(f: dict[str, Any]) -> dict[str, Any]:
     context = f.get("context") or ""
     if context and not _UPLOAD_ONLY.match(norm(context)):
         return {**f, "label": context}
     return {**f, "label": "Resume"}
+
+
+_LANGUAGE_BOX = re.compile(r"(select )?(a |your )?language( name)?( \d+)?")
+_ABILITY_BOX = re.compile(r"(speaking|spoken|reading|writing|written|listening|comprehension|understanding|translation)"
+                          r"( (skills?|level|proficiency|ability))?")
+_LEVEL_BOX = re.compile(r"overall( (level|proficiency|rating))?|proficiency( level)?|fluency( level)?|language level")
+_LANGUAGE_SCALE = re.compile(r"\b(a1|a2|b1|b2|c1|c2|native|mother tongue|fluent|bilingual)\b", re.I)
+_ANY_SCALE = re.compile(r"\b(beginner|basic|elementary|intermediate|advanced|proficient|fluent|native)\b", re.I)
+
+
+def _language_question(f: dict[str, Any]) -> dict[str, Any]:
+    """A Languages section's boxes carry one word each: "Language" over a list of languages, then
+    "OVERALL" / "Speaking" over a list of levels (Genpact's Workday, 2026-12-24: the first was sent
+    to Telegram, and the AI read the second as work experience: "Intermediate - B1"). They are read
+    as the questions the operator's answers know: which languages (English first), English level."""
+    if (f.get("type") or "") not in _CHOICE_TYPES:
+        return f
+    label = norm(f.get("label") or "")
+    options = [str(o) for o in f.get("options") or []]
+    asks = None
+    if _LANGUAGE_BOX.fullmatch(label) and any(norm(o).startswith("english") for o in options):
+        asks = "Languages"
+    else:
+        levels = sum(bool(_ANY_SCALE.search(o)) for o in options)
+        if levels >= 2 and (_ABILITY_BOX.fullmatch(label)
+                            or _LEVEL_BOX.fullmatch(label) and any(_LANGUAGE_SCALE.search(o) for o in options)):
+            asks = "English proficiency"
+    return {**f, "label": asks, "context": asks} if asks else f
+
+
+def _last_question(f: dict[str, Any], facts: Facts) -> dict[str, Any]:
+    """A page of policy that ends in its question ("... Are you a relative of a current Public Official?",
+    State Street, 2026-12-25): that question is the field's; the words before it matched an address box.
+    One answered before under its whole text stays as it is."""
+    whole = (f.get("label") or f.get("context") or "").strip()
+    if len(whole) <= 1000:
+        return f
+    m = re.search(r"(?:^|[.!:;)\]]\s+|\s)((?:Are|Do|Does|Did|Have|Has|Is|Will|Would|Can|Were|Was|If|Please|What|Which)\b[^.!?]{12,300}\?)[\s*]*$", whole)
+    if not m or any(question_score(whole, a) >= 2 for x in facts.answers for a in x.get("asks") or [] if len(a) > 200):
+        return f
+    return {**f, "label": m.group(1), "context": ""}
+
+
+# ---------------------------------------------------------------------------
+# Does this kind of answer answer this question? (every sent application read, 2026-12-25)
+# ---------------------------------------------------------------------------
+
+#: Asked of the person and answered Yes / No, or in their own words: never with a fact's bare value.
+_ASKS_YES_NO = re.compile(r"^(do|did|have|has|are|is|was|were|will|would|can|could|should) (you|your|any|there|this|the)\b")
+_ASKS_TO_BE_GIVEN = re.compile(r"^(can|could|may|would|will) (you|we|i) (please |kindly )?(share|provide|tell|have|confirm|state|specify|mention|let|give|know)\b")
+_ASKS_IN_WORDS = re.compile(r"^(please |kindly |briefly )*(why|describe|explain|elaborate|tell (us|me)|walk (us|me)|outline|summari[sz]e|"
+                            r"how (do|did|would|have) you|what (motivates|excites|interests|drives|attracts|made) )|"
+                            r"\b(what motivates|anything else|any other information|in your own words)\b")
+#: Facts that are a name, a number or a place, put in a box that asks for just that.
+_BARE_FACTS = frozenset({"full_name", "first_name", "last_name", "middle_name", "preferred_name", "email", "phone", "current_company",
+                         "current_title", "field_of_study", "years_experience", "how_heard", "notice_period", "salary_currency"})
+_ASKS_QUANTITY = re.compile(r"\b(how (many|much|long)|years?|yrs?|months?|number of|duration|total|overall|length)\b")
+_PHONE_BOX = re.compile(r"\b(phone|telephone|whatsapp|(mobile|cell|contact|cellular)( phone| telephone)? (number|no|num))\b")
+_ANOTHER_DAY = re.compile(r"\b(last|final) (working |work )?(day|date)\b|\blwd\b|^(if .{0,40} )?when\b")
+
+
+def _fact_fits(f: dict[str, Any], key: str) -> bool:
+    """Whether a box to type in asks for the fact ``key`` at all. A word of the question had been enough:
+    the phone number went to "have you built iOS and Android (mobile) apps?", the employer to "what motivates
+    you to choose this company?", the field of study to "have you led major incidents?"."""
+    if key not in _BARE_FACTS or f.get("options") or (f.get("type") or "text") not in ("text", "textarea", "search", ""):
+        return True
+    n = norm(question_text(f))
+    if (_ASKS_YES_NO.match(n) and not _ASKS_TO_BE_GIVEN.match(n)) or (key != "how_heard" and _ASKS_IN_WORDS.search(n)):
+        return False
+    if key == "years_experience":
+        return bool(_ASKS_QUANTITY.search(n)) or len(n.split()) <= 5
+    if key == "phone":
+        return bool(_PHONE_BOX.search(n)) or len(n.split()) <= 6
+    if key in ("current_company", "current_title"):
+        return not _ANOTHER_DAY.search(n)
+    if key == "how_heard":
+        return not re.search(r"\bfamiliar with\b", n)
+    return True
+
+
+#: "What base salary range in local currency are you looking for?", "Current Base Salary (incl. currency)": the amount.
+_AMOUNT_WITH_CURRENCY = re.compile(r"\b(in|incl|including|include|with|mention|specify|and)( \w+){0,3} currency\b")
+_WHICH_CURRENCY = re.compile(r"\b(which|what|select|choose|pick)( is)?( the| your)?( \w+)? currency\b")
+#: Able to do the work itself. "... with or without reasonable accommodation" had got the No saved for "do you need one?".
+_CAN_DO_JOB = re.compile(r"\b(able|capable|ability|can you)\b.{0,60}\b(perform|fulfil\w*|carry out)\b.{0,80}\b(functions?|duties|requirements|responsibilities|tasks|job|role)\b")
+_CANNOT_ASK = re.compile(r"\b(unable|not able|prevent\w*|limit\w*|restrict\w*|need|require)\b.{0,60}\b(perform|accommodations?)\b")
+#: One of the company's own contract staff now ("Are you a current Vendor Worker?", Bank of America).
+_CONTRACT_STAFF = re.compile(r"^are you (a |an )?(current(ly)? )?(a |an )?(vendor|contingent|agency|contract|temporary|third party) (worker|staff|labou?r|employee)\b")
+#: "Are you currently working, or have you worked, as third party labor ... to PwC?" got "Yes, employed". The company's own
+#: only: "as an independent contractor for clients in banking?" is another question.
+_CONTRACT_FOR_COMPANY = re.compile(r"^(are|have) you\b.{0,60}\bas (a |an )?(third party (labou?r|worker|contractor)|contingent worker|independent contractor)\b"
+                                   r".{0,60}\b(to|for|at|with) (the |this )?(company|us)\b")
+#: "If you require visa to work in the location of this job, please indicate your nationalities and visa status" (RIB) got the city.
+_VISA_IF_NEEDED = re.compile(r"^if you (will )?(require|need) (a |an )?(\w+ )?(visa|work permit|sponsorship)\b")
+_UNDER_AGE = re.compile(r"\b(younger than|under|below|less than)( the)?( age)?( of)? (18|eighteen)\b")
+#: "... do not mention your current salary": not what is asked.
+_DO_NOT_SAY = re.compile(r"[,;(]?\s*(and |but )?(please )?(do not|don['’]?t|never|without) (mention|includ\w*|state|provid\w*|shar\w*|giv\w*|disclos\w*|enter\w*|add\w*)[^.?!)]*", re.I)
+
+
+def _asked_for(f: dict[str, Any], key: str | None, names: tuple[str, ...] = ()) -> str | None:
+    """``key``, once the question's own words are held against what that key answers."""
+    n = norm(question_text(f))
+    if _CAN_DO_JOB.search(n) and not _CANNOT_ASK.search(re.sub(r"\bwith or without( an?| any)?( reasonable)? accommodations?\b", " ", n)):
+        return "can_do_job"
+    if _CONTRACT_STAFF.match(n) or _CONTRACT_FOR_COMPANY.match(norm(mask_company(question_text(f), names))):
+        return "contract_staff"
+    if _VISA_IF_NEEDED.match(n):
+        return "visa_if_needed"
+    if key == "salary_currency" and not f.get("options") and _PAY.search(n) and _AMOUNT_WITH_CURRENCY.search(n) \
+            and not _WHICH_CURRENCY.search(n):
+        return "current_ctc" if pay_side(n) == "current" else "expected_ctc"
+    # "What is your CTC? Please mention variable pay also": the pay, not its variable part.
+    first = _sentences(question_text(f))
+    if len(first) > 1 and first[0][1] and (_WHAT_IS_SALARY.match(first[0][0]) or re.match(r"what is your (current|total|expected) (annual )?(ctc|salary|compensation|package)$", first[0][0])) \
+            and not f.get("options"):
+        return "expected_ctc" if pay_side(first[0][0]) == "expected" else "current_ctc" if pay_side(question_text(f)) != "both" else "ctc_both"
+    if key == "location" and re.fullmatch(r"(current )?(location )?(state|province)( or province)?( location)?", n):
+        return "state"
+    return key if key is None or _fact_fits(f, key) else None
+
+
+def _says_enough(question: str, value: Any, entry: dict[str, Any], score: float) -> bool:
+    """A saved word or two is no answer to an open question ("Is there anything else you'd like us to know
+    about your interest in this role?" got "High"), unless given for that very question."""
+    if score >= 2.0 and entry.get("asked") and entry.get("by") != "llm" or entry.get("options"):
+        return True
+    text = norm(str(value if not isinstance(value, Answer) else value.text))
+    return not _ASKS_IN_WORDS.search(norm(question)) or len(text.split()) > 3 or text in ("no", "none", "n a", "na", "nil", "not applicable")
 
 
 def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
@@ -1852,6 +2648,13 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     so a correction lands on the answer it corrects.
     """
     job = job or {}
+    fields = [_last_question(f, facts) for f in fields]
+    if not _job_countries(job):
+        # The advert says "Remote": the form's own questions say where. Wellth's asked "authorized to work in the
+        # United States?" (No) and then plain "require sponsorship?", answered No: together, untrue.
+        said = set().union(*(countries_in(question_text(f)) for f in fields if _RIGHTS.search(norm(question_text(f)))), set())
+        if len(said) == 1:
+            job = {**job, "location": next(iter(said))}
     names = company_names(job, site)
     keys = field_keys()
     extra: dict[str, list[str]] = {}
@@ -1875,11 +2678,26 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     # a bare upload box on an application form is for.
     fields = [_upload_question(f) if (f.get("type") or "").lower() == "file"
               and _UPLOAD_ONLY.match(norm(f.get("label") or "")) else f for f in fields]
+    fields = [_language_question(f) for f in fields]
+    # The amount's box after the one asking its basis, sent together or once the basis is filled in.
+    asks_wanted = any(_wanted_pay_basis(t) for t in prefilled or [])
+    # The currency may stand between them (NCR).
+    fields = [{**f, "_after_pay_basis": True} if asks_wanted or any(_wanted_pay_basis(question_text(g)) for g in fields[max(0, i - 2):i]) \
+              or any(_wanted_pay_basis(q) for q in f.get("before") or []) else f
+              for i, f in enumerate(fields)]
     matched = [(f, _key_for(f, extra)) for f in fields]
+    matched = [(f, _asked_for(f, k, names)) for f, k in matched]
     # A visa's or work permit's country is not where the operator lives ("Country - Visa", HCLTech
     # 2026-12-16): the operator holds none, so it stays empty.
     matched = [(f, None if k == "country" and re.search(r"\b(visa|permit|passport)\b", norm(question_text(f))) else k)
                for f, k in matched]
+    # A list of choices is a question, never the upload: "I certify that all information in my ... resume
+    # is true" (I agree / I do not agree) was taken for the resume box and never asked (Palo Alto, 2026-12-24).
+    matched = [(f, None if k == "resume" and f.get("options") and (f.get("type") or "") in _CHOICE_TYPES else k)
+               for f, k in matched]
+    # A Yes / No about a number is not the number's box ("Is your Aadhaar linked with your mobile
+    # number?", Concentrix 2026-12-24): the saved answers have it.
+    matched = [(f, None if k == "phone" and {"yes", "no"} <= {norm(str(o)) for o in f.get("options") or []} else k) for f, k in matched]
     # "Are you living in or currently located in any of the sanctioned countries or regions?" (Amazon,
     # 2026-12-24) got the "based in any place: Yes" rule: a false declaration. Never by that rule.
     matched = [(f, None if k in ("based_in_place", "relocate", "relocation", "willing_to_relocate")
@@ -1897,12 +2715,31 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         # "Are you currently employed at CoverGo?", "Have you worked with Nielsen in the past?",
         # asked by that company: always No (the operator never worked at a company applied to).
         matched = [(f, "employed_here" if k in (None, "skill_experience", "current_company")
-                    and _EMPLOYED_HERE.match(norm(mask_company(question_text(f), names)))
+                    and (_EMPLOYED_HERE.match(said := norm(mask_company(question_text(f), names)))
+                         or _EMPLOYED_HERE_EITHER.match(said) or _CONTRACTED_HERE.match(said))
                     and _named_company(question_text(f), names) else k) for f, k in matched]
         # "If you previously worked at LinkedIn or Microsoft, give your last date / company email /
         # employment type": a follow-up to a No -- left empty, or its "None" / "Not applicable" option.
         matched = [(f, "employed_here_followup" if _EMPLOYED_FOLLOWUP.search(norm(mask_company(question_text(f), names)))
                     and _named_company(question_text(f), names) else k) for f, k in matched]
+    matched = [(f, _employed_by(question_text(f), facts) or k if k in (None, "current_company")
+                and {"yes", "no"} <= {norm(str(o)) for o in f.get("options") or []} else k) for f, k in matched]
+    matched = [(f, "employed_here" if k in (None, "skill_experience", "current_company")
+                and _EMPLOYED_HERE_PRONOUN.match(norm(question_text(f))) else k) for f, k in matched]
+    # The company applied to can be a past employer: "worked here before?" is then Yes, and what it asks
+    # its former employees is the operator's to say.
+    was = _employer_named(str(job.get("company") or ""), facts) if names else None
+    if was is not None and was[0]:
+        def here(f: dict[str, Any], k: str | None) -> str | None:
+            q = question_text(f)
+            if k == "employed_here_followup":
+                return None
+            if k != "employed_here" or not (_named_company(q, names) or _EMPLOYED_HERE_PRONOUN.match(norm(q))):
+                return k
+            if _PAST_TOO.search(norm(q)):
+                return "employed_there" if not _CONTRACTED_HERE.match(norm(mask_company(q, names))) else None
+            return None if was[1] else k
+        matched = [(f, here(f, k)) for f, k in matched]
     # "If Yes, then provide your employee ID, else enter N/A" after "Have you worked with HCL in the
     # past?" (HCLTech, 2026-12-16): the same follow-up, though it doesn't name the company, and it may
     # come alone (each field is sent by itself). The operator never worked at a company applied to.
@@ -1920,6 +2757,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     form_has_code = any(k == "phone_country_code" for _, k in matched) or any(
         _key_for({"label": label}, extra) == "phone_country_code" for label in prefilled or [])
     out = []
+    parent: str | None = None  # what the Yes / No question above was answered
     for f, key in matched:
         ref = f.get("ref")
         if _MACHINERY.search(" ".join(str(f.get(a) or "") for a in ("name", "id", "label"))):
@@ -1928,25 +2766,57 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         question = question_text(f)
         ftype = f.get("type") or ""
         value, action, source = (None, "unknown", None)
+        own_used: dict[str, Any] | None = None  # the saved answer taken, when one was
         # The operator's answer when the bot asked them (questions bot): for this wording it
         # beats the facts -- it is what a form rejected the facts' answer for.
         # A location filter (from the job's place), "fits your expectations?" (Yes) and a consent
         # box (always ticked: required acknowledgements, operator 2026-12-15) are answered by
         # their rules, never from a saved answer.
-        asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True, companies=names) \
+        # Where the job is decides ("authorized to work in the country where this position is based?"):
+        # the bot's own saved Yes from a job at home is no answer for one elsewhere. At home, with no
+        # rule that fits, it still serves.
+        by_place = key in _BY_COUNTRY_KEYS or bool(_RIGHTS.search(norm(question)) and _JOB_PLACE.search(norm(question))
+                                                   and not countries_in(question))
+        at_home = by_place and _job_countries(job) == {norm(str(facts.values.get("citizenship") or ""))}
+        not_bots = (by_place and not at_home) or key in _DATED_KEYS
+        asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True, companies=names,
+                                              own_only=not_bots or key in _BY_COUNTRY_KEYS or key == "pay_basis") \
             if question and key not in ("based_in_place", "fits_expectations", "consent_box") else (None, 0.0)
         if asked is not None and ftype in _CHOICE_TYPES and f.get("options") and asked.get("answer") != LEAVE_EMPTY \
                 and pick_option([str(o) for o in f["options"]], [*(asked.get("choose") or []), asked["answer"]]) is None:
             # The saved answer isn't one of this field's options ("360000" saved over a Yes/No
             # "ECTC upto 32LPA"): it steps aside and the rules answer (#290).
             asked = None
+        if asked is not None and asked.get("by") == "llm" and key in ("skill_experience", "can_do_job", "contract_staff"):
+            asked = None  # the operator's rule for every such question, before the AI's one-off guess
+        if asked is not None and not f.get("options") and not _says_enough(question, asked["answer"], asked, asked_score):
+            asked = None
+        if asked is not None and key in ("employed_there", "visa_if_needed") and norm(question) not in {norm(a) for a in asked["asks"]}:
+            asked = None  # a No given about another company: this one is in the profile
         f = _as_entry_field(f, facts.values)
+        what_done = bool(_ENTRY_DESCRIPTION.fullmatch(norm(f.get("label") or ""))
+                         and _SECTION.match(norm(f.get("group") or "")))
+        if what_done:
+            asked = None
         grouped = None if asked is not None and asked_score >= SAME else _group_answer(f, facts.values)
         if asked is not None and asked_score >= SAME:
             value = Answer(asked["answer"], asked.get("choose") or [], False)
             action, source = "fill", asked.get("source")
+            if key == "how_heard":
+                # One company's list ("Job Portal" from WNS's) is not every company's: Workday's
+                # search-and-pick shows no options to check it against, and Accenture's has no
+                # "Job Portal" (2026-12-18). The operator's answer first, then the rule's.
+                rule = _computed(key, f, facts.values, job or {}, today or date.today())
+                if rule is not None and isinstance(rule[0], Answer):
+                    seen: list[Any] = []
+                    for x in [*value.choose, asked["answer"], *rule[0].choose]:
+                        if x and x not in seen:
+                            seen.append(x)
+                    value.choose = seen
         elif grouped is not None:
             (value, action), source = grouped, "fact:profile"
+            if key == "university" and action == "fill" and value:
+                value = school_answer(value.text if isinstance(value, Answer) else str(value))  # an education entry's school: searched by its other names too
             if action == "skip":
                 out.append({"ref": ref, "key": key, "question": question, "source": source, "action": "skip"})
                 continue
@@ -1966,7 +2836,8 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                 if action == "review":
                     # A doubt the operator settled once on Telegram is never a doubt again (#290):
                     # their own answer to this question, else the rule they confirmed.
-                    mine, score = _operator_answer(question, f.get("options"), facts, site, companies=names) if question else (None, 0)
+                    mine, score = _operator_answer(question, f.get("options"), facts, site, companies=names,
+                                                   own_only=not_bots) if question else (None, 0)
                     if mine is not None and score >= SAME and mine.get("trusted", True) and mine.get("asked"):
                         value = Answer(mine["answer"], mine.get("choose") or [], mine.get("only_if_required", False))
                         action, source = "fill", mine.get("source")
@@ -1976,13 +2847,28 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                 and (m := _SAYS_NA.search(question)):
             # Nothing better known, and the question says what to enter when it doesn't apply.
             value, action, source = _na_form(m.group("val")), "review", "rule:says_na"
-        if value is None and action == "unknown" and question:
+        if value is None and action == "unknown" and question and not what_done:
             # Not a known key, or a known key with no value: the operator's own answers.
-            own, score = _operator_answer(question, f.get("options"), facts, site, companies=names)
-            if own is not None:
+            own, score = _operator_answer(question, f.get("options"), facts, site, companies=names, own_only=not_bots)
+            if own is not None and (f.get("options") or _says_enough(question, own["answer"], own, score)):
+                own_used = own
                 value = Answer(own["answer"], own.get("choose") or [], own.get("only_if_required", False))
                 action = "fill" if score >= SAME and own.get("trusted", True) else "review"
                 source = own.get("source")
+        if value is not None and _DENIAL.match(norm(question)) and {"yes", "no"} <= _option_set(f.get("options")) \
+                and _says_no(value) and not _asked_as_denial(asked or own_used, question):
+            # "I confirm that I have not been convicted ...": the saved No to "have you been convicted?" is a
+            # Yes here. "No" would say the opposite (NCR, 2026-12-25).
+            value = Answer("Yes", ["Yes"])
+        if _IF_NO.match(norm(f.get("label") or "")) and parent != "no" and (parent or value is None or action != "fill"):
+            # Its parent was not answered No, as far as this page tells: left empty and not asked. One that
+            # must hold something says it doesn't apply, when the parent's Yes is known.
+            if not f.get("required"):
+                out.append({"ref": ref, "key": None, "question": question, "source": None, "action": "skip",
+                            "reason": "only for a No above"})
+                continue
+            if parent:
+                value, action, source = (Answer("N/A", ["N/A", "Not Applicable", "None"]), "fill", "rule:if_no")
         decision: dict[str, Any] = {"ref": ref, "key": key, "question": question, "source": source}
         if f.get("required"):
             # Told back: a box the page shows as optional can be required by the bot (a site that
@@ -2006,7 +2892,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         if not ok and key and source and source.startswith("fact:") and ftype in _CHOICE_TYPES:
             # A field the table read as a profile fact whose value is no option here
             # ("relatives working at the company?": Yes/No): try the operator's answers.
-            own, score = _operator_answer(question, f.get("options"), facts, site, companies=names)
+            own, score = _operator_answer(question, f.get("options"), facts, site, companies=names, own_only=not_bots)
             if own is not None:
                 retry = {"ref": ref, "key": None, "question": question, "source": own.get("source")}
                 act = "fill" if score >= SAME and own.get("trusted", True) else "review"
@@ -2014,6 +2900,8 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                                            own.get("only_if_required", False)), act, None, facts):
                     decision = retry
         out.append(decision)
+        if {"yes", "no"} <= _option_set(f.get("options")):
+            parent = norm(str(decision.get("value") or "")) or None
     return _one_resume_box(fields, out)
 
 

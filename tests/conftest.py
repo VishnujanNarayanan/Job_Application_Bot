@@ -7,6 +7,7 @@ manually outside CI.
 
 import logging
 import os
+import sys
 from pathlib import Path
 
 # Tests never reach the operator's real services (2026-12-03: a test that ran
@@ -90,6 +91,15 @@ def _no_question_drafts(monkeypatch):
     from src.autoapply import questions
 
     monkeypatch.setattr(questions, "drafts_on", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_llm_client():
+    """A provider one test marks dead (no key, out of budget) is not dead for the next test."""
+    yield
+    client = sys.modules.get("src.llm.client")
+    if client is not None:
+        client.reset_clients()
 
 
 def pytest_collection_modifyitems(config, items) -> None:

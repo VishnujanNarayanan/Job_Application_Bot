@@ -258,3 +258,67 @@ def test_refusals_stop_counting_as_progress_after_the_ceiling(sent) -> None:
                                           questions=[f"Now required: Q{n}?"]), dry=False)
     rec = state["tried"][JOB["job_id"]]
     assert rec["refusals"] == runner.MAX_REFUSALS and rec["attempts"] == 2
+
+
+DOWN = "the site is down (Workday service interruption); try later"
+
+
+def _wd(n: str) -> dict:
+    return dict(JOB, job_id=f"workday-{n}", site="ats:workday")
+
+
+def test_a_job_whose_page_reads_as_down_gives_way_to_the_others(sent, monkeypatch) -> None:
+    monkeypatch.setattr(runner, "candidates", lambda tried, waiting: [j for j in (_wd("a"), _wd("b")) if j["job_id"] not in tried])
+    state: dict = {}
+    assert not runner.note_down(state, _wd("a"))
+    assert [j["job_id"] for j in runner.queue(state, dry=False)] == ["workday-b", "workday-a"]
+
+
+def test_a_page_down_while_the_site_works_is_a_used_try(sent) -> None:
+    state: dict = {}
+    assert [runner.note_down(state, _wd("a")) for _ in range(3)] == [False] * 3   # nothing else tried: an outage?
+    runner.note_up(state, _wd("b"))                                               # no: b's page opened
+    assert runner.note_down(state, _wd("a"))
+    runner.note_up(state, _wd("a"))
+    assert "workday-a" not in state["down"]
+
+
+def test_a_long_outage_uses_no_try_until_half_a_day(sent) -> None:
+    state: dict = {}
+    now = datetime.now().astimezone()
+    assert not any(runner.note_down(state, _wd("a"), now=now + timedelta(minutes=5 * i)) for i in range(100))
+    assert runner.note_down(state, _wd("a"), now=now + timedelta(hours=13))
+
+
+def test_the_worker_counts_a_page_that_is_always_down(sent, monkeypatch) -> None:
+    """The whole way round: b is applied to, and a ends after its tries instead of blocking the site."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace as N
+
+    import src.atsapply.apply as ap
+    import src.autoapply.run as li
+
+    page = N(on=lambda *a: None, goto=lambda *a, **k: None)
+
+    @contextmanager
+    def attached():
+        yield N(add_init_script=lambda s: None, on=lambda *a: None, pages=[])
+
+    monkeypatch.setattr(edge, "attached", attached)
+    for name, fake in (("healthy", lambda c: True), ("new_tab", lambda c: page), ("minimize", lambda p: None), ("use", lambda *a: None)):
+        monkeypatch.setattr(edge, name, fake)
+    monkeypatch.setattr(li, "prefetch_resumes", lambda ids: {i: N(wait=lambda timeout: True) for i in ids})
+    monkeypatch.setattr(runner, "candidates", lambda tried, waiting: [j for j in (_wd("a"), _wd("b")) if j["job_id"] not in tried])
+    monkeypatch.setattr(runner, "one_job", lambda i: _wd(i[-1]))
+    seen: list[str] = []
+
+    def apply(page, job, *, dry_run, log):
+        seen.append(job["job_id"][-1])
+        return Outcome("error", DOWN) if job["job_id"] == "workday-a" else Outcome("applied", "ok")
+
+    monkeypatch.setattr(ap, "apply", apply)
+    for _ in range(12):
+        runner.run_site("workday", dry=False)
+    tried = runner.load_state()["tried"]
+    assert tried["workday-b"]["status"] == "applied" and tried["workday-a"]["attempts"] == runner.MAX_ATTEMPTS
+    assert seen[:2] == ["a", "b"] and len(seen) < 10

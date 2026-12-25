@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import math
 import random
 import re
@@ -32,7 +33,8 @@ from urllib.parse import quote  # a job id may hold a space ("ashby-par technolo
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "src" / "endpoint" / "static" / "jab.user.js"
-ENDPOINT = "http://localhost:8000"
+# The endpoint the userscript and bots talk to; JAB_ENDPOINT points a staging run at its own copy.
+ENDPOINT = os.environ.get("JAB_ENDPOINT", "http://localhost:8000")
 SHOTS = ROOT / "data" / "autoapply" / "screens"
 # Per-step captures (capture_step); deleted by mistake on 2026-11-30, which
 # turned every capture into a silently caught NameError.

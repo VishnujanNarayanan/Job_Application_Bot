@@ -255,6 +255,17 @@ def test_the_message_names_the_company_and_hides_an_old_guess_beside_a_suggestio
     assert "Asked by IFS — Lead Data Engineer" in text and "guess would have been" not in text
 
 
+def test_an_answer_that_begins_one_option_is_that_option() -> None:
+    """JLL (2026-12-18): "Yes" for "Yes, I consent to the use of AI ..." was dropped and asked."""
+    from src.autoapply import drafts
+
+    opts = ["Select One", "Yes, I consent to the use of AI on this job application",
+            "No, I do not consent to the use of AI on this job application"]
+    assert drafts._one_of("Yes", opts) == opts[1]
+    assert drafts._one_of("No", opts) == opts[2]
+    assert drafts._one_of("Yes", ["Yes, full time", "Yes, part time", "No"]) is None  # two begin so
+
+
 # --- answered on the spot (operator, 2026-12-23) -------------------------------------------
 
 

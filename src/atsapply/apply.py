@@ -14,10 +14,13 @@ job and tells the operator.
 
 from __future__ import annotations
 
+import hashlib
+import html
 import json
 import os
 import math
 import re
+import urllib.parse
 import time
 
 import structlog
@@ -75,6 +78,44 @@ def cfg():
     return settings.atsapply
 
 
+def _secrets() -> list[str]:
+    """Every password in the environment, longest first."""
+    found = {v for k, v in os.environ.items() if "PASSWORD" in k.upper()} | {wd_password()}
+    return sorted((v for v in found if len(v or "") >= 4), key=len, reverse=True)
+
+
+def _scrub(text: str) -> str:
+    """``text`` without any password, as it is written or as HTML, JSON or an address writes it."""
+    for secret in _secrets():
+        quoted = json.dumps(secret)[1:-1]
+        for form in {secret, quoted, json.dumps(quoted)[1:-1], html.escape(secret), html.escape(secret, quote=False),
+                     html.escape(secret, quote=False).replace('"', "&quot;"), quote(secret), quote(secret, safe="")}:
+            text = text.replace(form, "(secret)")
+    return text
+
+
+def _scrubbed(value):
+    """``_scrub`` for everything inside a record."""
+    if isinstance(value, str):
+        return _scrub(value)
+    if isinstance(value, dict):
+        return {k: _scrubbed(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_scrubbed(v) for v in value]
+    return value
+
+
+def _type_secret(box, value: str) -> None:
+    """A password typed into its box. Playwright's error quotes what it was typing, so its own
+    error is dropped (not even kept as this one's cause) and ours says only what happened."""
+    try:
+        box.fill(value)
+        return
+    except Exception as exc:  # noqa: BLE001
+        kind = type(exc).__name__
+    raise RuntimeError(f"the password box could not be filled ({kind})")
+
+
 def _safe(job_id: str) -> str:
     return re.sub(r"[^a-z0-9-]+", "-", job_id.lower())
 
@@ -103,12 +144,13 @@ def _deep_text(page, limit: int = 40000) -> str:
         return _text(page, limit)
 
 
-def _inject(page, job_id: str) -> None:
-    """The userscript, over the whole page, uploading the tailored resume itself."""
+def _inject(page, job_id: str, no_files: bool = False) -> None:
+    """The userscript, over the whole page, uploading the tailored resume itself (unless
+    ``no_files``: the bot uploads it, as on Workday)."""
     script = (SCRIPT.read_text(encoding="utf-8").replace("__JAB_ENDPOINT__", ENDPOINT)
               .replace("__JAB_HOST__", "localhost"))
     page.evaluate("(a) => { window.__jabAutoApply = a; window.__jabPasses = 0; }",
-                  {"jobId": job_id, "scope": None, "overwrite": False, "noFiles": False,
+                  {"jobId": job_id, "scope": None, "overwrite": False, "noFiles": bool(no_files),
                    "neverSkip": bool(cfg().get("never_skip", True)),
                    "years": math.ceil(float(settings.operator.get("years_experience") or 1))})
     page.evaluate(GM_SHIM)
@@ -121,7 +163,7 @@ _VALUES_SIG_JS = """() => { const roots=[document]; for (let i=0;i<roots.length;
     : e.type === 'file' ? (e.files ? e.files.length : 0) : (e.value || '').length + ':' + (e.value || '').slice(0, 8)).join('|'); }"""
 
 
-def wait_filled(page, limit_s: float | None = None, quiet_s: float = 2.5) -> None:
+def wait_filled(page, limit_s: float | None = None, quiet_s: float = 2.5, after: int = 0) -> None:
     """Until the userscript has filled the page: at least one pass, then nothing on the page changing
     for ``quiet_s`` (a filled field can reveal another; an upload takes a moment). Passes that change
     nothing don't count: on a field it can't answer the userscript tries again every ~2 s, and
@@ -139,7 +181,7 @@ def wait_filled(page, limit_s: float | None = None, quiet_s: float = 2.5) -> Non
             last, since = sig, time.monotonic()
         # Settled: nothing changed for quiet_s after a pass; a userscript still "busy" (waiting on a
         # list that never opens) holds it only 6 s more.
-        elif passes >= 1 and time.monotonic() - since >= quiet_s + (6 if busy else 0):
+        elif passes >= max(1, after + 1) and time.monotonic() - since >= quiet_s + (6 if busy else 0):
             return
         time.sleep(0.25)
 
@@ -184,19 +226,21 @@ def empty_required(page) -> list[str]:
             if f.get("required") and f.get("kind") != "file" and not f.get("value")]
 
 
-def _upload_resume(page, job_id: str) -> None:
+def _upload_resume(page, job_id: str, selector: str = "input[type=file]") -> str | None:
     """The tailored PDF put in the page's first upload box by the bot itself: SuccessFactors' step-by-
     step application (HCLTech) keeps its box inside web components the userscript does not reach;
-    Playwright's selectors do."""
+    Playwright's selectors do. Returns the fingerprint of the PDF put in, None when it failed."""
     import tempfile
     import urllib.request
+
+    from src.resume_fingerprint import fingerprint
 
     try:
         with urllib.request.urlopen(f"{ENDPOINT}/resume/{quote(job_id, safe='')}.pdf", timeout=60) as r:
             data = r.read()
         path = Path(tempfile.mkdtemp()) / settings.resume_filename
         path.write_bytes(data)
-        page.locator("input[type=file]").first.set_input_files(str(path), timeout=10000)
+        page.locator(selector).first.set_input_files(str(path), timeout=10000)
         time.sleep(2)
         # An application started before asks first: "Uploading your resume again will overwrite the
         # prefilled data... proceed?" Yes: this job's tailored resume is the one to use.
@@ -204,8 +248,10 @@ def _upload_resume(page, job_id: str) -> None:
         if confirm.count() and "overwrite" in (confirm.first.inner_text() or "").lower():
             confirm.first.get_by_role("button", name=re.compile(r"^\s*yes\b", re.I)).first.click(timeout=5000)
         time.sleep(4)  # the site reads the file (and may prefill from it)
+        return fingerprint(data)
     except Exception as exc:  # noqa: BLE001 - checked right after
         log.warning("atsapply_direct_upload_failed", job_id=job_id, error=str(exc)[:200])
+        return None
 
 
 _BOX_FILES_JS = """async () => {
@@ -447,10 +493,22 @@ def record_review(page, job_id: str, max_shots: int = 8) -> tuple[list[str], str
     text = ""
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        text = review_lines(page)
+        try:
+            text = review_lines(page)
+        except Exception:  # noqa: BLE001
+            text = ""
+        if not text.strip():
+            # A review page of plain text, no boxes (Workday's Review step): its words as shown.
+            text = page.evaluate("""() => { const r = document.querySelector('[data-automation-id^="applyFlow"][data-automation-id$="Page"]')
+                || document.querySelector('main') || document.body; return (r.innerText || '').trim(); }""")
         (folder / "review.txt").write_text(text)
         # The Job Bot's own panel would cover the form in the pictures.
         page.evaluate("() => { const p = document.getElementById('jab-panel'); if (p) p.style.display = 'none'; window.scrollTo(0, 0); }")
+        try:  # the whole page in one picture, as well
+            page.screenshot(path=str(folder / "review-full.png"), full_page=True, timeout=15000)
+            shots.append(str(folder / "review-full.png"))
+        except Exception:  # noqa: BLE001
+            pass
         for n in range(max_shots):
             time.sleep(0.3)
             path = folder / f"review-{n + 1}.png"
@@ -537,13 +595,15 @@ def record_failure(page, job_id: str, tag: str, detail: str, questions: list[str
     except Exception:  # noqa: BLE001
         pass
     try:
-        (folder / "page.html").write_text(page.content())
+        (folder / "page.html").write_text(_scrub(page.content()))
         info["marked"] = page.evaluate("""() => [...document.querySelectorAll('.jab-missing, .jab-optional, .jab-unknown, .jab-unseen, [title^="Job Bot"]')]
             .map((e) => ({title: e.title || '', text: (e.closest('fieldset, div') || e).innerText.trim().slice(0, 200),
                           html: e.outerHTML.slice(0, 600)})).slice(0, 30)""")
         info["defaults"] = page.evaluate("() => window.__jabFallbacks || []")
+        info["search_boxes"] = page.evaluate("() => window.__jabPromptTrace || []")  # what each list offered
     except Exception as exc:  # noqa: BLE001 - keep what we have
-        info["capture_error"] = str(exc)[:200]
+        info["capture_error"] = _scrub(str(exc))[:200]
+    info = _scrubbed(info)
     (folder / "failure.json").write_text(json.dumps(info, indent=1, ensure_ascii=False, default=str))
     with (FAILURES / "index.jsonl").open("a") as fh:
         fh.write(json.dumps({k: info[k] for k in ("at", "job_id", "tag", "detail", "questions")}
@@ -1492,11 +1552,62 @@ def _sr_fill(page, host, f: dict, value, log=None) -> bool:
         return why("error: " + str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__)
 
 
+#: The AI's answers for the job being applied to ({"question", "value"}): some hold for this job only
+#: and are never saved, and all of them must reach this form. Emptied when the next job starts.
+_RUN_ANSWERS: list[dict] = []
+
+
+def _asked_as(question: str) -> str:
+    return re.sub(r"\s+", " ", (question or "").lower()).strip(" *")
+
+
+def _run_answer(question: str, f: dict):
+    """This run's answer to the question, as this field takes it; None when there is none."""
+    from src.autofill.matcher import norm
+
+    ftype, options = (f.get("type") or ""), [str(o) for o in f.get("options") or []]
+    if ftype in ("checkbox", "file") or not (question or "").strip():
+        return None
+    for a in reversed(_RUN_ANSWERS):
+        if _asked_as(a["question"]) != _asked_as(question):
+            continue
+        picks = a["value"] if isinstance(a["value"], list) else [a["value"]]
+        if options:
+            picks = [next((o for o in options if norm(o) == norm(str(p))), None) for p in picks]
+        if not picks or None in picks:
+            continue
+        if ftype in ("checkbox_group", "multiselect"):
+            return picks
+        value = str(picks[0]) if len(picks) == 1 else None if options else ", ".join(map(str, picks))
+        # A number box, or one part of a split date, takes digits only.
+        digits = ftype == "number" or "dateSection" in f"{f.get('automation_id') or ''} {f.get('id') or ''}"
+        if value and not (digits and not re.fullmatch(r"\s*\d+(\.\d+)?\s*", value)):
+            return value
+    return None
+
+
 def _forward_ats(page_request: dict) -> dict:
-    """The userscript's requests; a question a site refused to leave empty goes as required."""
-    if (page_request.get("url") or "").endswith("/autofill/match") and page_request.get("data"):
+    """The userscript's requests; a question a site refused to leave empty goes as required, and
+    one with no saved answer gets the AI's answer of this run."""
+    matching = (page_request.get("url") or "").endswith("/autofill/match") and page_request.get("data")
+    if matching:
         page_request = dict(page_request, data=demanded.mark(page_request["data"]))
-    return _forward(page_request)
+    reply = _forward(page_request)
+    if not (matching and _RUN_ANSWERS):
+        return reply
+    try:
+        fields = {f.get("ref"): f for f in json.loads(page_request["data"]).get("fields") or []}
+        out = json.loads(reply.get("text") or "{}")
+        for d in out.get("decisions") or []:
+            f = fields.get(d.get("ref")) or {}
+            value = _run_answer(d.get("question") or f.get("label") or "", f) if d.get("action") == "unknown" else None
+            if value is not None:
+                d.update(action="fill", value=value, source="run:llm")
+                d.pop("reason", None)
+    except (ValueError, AttributeError) as exc:  # not the endpoint's JSON (an error page): passed on as it is
+        log.info("atsapply_run_answers_skipped", error=str(exc)[:120])
+        return reply
+    return dict(reply, text=json.dumps(out))
 
 
 def _fail(page, job: dict, tag: str, status: str, detail: str, questions: list[str] | None = None) -> Outcome:
@@ -1521,6 +1632,8 @@ def _open_form(page, site: sites.Site, url: str) -> str:
         pass
     if site.name == "successfactors":
         _sf_switch(page, url)
+    if site.name == "workday":
+        return _wd_enter(page, url)
     try:
         resp = page.goto(url, wait_until="domcontentloaded", timeout=60000)
     except Exception as exc:  # noqa: BLE001
@@ -1764,7 +1877,7 @@ def _sf_enter_once(page, url: str = "") -> str:
         if not (password and email):
             return "login"
         page.locator("input[name=username], #username").first.fill(email)
-        page.locator("input[type=password]").first.fill(password)
+        _type_secret(page.locator("input[type=password]").first, password)
         # Not waited on: the next page can hang on "Loading..." (2026-12-17: 30 s, then the job
         # failed); _sf_wait below watches for the form.
         page.locator("input[type=password]").first.press("Enter", no_wait_after=True)
@@ -1795,6 +1908,999 @@ def _sf_enter_once(page, url: str = "") -> str:
     return "form"
 
 
+# ---------------------------------------------------------------------------
+# Workday (#343): signed in with Google once in the bot's own Edge (AtsProfile-workday); each
+# company's "Sign in with Google" is then a click on the operator's account. Inspected on
+# Accenture, 2026-12-18 (tools/ats_inspect.py).
+# ---------------------------------------------------------------------------
+
+#: Workday's steps: My Information, My Experience, Application Questions, Voluntary
+#: Disclosures, (Self Identify,) Review: Next up to 7 times.
+WD_MAX_STEPS = 8
+#: The form itself: its "Save and Continue" (the progress bar shows on the sign-in step too, which
+#: was taken for the form and never signed in to, 2026-12-18).
+WD_FORM = "[data-automation-id=pageFooterNextButton]"
+#: Anything the apply flow may show next: the form, or one of the ways in.
+WD_NEXT = ("[data-automation-id=pageFooterNextButton], [data-automation-id=GoogleSignInButton], "
+           "[data-automation-id=SignInWithEmailButton], [data-automation-id=createAccountSubmitButton], "
+           "[data-automation-id=signInSubmitButton]")
+#: Workday down for every company (its Saturday maintenance, 2026-12-19: "We are experiencing a
+#: service interruption"): no job's fault, never "closed"; the run stops and tries later. Only what
+#: Workday says of itself, and never beside a job: an advert's "Visa sponsorship is currently
+#: unavailable" or "scheduled maintenance" read as an outage kept its job first in the queue.
+WD_DOWN = re.compile(r"experiencing a service interruption|your service will be restored|"
+                     r"\b(workday|(the|this|our) (site|system|service|page|website)) is (temporarily |currently )?"
+                     r"(unavailable|(down|offline)( for (scheduled |planned )?maintenance)?|undergoing (scheduled |planned )?maintenance)\b", re.I)
+#: Workday's maintenance page by its address (a job's own address may say "Maintenance-Engineer").
+WD_DOWN_PAGE = re.compile(r"^https?://[^/]+/(?:[\w-]+/)?maintenance(?:-page)?(?:\.html?)?/?(?:[?#]|$)", re.I)
+#: A job's page: its title, its text, its Apply.
+WD_JOB_SHOWN = ("[data-automation-id=jobPostingHeader], [data-automation-id=jobPostingDescription], "
+                "[data-automation-id=adventureButton], [data-automation-id=continueButton]")
+#: Already applied: Workday says so on the job page or instead of the form.
+WD_APPLIED = re.compile(r"you.ve already applied|you have already applied|already (been )?submitted an application", re.I)
+#: The company has moved its applications off Workday (Kraft Heinz, 2026-12-18: "Applications through
+#: Workday are no longer accepted. Please Apply through Eightfold."): the form here must not be used.
+WD_MOVED = re.compile(r"applications? (through|via|on) workday (are|is) no longer accepted|no longer accept(ing)? applications (through|via|on) workday", re.I)
+
+
+def wd_english(url: str) -> str:
+    """The job in English: Workday follows the browser's (or the account's) language otherwise."""
+    m = re.match(r"(https://[^/]+)/(?:[a-z]{2}-[A-Z]{2}/)?(.*)", url)
+    return f"{m.group(1)}/en-US/{m.group(2)}" if m and "myworkday" in m.group(1) else url
+
+
+def _wd_wait(page, selector: str, seconds: float) -> bool:
+    try:
+        page.wait_for_selector(selector, timeout=seconds * 1000, state="visible")
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _wd_click(page, selector: str) -> None:
+    """Workday's own button: clicked, or from inside the page if a layer covers it (the cookie
+    notice, the bot's panel: 'intercepts pointer events', Accenture's Google button, 2026-12-18)."""
+    loc = page.locator(selector).first
+    try:
+        loc.click(timeout=4000, no_wait_after=True)
+    except Exception:  # noqa: BLE001
+        try:
+            loc.evaluate("e => e.click()", timeout=3000)
+        except Exception:  # noqa: BLE001 - gone: the click already took the page elsewhere (Google sign-in)
+            pass
+
+
+def _wd_cookies(page) -> None:
+    """Workday's cookie notice, across the bottom of every page until answered: accepted."""
+    btn = page.locator("[data-automation-id=legalNoticeAcceptButton]")
+    try:
+        if btn.count() and btn.first.is_visible():
+            btn.first.click(timeout=3000)
+            time.sleep(0.8)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _wd_language(page) -> None:
+    """Back to English through Workday's own language menu (a page reload)."""
+    if "/en-US/" in page.url:
+        return
+    try:
+        page.locator("[data-automation-id=utilityMenuButton]").first.click(timeout=5000)
+        time.sleep(1)
+        page.locator("[role=menuitem], [role=option], [data-automation-id*=menuItem]").filter(
+            has_text=re.compile(r"^English( \(United States\))?$")).first.click(timeout=5000)
+        page.wait_for_load_state("domcontentloaded")
+        time.sleep(3)
+    except Exception:  # noqa: BLE001 - the form is still tried in whatever language
+        pass
+
+
+def _wd_google(page) -> bool:
+    """Workday's "Sign in with Google": Google opens in the same tab (or a popup) and shows the
+    operator's account, signed in once in this Edge. A password or a code asked = the operator's."""
+    context = page.context
+    before = set(context.pages)
+    _wd_click(page, "[data-automation-id=GoogleSignInButton]")
+    for _ in range(40):  # up to ~40 s: Google's pages, then back on Workday
+        time.sleep(1)
+        pages = [p for p in context.pages if p not in before and not p.is_closed()]
+        g = pages[0] if pages else page
+        if "accounts.google" not in g.url:
+            if g is page and "myworkday" in page.url and not page.locator("[data-automation-id=GoogleSignInButton]").count():
+                return True
+            continue
+        if g.locator("input[type=password], input[type=tel], input[name=totpPin]").count():
+            return False  # Google wants the operator
+        acct = g.locator("[data-identifier], div[data-email], li div[data-authuser]")
+        if acct.count():
+            try:
+                acct.first.click(timeout=3000)
+            except Exception:  # noqa: BLE001
+                pass
+            continue
+        cont = g.get_by_role("button", name=re.compile(r"^(continue|allow|confirm)$", re.I))
+        if cont.count():
+            try:
+                cont.first.click(timeout=3000)
+            except Exception:  # noqa: BLE001
+                pass
+    return not page.locator("[data-automation-id=GoogleSignInButton]").count() and "myworkday" in page.url
+
+
+#: Workday's own account pages (a company without "Sign in with Google": PUMA, 2026-12-18).
+WD_CREATE = "[data-automation-id=createAccountSubmitButton]"
+WD_SIGNIN = "[data-automation-id=signInSubmitButton]"
+WD_VERIFY = re.compile(r"verify your (email|account)|verification (email|link)|check your (email|inbox)|confirm your email", re.I)
+WD_EXISTS = re.compile(r"already (exists|in use|registered)|an account (with this email|already)", re.I)
+
+
+def wd_password() -> str:
+    """One password for every company's Workday account: ``WORKDAY_PASSWORD``, only ever from .env."""
+    return os.environ.get("WORKDAY_PASSWORD", "")
+
+
+def _wd_fill(page, auto_id: str, value: str) -> None:
+    box = page.locator(f"input[data-automation-id={auto_id}]").first
+    box.click(timeout=5000)
+    if "password" in auto_id.lower():
+        _type_secret(box, value)
+    else:
+        box.fill(value)
+
+
+def _safe_click(loc) -> None:
+    """A click that never stops the run: Workday redraws as it is pressed (Amgen's Sign In link
+    timed out at 5 s and the job ended, 2026-12-18); then it is clicked from inside the page."""
+    try:
+        loc.click(timeout=5000, force=True, no_wait_after=True)
+    except Exception:  # noqa: BLE001
+        try:
+            loc.evaluate("e => e.click()", timeout=3000)
+        except Exception:  # noqa: BLE001 - the next round looks again
+            pass
+
+
+#: How each company's Workday was got into last time ({"crowe.wd12/External_Careers": "email"}).
+WD_ACCOUNTS = BASE / "workday_accounts.json"
+#: Longest a sign-in may take, Google's pages and Workday's loading included.
+WD_SIGNIN_LIMIT_S = 150
+
+_WD_STATE_JS = """() => {
+    const shown = (sel) => [...document.querySelectorAll(sel)].some((e) => e.offsetWidth || e.offsetHeight);
+    if (shown('[data-automation-id=pageFooterNextButton]')) return 'form';
+    const text = (document.body && document.body.innerText) || '';
+    if (/verify your (email|account)|verification (email|link)|check your (email|inbox)|confirm your email/i.test(text)) return 'verify';
+    if (shown('[data-automation-id=createAccountSubmitButton]')) return 'create';
+    if (shown('[data-automation-id=signInSubmitButton]')) return 'signin';
+    if (shown('[data-automation-id=GoogleSignInButton]')) return 'google';
+    if (shown('[data-automation-id=SignInWithEmailButton]')) return 'choose';
+    return 'loading';
+}"""
+
+
+def _wd_tenant(url: str) -> str:
+    u = urllib.parse.urlparse(url)
+    site = [x for x in u.path.split("/") if x and not re.fullmatch(r"[a-z]{2}-[A-Z]{2}", x)][:1]
+    return (u.hostname or "").split(".myworkday")[0] + "/" + (site[0] if site else "")
+
+
+def _wd_company(url: str) -> str:
+    """Whose accounts these are: one per company, whichever of its career sites the job is on
+    ("acme.wd3"; on Workday's shared myworkdaysite.com the company is in the path: "wd1/acme")."""
+    u = urllib.parse.urlparse(url)
+    host = (u.hostname or "").split(".myworkday")[0]
+    parts = [x for x in u.path.split("/") if x and not re.fullmatch(r"[a-z]{2}-[A-Z]{2}", x)]
+    if "myworkdaysite" in (u.hostname or "") and len(parts) > 1 and parts[0] == "recruiting":
+        return f"{host}/{parts[1]}"
+    return host
+
+
+def _wd_accounts() -> dict:
+    try:
+        return json.loads(WD_ACCOUNTS.read_text()) or {}
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def _wd_save(known: dict) -> None:
+    WD_ACCOUNTS.parent.mkdir(parents=True, exist_ok=True)
+    tmp = WD_ACCOUNTS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(known, indent=1, sort_keys=True))
+    tmp.replace(WD_ACCOUNTS)
+
+
+def _wd_known(tenant: str) -> str | None:
+    return _wd_accounts().get(tenant)
+
+
+def _wd_remember(tenant: str, how: str) -> None:
+    known = _wd_accounts()
+    if known.get(tenant) != how:
+        known[tenant] = how
+        _wd_save(known)
+
+
+#: In WD_ACCOUNTS: the companies that refused the bot's password ({"acme.wd3": {at, salt, hash}}).
+#: Every further try could lock the account, so their jobs are skipped until the password in use is
+#: another one (the hash says so; the password itself is never kept) or the entry is deleted.
+WD_REFUSED = "_refused"
+#: The page's own words for a password it does not take; and for a passing fault, which is no refusal.
+WD_WRONG = re.compile(r"(wrong|incorrect|invalid|not valid|do(es)?n.t match|not recogni[sz]ed).{0,60}(password|email|user ?name|account|credential)"
+                      r"|(password|email|user ?name|account|credential)\w*.{0,60}(wrong|incorrect|invalid|not valid|do(es)?n.t match|not recogni[sz]ed)"
+                      r"|\blocked\b|too many (failed |sign.?in |login )?attempts", re.I)
+WD_PASSING = re.compile(r"something went wrong|unexpected error|unavailable|timed? ?out|session (has )?(expired|ended)", re.I)
+
+
+def _wd_hash(password: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 200_000).hex()
+
+
+def _wd_is_refused(company: str) -> bool:
+    """This company refused the very password in use now."""
+    rec = (_wd_accounts().get(WD_REFUSED) or {}).get(company)
+    if not rec or not wd_password():
+        return False
+    try:
+        return _wd_hash(wd_password(), rec["salt"]) == rec["hash"]
+    except (KeyError, TypeError, ValueError):
+        return True  # an entry that can't be read still says stop
+
+
+def _wd_note_refused(company: str, password: str) -> None:
+    known, salt = _wd_accounts(), os.urandom(16).hex()
+    known.setdefault(WD_REFUSED, {})[company] = {
+        "at": datetime.now().isoformat(timespec="seconds"), "salt": salt, "hash": _wd_hash(password, salt)}
+    _wd_save(known)
+
+
+def _wd_clear_refused(company: str) -> None:
+    known = _wd_accounts()
+    if (known.get(WD_REFUSED) or {}).pop(company, None) is not None:
+        if not known[WD_REFUSED]:
+            del known[WD_REFUSED]
+        _wd_save(known)
+
+
+def _wd_state(page, wait_s: float = 20) -> str:
+    """What the page asks for now, once it shows something (a blank page while Workday loads, or
+    Google's pages in between, is waited through)."""
+    end = time.time() + wait_s
+    state = "loading"
+    while time.time() < end:
+        try:
+            state = page.evaluate(_WD_STATE_JS)
+        except Exception:  # noqa: BLE001 - mid-navigation
+            state = "loading"
+        if state != "loading":
+            return state
+        time.sleep(1)
+    return state
+
+
+def _wd_settled_after(page, before: str, limit_s: float = 10) -> None:
+    """After an action: until the page shows another state, or an error, or ``limit_s`` passes
+    (a click acted on at once read the page before it changed and was done twice)."""
+    end = time.time() + limit_s
+    errors = "[data-automation-id=errorMessage], [role=alert]"
+    had = page.locator(errors).count()
+    while time.time() < end:
+        time.sleep(0.5)
+        try:
+            if page.evaluate(_WD_STATE_JS) != before or page.locator(errors).count() > had:
+                time.sleep(0.5)
+                return
+            if WD_EXISTS.search(_text(page, 8000)):
+                return
+        except Exception:  # noqa: BLE001 - mid-navigation: changing
+            return
+
+
+#: What a click at the middle of Create Account would land on: the button (or the cover Workday lays
+#: over it, click_filter), or something else, by its automation id.
+_WD_AIM_JS = """(sel) => {
+    const b = document.querySelector(sel);
+    if (!b) return 'gone';
+    b.scrollIntoView({block: 'center'});
+    const r = b.getBoundingClientRect();
+    const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!at) return 'nothing';
+    const cover = at.closest('[data-automation-id=click_filter]');
+    if (b.contains(at) || at.contains(b) || (cover && cover.parentElement && cover.parentElement.contains(b))) return 'button';
+    const named = at.closest('[data-automation-id]');
+    return (named && named.getAttribute('data-automation-id')) || at.tagName.toLowerCase();
+}"""
+
+
+def _wd_press_create(page, log=None) -> None:
+    """Create Account pressed, and what came of it logged: where the click lands once the page has
+    stopped moving, whether the consent is ticked, and the site's own replies (path and status only).
+    Citi, 2026-12-24: the page went from Create Account to Sign In with no account made and no
+    email; the click was aimed by position, unchecked, a few lines above the Sign In link."""
+    replies: list[str] = []
+
+    def heard(r) -> None:
+        try:
+            if r.request.method == "POST" and "myworkday" in r.url:
+                replies.append(f"{urllib.parse.urlparse(r.url).path[-60:]} {r.status}")
+        except Exception:  # noqa: BLE001
+            pass
+
+    page.on("response", heard)
+    try:
+        aim = page.evaluate(_WD_AIM_JS, WD_CREATE)
+        for _ in range(6):  # still moving (a password rule shown, a box ticked): until two looks agree
+            time.sleep(0.4)
+            again = page.evaluate(_WD_AIM_JS, WD_CREATE)
+            if again == aim == "button":
+                break
+            aim = again
+        tick = page.locator("input[data-automation-id=createAccountCheckbox]")
+        ticked = tick.first.is_checked() if tick.count() else None
+        button = page.locator(WD_CREATE).first
+        if aim == "button":
+            cover = button.locator("xpath=..").locator("[data-automation-id=click_filter]")
+            target = cover.first if cover.count() else button
+            try:
+                target.click(timeout=5000, no_wait_after=True)  # waits until it is still and uncovered
+            except Exception:  # noqa: BLE001
+                button.evaluate("e => e.click()", timeout=3000)
+        else:
+            button.evaluate("e => e.click()", timeout=3000)  # covered: never a click by position
+        for _ in range(16):
+            if replies:
+                break
+            page.wait_for_timeout(500)
+        if log:
+            log.info("atsapply_wd_create", aim=aim, ticked=ticked, replies=replies[:6], said=_wd_said(page))
+    except Exception as exc:  # noqa: BLE001 - mid-navigation: the next round looks again
+        if log:
+            log.info("atsapply_wd_create", error=str(exc)[:160], replies=replies[:6])
+    finally:
+        page.remove_listener("response", heard)
+
+
+def _wd_said(page, email: str = "") -> str:
+    """The message a Workday account page shows (a refusal, "verify your account"), for the log;
+    the operator's address is left out."""
+    try:
+        said = page.evaluate("""() => [...document.querySelectorAll('[data-automation-id=errorMessage], [role=alert], '
+            + '[data-automation-id=inputAlert], [data-automation-id*=alert i]')].filter((e) => e.offsetWidth)
+            .map((e) => (e.innerText || '').trim()).filter((t, i, a) => t && a.indexOf(t) === i).join(' | ')""")
+    except Exception:  # noqa: BLE001 - mid-navigation
+        return ""
+    said = re.sub(r"\s+", " ", said or "")
+    return (said.replace(email, "(email)") if email else said)[:300]
+
+
+def wd_sign_in(page, url: str, log=None) -> str:
+    """From the page after Apply to the form, however this company's Workday asks to be signed in
+    to: Google, or its own account (made with the operator's email and WORKDAY_PASSWORD, or signed
+    in to). One loop: each round the page's state is read and acted on; nothing tried is taken
+    for failed until the page says so, and a route that worked is kept for the company, so the
+    next job there goes straight to it. Returns "form"; "verify" when the company sent an email
+    to confirm the new account; "refused" when it did not take the password (remembered for the
+    company: its next jobs are not tried, see WD_REFUSED); or "login" when it needs the operator otherwise (a Google password
+    or code, or no way in within the limit)."""
+    from src.autofill.facts import load_facts
+
+    tenant, company = _wd_tenant(page.url or url), _wd_company(page.url or url)
+    known = _wd_known(tenant)
+    email, password = str((load_facts().values or {}).get("email") or ""), wd_password()
+    tries: dict[str, int] = {}
+    used = None
+
+    def refused(said: str) -> str:
+        """The password was sent and not taken. A passing fault of the site is not remembered."""
+        if WD_PASSING.search(said) and not WD_WRONG.search(said):
+            return "login"
+        _wd_note_refused(company, password)
+        if log:
+            log.info("atsapply_wd_password_refused", company=company, said=said)
+        return "refused"
+
+    end = time.time() + WD_SIGNIN_LIMIT_S
+    while time.time() < end:
+        state = _wd_state(page)
+        if log:
+            log.info("atsapply_wd_signin", tenant=tenant, state=state, known=known, tries=dict(tries),
+                     said=_wd_said(page, email))
+        if state == "form":
+            if used:
+                _wd_remember(tenant, used)
+            if used == "email":
+                _wd_clear_refused(company)
+            return "form"
+        if state == "verify":
+            _wd_remember(tenant, "email")  # made: the next job here signs in, never creates again
+            return "verify"  # the company's email holds a link to press
+        n = tries.get(state, 0)
+        tries[state] = n + 1
+        google = page.locator("[data-automation-id=GoogleSignInButton]")
+        # Google first wherever it is offered (operator, 2026-12-18), unless this company's own
+        # account is the way in that worked before.
+        if google.count() and google.first.is_visible() and known != "email" and tries.get("google", 0) < 2:
+            tries["google"] = tries.get("google", 0) + 1
+            if not _wd_google(page):
+                return "login"  # Google wants the operator (a password, a code)
+            used = "google"
+            continue
+        if state == "google":
+            return "login"  # only Google here, tried twice, still not in
+        if state == "choose":
+            _safe_click(page.locator("[data-automation-id=SignInWithEmailButton]").first)
+            _wd_settled_after(page, state)
+            continue
+        if not email or not password:
+            return "login"
+        if _wd_is_refused(company):
+            return "refused"
+        if state == "create":
+            if known == "email" or tries.get("signin-sent", 0) == 0 and n >= 1:
+                # The account exists here (known, or creating didn't take): sign in instead.
+                link = page.locator("[data-automation-id=signInLink]")
+                if link.count() and tries.get("to-signin", 0) < 2:
+                    tries["to-signin"] = tries.get("to-signin", 0) + 1
+                    _safe_click(link.first)
+                    _wd_settled_after(page, state)
+                    continue
+            if n >= 2:
+                # Signing in was refused before an account was tried for, and none was made.
+                return refused(_wd_said(page, email)) if tries.get("signin-sent", 0) else "login"
+            _wd_fill(page, "email", email)
+            _wd_fill(page, "password", password)
+            _wd_fill(page, "verifyPassword", password)
+            tick = page.locator("input[data-automation-id=createAccountCheckbox]")
+            if tick.count() and not tick.first.is_checked():
+                _safe_click(tick.first)
+            _wd_press_create(page, log)
+            used = "email"
+            _wd_settled_after(page, state)
+            continue
+        if state == "signin":
+            sent = tries.get("signin-sent", 0)
+            if sent >= 1 and tries.get("create", 0) >= 1:
+                # Create Account was taken without a word, then the sign-in refused (Citi, 2026-12-24:
+                # most likely an older account here with another password). Once is enough: more
+                # tries could lock it.
+                return refused(_wd_said(page, email))
+            if sent >= 1 and known != "email" and tries.get("to-create", 0) == 0 \
+                    and page.locator("[data-automation-id=createAccountLink]").count():
+                # Signing in was refused and no account is known here: one is made (LSEG).
+                tries["to-create"] = 1
+                _safe_click(page.locator("[data-automation-id=createAccountLink]").first)
+                _wd_settled_after(page, state)
+                continue
+            if sent >= 2 or (sent and WD_WRONG.search(_wd_said(page, email))):
+                return refused(_wd_said(page, email))  # said so once: not sent again
+            tries["signin-sent"] = sent + 1
+            _wd_fill(page, "email", email)
+            _wd_fill(page, "password", password)
+            _safe_click(page.locator(WD_SIGNIN).first)
+            used = "email"
+            _wd_settled_after(page, state)
+            continue
+    if page.locator(WD_FORM).count():
+        return "form"
+    if tries.get("signin-sent", 0) and WD_WRONG.search(_wd_said(page, email)):
+        return refused(_wd_said(page, email))
+    return "login"
+
+
+def _wd_enter(page, url: str) -> str:
+    """The job page in English, Apply, Apply Manually, signed in with Google: the form."""
+    if _wd_is_refused(_wd_company(url)):
+        return "refused"  # the site is not even opened
+    try:
+        page.set_extra_http_headers({"Accept-Language": "en-US,en;q=0.9"})
+    except Exception:  # noqa: BLE001
+        pass
+    resp = page.goto(wd_english(url), wait_until="domcontentloaded", timeout=60000)
+    time.sleep(1.5)
+    if WD_DOWN_PAGE.search(page.url or "") or (resp is not None and resp.status in (502, 503, 504)) \
+            or (WD_DOWN.search(_text(page, 3000)) and not page.locator(WD_JOB_SHOWN).count()):
+        return "down"
+    if resp is not None and resp.status in (404, 410):
+        return "closed"
+    # A posting taken down sends you to the company's own careers site (Accenture, 2026-12-18).
+    time.sleep(1.5)
+    if not re.search(r"(^|\.)myworkday(jobs|site)?\.com$", urllib.parse.urlparse(page.url).hostname or ""):
+        return "closed"
+    _wd_wait(page, "[data-automation-id=adventureButton], [data-automation-id=continueButton], " + WD_NEXT
+             + ", [data-automation-id=errorMessage]", 25)
+    _wd_cookies(page)
+    _wd_language(page)
+    text = _text(page, 8000)
+    if WD_APPLIED.search(text):
+        return "applied"
+    if WD_MOVED.search(text):
+        return "moved"
+    if page.locator(WD_FORM).count():
+        return "form"  # a saved application, opened at its step
+    # An application started before: "Continue Application" in place of Apply, a link to its form
+    # (Accenture, 2026-12-18: the bot found no Apply and gave up on its own draft).
+    resume = page.locator("[data-automation-id=continueButton]")
+    apply_btn = page.locator("[data-automation-id=adventureButton]")
+    if resume.count():
+        href = resume.first.get_attribute("href") or ""
+        if href.startswith("http"):
+            page.goto(href, wait_until="domcontentloaded", timeout=60000)
+        else:
+            _wd_click(page, "[data-automation-id=continueButton]")
+        _wd_wait(page, WD_NEXT, 30)
+    elif not apply_btn.count():
+        return "closed" if sites.CLOSED.search(text) or "doesn't exist" in text else "none"
+    else:
+        _wd_click(page, "[data-automation-id=adventureButton]")
+        _wd_wait(page, "[data-automation-id=applyManually], " + WD_NEXT, 20)
+    manual = page.locator("[data-automation-id=applyManually]")
+    if manual.count():
+        # A link to .../apply/applyManually: opened by its address, not clicked (the dialog still
+        # sliding in held the click 10 s, "not stable", on Kraft Heinz).
+        href = manual.first.get_attribute("href") or ""
+        if href.startswith("http"):
+            page.goto(href, wait_until="domcontentloaded", timeout=60000)
+        else:
+            manual.first.click(timeout=10000, force=True)
+        _wd_wait(page, WD_NEXT, 30)
+    if WD_APPLIED.search(_text(page, 8000)):
+        return "applied"
+    if not page.locator(WD_FORM).count():
+        got = wd_sign_in(page, url, log)
+        if got != "form":
+            return got
+        _wd_language(page)
+    _wd_wait(page, WD_FORM, 25)
+    if WD_APPLIED.search(_text(page, 8000)):
+        return "applied"
+    return "form" if page.locator(WD_FORM).count() else "none"
+
+
+_WD_STEP_JS = """() => {
+    const step = document.querySelector('[data-automation-id^="applyFlow"][data-automation-id$="Page"]');
+    if (!step || !step.offsetWidth) return null;
+    const fields = step.querySelectorAll('input, button, textarea, select, [role=listbox], fieldset').length;
+    return [step.getAttribute('data-automation-id'), fields, (step.innerText || '').length].join(':');
+}"""
+
+
+def wd_settle(page, limit_s: float = 25) -> None:
+    """Until Workday's step has drawn: its own section (applyFlow...Page) shown, holding fields or
+    text, and unchanged for 1.5 s. Its grey skeleton first (Accenture's Application Questions,
+    2026-12-18: read while loading, the bot found no button and gave up)."""
+    end = time.monotonic() + limit_s
+    last, since = None, time.monotonic()
+    while time.monotonic() < end:
+        try:
+            sig = page.evaluate(_WD_STEP_JS)
+        except Exception:  # noqa: BLE001 - navigating
+            sig = None
+        if sig != last:
+            last, since = sig, time.monotonic()
+        elif sig and not sig.endswith(":0") and time.monotonic() - since >= 1.5:
+            return
+        time.sleep(0.25)
+
+
+def _wd_step_name(page) -> str:
+    try:
+        return " ".join(page.locator("[data-automation-id=progressBarActiveStep]").all_inner_texts()).strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _wd_moved(page, before: str, limit_s: float = 40) -> bool:
+    """After Next: True once the active step changes; False on an error shown, or the button
+    enabled again for 4 s with no move."""
+    end = time.monotonic() + limit_s
+    idle_since = None
+    while time.monotonic() < end:
+        time.sleep(0.5)
+        now = _wd_step_name(page)
+        if now and now != before:
+            return True
+        try:
+            if page.locator("[data-automation-id=errorMessage]:visible, [data-automation-id=errorBanner]:visible").count():
+                return False
+            btn = page.locator("[data-automation-id=pageFooterNextButton]:visible")
+            ready = btn.count() and btn.first.is_enabled() and not btn.first.get_attribute("aria-disabled") == "true"
+        except Exception:  # noqa: BLE001 - redrawing
+            ready = False
+        if ready:
+            idle_since = idle_since or time.monotonic()
+            if time.monotonic() - idle_since >= 4:
+                return _wd_step_name(page) != before
+        else:
+            idle_since = None
+    return _wd_step_name(page) != before
+
+
+def wd_errors(page) -> list[str]:
+    """Workday's own "Errors Found" list, as shown at the top of a step it refused."""
+    try:
+        found = page.locator("[data-automation-id=errorHeading] li:visible").all_inner_texts()
+    except Exception:  # noqa: BLE001 - redrawing
+        return []
+    return ["Site: " + re.sub(r"\s+", " ", t).strip()[:200] for t in found if t.strip()]
+
+
+#: Extra looks at a Workday step with boxes still empty, before the job is given up.
+WD_LOOKS = 4
+#: Times a Workday step that didn't move on is put right and Next pressed again.
+WD_NEXT_ROUNDS = 3
+
+
+def wd_type_lost(page) -> int:
+    """Text Workday shows but did not take, typed again with real keys: Roche's page heard nothing the
+    userscript put in (2026-12-25). Returns how many boxes."""
+    texts = page.evaluate("() => window.__jabLost ? window.__jabLost() : []")
+    done = 0
+    for i, text in enumerate(texts):
+        box = page.locator(f"[data-jab-lost='{i}']").first
+        try:
+            box.fill("", timeout=3000)
+            box.press_sequentially(text, delay=8, timeout=15000)
+            box.press("Tab", timeout=3000)
+            done += 1
+        except Exception:  # noqa: BLE001 - redrawn meanwhile: the next round sees it
+            continue
+    # A date shown in its parts and refused as empty (Philips' "From", 2026-12-25): each part typed again.
+    parts = page.evaluate(_WD_LOST_DATES_JS)
+    for i, text in enumerate(parts):
+        box = page.locator(f"[data-jab-lost-date='{i}']").first
+        try:
+            box.focus(timeout=3000)
+            box.press("Backspace", timeout=3000)
+            box.press_sequentially(text, delay=60, timeout=5000)
+            if i + 1 == len(parts):
+                box.press("Tab", timeout=3000)
+            done += 1
+        except Exception:  # noqa: BLE001
+            continue
+    return done
+
+
+#: The parts of each date Workday refuses as empty while showing it, marked; returns their digits.
+_WD_LOST_DATES_JS = """() => {
+    document.querySelectorAll('[data-jab-lost-date]').forEach(e => e.removeAttribute('data-jab-lost-date'));
+    const out = [];
+    for (const err of document.querySelectorAll('[data-automation-id=inputAlert]')) {
+        if (!/required and must have a value/i.test(err.textContent)) continue;
+        const field = err.closest('[data-automation-id^="formField-"]');
+        for (const e of field ? field.querySelectorAll('input[role=spinbutton]') : []) {
+            const v = e.value || e.getAttribute('aria-valuetext') || '';
+            if (!/^\\d+$/.test(v)) continue;
+            e.setAttribute('data-jab-lost-date', String(out.length));
+            out.push(/Year/.test(e.getAttribute('data-automation-id') || '') ? v : v.padStart(2, '0'));
+        }
+    }
+    return out; }"""
+
+
+def _wd_press_again(page, step: str) -> bool:
+    """Next pressed once more where the first press did nothing and no error shows: a list still open
+    takes the first press only to close (Intel's disability list, 2026-12-24). The step and the
+    button's words are read in the same breath as the press: on Review the same button is Submit."""
+    return bool(page.evaluate("""step => {
+        const now = [...document.querySelectorAll('[data-automation-id=progressBarActiveStep]')]
+            .map(e => e.innerText).join(' ').trim();
+        const b = document.querySelector('[data-automation-id=pageFooterNextButton]');
+        if (!step || now !== step || !b || b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
+        if (/review/i.test(now) || !/^\\s*(save and continue|next|continue)\\s*$/i.test(b.innerText || '')) return false;
+        b.click(); return true;
+    }""", step))
+
+
+def wd_footer(page, site):
+    """Workday's own footer button: Submit on the last step, else Next (Save and Continue)."""
+    btn = page.locator("[data-automation-id=pageFooterNextButton]:visible")
+    if not btn.count():
+        return None, None
+    text = (btn.first.inner_text() or "").strip()
+    return (btn.first, None) if site.submit.search(text) else (None, btn.first)
+
+
+def wd_open_sections(page, log, job_id: str) -> bool:
+    """Workday's My Experience shows Work Experience and Education only as an "Add" button when
+    empty: nothing was sent (PUMA's review: "Work Experience: No Response"; Accenture's
+    "Education: No Response", 2026-12-18). Each empty one gets one entry opened for the userscript
+    to fill. True when one was opened."""
+    opened = False
+    for title in ("Work Experience", "Education"):
+        group = page.locator("[role=group][aria-labelledby]").filter(
+            has=page.locator("h4", has_text=re.compile(rf"^\s*{title}\s*$", re.I)))
+        if not group.count():
+            continue
+        group = group.first
+        if group.locator("[role=group][aria-labelledby$='-panel']").count():
+            continue  # it has an entry already
+        add = group.locator("[data-automation-id=add-button]:visible")
+        if not add.count():
+            continue
+        try:
+            add.first.click(timeout=5000)
+        except Exception:  # noqa: BLE001
+            add.first.evaluate("e => e.click()")
+        try:
+            group.locator("input").first.wait_for(timeout=8000)
+        except Exception:  # noqa: BLE001
+            pass
+        log.info("atsapply_workday_section_opened", job_id=job_id, section=title)
+        opened = True
+    return opened
+
+
+#: The upload box and the files listed under a heading for the resume ("Resume/CV", "Upload your CV",
+#: "Curriculum Vitae"), each marked for the bot. Never the box for a cover letter or other documents.
+#: Returns {box, listed}: is there such a box; is the file (``stem``) listed under such a heading.
+_WD_RESUME_JS = """(stem) => {
+    const names = (e) => { const g = e.closest('[role=group][aria-labelledby], [data-automation-id^="formField-"]');
+        if (!g) return '';
+        const by = (g.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean);
+        const said = by.map(i => (document.getElementById(i) || {}).textContent || '').join(' ');
+        const head = said.trim() ? '' : ((g.querySelector('h2, h3, h4, h5, legend, label') || {}).textContent || '');
+        return [...by, g.getAttribute('data-automation-id') || '', said, head].join(' ').replace(/[-_\\/]+/g, ' '); };
+    // Workday's own name for the box, whatever its heading: Philips' and Syneos' sit in an unnamed wrapper,
+    // under "Upload a file" (2026-12-25).
+    const cv = (e) => !!e.closest('[data-fkit-id^="resumeAttachments--"]')
+        || /(^|[^a-z])(resume|r\u00e9sum\u00e9|cv|curriculum vitae|lebenslauf)(?![a-z])/i.test(names(e));
+    document.querySelectorAll('[data-jab-resume]').forEach(e => e.removeAttribute('data-jab-resume'));
+    const box = [...document.querySelectorAll('input[data-automation-id=file-upload-input-ref]')].find(cv);
+    if (box) box.setAttribute('data-jab-resume', '1');
+    const listed = [...document.querySelectorAll('[data-automation-id=file-upload-item]')]
+        .some(e => (e.textContent || '').includes(stem) && cv(e));
+    return {box: !!box, listed}; }"""
+
+
+def wd_resume_on_review(page, limit_s: float = 8) -> bool:
+    """Workday's Review names the attached resume: for an application whose earlier steps, saved
+    before, this run never passed through."""
+    stem = settings.resume_filename.rsplit(".", 1)[0]
+    end = time.monotonic() + limit_s
+    while True:
+        if stem and stem in _text(page, 60000):
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.5)
+
+
+def wd_resume(page, job_id: str, log) -> tuple[str, str] | None:
+    """Workday's Resume/CV box (on My Experience): the tailored PDF, once. The bot puts it in the
+    box's own file input; Workday lists each upload ("Successfully Uploaded!") and keeps every copy,
+    so a page already listing it gets none (3 copies in one Accenture application, 2026-12-18).
+
+    None: no such box on this step. ("attached", fingerprint): this job's PDF went in and Workday
+    lists it. ("unread", why): listed before this run came to it. ("failed", why): not in, so the
+    application must not go on without it (#353)."""
+    # Only the Resume/CV section's box: PUMA's questions page has a second one ("cover letter or
+    # other documents"), which got the resume as well (2026-12-18).
+    stem = settings.resume_filename.rsplit(".", 1)[0]
+    found = page.evaluate(_WD_RESUME_JS, stem)
+    listed = page.locator("[data-automation-id=file-upload-item]").filter(has_text=stem)
+    if found["listed"] or (found["box"] and listed.count()):
+        return "unread", "already listed on this job's saved application"
+    if not found["box"]:
+        return None
+    put = _upload_resume(page, job_id, selector="input[data-jab-resume]")
+    for _ in range(30 if put else 4):
+        if page.locator("[data-automation-id=file-upload-item]").filter(has_text=stem).filter(
+                has_text=re.compile(r"successfully uploaded", re.I)).count():
+            log.info("atsapply_workday_resume", job_id=job_id, resume=put)
+            return ("attached", put) if put else ("unread", "listed, but the upload reported an error")
+        time.sleep(0.5)
+    log.warning("atsapply_workday_resume_not_listed", job_id=job_id)
+    return "failed", "Workday doesn't list the tailored resume after the upload"
+
+
+WD_SKILLS = 8  # most added to one form
+#: Words a skill's name may carry or not and stay the same skill ("Spark", "Apache Spark").
+_SKILL_EXTRAS = frozenset("apache amazon aws microsoft google programming language software".split())
+
+
+def _same_skill(a: str, b: str) -> bool:
+    from src.autofill.matcher import norm
+
+    x, y = norm(a).split(), norm(b).split()
+    return x == y or bool(set(x) - _SKILL_EXTRAS) and set(x) - _SKILL_EXTRAS == set(y) - _SKILL_EXTRAS
+
+
+def wd_skills(page, job: dict, log) -> list[str]:
+    """Workday's Skills box when the company requires one ("Type to Add Skills", Genpact,
+    2026-12-24: left empty, the step refused): the advert's skills the operator's bullets name,
+    each searched and picked only when Workday lists that very skill. Returns those added."""
+    box = page.locator('[data-automation-id=formField-skills] input[data-uxi-widget-type=selectinput]')
+    if not box.count() or box.first.get_attribute("aria-required") != "true":
+        return []
+    field = page.locator("[data-automation-id=formField-skills]").first
+    chips = field.locator("[data-automation-id=selectedItem]")
+    if chips.count():
+        return []
+    from src.autoapply import drafts
+
+    box, added, end = box.first, [], time.monotonic() + 60
+    options = page.locator("[data-automation-id=promptOption]:visible, [role=option]:visible")
+    for skill in drafts.proven_skills(job["job_id"], job.get("company") or ""):
+        if len(added) >= WD_SKILLS or time.monotonic() > end:
+            break
+        try:
+            before = chips.count()
+            box.click(timeout=4000)
+            box.fill(skill)
+            box.press("Enter")
+            hit = None
+            for _ in range(8):
+                page.wait_for_timeout(400)
+                if chips.count() > before:
+                    break  # the only match: Workday picks it on Enter
+                hit = next((i for i, t in enumerate(options.all_inner_texts()[:60]) if _same_skill(t, skill)), None)
+                if hit is not None:
+                    options.nth(hit).click(timeout=3000)
+                    page.wait_for_timeout(400)
+                    break
+            if chips.count() > before:
+                label = chips.last.locator("[data-automation-id=promptOption]")
+                got = (label.first if label.count() else chips.last).inner_text()
+                if _same_skill(got, skill):
+                    added.append(skill)
+                else:  # Workday picked something else by itself: taken out again
+                    chips.last.locator("[data-automation-id=DELETE_charm]").first.click(timeout=3000)
+            if box.input_value():
+                box.fill("")
+        except Exception as exc:  # noqa: BLE001 - the next skill
+            log.info("atsapply_workday_skill_failed", skill=skill, error=str(exc)[:120])
+    try:
+        box.press("Escape")
+        box.evaluate("e => e.blur()")
+    except Exception:  # noqa: BLE001
+        pass
+    log.info("atsapply_workday_skills", job_id=job["job_id"], added=added)
+    return added
+
+
+def _is_essay(d: dict) -> bool:
+    from src.autoapply import drafts
+
+    q = {"question": d.get("question") or "", "options": d.get("options") or [], "type": d.get("type") or ""}
+    return drafts.kind(q) == "essay"
+
+
+def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
+    """Each ask but an essay answered by the AI (drafts.draft: saved answers, profile, resume;
+    one of the form's options), so the userscript fills it on its next pass (_RUN_ANSWERS). It is
+    also saved as far as it holds (drafts.scope): for every form, for this company only, or, when it
+    depends on this job or its place, not at all. A doubt (a rule's answer already in the box, not
+    yet trusted) goes as it stands and is never saved: "No sponsorship needed", unsure because the
+    job named no place, would answer for a job abroad. Returns the asks answered."""
+    from src.autoapply import drafts
+    from src.autofill.learn import record_submission
+
+    done, rows = [], []
+    for d in asks:
+        question = (d.get("question") or "").strip()
+        if not question:
+            continue
+        q = {"question": question, "options": [str(o) for o in d.get("all_options") or d.get("options") or []],
+             "type": d.get("type") or "", "section": d.get("section") or "",
+             "company": job.get("company"), "jobs": [job["job_id"]]}
+        k = drafts.kind(q)
+        if k == "essay":
+            continue  # the operator's own words (bullets)
+        if d.get("doubt") and d.get("answer") not in (None, "", []):
+            done.append(d)
+            log.info("atsapply_doubt_kept", job_id=job["job_id"], question=question[:120], answer=str(d["answer"])[:80])
+            continue
+        got = drafts.draft(q, job) if k else None
+        answer = got.get("answer") if got else None
+        if answer in (None, "", []):
+            log.info("atsapply_ai_skipped", job_id=job["job_id"], question=question[:120], kind=k,
+                     options=q["options"][:12], type=q["type"])
+            continue
+        holds = drafts.scope(question, answer, job, url)
+        if holds == "company" and not job.get("company"):
+            holds = "job"  # no company to keep it for
+        if holds != "job":
+            rows.append({"question": question, "value": answer, "options": q["options"],
+                         "type": q["type"] or ("radio" if q["options"] else "text"), "source": "", "filled": None,
+                         "asked": True, "by": "llm", "company_only": holds == "company"})
+        _RUN_ANSWERS.append({"question": question, "value": answer})
+        d["ai_answer"] = answer
+        done.append(d)
+        log.info("atsapply_ai_answered", job_id=job["job_id"], question=question[:120], answer=str(answer)[:80], holds=holds)
+    if rows:
+        record_submission(rows, url, job={"company": job.get("company")} if job.get("company") else None)
+    return done
+
+
+def _holds(shown, want) -> bool:
+    """A box shows this answer: the same words, or the site's longer form of it ("Pune" picked as
+    "Pune, Maharashtra, India"); several picks, exactly those."""
+    from src.autofill.matcher import norm
+
+    got = {norm(str(x)) for x in (shown if isinstance(shown, list) else [shown])} - {""}
+    asked = {norm(str(x)) for x in (want if isinstance(want, list) else [want])} - {""}
+    if not got or not asked:
+        # An empty box, or words norm() leaves nothing of (another script): compared as they are.
+        return bool(shown) and str(shown).strip() == str(want).strip()
+    if got == asked:
+        return True
+    if len(got) != 1 or len(asked) != 1:
+        return False
+    g, a = got.pop(), asked.pop()
+    if re.fullmatch(r"\d+( \d+)*", a) or re.fullmatch(r"\d+( \d+)*", g):  # "1" is not "1 5", nor "10"; "15" is "15 days"
+        return bool(re.fullmatch(rf"{re.escape(g)} [a-z ]+", a) or re.fullmatch(rf"{re.escape(a)} [a-z ]+", g))
+    return g.startswith(a + " ")
+
+
+def put_answers(page, job_id: str, answered: list[dict], read_again, log) -> list[dict]:
+    """The AI's answers into their boxes, over the bot's own guess where it had made one (a filled
+    box is otherwise left alone: the answer was saved and the guess was sent). Each box is then
+    read: returns the questions whose box does not hold the answer, to be asked. ``read_again``
+    reads and fills SmartRecruiters' and SuccessFactors' own components, returning what they still
+    ask; their asks carry "component"."""
+    mine = [d for d in answered if "ai_answer" in d]  # a doubt is in its box already
+    given = [{"question": d.get("question") or "", "value": d["ai_answer"], "at": d.get("at") or 0}
+             for d in mine if not d.get("component")]
+    out: list[dict] = []
+    for look in range(2):  # a pick still under way, or lost to a redraw: once more
+        done = page.evaluate("() => window.__jabPasses || 0")
+        page.evaluate("(a) => window.__jabRescan && window.__jabRescan(true, a)", given)
+        wait_filled(page, after=done)
+        shown = page.evaluate("(a) => window.__jabShows ? window.__jabShows(a) : a.map(() => [])", given)
+        out = []
+        for g, d, boxes in zip(given, [d for d in mine if not d.get("component")], shown, strict=True):
+            # On the page no more: nothing to ask, unless a guess went in there.
+            if not all(_holds(b, g["value"]) for b in boxes) or (not boxes and d.get("answer") is not None):
+                out.append(d)
+        if not out:
+            break
+    # Answered and in: a form drawn in one page (Workday) keeps its list from step to step.
+    left = [d.get("question") for d in out]
+    page.evaluate("(qs) => { window.__jabFallbacks = (window.__jabFallbacks || []).filter((x) => !qs.includes(x.question)); }",
+                  [g["question"] for g in given if g["question"] not in left])
+    parts = [d for d in mine if d.get("component")]
+    if parts:
+        still = {_asked_as(d.get("question") or "") for d in read_again()}
+        out += [d for d in parts if _asked_as(d.get("question") or "") in still]
+    for d in out:
+        said = ", ".join(map(str, d["ai_answer"])) if isinstance(d["ai_answer"], list) else str(d["ai_answer"])
+        log.info("atsapply_answer_not_in", job_id=job_id, question=(d.get("question") or "")[:120], answer=said[:80])
+        # With a note it goes to the operator as a box that can't be filled, not to the AI again.
+        d["answer"], d["note"] = d["ai_answer"], f"The answer “{said[:80]}” didn't go into the form's box"
+    return out
+
+
+PRACTICE_ONLY = Path(__file__).resolve().parents[2] / "data" / "atsapply" / "practice_only.txt"
+
+
+def practice_only(job_id: str) -> None:
+    """This job's saved application holds placeholders: it is never sent."""
+    if not is_practice_only(job_id):
+        PRACTICE_ONLY.parent.mkdir(parents=True, exist_ok=True)
+        with PRACTICE_ONLY.open("a", encoding="utf-8") as f:
+            f.write(job_id + "\n")
+
+
+def is_practice_only(job_id: str) -> bool:
+    return PRACTICE_ONLY.exists() and job_id in PRACTICE_ONLY.read_text(encoding="utf-8").split("\n")
+
+
+def placeholders(page, job_id: str, asks: list[dict], kept: list[dict], log) -> list[dict]:
+    """A placeholder in each question's box, and the question kept for the operator. Returns those
+    whose box took none: the run stops there."""
+    from src.autofill.matcher import norm
+
+    put = []
+    for d in asks:
+        opts = [str(o) for o in d.get("all_options") or d.get("options") or [] if norm(str(o)) not in ("", "select one", "select")]
+        value = opts[0] if opts else ("1" if (d.get("type") or "") == "number" else "To be confirmed")
+        kept.append({k: v for k, v in d.items() if k != "ai_answer"})
+        put.append({**d, "ai_answer": value})
+        _RUN_ANSWERS.append({"question": d.get("question") or "", "value": value})
+    log.info("atsapply_placeholders", job_id=job_id, questions=[(d.get("question") or "")[:80] for d in asks])
+    return put_answers(page, job_id, put, lambda: [], log)
+
+
 #: Most pages a form in steps may have before its Submit.
 MAX_STEPS = 5
 NEXT = re.compile(r"^\s*(next|continue|next step|save and continue|save & continue|proceed)\s*$", re.I)
@@ -1822,8 +2928,19 @@ def find_next(page):
 def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
     """Apply to one job (``job``: job_id, site, url, apply_url). Never guesses. The outcome says
     which résumé the form carried (``resume``, #353)."""
+    if not dry_run and is_practice_only(job["job_id"]):
+        return Outcome("skipped", "a practice run left placeholders in this application")
     note: dict = {}
-    outcome = _apply(page, job, dry_run=dry_run, log=log, note=note)
+    _RUN_ANSWERS.clear()
+    said = None
+    try:
+        outcome = _apply(page, job, dry_run=dry_run, log=log, note=note)
+    except Exception as exc:  # noqa: BLE001 - passed on, unless its text holds a password
+        said = _scrub(str(exc))
+        if said == str(exc):
+            raise
+    if said is not None:
+        raise RuntimeError(said)  # outside the except: the first error isn't carried along
     outcome.resume = note.get("resume", "")
     return outcome
 
@@ -1834,8 +2951,24 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
     if site is None:
         return Outcome("skipped", f"{job['site']} is not a site the ATS bot knows")
     state = _open_form(page, site, job["apply_url"])
+    if state == "down":
+        return Outcome("error", "the site is down (Workday service interruption); try later", _shot(page, job_id, "down"))
     if state == "closed":
         return Outcome("closed", "the site says the job is closed", _shot(page, job_id, "closed"))
+    if state == "applied":
+        return Outcome("applied", "the site says this job was already applied for", _shot(page, job_id, "already-applied"))
+    if state == "moved":
+        return Outcome("closed", "the company takes applications elsewhere now, not on this Workday site",
+                       _shot(page, job_id, "moved"))
+    if state == "verify":
+        return Outcome("login", "the account is made: press the link in the company's email to confirm it, then it can apply",
+                       _shot(page, job["job_id"], "verify"))
+    if state == "refused":
+        company = _wd_company(job["apply_url"])
+        return Outcome("login", "the company's Workday refused the bot's password (an older account there may have another): "
+                       f"its jobs are skipped, so the account is not locked. Reset that password to the bot's, then delete "
+                       f"\"{company}\" under \"{WD_REFUSED}\" in data/atsapply/workday_accounts.json; or change WORKDAY_PASSWORD",
+                       _shot(page, job_id, "refused"))
     if state == "login":
         return Outcome("login", "the site wants an account before applying", _shot(page, job_id, "login"))
     if state == "none":
@@ -1862,16 +2995,29 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
         page.expose_function("__jabRequest", _forward_ats)
     except Exception:  # noqa: BLE001 - already exposed on this page
         pass
-    _inject(page, job_id)
+    workday = sites.kind(job["site"]) == "workday"
+    _inject(page, job_id, no_files=workday)
     wait_filled(page)
     # A form in steps (SmartRecruiters: details, then the company's questions): each page is filled
     # and checked like a one-page form, then "Next"; Submit only on the last one.
-    for step in range(MAX_STEPS):
+    for step in range(WD_MAX_STEPS if sites.kind(job["site"]) == "workday" else MAX_STEPS):
         lever_location(page, log)
         if step == 0 and sites.kind(job["site"]) == "smartrecruiters":
             time.sleep(3)  # the resume is read, its entries opened
             smartrecruiters_finish(page, log)
             wait_filled(page, limit_s=15, quiet_s=3)
+        if workday:
+            wd_settle(page)
+            if wd_open_sections(page, log, job_id):
+                done = page.evaluate("() => window.__jabPasses || 0")
+                page.evaluate("() => window.__jabRescan && window.__jabRescan()")
+                wait_filled(page, after=done)
+            wd_skills(page, job, log)
+            got = wd_resume(page, job_id, log)
+            if got and got[0] == "failed":
+                return _fail(page, job, "resume", "skipped", "the tailored resume did not upload", [got[1]])
+            if got and not (got[0] == "unread" and note.get("resume")):  # a step seen again keeps its first word
+                note["resume"] = " ".join(got) if got[0] == "attached" else got[0]
         if problems(page) + empty_required(page):
             # A form that redraws itself after the upload (Workable reads the resume, Greenhouse
             # reveals follow-ups) can be caught mid-change: let the userscript's next pass settle
@@ -1879,11 +3025,12 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             time.sleep(3)
             wait_filled(page, limit_s=20, quiet_s=4)
         fallbacks = page.evaluate("() => window.__jabFallbacks || []")
-        if sites.kind(job["site"]) in ("smartrecruiters", "successfactors"):
+        read_parts = {"smartrecruiters": smartrecruiters_questions,
+                      "successfactors": successfactors_questions}.get(sites.kind(job["site"]))
+        if read_parts:
             # Its question components: read and filled here; the userscript saw them without words.
             fallbacks = [d for d in fallbacks if (d.get("question") or "").strip()]
-            extra = (smartrecruiters_questions if sites.kind(job["site"]) == "smartrecruiters"
-                     else successfactors_questions)(page, job_id, log)
+            extra = [dict(d, component=True) for d in read_parts(page, job_id, log)]
             seen = {(d.get("question") or "").strip().lower() for d in extra}
             fallbacks = [d for d in fallbacks if (d.get("question") or "").strip().lower() not in seen]
             fallbacks += [d for d in extra if not d.get("doubt")]
@@ -1897,6 +3044,12 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
         if captcha(page):
             return Outcome("captcha", "the site shows a CAPTCHA", record_failure(page, job_id, "captcha", "CAPTCHA before Submit",
                                                                                  job_url=job.get("url", "")))
+        # Looked for in everything asked and left empty, before any answer is worked out for it.
+        human = next((q for q in [d.get("question") or "" for d in fallbacks + doubts] + empty_required(page)
+                      if sites.HUMAN_CHECK.search(q)), None)
+        if human is not None:
+            return Outcome("captcha", "the form asks a person to show they are not a bot",
+                           _shot(page, job_id, "human-check"), [human[:200]])
         # A role that needs a US security clearance or US citizenship (DoD, government contractors):
         # the operator can't honestly get through it, so it is skipped, not asked (#290).
         clearance = next((q for q in [d.get("question") or "" for d in fallbacks + doubts] + [_text(page, 30000)]
@@ -1905,14 +3058,57 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             return Outcome("ineligible", "needs a US security clearance or US citizenship",
                            _shot(page, job_id, "ineligible"), [clearance[:200]])
         asks = (fallbacks if bool(cfg().get("ask_unknown", True)) else []) + doubts
+        if asks and bool(cfg().get("ai_answers", True)):
+            # The AI answers every question but an essay itself (operator, 2026-12-18: "other
+            # questions should be answered by AI on its own ... that's the whole point"): from the
+            # saved answers, the profile and the resume, one of the form's own options. Kept with
+            # the saved answers (by "llm"), filled, and never asked. Essays still go to Telegram.
+            answered = ai_answer(asks, job, page.url, log)
+            if answered:
+                # The boxes asked about were seen already: looked at again, now with an answer
+                # (JLL 2026-12-18: answered, saved, and left empty). A question leaves the asks
+                # only once its box holds the answer.
+                stuck = put_answers(page, job_id, answered, lambda: [
+                    d for d in read_parts(page, job_id, log) if not d.get("doubt")] if read_parts else [], log)
+                doubts = [d for d in doubts if not _is_essay(d)]
+                fallbacks = [d for d in page.evaluate("() => window.__jabFallbacks || []")
+                             if (d.get("question") or "").strip()] if not read_parts \
+                    else [d for d in fallbacks if d not in answered]
+                asks = [d for d in (fallbacks if bool(cfg().get("ask_unknown", True)) else []) + doubts
+                        if (d.get("question") or "").strip().lower() not in {(x.get("question") or "").strip().lower() for x in answered}] + stuck
+            else:
+                asks = [d for d in asks if not d.get("doubt") or _is_essay(d)]
+        if asks and dry_run and os.environ.get("JAB_PRACTICE_THROUGH"):
+            # A practice run that goes on to the last step (operator, 2026-12-25): every step's questions in one
+            # run, not one step's per run. Placeholders stay in the site's saved application: never sent.
+            practice_only(job_id)
+            kept = note.setdefault("unanswered", [])
+            asks = kept if placeholders(page, job_id, asks, kept, log) else []
         if asks:
             # Unknown questions and unconfirmed answers: never sent. The job waits for the operator.
             for d in asks:
                 d["shot"] = question_shot(page, job_id, d.get("question") or "")
+            blind = [d.get("question") or "" for d in asks
+                     if (d.get("type") or "") in ("combobox", "select") and not d.get("options")]
+            if blind:  # a list whose options weren't read: the page kept, to fix the reading
+                record_failure(page, job_id, "options-unread", "a list's options were not read", blind, job.get("job_url") or "")
             return Outcome("waiting", f"{len(asks)} question(s) need your answer on Telegram",
                            _shot(page, job_id, "waiting"), [d.get("question") or "" for d in asks],
                            [f"{(d.get('question') or '')[:90]} → {d.get('answer') if d.get('answer') is not None else '(no guess)'}" for d in asks], asks=asks)
         left = problems(page) + empty_required(page)
+        if left and workday:
+            # A pick still under way when the page was judged (Nike's "Are you willing to relocate?" was
+            # left with its list open, 2026-12-24): one more look before the job is given up.
+            # A long list on a slow page can need more than one (The Hartford's "How Did You Hear" was filled
+            # seconds after it was given up, 2026-12-25).
+            log.info("atsapply_second_look", job_id=job_id, left=left[:3])
+            for _ in range(WD_LOOKS):
+                done = page.evaluate("() => window.__jabPasses || 0")
+                page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
+                wait_filled(page, after=done)
+                left = problems(page) + empty_required(page)
+                if not left:
+                    break
         if left:
             return _fail(page, job, "unanswered", "skipped", "a question has no stored answer", left)
         if step == 0 and resume_attached(page, settings.resume_filename) is False \
@@ -1920,7 +3116,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             _upload_resume(page, job["job_id"])
         if step == 0 and resume_attached(page, settings.resume_filename) is False:
             return _fail(page, job, "resume", "skipped", "the tailored resume did not upload")
-        if step == 0:
+        if step == 0 and not workday:  # Workday's box comes on a later step: wd_resume, above
             # Which résumé is in the box, by its content (#353): another job's never goes out.
             seen, detail = resume_check(page, job_id)
             note["resume"] = f"{seen} {detail}" if seen in ("verified", "attached") else seen
@@ -1936,6 +3132,16 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 if nxt is not None or find_button(page, site.submit) is not None:
                     break
                 time.sleep(0.75)
+        if workday:
+            wd_settle(page, limit_s=10)
+            lost = page.evaluate("() => window.__jabRetype ? window.__jabRetype() : 0")
+            if lost:  # shown in the box, but not in Workday's own copy of the form (Philips' School)
+                log.info("atsapply_workday_retyped", job_id=job_id, step=step + 1, boxes=lost)
+                if typed := wd_type_lost(page):
+                    log.info("atsapply_workday_typed", job_id=job_id, step=step + 1, boxes=typed)
+            submit, nxt = wd_footer(page, site)
+            if submit is not None:
+                break
         # A SuccessFactors step with "Next" is not the last: no waiting for a Submit it doesn't have.
         submit = wait_for_button(page, site.submit) if nxt is None else None
         if submit is not None:
@@ -1944,6 +3150,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
         if nxt is None:
             break
         url_before, fields_before = page.url, page.evaluate(_FIELDS_SIG_JS)
+        step_before = _wd_step_name(page) if workday else None
         if sites.kind(job["site"]) == "successfactors":
             _sf_unstick(page)
         try:
@@ -1951,21 +3158,82 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
         except Exception:  # noqa: BLE001 - covered (a busy layer, the bot's own panel): clicked from inside
             nxt.evaluate("e => e.click()")
         log.info("atsapply_next_page", job_id=job_id, step=step + 1)
+        if workday:
+            # Workday saves the step first (its button greyed): moved on once the progress bar
+            # shows the next step; refused only on its error, or the button back with no move
+            # (Accenture, 2026-12-18: judged at 2.5 s, mid-save, as "refused").
+            moved = _wd_moved(page, step_before)
+            if not moved and any(sites.CLOSED.search(e) for e in wd_errors(page)):
+                # Taken down while it was being filled: "the job is no longer posted" (Genpact, 2026-12-24).
+                return Outcome("closed", "the site says the job is closed", _shot(page, job_id, "closed"))
+            for _ in range(WD_NEXT_ROUNDS):
+                if moved:
+                    break
+                why = problems(page)
+                if why or wd_errors(page):
+                    # Refused for a field (a draft's How Did You Hear looked answered and was left; JLL
+                    # 2026-12-18): Workday draws it again with its error, a pass fills it, Next again.
+                    # More than once: Philips' page showed no error on the first press, then two at once,
+                    # for a date and the resume it had dropped (2026-12-25).
+                    done = page.evaluate("() => window.__jabPasses || 0")
+                    page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
+                    wait_filled(page, after=done)
+                    page.evaluate("() => window.__jabRetype ? window.__jabRetype() : 0")
+                    if typed := wd_type_lost(page):
+                        log.info("atsapply_workday_typed", job_id=job_id, step=step + 1, boxes=typed)
+                    got = wd_resume(page, job_id, log)
+                    if got and got[0] == "failed":
+                        return _fail(page, job, "resume", "skipped", "the tailored resume did not upload", [got[1]])
+                    if got and got[0] == "attached":
+                        note["resume"] = " ".join(got)
+                # The page may have moved on by itself meanwhile, and on Review the same button is
+                # Submit: pressed only while the step and the button's words are still the same.
+                pressed = _wd_press_again(page, step_before)
+                if pressed:
+                    log.info("atsapply_next_again", job_id=job_id, step=step + 1, why=why[:3] or ["no move, no error"])
+                moved = _wd_moved(page, step_before)
+                if not pressed and not moved:
+                    break
+            if not moved:
+                return _fail(page, job, "next-refused", "skipped", "the site refused the form",
+                             wd_errors(page) + problems(page) + empty_required(page))
         time.sleep(2.5)
         try:
             page.wait_for_load_state("networkidle", timeout=10000)
         except Exception:  # noqa: BLE001
             pass
-        if page.url == url_before and page.evaluate(_FIELDS_SIG_JS) == fields_before:
+        if not workday and page.url == url_before and page.evaluate(_FIELDS_SIG_JS) == fields_before:
             # Still the same page: it refused to move on (a box it wants is empty).
             return _fail(page, job, "next-refused", "skipped", "the site refused the form",
                          problems(page) + empty_required(page))
         if page.evaluate("() => !window.__jabAutoApply"):
-            _inject(page, job_id)  # a new document: the userscript again
-        wait_filled(page)
+            _inject(page, job_id, no_files=workday)  # a new document: the userscript again
+            wait_filled(page)
+        else:
+            # The same document, the next step drawn in it (Workday): a pass over this step, and
+            # the wait is for that pass, not one from the step before (Accenture's "I accept." box
+            # was left as the wait ended at once on page 4, 2026-12-18).
+            if workday:
+                wd_settle(page)
+            done = page.evaluate("() => window.__jabPasses || 0")
+            page.evaluate("() => window.__jabRescan && window.__jabRescan()")
+            wait_filled(page, after=done)
     if submit is None:
         return _fail(page, job, "no-submit", "error", "no Submit button found")
+    if workday and not note.get("resume"):
+        # No step this run went through held it: a saved application opened past My Experience shows
+        # it on Review. Shown nowhere, nothing is sent (the box may go by a name not known here).
+        if not wd_resume_on_review(page):
+            return _fail(page, job, "no-resume", "skipped", "no resume is attached to the application: no step had a "
+                         "resume box the bot knows, and the review page names none")
+        note["resume"] = "unread"
     review, review_text = record_review(page, job_id)
+    if dry_run and note.get("unanswered"):
+        asks = note["unanswered"]
+        return Outcome("waiting", f"{len(asks)} question(s) need your answer, found on every step", _shot(page, job_id, "waiting"),
+                       [d.get("question") or "" for d in asks], asks=asks)
+    if not dry_run and is_practice_only(job_id):  # asked again right before the press
+        return Outcome("skipped", "a practice run left placeholders in this application")
     if dry_run:
         submit.scroll_into_view_if_needed()
         return Outcome("dry_run", "filled; stopped before Submit", _shot(page, job_id, "ready-to-submit"),

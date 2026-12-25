@@ -48,13 +48,13 @@ MAX_REFUSALS = 6  # refusals naming a newly required field, not counted as tries
 RETRY_STATUSES = ("skipped", "error")
 LABELS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "workable": "Workable",
           "smartrecruiters": "SmartRecruiters", "keka": "Keka", "bamboohr": "BambooHR", "recruitee": "Recruitee",
-          "rippling": "Rippling", "successfactors": "SuccessFactors"}
+          "rippling": "Rippling", "successfactors": "SuccessFactors", "workday": "Workday"}
 
 
 #: Each site's port pair is cdp_port / cdp_relay_port + 2 x its place here (fixed: a site
 #: keeps its ports and profile whatever ``sites`` lists). New sites go at the end.
 SITE_ORDER = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters", "keka", "bamboohr", "recruitee",
-              "rippling", "successfactors")
+              "rippling", "successfactors", "workday")
 
 
 #: Every page in the ATS Edges: window.open does nothing; a target="_blank" link does nothing,
@@ -141,21 +141,50 @@ def candidates(tried: dict, waiting: dict, *, now: datetime | None = None) -> li
     kinds = [f"ats:{s}" for s in cfg().get("sites") or []]
     if not kinds:
         return []
+    fronts = ["ats:phenom"] if "ats:workday" in kinds and "ats:phenom" not in kinds else []
     with session_scope() as s:
         rows = s.execute(
             select(Applied.job_id, Applied.final_score, Applied.built_at, AllJobs.role, AllJobs.company,
                    AllJobs.job_url, AllJobs.job_url_direct, AllJobs.site, AllJobs.location)
             .join(AllJobs, AllJobs.job_id == Applied.job_id)
-            .where(AllJobs.site.in_(kinds), Applied.user_status == "pending", Applied.built_at >= since)
+            .where(AllJobs.site.in_(kinds + fronts), Applied.user_status == "pending", Applied.built_at >= since)
             .order_by(Applied.built_at.desc(), Applied.final_score.desc().nullslast())
         ).all()
+        rows = [r for r in rows if sites.routed(r.site, r.job_url_direct) in kinds]
+        known = [] if not any(sites.routed(r.site, r.job_url_direct) == "ats:workday" for r in rows) else s.execute(
+            select(Applied.job_id, Applied.user_status, AllJobs.job_url, AllJobs.job_url_direct, AllJobs.site)
+            .join(AllJobs, AllJobs.job_id == Applied.job_id)
+            .where(AllJobs.site.in_(["ats:workday", "ats:phenom"]))).all()
+    rows = _one_each(rows, known, {**tried, **waiting})
     # Jobs in mainland China are skipped (operator, 2026-12-10).
     return [job_of(r) for r in rows if r.job_id not in tried and r.job_id not in waiting and r.job_url
             and not sites.in_china(getattr(r, "location", None))]
 
 
+def _one_each(rows: list, known: list, handled: dict) -> list:
+    """One Workday job matched twice (Abbott's own board and its Phenom front, 2026-12-22) is applied
+    to once: Workday's own match is kept, unless the other was already handled."""
+    twins: dict = {}
+    for k in known:
+        if key := sites.workday_key(k.job_url_direct) or sites.workday_key(k.job_url):
+            twins.setdefault(key, []).append(k)
+    out, taken = [], set()
+    for r in rows:
+        key = sites.workday_key(r.job_url_direct) or sites.workday_key(r.job_url)
+        others = [t for t in twins.get(key, []) if t.job_id != r.job_id] if key else []
+        if key and (key in taken or any(
+                t.user_status != "pending" or t.job_id in handled
+                or (sites.kind(r.site) == "phenom" and sites.kind(t.site) == "workday") for t in others)):
+            continue
+        if key:
+            taken.add(key)
+        out.append(r)
+    return out
+
+
 def job_of(r) -> dict:
-    return {"job_id": r.job_id, "role": r.role or "", "company": r.company or "", "site": r.site,
+    return {"job_id": r.job_id, "role": r.role or "", "company": r.company or "",
+            "site": sites.routed(r.site, r.job_url_direct),
             "url": r.job_url, "apply_url": sites.apply_url(r.site, r.job_id, r.job_url, r.job_url_direct),
             "score": r.final_score}
 
@@ -208,8 +237,50 @@ def queue(state: dict, dry: bool) -> list[dict]:
     still = {j: w for j, w in waiting.items() if j not in seen}
     fresh_tried = {j: r for j, r in tried.items() if j not in seen}
     held = [str(h).lower() for h in (cfg().get("hold_boards") or [])]
-    return [j for j in first + [j for j in candidates(fresh_tried, still) if j["job_id"] not in seen]
+    line = [j for j in first + [j for j in candidates(fresh_tried, still) if j["job_id"] not in seen]
             if not any(h in j["job_id"].lower() for h in held)]
+    down = state.get("down", {})  # a page that read as down lets the others go first
+    return sorted(line, key=lambda j: int((down.get(j["job_id"]) or {}).get("n") or 0))
+
+
+#: A page that says the site is down this many times, while another job's page opened or for this
+#: long, is the job's own fault after all: a used try.
+MAX_DOWN = 3
+DOWN_HOURS = 12
+
+
+def note_down(state: dict, job: dict, *, now: datetime | None = None) -> bool:
+    """Count one "the site is down" for this job. True when it is to be a used try: read as down
+    MAX_DOWN times though the site worked for another job since, or for DOWN_HOURS. A real outage
+    uses no job's tries before that."""
+    now = now or datetime.now().astimezone()
+    rec = state.setdefault("down", {}).setdefault(job["job_id"], {"n": 0, "since": now.isoformat()})
+    rec["n"] = int(rec["n"]) + 1
+    since = datetime.fromisoformat(rec["since"])
+    up = state.get("up", {}).get(sites.kind(job["site"]))
+    return rec["n"] >= MAX_DOWN and (now - since >= timedelta(hours=DOWN_HOURS)
+                                     or bool(up) and datetime.fromisoformat(up) >= since)
+
+
+def note_up(state: dict, job: dict) -> None:
+    """This job's page opened: the site is up."""
+    state.get("down", {}).pop(job["job_id"], None)
+    state.setdefault("up", {})[sites.kind(job["site"])] = datetime.now().astimezone().isoformat()
+
+
+def _count_down(job: dict) -> bool:
+    with _state_locked():
+        state = load_state()
+        spent = note_down(state, job)
+        save_state(state)
+    return spent
+
+
+def _count_up(job: dict) -> None:
+    with _state_locked():
+        state = load_state()
+        note_up(state, job)
+        save_state(state)
 
 
 def _title(job: dict) -> str:
@@ -296,6 +367,7 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     elif outcome.status == "login":
         tell(job["job_id"], f"✋ Apply by hand: {label} wants an account first",
              f"🔒 Not applied ({label}): {title}\nThe site wants an account first; apply by hand if you want it.\n"
+             f"Why: {outcome.detail}\n"
              f"{job['url']}", **shot)
     elif outcome.status == "captcha":
         tell(job["job_id"], f"✋ Apply by hand: {label} showed a CAPTCHA",
@@ -403,7 +475,11 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
             outcome = _apply_one(page, job, dry=dry)
             _close_others(context, page)  # a pop-up the job opened (the bot works in Edge's one tab)
             log.info("atsapply_outcome", worker=who, job_id=job["job_id"], status=outcome.status, detail=outcome.detail)
-            if outcome.status == "error" and not_the_jobs_fault(outcome.detail):
+            fault = outcome.status == "error" and not_the_jobs_fault(outcome.detail)
+            is_down = fault and "the site is down" in outcome.detail
+            if not fault and outcome.status != "login":  # a refused account is skipped without opening the site
+                _count_up(job)
+            if fault and not (is_down and _count_down(job)):
                 # Offline, or Edge gone: every next job would fail the same way. Stop without using a try.
                 log.warning("atsapply_stopped_offline", worker=who, job_id=job["job_id"], detail=outcome.detail[:120])
                 done.append({**job, "status": "offline", "detail": outcome.detail})

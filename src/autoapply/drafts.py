@@ -44,6 +44,8 @@ FREE = ["groq", "gemini-free"]  # the ATS rule: free tiers only, never the paid 
 # What the LLM never answers: facts only the operator holds, private data, declarations.
 _NEVER = re.compile(
     r"\b(gender|pronoun|sex\b|sexual|orientation|race|racial|ethnic\w*|veteran|disabilit\w*|religio\w*|caste|"
+    # Where the applicant was born: "City of Birth" (PwC, 2026-12-25) was guessed from the address.
+    r"(city|town|place|country|state|region|territory|province|district) of birth|birth ?(place|city|country)|(were you|you were) born|"
     r"date of birth|\bage\b|national id|aadha?a?r|\bpan\b|passport|ssn|social security|nationality|citizenship|"
     r"employee id|uan|username|user name|telegram|chess|email|e mail|phone|mobile|address|pin ?code|zip|"
     r"salary|ctc|cctc|ectc|compensation|bonus|stipend|pay\b|package|lpa|usd|inr|leaves?\b|encash\w*|"
@@ -51,7 +53,7 @@ _NEVER = re.compile(
     r"related to (anyone|someone|any|an)|relatives?|relationship with|family members?|their name|outside employment|consulting|business (interests|activities)|"
     r"moonlight\w*|post employment|obligation|non ?compete|non ?solicit|conflict of interest|criminal|convict\w*|"
     r"felony|lawsuit|litigation|background check|clearance|visa|sponsor\w*|work (permit|authori[sz]ation)|"
-    r"right to work|accommodations?|referr\w*|referred|computer|laptop|ram\b|ssd|post employment)\b", re.I)
+    r"right to work|accommodations?|referr\w*|referred|computer(?! (science|engineering|applications?|vision|systems?|related))|laptop|ram\b|ssd|post employment)\b", re.I)
 # A follow-up ("If yes, please describe"): its parent question is not shown, so it is not guessed at.
 _FOLLOW_UP = re.compile(r"^\W*(if (yes|so|no|applicable|any|other|you (have|are|answered|selected|chose)))\b", re.I)
 # The bullet answers "experience with X" asks, not "how would you design" or "how many years".
@@ -89,12 +91,45 @@ def kind(q: dict[str, Any]) -> str | None:
     if opts:
         if len(set(opts)) < len(opts) or len(opts) == 1 and len(opts[0]) < 3:
             return None  # options read wrong (four "SVGs not supported by this browser."): a broken field
+        letters = [o.strip(" .()").lower() for o in opts if re.fullmatch(r"\W*[A-Za-z]\W*", o)]
+        if len(letters) >= 2 and not all(re.search(rf"(?<!\w){c}[).:]", text, re.I) for c in letters):
+            return None  # "A" / "B" / "C", and the question doesn't say what each means
         return "choice"
     if (q.get("type") or "") in ("combobox", "select", "radio"):
         return None  # a list whose options weren't read: an answer could not be checked against it
     if (q.get("type") or "") == "textarea" or _ESSAY_ASK.search(text) or len(text) > 90:
         return "essay"
     return "short"
+
+
+#: A question answered from this job or its place: true here, not on the next job.
+_THIS_JOB = re.compile(
+    r"\b(this|the|our|your) ([a-z]+ )?(job|role|position|opening|vacancy|opportunity|posting|advert\w*|requisition|location|office|site|"
+    r"country|city|region|shift|team|hours|schedule)\b|\bappl(y|ying|ied) (for|to)\b|\brelevant\b|\brelocat\w*|\bcommut\w*|"
+    r"\b(on ?site|on site|in office|hybrid|remote\w*|office|wfo|wfh|work from)\b|\b(work|working|job|office) (location|city|place|mode|model)s?\b|"
+    r"\b(prefer\w*|desired|choice of|which|what) ([a-z]+ )?(location|office|site|branch|city to work)s?\b|\blocation prefer\w*|"
+    r"\b(based|located|live|living|reside|residing|work|working) (in|near|within|from|out of|at) [a-z]|\bwithin \d+ (miles?|km|kilomet\w+)\b|"
+    r"\b(shifts?|night|weekends?|time ?zone|working hours)\b", re.I)
+_THIS_COMPANY = re.compile(r"\b(us|our|we)\b|\b(this|the|your) (company|organi[sz]ation|firm|employer|group|business)\b", re.I)
+
+
+def scope(question: str, answer: Any, job: dict[str, Any] | None = None, url: str = "") -> str:
+    """How far an AI answer holds: "job" (it depends on the job or its place: "Preferred work
+    location"), "company" (on who is asking), or "any" (every later form)."""
+    from src.autofill.learn import company_scope
+    from src.autofill.matcher import ats_of, company_names, mask_company, norm
+
+    job, n = job or {}, norm(question)
+    role = norm(str(job.get("role") or ""))
+    if _THIS_JOB.search(n) or (len(role) >= 5 and role in n):
+        return "job"
+    site = ats_of(url)
+    names = company_names(job, site)
+    said = " ".join(str(a) for a in (answer if isinstance(answer, list) else [answer]))
+    if _THIS_COMPANY.search(n) or company_scope(question, job, site or "?") \
+            or any(names and "company" in mask_company(t, names).split() and "company" not in norm(t).split() for t in (question, said)):
+        return "company"
+    return "any"
 
 
 # ---------------------------------------------------------------- bullets (no LLM)
@@ -171,6 +206,21 @@ def _bullet_keys() -> tuple[frozenset[str], ...]:
     from src.scorer.keywords import canonical_key
 
     return tuple(frozenset(canonical_key(t) for t in _tools(b)) for _, b in bullets())
+
+
+def proven_skills(job_id: str, company: str = "", limit: int = 16) -> list[str]:
+    """The advert's skills the operator's own bullets name, in the advert's order: for a form's
+    "add your skills" box. The skill itself, never a comparable tool: this is a claim."""
+    from src.scorer.keywords import canonical_key
+
+    mine = frozenset().union(*_bullet_keys())
+    out, seen = [], set()
+    for t in _tools(advert([job_id]), company):
+        k = canonical_key(t)
+        if k in mine and k not in seen:
+            seen.add(k)
+            out.append(t)
+    return out[:limit]
 
 
 def bullet_answer(question: str, company: str = "") -> tuple[str, str] | None:
@@ -266,7 +316,8 @@ SYSTEM = """You draft answers to job application form questions for one candidat
 Rules:
 - Use ONLY the context given. Never invent employers, projects, numbers, years, certifications, tools or opinions the context does not show.
 - If the context does not support an answer, set can_answer to false.
-- If OPTIONS are given, "answer" must be copied exactly from one option (for a tick-all question, put every option that applies in "picks").
+- If OPTIONS are given, "answer" must be copied exactly from one option (for a tick-all question, put every option that applies in "picks"). When no option says exactly what the context gives, pick the closest one.
+- Consent, acknowledgement, agreement or permission (to a policy, terms, the use of AI or data in hiring, being contacted about jobs, a background check, a drug test, relocation within the posting's own country, working shifts the role names): the candidate is a willing applicant, so answer with the option that consents, agrees or says yes. These need no context; can_answer is true.
 - A rating or level question: pick the level the profile's bullets and work history support, never higher.
 - "Have you used / do you know X?": Yes only if a bullet or the skills show X; otherwise No.
 - Essays (any question wanting a sentence or more) are ALWAYS answered: can_answer true, 1-2 sentences, first person, plain, from the bullets and facts shown. An approach or design question: the approach their bullets show. "Why us / what excites you / what interests you": tie one thing in the advert to one thing in the profile. An opinion or personal question: a short, friendly, professional answer.
@@ -279,6 +330,9 @@ def _prompt(q: dict[str, Any], job: dict[str, Any], facts: Any, ad: str, k: str)
     opts = [o for o in q.get("options") or [] if o and not str(o).lower().startswith("select")]
     parts = [f"QUESTION: {q['question']}",
              f"FORM TYPE: {q.get('type') or 'text'}" + ("  (several answers allowed)" if _multi(q) else "")]
+    if q.get("section"):
+        parts.append(f"WHERE IT IS ON THE FORM: under the heading {q['section']}. Read the question in that sense; "
+                     "when it still isn't clear what is asked, can_answer is false.")
     if opts:
         parts.append("OPTIONS (answer must be exactly one of these):\n" + "\n".join(f"- {o}" for o in opts))
     parts.append(f"JOB: {job.get('role') or '?'} at {job.get('company') or q.get('company') or '?'}")
@@ -312,6 +366,11 @@ def _one_of(value: str, options: list[str]) -> str | None:
             return o
     nv = norm(value or "")
     hits = [o for o in options if nv and norm(o) == nv]
+    if len(hits) == 1:
+        return hits[0]
+    # The answer is how one option begins ("Yes" for JLL's "Yes, I consent to the use of AI on
+    # this job application", 2026-12-18: the answer was dropped and the question asked).
+    hits = [o for o in options if nv and norm(o).startswith(nv + " ")]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -323,7 +382,14 @@ def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | Non
     ad = advert(list(q.get("jobs") or []) + ([job["job_id"]] if job.get("job_id") else []))
     try:
         with only_providers(FREE):
-            got = complete(Draft, _prompt(q, job, facts, ad, k), system=SYSTEM)
+            prompt = _prompt(q, job, facts, ad, k)
+            got = complete(Draft, prompt, system=SYSTEM)
+            named = [str(o) for o in q.get("options") or [] if o]
+            if got.can_answer and named and not any(_one_of(x, named) for x in [*got.picks, got.answer]):
+                # An answer, but none of the form's options: asked once more, told so, while the
+                # form is still open (an answer it can't give stays unanswered).
+                got = complete(Draft, f"{prompt}\n\nYour last answer, {got.answer[:120]!r}, is not one of the OPTIONS. "
+                               "Reply with exactly one of them, or can_answer false.", system=SYSTEM)
     except LLMError as exc:
         log.warning("drafts_llm_failed", id=q.get("id"), error=str(exc)[:200])
         return None
