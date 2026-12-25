@@ -2742,6 +2742,9 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 time.sleep(0.75)
         if workday:
             wd_settle(page, limit_s=10)
+            lost = page.evaluate("() => window.__jabRetype ? window.__jabRetype() : 0")
+            if lost:  # shown in the box, but not in Workday's own copy of the form (Philips' School)
+                log.info("atsapply_workday_retyped", job_id=job_id, step=step + 1, boxes=lost)
             submit, nxt = wd_footer(page, site)
             if submit is not None:
                 break
