@@ -91,6 +91,9 @@ def kind(q: dict[str, Any]) -> str | None:
     if opts:
         if len(set(opts)) < len(opts) or len(opts) == 1 and len(opts[0]) < 3:
             return None  # options read wrong (four "SVGs not supported by this browser."): a broken field
+        letters = [o.strip(" .()").lower() for o in opts if re.fullmatch(r"\W*[A-Za-z]\W*", o)]
+        if len(letters) >= 2 and not all(re.search(rf"(?<!\w){c}[).:]", text, re.I) for c in letters):
+            return None  # "A" / "B" / "C", and the question doesn't say what each means
         return "choice"
     if (q.get("type") or "") in ("combobox", "select", "radio"):
         return None  # a list whose options weren't read: an answer could not be checked against it

@@ -2526,6 +2526,8 @@ def wd_errors(page) -> list[str]:
 
 #: Extra looks at a Workday step with boxes still empty, before the job is given up.
 WD_LOOKS = 4
+#: Times a Workday step that didn't move on is put right and Next pressed again.
+WD_NEXT_ROUNDS = 3
 
 
 def _wd_press_again(page, step: str) -> bool:
@@ -3073,20 +3075,32 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             if not moved and any(sites.CLOSED.search(e) for e in wd_errors(page)):
                 # Taken down while it was being filled: "the job is no longer posted" (Genpact, 2026-12-24).
                 return Outcome("closed", "the site says the job is closed", _shot(page, job_id, "closed"))
-            if not moved and problems(page):
-                # Refused for a field (a draft's How Did You Hear looked answered and was left; JLL
-                # 2026-12-18): Workday draws it again with its error, a pass fills it, Next again.
-                done = page.evaluate("() => window.__jabPasses || 0")
-                page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
-                wait_filled(page, after=done)
-                log.info("atsapply_next_again", job_id=job_id, step=step + 1, why=problems(page)[:3])
+            for _ in range(WD_NEXT_ROUNDS):
+                if moved:
+                    break
+                why = problems(page)
+                if why or wd_errors(page):
+                    # Refused for a field (a draft's How Did You Hear looked answered and was left; JLL
+                    # 2026-12-18): Workday draws it again with its error, a pass fills it, Next again.
+                    # More than once: Philips' page showed no error on the first press, then two at once,
+                    # for a date and the resume it had dropped (2026-12-25).
+                    done = page.evaluate("() => window.__jabPasses || 0")
+                    page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
+                    wait_filled(page, after=done)
+                    page.evaluate("() => window.__jabRetype ? window.__jabRetype() : 0")
+                    got = wd_resume(page, job_id, log)
+                    if got and got[0] == "failed":
+                        return _fail(page, job, "resume", "skipped", "the tailored resume did not upload", [got[1]])
+                    if got and got[0] == "attached":
+                        note["resume"] = " ".join(got)
                 # The page may have moved on by itself meanwhile, and on Review the same button is
                 # Submit: pressed only while the step and the button's words are still the same.
-                _wd_press_again(page, step_before)
+                pressed = _wd_press_again(page, step_before)
+                if pressed:
+                    log.info("atsapply_next_again", job_id=job_id, step=step + 1, why=why[:3] or ["no move, no error"])
                 moved = _wd_moved(page, step_before)
-            elif not moved and _wd_press_again(page, step_before):
-                log.info("atsapply_next_again", job_id=job_id, step=step + 1, why=["no move, no error"])
-                moved = _wd_moved(page, step_before)
+                if not pressed and not moved:
+                    break
             if not moved:
                 return _fail(page, job, "next-refused", "skipped", "the site refused the form",
                              wd_errors(page) + problems(page) + empty_required(page))

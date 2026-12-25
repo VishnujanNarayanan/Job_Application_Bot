@@ -724,6 +724,12 @@ _WHEN_START = re.compile(r"\bwhen (would|could|can|will|are) you (be )?(able |av
 _DATED_KEYS = frozenset({"start_date", "today_fact", "current_job_start"})
 
 
+def _wanted_pay_basis(question: str) -> bool:
+    """"What is your Desired Annual Gross / Monthly Gross Salary?": the wanted pay, per year or per month."""
+    q = norm(question)
+    return bool(re.search(r"\b(annual|yearly)\b.*\bmonthly\b|\bmonthly\b.*\b(annual|yearly)\b", q)) and pay_side(q) == "expected"
+
+
 def _pay_basis(f: dict[str, Any]) -> str | None:
     """The yearly option, when all a pay question's options do is name a basis ("Annual Gross Salary" /
     "Monthly Gross Salary"): the saved figures are yearly."""
@@ -758,6 +764,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return None
     if yes_no and _NAME_ON_CARD.search(norm(f.get("label") or "")):
         return None
+    # "Please Enter Salary amount" after "Desired Annual Gross / Monthly Gross Salary?" (NCR, 2026-12-25).
+    # Alone it says neither current nor expected: asked.
+    if f.get("_after_pay_basis") and re.fullmatch(r"(please )?(enter|provide|specify|mention) (the |your )?salary( amount)?", norm(f.get("label") or "")):
+        return "expected_ctc"
     if _WORK_LOCATION.fullmatch(norm(f.get("label") or "")):
         return "location"
     if _ADVERTS_CERTIFICATES.search(norm(f.get("label") or "")):
@@ -1028,12 +1038,17 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
     # Both sides alike: a stored question with brackets is the same question
     # ("Are you an OCI (Overseas Citizenship of India) Card Holder?" scored 0.5
     # against its own saved copy, and was asked again every time).
+    question_as_read, ask_as_saved = question or "", ask or ""
     question = re.sub(r"\([^)]*\)", " ", question or "") or question
     ask = re.sub(r"\([^)]*\)", " ", ask or "") or ask
     q, a = norm(question), norm(ask)
     if not q or not a:
         return 0.0
     if q == a:
+        return 2.0
+    # Saved when a question was read to its 300th letter only: the same question, now read whole.
+    if 285 <= len(ask_as_saved) <= 300 and len(question_as_read) > 300 and norm(question_as_read).startswith(
+            norm(ask_as_saved).rsplit(" ", 1)[0]):
         return 2.0
     if twins(q, a):
         return 0.0
@@ -2476,6 +2491,10 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     fields = [_upload_question(f) if (f.get("type") or "").lower() == "file"
               and _UPLOAD_ONLY.match(norm(f.get("label") or "")) else f for f in fields]
     fields = [_language_question(f) for f in fields]
+    # The amount's box after the one asking its basis, sent together or once the basis is filled in.
+    asks_wanted = any(_wanted_pay_basis(t) for t in prefilled or [])
+    fields = [{**f, "_after_pay_basis": True} if asks_wanted or (i and _wanted_pay_basis(question_text(fields[i - 1]))) else f
+              for i, f in enumerate(fields)]
     matched = [(f, _key_for(f, extra)) for f in fields]
     # A visa's or work permit's country is not where the operator lives ("Country - Visa", HCLTech
     # 2026-12-16): the operator holds none, so it stays empty.

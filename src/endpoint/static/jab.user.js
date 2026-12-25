@@ -409,9 +409,11 @@
     for (let depth = 0; node && depth < 7; depth++, node = node.parentElement) {
       if (node.tagName === 'FORM' || node === document.body) break;
       const legend = node.tagName === 'FIELDSET' && node.querySelector('legend');
-      if (legend && textOf(legend)) return textOf(legend).slice(0, 300);
+      // Whole, not its first 300 letters: Abbott's question says what its options A, B and C mean after
+      // that, and one was picked blind (2026-12-25). The server takes 2,000.
+      if (legend && textOf(legend)) return textOf(legend).slice(0, 1900);
       const lb = node.getAttribute('aria-labelledby');
-      if (lb && byIds(lb, rootOf(node))) return byIds(lb, rootOf(node)).slice(0, 300);
+      if (lb && byIds(lb, rootOf(node))) return byIds(lb, rootOf(node)).slice(0, 1900);
       let t = textOf(node);
       for (const x of exclude || []) t = t.replace(x, ' ');
       t = clean(t);
@@ -1165,7 +1167,9 @@
   window.__jabRetype = async () => {
     let count = 0;
     if (!/(^|\.)myworkday(jobs|site)?\.com$/i.test(location.hostname)) return count;
-    for (const el of deepAll('input')) {
+    // A textarea has no value attribute: only the site's own "required" beside its text tells it was lost
+    // (The Hartford's "desired start date", 2026-12-25).
+    for (const el of deepAll('input, textarea')) {
       const tries = retyped.get(el) || 0;
       if (tries >= 3 || !lostText(el)) continue;
       retyped.set(el, tries + 1);

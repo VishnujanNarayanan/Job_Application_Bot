@@ -67,3 +67,32 @@ def test_the_current_work_location_is_where_the_applicant_is() -> None:
 def test_where_the_applicant_was_born_is_never_guessed(label, blocked) -> None:
     from src.autoapply.drafts import _NEVER
     assert bool(_NEVER.search(label)) == blocked
+
+
+def test_the_salary_amount_after_its_basis_is_the_wanted_one() -> None:
+    facts = Facts(values={"expected_ctc": "1200000", "current_ctc": "500000"}, answers=[])
+    basis = {"ref": "a", "label": "What is your Desired Annual Gross /Monthly Gross Salary?", "type": "combobox",
+             "options": ["Annual Gross Salary", "Monthly Gross Salary"], "required": True}
+    box = {"ref": "b", "label": "Please Enter Salary amount", "type": "text", "options": [], "required": True}
+
+    def value(fields, **k):
+        return match_form(fields, facts, {"company": "Acme"}, site="workday/acme", auto=True, **k)[-1].get("value")
+    assert "12" in str(value([basis, box]))
+    assert "12" in str(value([box], prefilled=[basis["label"]]))
+    assert value([box]) is None
+    assert value([{**basis, "label": "Current Annual / Monthly salary?"}, box]) is None
+
+
+def test_letters_without_meanings_are_not_chosen_blind() -> None:
+    from src.autoapply.drafts import kind
+    q = {"type": "combobox", "options": ["Select One", "A", "B", "C"]}
+    assert kind({**q, "question": "Certain payments are reported. Are you: (A) A physician with an active license to pr"}) is None
+    assert kind({**q, "question": "Certain payments are reported. Are you: (A) a physician (B) a nurse (C) none of these"}) == "choice"
+    assert kind({"type": "combobox", "question": "Which do you use most?", "options": ["C", "R"]}) is None
+
+
+def test_an_answer_saved_to_a_cut_question_is_found_for_the_whole_one() -> None:
+    from src.autofill.matcher import question_score
+    whole = "Do you agree that we may keep your details, " + "and that they are used for hiring at this company only, " * 8 + "or not?"
+    assert question_score(whole, whole[:300]) == 2.0
+    assert question_score("Something else. " + whole, whole[:300]) < 2.0
