@@ -2776,13 +2776,10 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
                 wait_filled(page, after=done)
                 log.info("atsapply_next_again", job_id=job_id, step=step + 1, why=problems(page)[:3])
-                btn = page.locator("[data-automation-id=pageFooterNextButton]")
-                if btn.count():
-                    try:
-                        btn.first.click(timeout=10000)
-                    except Exception:  # noqa: BLE001
-                        btn.first.evaluate("e => e.click()")
-                    moved = _wd_moved(page, step_before)
+                # The page may have moved on by itself meanwhile, and on Review the same button is
+                # Submit: pressed only while the step and the button's words are still the same.
+                _wd_press_again(page, step_before)
+                moved = _wd_moved(page, step_before)
             elif not moved and _wd_press_again(page, step_before):
                 log.info("atsapply_next_again", job_id=job_id, step=step + 1, why=["no move, no error"])
                 moved = _wd_moved(page, step_before)

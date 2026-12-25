@@ -1,9 +1,11 @@
 """Workday's Next pressed again where the first press only closed a list (Intel, 2026-12-24)."""
 import pytest
+import structlog
 
 pytest.importorskip("playwright.sync_api")
 
 from src.atsapply import apply as A  # noqa: E402
+from tests.e2e.test_atsapply_zoo import _job, board  # noqa: E402,F401
 from tests.e2e.test_form_zoo import browser  # noqa: E402,F401 - the shared browser fixture
 
 PAGE = """<ol><li data-automation-id=progressBarActiveStep>%s</li></ol>
@@ -57,3 +59,24 @@ def test_the_sites_own_error_list_is_read(page) -> None:
     page.set_content(ERRORS % "The field From is required and must have a value.")
     [said] = A.wd_errors(page)
     assert "From is required" in said and not A.sites.CLOSED.search(said)
+
+
+SLOW_SAVE = """<div data-automation-id=applyFlowXPage><ol><li data-automation-id=progressBarActiveStep>%s</li></ol>
+<div id=e></div><p>text</p></div><button data-automation-id=pageFooterNextButton>Save and Continue</button><script>
+window.submitted = 0; const [b, li, e] = ['button', 'li', '#e'].map(s => document.querySelector(s));
+b.onclick = () => { if (b.textContent === 'Submit') { window.submitted++; return; }
+  e.innerHTML = '<div role=alert data-automation-id=errorMessage>Error: could not save, retrying</div>';
+  setTimeout(() => { e.innerHTML = ''; li.textContent = 'current step 5 of 5 Review'; b.textContent = 'Submit'; }, 2500); };
+</script>""" % STEP
+
+
+def test_a_practice_run_never_submits_when_the_page_moves_on_by_itself(board, monkeypatch) -> None:  # noqa: F811
+    """An error shown for a moment, then Review: the second Next must not land on Submit."""
+    board.route("https://acme.wd3.myworkdayjobs.com/**",
+                lambda r, _: r.fulfill(status=200, content_type="text/html", body=SLOW_SAVE))
+    monkeypatch.setattr(A, "_open_form", lambda page, site, url: page.goto(url) and "form")
+    job = dict(_job("https://acme.wd3.myworkdayjobs.com/x/job/y_R1"), site="ats:workday", job_id="workday-x")
+    p = board.new_page()
+    out = A.apply(p, job, dry_run=True, log=structlog.get_logger())
+    assert p.evaluate("window.submitted") == 0, out
+    assert out.status == "dry_run", out
