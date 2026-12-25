@@ -50,6 +50,8 @@ def test_an_untested_workday_company_gets_no_real_application(monkeypatch):
     assert ids({"workday_tested": ["acme.wd5"]}) == ["workday-a", "ashby-del"]
     assert ids({"workday_tested": ["beta_co.wd1", "Gamma.wd3"]}) == ["workday-b", "phenom-ca", "ashby-del"]
     assert ids({"workday_tested": []}) == ["ashby-del"]
+    from src.atsapply import sites
+    assert sites.workday_board("workday-paypal_site.wd1_jobs-R1", "https://wd1.myworkdaysite.com/recruiting/paypal/jobs/job/x_R1") == "paypal_site.wd1"
     assert len(ids({"workday_tested": ["acme.wd5"]}, dry=True)) == 4 and len(ids({})) == 4
 
 

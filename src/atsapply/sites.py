@@ -123,7 +123,7 @@ def workday_board(job_id: str, *urls: str | None) -> str | None:
     for url in urls:
         if m := re.match(r"https?://([\w-]+)\.(wd\d+)\.myworkday(?:jobs|site)\.com/", url or "", re.I):
             return f"{m.group(1)}.{m.group(2)}".lower()
-    m = re.match(r"workday-(.+?)_(wd\d+)_", job_id or "", re.I)
+    m = re.match(r"workday-(.+?)[_.](wd\d+)_", job_id or "", re.I)
     return f"{m.group(1)}.{m.group(2)}".lower() if m else None
 
 
