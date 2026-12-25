@@ -924,7 +924,7 @@
       const redo = /myworkday(jobs|site)?\.com$/.test(location.hostname)
         && el.matches('button[aria-haspopup="listbox"]') && !!el.closest('fieldset');
       const had = hasValue(el) && !isFile && !redo;
-      if (had && !OVERWRITE) { handled.add(el); prefilled.add(labelOf(el)); keptAsHad.push(el); continue; }
+      if (had && !OVERWRITE) { handled.add(el); prefilled.add(labelOf(el) || contextOf(el, []).slice(0, 300)); keptAsHad.push(el); continue; }
       if (isFile && hasValue(el)) { handled.add(el); continue; }
 
       let label = labelOf(el);
