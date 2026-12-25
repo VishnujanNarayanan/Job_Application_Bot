@@ -113,3 +113,34 @@ def test_outside_a_country_is_not_that_country() -> None:
 def test_an_id_the_company_once_issued() -> None:
     q = "Have you ever been issued a Acme Employee ID or Acme email address? This includes individuals who were Interns, Co-Ops and Contractors at Acme."
     assert ask(q, ["Yes", "No"])["value"] == "No"
+
+
+CONVICTED = {"asks": ["convicted"], "not": [], "answer": "No", "choose": ["No"], "key": "criminal", "options": [], "source": "answers:criminal",
+             "trusted": True}
+
+
+def test_a_denial_is_confirmed_not_contradicted() -> None:
+    facts = Facts(values={}, answers=[CONVICTED])
+    said = lambda q, more=(): match_form([{"ref": "q", "label": q, "type": "combobox", "options": ["Select One", "Yes", "No"], "required": True}, *more],  # noqa: E731
+                                         facts, {"company": "Acme"}, site="workday/acme", auto=True)
+    denial = "I confirm that I have not been convicted by a court for any criminal offense. There are no proceedings pending against me."
+    detail = {"ref": "d", "label": "If No, then please provide further detail below", "type": "textarea", "options": [], "required": True}
+    first, second = said(denial, [detail])
+    assert (first["action"], first["value"]) == ("fill", "Yes")
+    assert (second["action"], second["value"]) == ("fill", "N/A")
+    assert said("I have never been convicted of a crime")[0]["value"] == "Yes"
+    assert said("Have you ever been convicted?")[0]["value"] == "No"
+    assert said("I confirm that I have been convicted")[0]["value"] == "No"
+    # The operator's own No to the very statement stays.
+    own = Facts(values={}, answers=[{**CONVICTED, "asks": [denial]}])
+    assert match_form([{"ref": "q", "label": denial, "type": "combobox", "options": ["Yes", "No"], "required": True}], own, {"company": "Acme"},
+                      site="workday/acme", auto=True)[0]["value"] == "No"
+
+
+def test_the_currency_may_stand_between_the_basis_and_the_amount() -> None:
+    facts = Facts(values={"expected_ctc": "1200000"}, answers=[])
+    out = match_form([{"ref": "a", "label": "What is your Desired Annual Gross /Monthly Gross Salary?", "type": "combobox", "options": ["Annual Gross Salary", "Monthly Gross Salary"]},
+                      {"ref": "c", "label": "Salary Currency", "type": "combobox", "options": ["Indian Rupee", "US Dollar"]},
+                      {"ref": "b", "label": "Please Enter Salary amount", "type": "text", "options": [], "required": True}], facts, {"company": "Acme"},
+                     site="workday/acme", auto=True)
+    assert "12" in str(out[-1].get("value"))

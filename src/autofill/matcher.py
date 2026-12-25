@@ -741,6 +741,20 @@ def _wanted_pay_basis(question: str) -> bool:
     return bool(re.search(r"\b(annual|yearly)\b.*\bmonthly\b|\bmonthly\b.*\b(annual|yearly)\b", q)) and pay_side(q) == "expected"
 
 
+#: A statement to confirm that denies something: "I confirm that I have not been ...", "I have never been ...".
+_DENIAL = re.compile(r"^(i|we) ((hereby|do|can) )*((confirm|declare|certify|affirm|attest|state|warrant)( and (confirm|declare|certify|affirm|attest|warrant))? "
+                     r"(that )?)?((i|we) )?(have|am|do|was|were|had) (not|never)\b")
+
+
+def _says_no(value: Any) -> bool:
+    return norm(str(value.text if isinstance(value, Answer) else value)) == "no"
+
+
+def _asked_as_denial(entry: dict[str, Any] | None, question: str) -> bool:
+    """The operator's own answer to this very statement, or to one worded as a denial too."""
+    return bool(entry) and any(_DENIAL.match(norm(a)) for a in entry.get("asks") or [])
+
+
 def _pay_basis(f: dict[str, Any]) -> str | None:
     """The yearly option, when all a pay question's options do is name a basis ("Annual Gross Salary" /
     "Monthly Gross Salary"): the saved figures are yearly."""
@@ -2511,7 +2525,8 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     fields = [_language_question(f) for f in fields]
     # The amount's box after the one asking its basis, sent together or once the basis is filled in.
     asks_wanted = any(_wanted_pay_basis(t) for t in prefilled or [])
-    fields = [{**f, "_after_pay_basis": True} if asks_wanted or (i and _wanted_pay_basis(question_text(fields[i - 1]))) else f
+    # The currency may stand between them (NCR).
+    fields = [{**f, "_after_pay_basis": True} if asks_wanted or any(_wanted_pay_basis(question_text(g)) for g in fields[max(0, i - 2):i]) else f
               for i, f in enumerate(fields)]
     matched = [(f, _key_for(f, extra)) for f in fields]
     # A visa's or work permit's country is not where the operator lives ("Country - Visa", HCLTech
@@ -2593,6 +2608,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         question = question_text(f)
         ftype = f.get("type") or ""
         value, action, source = (None, "unknown", None)
+        own_used: dict[str, Any] | None = None  # the saved answer taken, when one was
         # The operator's answer when the bot asked them (questions bot): for this wording it
         # beats the facts -- it is what a form rejected the facts' answer for.
         # A location filter (from the job's place), "fits your expectations?" (Yes) and a consent
@@ -2673,9 +2689,15 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
             # Not a known key, or a known key with no value: the operator's own answers.
             own, score = _operator_answer(question, f.get("options"), facts, site, companies=names, own_only=not_bots)
             if own is not None:
+                own_used = own
                 value = Answer(own["answer"], own.get("choose") or [], own.get("only_if_required", False))
                 action = "fill" if score >= SAME and own.get("trusted", True) else "review"
                 source = own.get("source")
+        if value is not None and _DENIAL.match(norm(question)) and {"yes", "no"} <= _option_set(f.get("options")) \
+                and _says_no(value) and not _asked_as_denial(asked or own_used, question):
+            # "I confirm that I have not been convicted ...": the saved No to "have you been convicted?" is a
+            # Yes here. "No" would say the opposite (NCR, 2026-12-25).
+            value = Answer("Yes", ["Yes"])
         if _IF_NO.match(norm(f.get("label") or "")) and parent != "no" and (parent or value is None or action != "fill"):
             # Its parent was not answered No, as far as this page tells: left empty and not asked. One that
             # must hold something says it doesn't apply, when the parent's Yes is known.
