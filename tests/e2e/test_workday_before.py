@@ -179,3 +179,33 @@ def test_a_false_source_is_put_right_before_the_page_is_left(board) -> None:  # 
     page.evaluate("() => { const b = document.querySelector('button'); b.textContent = 'Internet Job Board - CareerBuilder'; b.onclick = null; }")
     page.set_default_timeout(1000)
     assert A.wd_source(page, "workday-x", structlog.get_logger()) == "Internet Job Board - CareerBuilder"
+
+
+def test_a_form_drawn_late_is_answered_before_next(board, monkeypatch) -> None:  # noqa: F811
+    """The first look found an empty page and counted as done (Ecolab, 2026-12-25)."""
+    import time
+
+    box = """<div data-automation-id=formField-phoneType><label for=phoneNumber--phoneType>Phone Device Type*</label>
+      <button type=button aria-haspopup=listbox name=phoneType id=phoneNumber--phoneType aria-required=true data-opts="Select One|Landline|Mobile">Landline</button></div>"""
+    board.route("https://acme.wd3.myworkdayjobs.com/**", lambda r, _: r.fulfill(status=200, content_type="text/html", body=(
+        "<main></main>" + _LISTS.replace("<script>", "<script>setTimeout(() => { document.querySelector('main').innerHTML = `" + box + "`; "
+                                         "const b = document.querySelector('button'); b.onclick = () => window.openList(b); }, 5200); window.openList = (b) => {"
+                                         " if (document.querySelector('ul')) return; const u = document.createElement('ul'); u.setAttribute('role', 'listbox');"
+                                         " for (const x of b.dataset.opts.split('|')) { const l = document.createElement('li'); l.setAttribute('role', 'option');"
+                                         " l.textContent = x; l.onclick = () => { b.textContent = x; u.remove(); }; u.append(l); } document.body.append(u); };", 1))))
+    page = board.new_page()
+
+    def slowly(request):
+        if (request.get("url") or "").endswith("/autofill/match"):
+            time.sleep(5)
+        return A._forward_ats(request)
+    page.expose_function("__jabRequest", slowly)
+    page.goto("https://acme.wd3.myworkdayjobs.com/x")
+    A._inject(page, "workday-x", no_files=True)
+    A.wait_filled(page)
+    page.wait_for_selector("button")
+    assert page.inner_text("button") == "Landline"
+    A.answers_in(page)
+    assert page.inner_text("button") == "Mobile"
+    began = time.monotonic()
+    assert A.answers_in(page) is False and time.monotonic() - began < 4

@@ -2688,6 +2688,7 @@
   // looks before it leaves the page: a false source the site remembered went out (Citi, Ecolab 2026-12-25).
   window.__jabSourceWrong = () => {
     const el = [...document.querySelectorAll('[id="source--source"]')].find((x) => x.isConnected);
+    if (window.__jabTrace) console.log('[jab prompt] ' + new Date().toISOString().slice(14, 23) + ' last look: box ' + !!el + ', decisions ' + [...refs.values()].filter((x) => x.decision).length);
     if (!el) return null;
     const box = promptBox(el);
     const item = box && box.querySelector('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li');
@@ -2719,6 +2720,8 @@
       await loadRecipe();
       if (AUTO) await window.__jabRetype();
       const fields = scan();
+      const say2 = (m) => { if (window.__jabTrace) console.log('[jab prompt] ' + new Date().toISOString().slice(14, 23) + ' ' + m); };
+      say2('pass: ' + fields.length + ' fields ' + fields.map((f) => f.label).join(' / ').slice(0, 300));
       if (!fields.length) { coverage(); if (totals.unseen) say(summary()); return; }
       // The bots only: they answer unattended, so a list is read before anything is chosen.
       // By hand, the operator sees the list, and filling stays as quick as it was.
@@ -2749,6 +2752,7 @@
       } finally { window.__jabAsking = false; beat(); }
       if (current && !current.opened) { current.opened = true; saveSession(current); }
       if (res.job && res.job.company) window.__jabCompany = res.job.company;
+      say2('answers: ' + res.decisions.map((d) => d.key + '=' + d.action + ':' + String(d.value).slice(0, 40)).join(' / ').slice(0, 500));
       for (const d of res.decisions) {
         const f = fields.find((x) => x.ref === d.ref);
         // The page's own mark, or the bot's: a box the site refused to leave empty is required
@@ -2764,6 +2768,7 @@
           // What the autofill left in the field: compared at submit to spot a correction.
           const now = (d.action === 'fill' || d.action === 'review') ? readValue(r) : '';
           r.filled = isEmpty(now) ? null : now;
+          if (d.key === 'how_heard') say2('source now: ' + now + ' wanted ' + d.value);
         }
       }
       coverage();

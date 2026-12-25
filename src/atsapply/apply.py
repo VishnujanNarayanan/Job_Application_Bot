@@ -190,6 +190,32 @@ def wait_filled(page, limit_s: float | None = None, quiet_s: float = 2.5, after:
         time.sleep(0.25)
 
 
+def answers_in(page, quiet_s: float = 1.6, limit_s: float = 120.0, stuck_s: float = 12.0) -> bool:
+    """Until the userscript is at rest: no pass under way for ``quiet_s`` (it looks at a page 0.9 s after
+    that last changed). A first look before the form was drawn found nothing to fill and counted as
+    done: Next was pressed 5 s before the answers came, over what the site remembered (Ecolab,
+    2026-12-25). A pass that gets nowhere for ``stuck_s`` (a list that never opens) is not waited for.
+    Returns whether a pass was met."""
+    start = calm = moved = time.monotonic()
+    last, met = None, False
+    while time.monotonic() - start < limit_s:
+        try:
+            busy, asking, beat = page.evaluate("() => [!!window.__jabBusy, !!window.__jabAsking, window.__jabBeat || 0]")
+        except Exception:  # noqa: BLE001 - the page is navigating
+            return met
+        now = time.monotonic()
+        if beat != last or asking:
+            last, moved = beat, now
+        if busy:
+            met, calm = True, now
+            if now - moved >= stuck_s:
+                return met
+        elif now - calm >= quiet_s:
+            return met
+        time.sleep(0.2)
+    return met
+
+
 def problems(page) -> list[str]:
     """Questions the userscript left unanswered (red) and the site's own error messages."""
     return page.evaluate("""() => {
@@ -3058,6 +3084,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 return _fail(page, job, "resume", "skipped", "the tailored resume did not upload", [got[1]])
             if got and not (got[0] == "unread" and note.get("resume")):  # a step seen again keeps its first word
                 note["resume"] = " ".join(got) if got[0] == "attached" else got[0]
+        answers_in(page)
         if problems(page) + empty_required(page):
             # A form that redraws itself after the upload (Workable reads the resume, Greenhouse
             # reveals follow-ups) can be caught mid-change: let the userscript's next pass settle
@@ -3172,6 +3199,8 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 if nxt is not None or find_button(page, site.submit) is not None:
                     break
                 time.sleep(0.75)
+        if workday and answers_in(page) and problems(page) + empty_required(page):
+            wait_filled(page, limit_s=20, quiet_s=4)  # the page changed after it was judged
         if workday and (false := wd_source(page, job_id, log)):
             return _fail(page, job, "source", "error", f"the source box kept a false answer: {false[:80]}")
         if workday:
