@@ -2307,6 +2307,8 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
             # A list of the company's places that doesn't hold the operator's city ("San Francisco
             # Bay area / New York City area / Remote", Miter): the operator works from India, so Remote.
             pick = next((o for o in options if re.search(r"\bremote\b", norm(o)) and not _NEGATIVE.search(norm(o))), None)
+        if pick is None and key in ("location", "city", "current_location") and _WORK_LOCATION.match(norm(decision.get("question") or "")):
+            pick = next((o for o in options if norm(o) in ("other", "others", "not listed")), None)
         if pick is None and ftype == "combobox" and len(options) >= _PARTIAL_LIST:
             # A long list drawn in part (Wipro's countries stop before India at 100): the answer
             # is typed into its search and the suggestion it shows is picked (2026-12-16).

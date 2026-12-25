@@ -100,3 +100,13 @@ def test_an_answer_is_not_linked_to_a_question_inside_it(tmp_path):
     facts = F.load_facts(profile_path=tmp_path / "none.json", answers_path=tmp_path / "a.yaml", learned_path=tmp_path / "l.yaml")
     assert [a["answer"] for a in facts.answers if "Current Location:" in a["asks"]] == [None]
     assert [a["answer"] for a in facts.answers if len(a["asks"][0]) > 30] == ["No"]
+
+
+def test_education_and_work_location():
+    ed = ["High School", "Some College", "Associate Degree", "Bachelor / Undergraduate Degree", "Master Degree"]
+    facts = Facts(values={**VALUES, "degree": "B.Tech"}, answers=[])
+    pick = lambda q, o: match_form([{"ref": "q", "label": q, "type": "combobox", "options": o, "required": True}], facts,  # noqa: E731
+                                   {"company": "Acme", "location": "Pune"}, site="workday/acme", auto=True)[0].get("value")
+    assert pick("What is your current highest level of completed education?", ed).startswith("Bachelor")
+    assert pick("Please confirm your current work location", ["Chennai", "Mumbai", "Other"]) == "Other"
+    assert pick("Please confirm your current work location", ["Chennai", "Pune", "Other"]) == "Pune"

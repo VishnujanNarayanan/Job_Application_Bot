@@ -611,6 +611,7 @@
 
   // The two questions above a Workday box. Each box can be sent by itself, and "Please Enter Salary amount"
   // says which salary only by the question before it (NCR, 2026-12-25).
+  const seenBoxes = new Set();  // questionnaire boxes this script has looked at on this page
   function questionsBefore(box) {
     if (!box) return [];
     const all = [...document.querySelectorAll('[data-automation-id^="formField-"]')];
@@ -933,7 +934,12 @@
       const redo = /myworkday(jobs|site)?\.com$/.test(location.hostname)
         && el.matches('button[aria-haspopup="listbox"]') && !!el.closest('fieldset');
       const had = hasValue(el) && !isFile && !redo;
-      if (had && !OVERWRITE) { handled.add(el); prefilled.add(labelOf(el) || contextOf(el, []).slice(0, 300)); keptAsHad.push(el); continue; }
+      // So is a box to type in, once, when the page first shows it filled: a draft kept "INR" as the
+      // salary from before the rule was right (Bank of America, 2026-12-25). With no answer known it stays.
+      const again = had && !redo && /myworkday(jobs|site)?\.com$/.test(location.hostname) && /^primaryQuestionnaire--/.test(el.id || '')
+        && !/dateSection/i.test((el.id || '') + (el.getAttribute('data-automation-id') || '')) && !seenBoxes.has(el.id);
+      if (/^primaryQuestionnaire--/.test(el.id || '')) seenBoxes.add(el.id);
+      if (had && !OVERWRITE && !again) { handled.add(el); prefilled.add(labelOf(el) || contextOf(el, []).slice(0, 300)); keptAsHad.push(el); continue; }
       if (isFile && hasValue(el)) { handled.add(el); continue; }
 
       let label = labelOf(el);

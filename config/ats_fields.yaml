@@ -200,7 +200,8 @@ fields:
     not: ["describe", "tell us", "explain", "managing", "management", "leading", "people"]
   degree:
     asks: ["degree", "highest degree", "highest qualification", "qualification", "highest level of education",
-           "education level", "level of education", "highest education"]
+           "education level", "level of education", "highest education", "highest level of completed education",
+           "highest completed education", "highest level of schooling"]
     not: ["institution", "university", "college", "school", "year", "major", "field", "gpa", "grade", "percentage",
           # "first degree/blood relatives working at NICE?" is about family, not education (#290)
           "first degree", "second degree", "relative", "relatives", "related to", "family", "blood"]
