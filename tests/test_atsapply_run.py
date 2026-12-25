@@ -63,8 +63,20 @@ def test_the_match_message_counts_todays_applications_in_all_and_on_this_site(se
                        "g2": done(JOB["site"], old), "g3": done(JOB["site"], today, "skipped")}}
     runner.report(state, JOB, Outcome("applied", "ok"), dry=False)
     _, text, status, _ = next(s for s in sent if s[0] == "tell")
-    assert status.splitlines()[1] == "Applied today: 4 on company sites, 2 on Greenhouse"
-    assert "Applied today: 4 on company sites, 2 on Greenhouse" in text
+    assert status.splitlines()[1] == "Applied today: 4 on all ATSs, 2 on Greenhouse"
+    assert "Applied today: 4 on all ATSs, 2 on Greenhouse" in text
+
+
+def test_a_practice_run_that_stops_tells_and_asks_nobody(sent, monkeypatch) -> None:
+    """Its questions went to Telegram and its jobs into the waiting list (2026-12-25)."""
+    from src.autoapply import questions
+    monkeypatch.setattr(questions, "ask", lambda *a, **k: pytest.fail("a practice run asked the operator"))
+    for status in ("waiting", "login", "error"):
+        state: dict = {}
+        out = Outcome(status, "stopped", questions=["Which team?"], asks=[{"question": "Which team?", "options": ["A", "B"]}])
+        runner.report(state, JOB, out, dry=True)
+        assert sent == [] and "waiting" not in state and "tried" not in state
+        assert state["dry_tried"][JOB["job_id"]]["asks"][0]["question"] == "Which team?"
 
 
 def test_dry_runs_keep_their_own_list(sent) -> None:

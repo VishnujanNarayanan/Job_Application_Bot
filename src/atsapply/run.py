@@ -302,6 +302,17 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     from src.match_status import plain, when
 
     now = datetime.now().astimezone()
+    if dry and outcome.status not in ("dry_run", "applied"):
+        # A practice run keeps to itself: its questions and failures went to the operator as if a real
+        # application had stopped (half of all questions asked on 2026-12-24 and 25).
+        state.setdefault("dry_tried", {})[job["job_id"]] = {
+            "status": outcome.status, "detail": outcome.detail, "at": now.isoformat(), "last": now.isoformat(), "attempts": 1,
+            "site": job["site"], "role": job["role"], "company": job["company"], "screenshot": outcome.screenshot,
+            "questions": outcome.questions,
+            "asks": [{k: a.get(k) for k in ("question", "options", "type", "answer")} for a in outcome.asks or []]}
+        log.info("atsapply_practice_stopped", job_id=job["job_id"], status=outcome.status, questions=outcome.questions[:12])
+        save_state(state)
+        return
     if outcome.status == "waiting" and (again := questions.answered_before(outcome.asks, job)):
         # Answered already, yet asked again: the answer didn't go in. Never asked twice; the job is
         # an error (retried a few times, then left), and the operator hears which box.
@@ -358,7 +369,7 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
         # (operator, 2026-12-25). The second one is this job's own site only.
         here = sum(1 for r in state.get("tried", {}).values() if r.get("status") == "applied"
                    and r.get("site") == job["site"] and str(r.get("last") or "").startswith(day))
-        counts = f"Applied today: {today['applied']} on company sites, {here} on {label}"
+        counts = f"Applied today: {today['applied']} on all ATSs, {here} on {label}"
         text = (f"✅ Applied ({label}): {title}\n{job['url']}\n{counts}"
                 + defaults)
         tell(job["job_id"], f"✅ Applied by Job Bot ({label}), {when(now)}\n{counts}" + (f"\n{plain(defaults)}" if defaults else ""),
