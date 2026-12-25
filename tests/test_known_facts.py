@@ -129,3 +129,25 @@ def test_a_worked_out_answer_needs_the_second_look(ai) -> None:
     assert ask("Notice, in weeks?") == "2 weeks"
     ai["ok"] = False
     assert ask("Notice, in weeks?") is None
+
+
+def test_the_ask_in_dollars_is_multiplied_the_current_salary_is_not(ai, monkeypatch) -> None:
+    from src.autofill.facts import load_facts
+    from src.autofill.matcher import match_form
+
+    monkeypatch.setattr("src.autofill.matcher._rates", lambda: {"USD": 80.0, "EUR": 100.0})
+    facts = load_facts()  # the fixture's
+    facts.salary.usd_times = 2
+    ai["fact"] = "expected_ctc"
+    assert ask("Pay wanted, in USD?") == "15000"
+    assert ask("Pay wanted", ["$0 - $10k", "$10k - $20k"]) == "$10k - $20k"
+    assert ask("Pay wanted, in EUR?") == "6000" and ask("What pay would you want?") == "600000"
+    ai["fact"] = "current_ctc"
+    assert ask("What do you earn now, in USD?") == "4500"
+
+    def rule(q, options=()):
+        f = {"ref": "q", "label": q, "type": "combobox" if options else "text", "options": list(options), "required": True}
+        return match_form([f], facts, {}, auto=True)[0].get("value")
+    assert rule("Expected salary in USD") == "15000" and rule("Current salary in USD") == "4500"
+    assert rule("Expected CTC") == "600000" and rule("Expected salary in EUR") == "6000"
+    assert rule("Expected salary", ["$0 - $10k", "$10k - $20k"]) is None

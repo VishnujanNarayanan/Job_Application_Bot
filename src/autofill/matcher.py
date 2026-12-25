@@ -423,6 +423,9 @@ _CURRENCY_OF = (("USD", r"\busd\b|\bus ?\$|\bdollars?\b|\$"), ("EUR", r"\beur\b|
                 ("CNY", r"\bcny\b|\brmb\b|\byuan\b|\brenminbi\b"))  # by name only: ¥ is yen too, asked
 
 
+_RUPEES = re.compile(r"\b(inr|rs|rupees?|lpa|lakhs?|lacs?)\b|₹", re.I)
+
+
 def _rates() -> dict[str, float]:
     try:
         from src.config import settings
@@ -2229,9 +2232,14 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
             options = [str(o) for o in f.get("options") or []]
             if not options:
                 return lpa, "fill"
+            shown = " ".join([label, *options])
+            if _OTHER_CURRENCY.search(shown) and not _RUPEES.search(shown):
+                return None, "unknown"  # dollar bands were read as lakhs: converted by known_facts, or asked
             pick = salary_option(options, lpa, "current" if key == "current_ctc" else "expected")
             return (pick, "fill") if pick is not None else (None, "unknown")
         text, _why = salary_text(lpa, label, ftype, str(f.get("placeholder") or ""))
+        if key == "expected_ctc" and facts.salary.usd_times != 1 and _why.endswith("USD, as the label asks"):
+            text, _why = salary_text(lpa * facts.salary.usd_times, label, ftype)
         if not text:
             return None, "unknown"
         # The same figure in the other forms forms ask for; a form that rejects the first

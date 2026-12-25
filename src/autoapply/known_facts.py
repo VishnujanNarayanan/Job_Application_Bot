@@ -198,6 +198,8 @@ def _pay(q: dict[str, Any], key: str, facts: Any, currency: str, period: str) ->
     rate = 1.0 if currency == "INR" else _rates().get(currency)
     if lpa is None or not rate or period not in _PERIODS:
         return None
+    if key == "expected_ctc" and currency == "USD":
+        lpa *= facts.salary.usd_times
     amount = lpa * 1e5 / rate / _PERIODS[period]
     return _closest(opts, amount) if opts else str(round(amount, 2 if amount < 100 else None))
 

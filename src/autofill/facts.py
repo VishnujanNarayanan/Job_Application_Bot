@@ -69,6 +69,8 @@ class Salary:
 
     current: float | None = None
     expected_min: float | None = None
+    #: The expected salary asked for in US dollars is this many times the rupee one (operator, 2026-12-25).
+    usd_times: float = 1.0
 
     def expected(self, advert_min: float | None, advert_max: float | None) -> float | None:
         """Expected CTC for one advert: the middle of its range, never below the floor.
@@ -302,7 +304,8 @@ def load_facts(profile_path: Path = PROFILE_JSON, answers_path: Path = ANSWERS_P
 
     salary_cfg = data.get("salary") or {}
     salary = Salary(current=salary_cfg.get("current_ctc_lpa"),
-                    expected_min=salary_cfg.get("expected_min_lpa"))
+                    expected_min=salary_cfg.get("expected_min_lpa"),
+                    usd_times=float(salary_cfg.get("expected_usd_times") or 1))
     if salary_cfg.get("expected_min_lpa") is not None:
         values["_expected_lpa"] = float(salary_cfg["expected_min_lpa"])  # "ECTC upto 32 LPA?" questions
 
