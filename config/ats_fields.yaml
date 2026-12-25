@@ -104,7 +104,7 @@ fields:
     not: ["relocat*"]
   sponsorship:
     asks: ["sponsorship", "visa sponsorship", "require sponsorship", "need sponsorship", "sponsor", "require a visa",
-           "need a visa", "work visa", "employment visa", "visa support", "h 1b", "h1b"]
+           "need a visa", "work visa", "employment visa", "visa support", "h 1b", "h1b", "file visa", "file a visa", "help with a visa", "visa assistance"]
     not: ["relocation", "sponsored by", "sponsor a", "event"]
   willing_to_relocate:
     asks: ["willing to relocate", "open to relocation", "open to relocating", "relocate", "relocation",

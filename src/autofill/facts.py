@@ -276,6 +276,12 @@ def load_learned(path: Path = LEARNED_PATH) -> list[dict[str, Any]]:
     return [r for r in rows or [] if isinstance(r, dict) and r.get("id")]
 
 
+def same_question(a: str, b: str) -> bool:
+    """Whether two wordings share most of their words, both ways: one inside a longer one is another question."""
+    x, y = (set(re.findall(r"[a-z0-9]+", re.sub(r"\([^)]*\)", " ", t.lower()))) for t in (a, b))
+    return a.strip().lower() == b.strip().lower() or bool(x and y) and len(x & y) / len(x | y) >= 0.6
+
+
 def _entry(key: str | None, asks: list[str], raw: dict[str, Any], source: str) -> dict[str, Any]:
     return {"key": key, "asks": [a for a in asks if a], "answer": raw.get("answer"),
             "choose": list(raw.get("choose") or []), "only_if_required": bool(raw.get("only_if_required")),
@@ -315,6 +321,12 @@ def load_facts(profile_path: Path = PROFILE_JSON, answers_path: Path = ANSWERS_P
     for row in load_learned(learned_path):
         trusted = int(row.get("confirms") or 0) >= TRUSTED_AFTER
         target = by_source.get(row.get("replaces") or "")
+        # Linked to an unanswered question that only shares some words with it, it answers its own question
+        # alone: GitLab's "... a visa to remain in your current location?" was linked to "Current Location:",
+        # and eight applications said their location was "No" (2026-12-15 to 12-23).
+        if target is not None and str(row.get("replaces")).startswith("unanswered:") and not same_question(
+                str(row.get("ask") or ""), str(row["replaces"]).split(":", 1)[1]):
+            target = None
         if target is not None:
             # A correction typed into a form beats what the answers file says.
             # The operator's own answer on the questions bot stays theirs: it is never a doubt

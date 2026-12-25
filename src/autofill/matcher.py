@@ -585,6 +585,7 @@ _FROM_AFAR = re.compile(r"\bto( legally| lawfully)? work (remote(ly)?|from (home
 _RIGHT_PAPER = (r"(permits?|authori[sz]ations?|visas?|sponsor\w*|right to work|permission to work)")
 #: "Do you require a work permit ...?": Yes means the applicant has no right to work yet.
 _NEEDS_PAPER = re.compile(
+    r"\b(help|assist\w*|support)\b( \w+){0,8}? (visas?|work permits?)\b|"  # "require any help from Ensono to file visa for you?"
     r"\b(you|i|applicant|candidate)\b( \w+){0,8}? (need|needs|needing|require|requires|requiring|apply for|obtain)\b"
     r"(?! to (provide|show|present|submit|prove|demonstrate|verify|have|be))( \w+){0,8}? " + _RIGHT_PAPER + r"\b"
     r"|^(is|will|would) (a |an |any )?(valid )?(work|residen\w+|employment) (permit|visa|authori[sz]ation)( \w+){0,3} (needed|required)\b")
@@ -1197,7 +1198,7 @@ def salary_option(options: list[str], lpa: float, side: str) -> str | None:
 def pay_side(text: str) -> str | None:
     """Which salary a question asks for: "expected", "current", "both", or None (no salary).
     Expected and current are never swapped: a question naming one never gets the other."""
-    t = norm(text)
+    t = norm(_DO_NOT_SAY.sub(" ", text or ""))
     if not _PAY.search(t) and "ectc" not in t:
         return None
     exp, cur = bool(_EXPECTED_SIDE.search(t)), bool(_CURRENT_SIDE.search(t))
@@ -1948,6 +1949,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
                 return "N/A", "fill"
         # No country in the question or the job: home is assumed, and outlined.
         return value, ("fill" if sure else "review")
+    if key == "can_do_job":
+        return Answer("Yes", ["Yes"]), "fill"
+    if key == "contract_staff":
+        return Answer("No", ["No"]), "fill"
     if key == "how_heard":
         site = str(job.get("site") or "").lower()
         prefs = [name for k, name in _BOARDS.items() if k in site]
@@ -1962,7 +1967,7 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         # page), before the loose words: a bare "Website" matched Accenture's "Ad on Website".
         loose = ("Website", "Online", "Internet")
         prefs += [h for h in _HEARD_DEFAULTS if h not in prefs and h not in loose and h != "Other"]
-        prefs += [h for h in ("Not Listed", "Other", "Others", *loose) if h not in prefs]
+        prefs += [h for h in ("Not Listed", "Other", "Others", *loose, "LinkedIn") if h not in prefs]
         return Answer(prefs[0], prefs), "fill"
     if key == "phone_country_code" and v.get("phone_country_code"):
         code, country = str(v["phone_country_code"]), str(v.get("country") or "")
@@ -2239,6 +2244,24 @@ def _typed_answer(key: str | None, wanted: list[Any], options: list[str], facts:
     return None
 
 
+_TONGUES = ("spanish", "french", "german", "portuguese", "italian", "dutch", "arabic", "mandarin", "chinese", "japanese",
+            "korean", "russian", "polish", "turkish", "hebrew", "swedish", "tagalog", "vietnamese", "thai", "indonesian")
+
+
+def _closest_words(wanted: list[Any], options: list[str], question: str, facts: Facts) -> tuple[list[Any], list[str]]:
+    """The answers and options with those left out that share a word and say something else: "Fluent" took
+    "fluent in both Spanish and English" (Globalli), "Asian" took "East Asian (Chinese / Japanese ...)" (Smartsheet)."""
+    known = norm(" ".join([question, str(facts.values.get("languages") or ""), *map(str, wanted)]))
+    left = [o for o in options if not any(re.search(rf"\b{t}\b", norm(o)) and t not in known for t in _TONGUES)] \
+        if re.search(r"\b(languages?|english|fluen\w*)\b", norm(question)) else options
+    options = left or options
+    if any(norm(str(w)) == "asian" for w in wanted) and not any(norm(o) == "asian" for o in options):
+        south = [o for o in options if re.search(r"\bsouth asian\b|\bindian\b(?! (or alaska|ocean))", norm(o)) and "american indian" not in norm(o)]
+        wanted = [*south, *wanted]
+        options = [o for o in options if not re.match(r"(east|south ?east|central|west) asian\b", norm(o))] or options
+    return wanted, options
+
+
 def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str, key: str | None,
            facts: Facts) -> bool:
     """Put ``value`` into ``decision`` as this field takes it. False: it doesn't fit."""
@@ -2274,6 +2297,7 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
                 if fit:
                     wanted = [fit] + wanted
                     break
+        wanted, options = _closest_words(wanted, options, decision.get("question") or "", facts)
         pick = pick_option(options, wanted)
         if pick is None and key == "years_experience" and {norm(o) for o in options} <= {"yes", "no"}:
             # "How many years of X?" offered only Yes / No (Graphient): the form means "any
@@ -2502,6 +2526,85 @@ def _last_question(f: dict[str, Any], facts: Facts) -> dict[str, Any]:
     return {**f, "label": m.group(1), "context": ""}
 
 
+# ---------------------------------------------------------------------------
+# Does this kind of answer answer this question? (every sent application read, 2026-12-25)
+# ---------------------------------------------------------------------------
+
+#: Asked of the person and answered Yes / No, or in their own words: never with a fact's bare value.
+_ASKS_YES_NO = re.compile(r"^(do|did|have|has|are|is|was|were|will|would|can|could|should) (you|your|any|there|this|the)\b")
+_ASKS_TO_BE_GIVEN = re.compile(r"^(can|could|may|would|will) (you|we|i) (please |kindly )?(share|provide|tell|have|confirm|state|specify|mention|let|give|know)\b")
+_ASKS_IN_WORDS = re.compile(r"^(please |kindly |briefly )*(why|describe|explain|elaborate|tell (us|me)|walk (us|me)|outline|summari[sz]e|"
+                            r"how (do|did|would|have) you|what (motivates|excites|interests|drives|attracts|made) )|"
+                            r"\b(what motivates|anything else|any other information|in your own words)\b")
+#: Facts that are a name, a number or a place, put in a box that asks for just that.
+_BARE_FACTS = frozenset({"full_name", "first_name", "last_name", "middle_name", "preferred_name", "email", "phone", "current_company",
+                         "current_title", "field_of_study", "years_experience", "how_heard", "notice_period", "salary_currency"})
+_ASKS_QUANTITY = re.compile(r"\b(how (many|much|long)|years?|yrs?|months?|number of|duration|total|overall|length)\b")
+_PHONE_BOX = re.compile(r"\b(phone|telephone|whatsapp|(mobile|cell|contact|cellular)( phone| telephone)? (number|no|num))\b")
+_ANOTHER_DAY = re.compile(r"\b(last|final) (working |work )?(day|date)\b|\blwd\b|^(if .{0,40} )?when\b")
+
+
+def _fact_fits(f: dict[str, Any], key: str) -> bool:
+    """Whether a box to type in asks for the fact ``key`` at all. A word of the question had been enough:
+    the phone number went to "have you built iOS and Android (mobile) apps?", the employer to "what motivates
+    you to choose this company?", the field of study to "have you led major incidents?"."""
+    if key not in _BARE_FACTS or f.get("options") or (f.get("type") or "text") not in ("text", "textarea", "search", ""):
+        return True
+    n = norm(question_text(f))
+    if (_ASKS_YES_NO.match(n) and not _ASKS_TO_BE_GIVEN.match(n)) or (key != "how_heard" and _ASKS_IN_WORDS.search(n)):
+        return False
+    if key == "years_experience":
+        return bool(_ASKS_QUANTITY.search(n)) or len(n.split()) <= 5
+    if key == "phone":
+        return bool(_PHONE_BOX.search(n)) or len(n.split()) <= 6
+    if key in ("current_company", "current_title"):
+        return not _ANOTHER_DAY.search(n)
+    if key == "how_heard":
+        return not re.search(r"\bfamiliar with\b", n)
+    return True
+
+
+#: "What base salary range in local currency are you looking for?", "Current Base Salary (incl. currency)": the amount.
+_AMOUNT_WITH_CURRENCY = re.compile(r"\b(in|incl|including|include|with|mention|specify|and)( \w+){0,3} currency\b")
+_WHICH_CURRENCY = re.compile(r"\b(which|what|select|choose|pick)( is)?( the| your)?( \w+)? currency\b")
+#: Able to do the work itself. "... with or without reasonable accommodation" had got the No saved for "do you need one?".
+_CAN_DO_JOB = re.compile(r"\b(able|capable|ability|can you)\b.{0,60}\b(perform|fulfil\w*|carry out)\b.{0,80}\b(functions?|duties|requirements|responsibilities|tasks|job|role)\b")
+_CANNOT_ASK = re.compile(r"\b(unable|not able|prevent\w*|limit\w*|restrict\w*|need|require)\b.{0,60}\b(perform|accommodations?)\b")
+#: One of the company's own contract staff now ("Are you a current Vendor Worker?", Bank of America).
+_CONTRACT_STAFF = re.compile(r"^are you (a |an )?(current(ly)? )?(a |an )?(vendor|contingent|agency|contract|temporary|third party) (worker|staff|labou?r|employee)\b")
+#: "... do not mention your current salary": not what is asked.
+_DO_NOT_SAY = re.compile(r"[,;(]?\s*(and |but )?(please )?(do not|don['’]?t|never|without) (mention|includ\w*|state|provid\w*|shar\w*|giv\w*|disclos\w*|enter\w*|add\w*)[^.?!)]*", re.I)
+
+
+def _asked_for(f: dict[str, Any], key: str | None) -> str | None:
+    """``key``, once the question's own words are held against what that key answers."""
+    n = norm(question_text(f))
+    if _CAN_DO_JOB.search(n) and not _CANNOT_ASK.search(re.sub(r"\bwith or without( an?| any)?( reasonable)? accommodations?\b", " ", n)):
+        return "can_do_job"
+    if _CONTRACT_STAFF.match(n):
+        return "contract_staff"
+    if key == "salary_currency" and not f.get("options") and _PAY.search(n) and _AMOUNT_WITH_CURRENCY.search(n) \
+            and not _WHICH_CURRENCY.search(n):
+        return "current_ctc" if pay_side(n) == "current" else "expected_ctc"
+    # "What is your CTC? Please mention variable pay also": the pay, not its variable part.
+    first = _sentences(question_text(f))
+    if len(first) > 1 and first[0][1] and (_WHAT_IS_SALARY.match(first[0][0]) or re.match(r"what is your (current|total|expected) (annual )?(ctc|salary|compensation|package)$", first[0][0])) \
+            and not f.get("options"):
+        return "expected_ctc" if pay_side(first[0][0]) == "expected" else "current_ctc" if pay_side(question_text(f)) != "both" else "ctc_both"
+    if key == "location" and re.fullmatch(r"(current )?(location )?(state|province)( or province)?( location)?", n):
+        return "state"
+    return key if key is None or _fact_fits(f, key) else None
+
+
+def _says_enough(question: str, value: Any, entry: dict[str, Any], score: float) -> bool:
+    """A saved word or two is no answer to an open question ("Is there anything else you'd like us to know
+    about your interest in this role?" got "High"), unless given for that very question."""
+    if score >= 2.0 and entry.get("asked") and entry.get("by") != "llm" or entry.get("options"):
+        return True
+    text = norm(str(value if not isinstance(value, Answer) else value.text))
+    return not _ASKS_IN_WORDS.search(norm(question)) or len(text.split()) > 3 or text in ("no", "none", "n a", "na", "nil", "not applicable")
+
+
 def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
                site: str = "", today: date | None = None,
                prefilled: list[str] | None = None, auto: bool = False) -> list[dict[str, Any]]:
@@ -2513,6 +2616,12 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     """
     job = job or {}
     fields = [_last_question(f, facts) for f in fields]
+    if not _job_countries(job):
+        # The advert says "Remote": the form's own questions say where. Wellth's asked "authorized to work in the
+        # United States?" (No) and then plain "require sponsorship?", answered No: together, untrue.
+        said = set().union(*(countries_in(question_text(f)) for f in fields if _RIGHTS.search(norm(question_text(f)))), set())
+        if len(said) == 1:
+            job = {**job, "location": next(iter(said))}
     names = company_names(job, site)
     keys = field_keys()
     extra: dict[str, list[str]] = {}
@@ -2544,6 +2653,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
               or any(_wanted_pay_basis(q) for q in f.get("before") or []) else f
               for i, f in enumerate(fields)]
     matched = [(f, _key_for(f, extra)) for f in fields]
+    matched = [(f, _asked_for(f, k)) for f, k in matched]
     # A visa's or work permit's country is not where the operator lives ("Country - Visa", HCLTech
     # 2026-12-16): the operator holds none, so it stays empty.
     matched = [(f, None if k == "country" and re.search(r"\b(visa|permit|passport)\b", norm(question_text(f))) else k)
@@ -2644,6 +2754,10 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
             # The saved answer isn't one of this field's options ("360000" saved over a Yes/No
             # "ECTC upto 32LPA"): it steps aside and the rules answer (#290).
             asked = None
+        if asked is not None and asked.get("by") == "llm" and key in ("skill_experience", "can_do_job", "contract_staff"):
+            asked = None  # the operator's rule for every such question, before the AI's one-off guess
+        if asked is not None and not f.get("options") and not _says_enough(question, asked["answer"], asked, asked_score):
+            asked = None
         if asked is not None and key == "employed_there" and norm(question) not in {norm(a) for a in asked["asks"]}:
             asked = None  # a No given about another company: this one is in the profile
         f = _as_entry_field(f, facts.values)
@@ -2703,7 +2817,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         if value is None and action == "unknown" and question and not what_done:
             # Not a known key, or a known key with no value: the operator's own answers.
             own, score = _operator_answer(question, f.get("options"), facts, site, companies=names, own_only=not_bots)
-            if own is not None:
+            if own is not None and (f.get("options") or _says_enough(question, own["answer"], own, score)):
                 own_used = own
                 value = Answer(own["answer"], own.get("choose") or [], own.get("only_if_required", False))
                 action = "fill" if score >= SAME and own.get("trusted", True) else "review"

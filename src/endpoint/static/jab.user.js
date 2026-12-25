@@ -1666,11 +1666,24 @@
     const key = location.pathname + '|' + (labelOf(el) || el.id || '');
     const st = promptTrees.get(key) || { tree: null, done: new Set(), top: null };
     promptTrees.set(key, st);
-    if (!st.top) {
-      st.top = await everyItem();
-      st.tree = st.top.filter((t) => !t.category).map((t) => ({ label: t.label, path: [] }));
-    }
-    for (const cat of st.top.filter((t) => t.category && !st.done.has(t.label))) {
+    // Read again each time: the first look can hold only the first rows (Philips' and Syneos' lists were
+    // read as two categories of nine, and an untrue source was picked, 2026-12-25).
+    const topUp = async () => {
+      if (!st.top) { st.top = []; st.tree = []; }
+      for (const t of await everyItem()) {
+        if (st.top.some((k) => k.label === t.label)) continue;
+        st.top.push(t);
+        if (!t.category) st.tree.push({ label: t.label, path: [] });
+      }
+    };
+    await topUp();
+    for (;;) {
+      let cat = st.top.find((t) => t.category && !st.done.has(t.label));
+      if (!cat) {
+        await topUp();
+        cat = st.top.find((t) => t.category && !st.done.has(t.label));
+        if (!cat) break;
+      }
       if (Date.now() >= deadline - 600) return { tree: st.tree, whole: false };
       const item = await everyItem(cat.label);
       if (!item) return { tree: st.tree, whole: false };
@@ -1703,6 +1716,15 @@
       const w = n(String(want));
       const hit = tree.find((t) => t.path.some((c) => n(c) === w))
         || (w.length >= 4 && tree.find((t) => t.path.some((c) => n(c).length >= 4 && (n(c).includes(w) || w.includes(n(c))))));
+      // Its first option only when that is no more than the category said again, or an own page: under
+      // "Job Board" the first is one board among many, never used ("104.com", Syneos 2026-12-25).
+      if (hit && /job ?boards?|job sites?|social|online|internet|other/i.test(hit.path.join(' ')) ) {
+        const under = tree.filter((t) => t.path.join('|') === hit.path.join('|'));
+        const own = under.find((t) => /linked ?in/i.test(t.label)) || under.find((t) => /^(other|others|not listed|any)\b/i.test(t.label))
+          || under.find((t) => t.path.some((c) => n(c) === n(t.label)));
+        if (own) return { want, hit: own };
+        continue;
+      }
       if (hit) return { want, hit };
     }
     return null;
@@ -1808,7 +1830,20 @@
             el.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
           }
           for (let t = 0; t < 14 && listNow() === was && !chosen(); t++) await sleep(100);
-          if (chosen()) { trace('search ' + word + ': picked by the page'); close(); return true; }
+          if (chosen()) {
+            // Workday picks a lone result itself: kept only when it is one of the answers (Philips'
+            // "website" picked "Trade Show / Career Fair").
+            const item = box.querySelector('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li');
+            const said = clean((item && item.textContent) || '');
+            const good = !!pickFromTree([{ label: said, path: [] }], wants);
+            trace('search ' + word + ': picked by the page ' + JSON.stringify(said) + (good ? '' : ', not an answer: taken out'));
+            if (good) { close(); return true; }
+            const x = item && item.querySelector('[data-automation-id="DELETE_charm"], [aria-label*="remove" i], [aria-label*="delete" i], [role="button"], button');
+            if (x) pressOn(x); else { el.focus(); el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', keyCode: 8, bubbles: true })); }
+            for (let t = 0; t < 15 && chosen(); t++) await sleep(100);
+            if (chosen()) { close(); return false; }
+            continue;
+          }
           const rows = (await everyItem()).filter((x) => !x.category).map((x) => ({ label: x.label, path: [] }))
             .filter((x) => !tree.some((k) => k.label === x.label));
           trace('search ' + word + ': ' + JSON.stringify(rows.slice(0, 12).map((x) => x.label)));

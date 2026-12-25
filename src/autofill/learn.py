@@ -41,7 +41,7 @@ from typing import Any
 import structlog
 import yaml
 
-from src.autofill.facts import ANSWERS_PATH, LEARNED_PATH, LEAVE_EMPTY, load_answers_file, load_learned
+from src.autofill.facts import ANSWERS_PATH, LEARNED_PATH, LEAVE_EMPTY, load_answers_file, load_learned, same_question
 from src.autofill.matcher import (
     LIKELY,
     SAME,
@@ -270,6 +270,8 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
                 # bot asked it again, since it fills only at SAME (#290).
                 replaces = _null_entry_source(question, options, answers_path,
                                               floor=SAME if f.get("asked") else LIKELY)
+                if replaces and replaces.startswith("unanswered:") and not same_question(question, replaces.split(":", 1)[1]):
+                    replaces = None  # a few words of the other question inside this one
             if replaces:
                 row = next((r for r in rows if r.get("replaces") == replaces and r.get("company") == scope), None)
                 # Two questions can fill the same unanswered entry: an answer to "Role Description" was
