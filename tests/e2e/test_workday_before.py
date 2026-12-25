@@ -30,9 +30,12 @@ def test_the_questions_above_a_box_go_with_it(board, monkeypatch) -> None:  # no
 
 
 def test_a_drafts_old_text_is_answered_again(board, monkeypatch) -> None:  # noqa: F811
-    box = '<div data-automation-id=formField-{0}><fieldset><legend>{1}*</legend><textarea id=primaryQuestionnaire--{0}>{2}</textarea></fieldset></div>'
+    box = '<div data-automation-id=formField-{0}><fieldset><legend>{1}*</legend><textarea id={3}Questionnaire--{0}>{2}</textarea></fieldset></div>'
     board.route("https://acme.wd3.myworkdayjobs.com/**", lambda r, _: r.fulfill(status=200, content_type="text/html", body=(
-        box.format(1, "Please enter your phone number", "INR") + box.format(2, "Which moon is your favourite?", "Titan"))))
+        box.format(1, "Please enter your phone number", "INR", "primary") + box.format(2, "Which moon is your favourite?", "Titan", "primary")
+        + box.format(3, "Phone number", "INR", "secondary") + box.format(4, "Your mobile phone number", "", "primary")
+        # the box drawn again with the draft's text
+        + "<script>setTimeout(() => { const o = document.getElementById('primaryQuestionnaire--4'); const t = o.cloneNode(); t.value = 'INR'; o.replaceWith(t); }, 1500)</script>")))
     page = board.new_page()
     monkeypatch.setattr(A, "_open_form", lambda page, site, url: page.goto(url) and "form")
     held = {}
@@ -46,3 +49,27 @@ def test_a_drafts_old_text_is_answered_again(board, monkeypatch) -> None:  # noq
     A.apply(page, dict(_job("https://acme.wd3.myworkdayjobs.com/x"), site="ats:workday", job_id="workday-x"), dry_run=True, log=structlog.get_logger())
     assert held["1"] != "INR" and any(c.isdigit() for c in held["1"])
     assert held["2"] == "Titan"
+    assert "INR" not in (held["3"], held["4"])
+
+
+def test_a_drafts_choice_the_ai_confirms_is_answered(board, monkeypatch) -> None:  # noqa: F811
+    """Thermo Fisher (2026-12-25): the draft's dropdown said "No", the AI said "No", and the box still counted as unanswered."""
+    board.route("https://acme.wd3.myworkdayjobs.com/**", lambda r, _: r.fulfill(status=200, content_type="text/html", body="""
+      <div data-automation-id=formField-1><fieldset><legend>Are you eligible for the lunar medal?*</legend>
+      <button type=button aria-haspopup=listbox id=primaryQuestionnaire--1 aria-required=true aria-label=" No Required">No</button></fieldset></div>
+      <script>const b = document.querySelector('button'); b.onclick = () => { if (document.querySelector('ul')) return;
+        const u = document.createElement('ul'); u.setAttribute('role', 'listbox');
+        for (const x of ['Select One', 'Yes', 'No']) { const l = document.createElement('li'); l.setAttribute('role', 'option'); l.textContent = x;
+          l.onclick = () => { if (b.textContent !== x) b.textContent = x; u.remove(); }; u.append(l); }
+        document.body.append(u); };</script>"""))
+    page = board.new_page()
+    page.expose_function("__jabRequest", A._forward_ats)
+    page.goto("https://acme.wd3.myworkdayjobs.com/x")
+    A._inject(page, "workday-x", no_files=True)
+    A.wait_filled(page)
+    asked = page.evaluate("() => window.__jabFallbacks")
+    assert [a["answer"] for a in asked] == [None], asked
+    assert A.problems(page)
+    page.evaluate("(a) => window.__jabRescan(true, a)", [{"question": asked[0]["question"], "value": "No", "at": asked[0]["at"]}])
+    page.wait_for_timeout(5000)
+    assert page.inner_text("button") == "No" and not A.problems(page)

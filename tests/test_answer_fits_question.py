@@ -133,3 +133,11 @@ def test_wrong_answers_read_off_finished_forms():
     visa = "If you require visa to work in the location of this job post, please indicate your nationalities and your current visa status if any."
     assert ask(visa, "textarea", []) == "Not applicable (citizen of India)"
     assert ask(visa, "textarea", [], "Berlin, Germany") is None
+
+
+def test_contract_work_for_the_company_is_not_being_employed():
+    q = "Are you currently working, or have you worked, as third party labor or an independent contractor to Acme?"
+    facts = Facts(values=VALUES, answers=[{"id": "currently_employed", "asks": ["are you currently working"], "answer": "Yes", "source": "answers:e"}])
+    d = match_form([{"ref": "q", "label": q, "type": "combobox", "options": ["Yes", "No"], "required": True}], facts,
+                   {"company": "Acme", "location": "Pune"}, site="workday/acme", auto=True)[0]
+    assert d.get("value") == "No"

@@ -936,9 +936,11 @@
       const had = hasValue(el) && !isFile && !redo;
       // So is a box to type in, once, when the page first shows it filled: a draft kept "INR" as the
       // salary from before the rule was right (Bank of America, 2026-12-25). With no answer known it stays.
-      const again = had && !redo && /myworkday(jobs|site)?\.com$/.test(location.hostname) && /^primaryQuestionnaire--/.test(el.id || '')
+      // The bots only: by hand, what the box holds may be the operator's own typing. Noted only once it holds
+      // something: Workday draws the box empty and puts the draft's text in later (Roche).
+      const again = AUTO && had && !redo && /myworkday(jobs|site)?\.com$/.test(location.hostname) && /Questionnaire--/.test(el.id || '')
         && !/dateSection/i.test((el.id || '') + (el.getAttribute('data-automation-id') || '')) && !seenBoxes.has(el.id);
-      if (/^primaryQuestionnaire--/.test(el.id || '')) seenBoxes.add(el.id);
+      if (had && /Questionnaire--/.test(el.id || '')) seenBoxes.add(el.id);
       if (had && !OVERWRITE && !again) { handled.add(el); prefilled.add(labelOf(el) || contextOf(el, []).slice(0, 300)); keptAsHad.push(el); continue; }
       if (isFile && hasValue(el)) { handled.add(el); continue; }
 
@@ -1709,7 +1711,13 @@
   }
 
   // The first of ``wants`` the list has: the same name, else a name holding it or held by it.
-  function pickFromTree(tree, wants) {
+  function pickFromTree(tree, all) {
+    // A board by name only after the company's own site, also where that is a category ("JLL Careers").
+    const board = (x) => /^linked ?in$/.test(n(String(x)));
+    const wants = all.filter((x) => !board(x));
+    const last = all.filter(board);
+    if (wants.length && last.length) return pickFromTree(tree, wants) || pickFromTree(tree, last);
+    if (!wants.length) wants.push(...last);
     // "India" / "Indian" is never "British Indian Ocean Territory" (M&G, Medline 2026-12-24).
     if (wants.some((x) => /^indian?$/.test(n(String(x))))) tree = tree.filter((t) => !/indian ocean|american indian/.test(n(t.label)));
     for (const want of wants) {
@@ -1736,7 +1744,14 @@
         if (own) return { want, hit: own };
         continue;
       }
-      if (hit) return { want, hit };
+      if (hit) {
+        // Several under the company's own site: the one that says so, not the first ("Kinapse, a Syneos
+        // Health Company", 2026-12-25). None says so: the next choice.
+        const under = tree.filter((t) => t.path.join('|') === hit.path.join('|'));
+        const own = under.length > 1 && /site|career/i.test(hit.path.join(' '))
+          ? under.find((t) => /career|web ?site|\bsite\b/i.test(t.label)) : hit;
+        if (own) return { want, hit: own };
+      }
     }
     return null;
   }
@@ -2310,6 +2325,12 @@
     p.appendChild(close);
   }
 
+  // Marked unanswered before, answered now (a page that draws nothing new keeps the mark, Thermo Fisher).
+  function unmark(r) {
+    const m = (r.markEl || r.els[0]).closest('.jab-missing');
+    if (m) { m.classList.remove('jab-missing'); m.removeAttribute('title'); }
+  }
+
   function mark(ref, cls, why) {
     const r = refs.get(ref);
     if (!r) return;
@@ -2442,6 +2463,9 @@
           type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20),
           all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]) });
         totals.missing++;
+        // A draft's dropdown is asked again though it shows a choice: the answer goes over that choice,
+        // else the box stayed marked as unanswered with "No" in it (Thermo Fisher, 2026-12-25).
+        if (r.kind === 'combobox') { const held = readValue(r); if (!isEmpty(held)) r.guessed = held; }
         return mark(decision.ref, 'jab-missing', 'asked on Telegram');
       }
       if (fb !== null && fb !== undefined) {
@@ -2535,6 +2559,7 @@
       return mark(decision.ref, 'jab-optional', 'could not choose: ' + v);
     }
     answeredNow(r.els[0]);
+    unmark(r);
     if (a === 'review') {
       totals.review++;
       mark(decision.ref, 'jab-review', 'filled; please check');
@@ -2586,6 +2611,8 @@
         const now = readValue(r);
         if (isEmpty(now) || isEmpty(r.guessed) || !sameValue(now, r.guessed)) continue;
         const want = new Set([].concat(a.value).map((v) => n(String(v))));
+        // The answer is what the box holds already: nothing to choose.
+        if (r.kind === 'combobox' && want.size === 1 && want.has(n(String(now)))) { r.guessed = ''; r.filled = now; answeredNow(r.els[0]); unmark(r); continue; }
         if (r.kind === 'checkbox_group') r.els.forEach((x) => { if (x.checked && !want.has(n(optionLabel(x)))) x.click(); });
         if (r.kind === 'ariachecks') r.chips.forEach((x) => { if (ariaChecked(x) && !want.has(n(optText(x)))) x.click(); });
         FORMS.delete(r.els[0]);  // the forms of the guess ("15 days", "15") are not the answer's

@@ -2588,7 +2588,9 @@ _WHICH_CURRENCY = re.compile(r"\b(which|what|select|choose|pick)( is)?( the| you
 _CAN_DO_JOB = re.compile(r"\b(able|capable|ability|can you)\b.{0,60}\b(perform|fulfil\w*|carry out)\b.{0,80}\b(functions?|duties|requirements|responsibilities|tasks|job|role)\b")
 _CANNOT_ASK = re.compile(r"\b(unable|not able|prevent\w*|limit\w*|restrict\w*|need|require)\b.{0,60}\b(perform|accommodations?)\b")
 #: One of the company's own contract staff now ("Are you a current Vendor Worker?", Bank of America).
-_CONTRACT_STAFF = re.compile(r"^are you (a |an )?(current(ly)? )?(a |an )?(vendor|contingent|agency|contract|temporary|third party) (worker|staff|labou?r|employee)\b")
+_CONTRACT_STAFF = re.compile(r"^are you (a |an )?(current(ly)? )?(a |an )?(vendor|contingent|agency|contract|temporary|third party) (worker|staff|labou?r|employee)\b"
+                             # "Are you currently working, or have you worked, as third party labor ... to PwC?" got "Yes, employed"
+                             r"|^(are|have) you\b.{0,60}\bas (a |an )?(third party (labou?r|worker|contractor)|contingent worker|independent contractor)\b")
 #: "If you require visa to work in the location of this job, please indicate your nationalities and visa status" (RIB) got the city.
 _VISA_IF_NEEDED = re.compile(r"^if you (will )?(require|need) (a |an )?(\w+ )?(visa|work permit|sponsorship)\b")
 _UNDER_AGE = re.compile(r"\b(younger than|under|below|less than)( the)?( age)?( of)? (18|eighteen)\b")
