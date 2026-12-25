@@ -22,6 +22,118 @@ def ask(q, opts=YN, loc=HOME, kind="combobox", company="Globex", facts=None, req
     return d.get("value") if d["action"] in ("fill", "review") else None
 
 
+# --- the right to work ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("q", [
+    "Do you have a non-compete that limits where you are allowed to work?",
+    "Is there anything that would prevent you from being legally able to work in India?",
+    "Are there any restrictions on where you are legally allowed to work?",
+    "Are you subject to any agreement under which you are not allowed to work for a competitor?",
+    "Have you ever been refused a work permit?",
+    "Has your work authorization ever been revoked?",
+    "Are you allowed to work night shifts?",
+    "Are you permitted to work overtime?"])
+def test_a_restriction_is_not_an_authorisation(q) -> None:
+    assert ask(q) is None
+
+
+@pytest.mark.parametrize("q", [
+    "Are you legally authorized to work in India?",
+    "Are you authorized to work in India without restriction?",
+    "Are you entitled to work in India without sponsorship?",
+    "Are you able to work in India without visa sponsorship?",
+    "Are you legally eligible to work in India for any employer?",
+    "We are not able to sponsor visas. Are you legally authorized to work in the country of this job?",
+    "Applicants not authorized to work will be rejected. Do you have the right to work in India?",
+    "Are you authorized to work for Globex Private Limited in India?",
+    "Are you authorized for employment in the country where this position is based?",
+    "Do you have the right to work in India? You will need to provide proof of your right to work."])
+def test_the_plain_question_is_still_yes_at_home_and_no_abroad(q) -> None:
+    assert ask(q) == "Yes"
+    assert ask(q.replace("India", "the United States"), loc=US) == "No"
+
+
+@pytest.mark.parametrize("q", ["Do you require a work permit to work in {}?", "Will you need work authorization to work in {}?",
+                               "Do you need a residence permit to work in {}?", "Would you need to apply for a work permit in {}?"])
+def test_needing_a_permit_is_the_opposite_of_having_one(q) -> None:
+    for opts in (YN, NA):
+        assert (ask(q.format("the United States"), opts, US), ask(q.format("India"), opts)) == ("Yes", "No")
+
+
+def test_having_a_permit_and_sponsorship_are_as_before() -> None:
+    assert ask("Do you possess a valid work permit for the country of this job?", NA) == "Not Applicable"
+    assert ask("Do you possess a valid work permit for the country of this job?", NA, US) == "No"
+    assert (ask("Will you now or in the future require sponsorship?"), ask("Will you require sponsorship?", loc=US)) == ("No", "Yes")
+    for q in ("Do you need sponsorship to obtain work authorization?",
+              "Will you require employer sponsorship for a visa or work authorization, now or in the future?"):
+        assert (ask(q), ask(q, loc=US)) == ("No", "Yes")
+
+
+def test_a_ground_that_denies_citizenship_is_never_the_citizens() -> None:
+    q = "Are you legally eligible to work in the country? Which best describes you?"
+    not_mine = ["I hold a work visa", "I hold a residence permit", "I am not a citizen of the country and need a visa"]
+    assert ask(q, not_mine) is None
+    assert ask(q, [*not_mine, "I am a citizen of the country"]) == "I am a citizen of the country"
+
+
+def test_of_several_kinds_of_yes_the_citizens_is_picked() -> None:
+    q = "Are you authorized to work in India?"
+    assert ask(q, ["Yes, I hold a work visa", "Yes, I am a citizen", "No"]) == "Yes, I am a citizen"
+    assert ask(q, ["Yes, with sponsorship", "Yes, without sponsorship", "No"]) == "Yes, without sponsorship"
+    assert ask("Are you legally entitled to work in India?", ["Yes, I am a citizen of Nepal or Bhutan", "Yes, I am an Indian citizen",
+                                                              "Yes, I have an OCI card", "No, I would need a visa"]) == "Yes, I am an Indian citizen"
+    assert ask(q, ["Yes, on a student visa", "Yes, on a work visa", "No"]) is None
+
+
+# --- agreeing ---------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("q", [
+    "I acknowledge that I am bound by a non-compete agreement with my previous employer",
+    "I acknowledge I have a relative or family member working at Globex",
+    "I agree that my spouse works for a customer of Globex",
+    "I agree to a notice period of 90 days",
+    "Do you accept the terms of a 2 year service bond?",
+    "Do you understand and have you ever violated our policy?"])
+def test_a_fact_about_the_applicant_is_not_agreed_to(q) -> None:
+    assert ask(q) is None
+    assert ask(q, (), kind="checkbox") is not True
+
+
+@pytest.mark.parametrize("q", ["I confirm that I have 10 years of experience in COBOL", "I certify that I hold a pilot licence"])
+def test_nor_ticked(q) -> None:
+    assert ask(q, (), kind="checkbox") is not True
+
+
+@pytest.mark.parametrize("q", ["I authorize Globex to send me marketing emails", "I agree to receive job alerts by SMS"])
+def test_marketing_is_refused_even_when_an_answer_is_required(q) -> None:
+    assert ask(q) == "No"
+    assert ask(q, (), kind="checkbox", required=False) is not True
+
+
+@pytest.mark.parametrize("q", [
+    "I acknowledge that I have read the privacy notice",
+    "I agree to the privacy policy, which covers marketing",
+    "I consent to the transfer of my personal data outside my country",
+    "I certify that the information in this application is true and accurate",
+    "I confirm that I have provided accurate information",
+    "I certify that my answers are true and complete to the best of my knowledge",
+    "I understand that I will be contacted by email about my application",
+    "I understand that I am required to give accurate information",
+    "I accept the terms and conditions",
+    "I acknowledge my right to refrain from disclosing confidential information during the interview",
+    "I agree that Globex may keep my candidate profile in its candidate pool"])
+def test_required_compliance_is_still_agreed_to(q) -> None:
+    assert ask(q, (), kind="checkbox") is True
+    assert ask(q, ["I acknowledge"]) == "I acknowledge"
+    if q.startswith(("I agree", "I consent", "I accept", "I acknowledge")):
+        assert ask(q) == "Yes"
+
+
+def test_a_bare_i_agree_takes_its_meaning_from_the_words_around_it() -> None:
+    assert ask("I agree", (), kind="checkbox", context="Globex handles your personal data as its privacy notice says.") is True
+    assert ask("I acknowledge", (), kind="checkbox", context="I confirm that I have a relative working at Globex.") is not True
+
+
 # --- employed by a named company --------------------------------------------------------------------
 
 def _worked() -> Facts:

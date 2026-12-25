@@ -96,7 +96,11 @@ fields:
            "authorized to lawfully work", "authorised to lawfully work", "authorized to legally work",
            "authorised to legally work", "lawfully authorized", "lawfully authorised", "eligible to lawfully work",
            "eligible to legally work", "legally able to work", "lawfully work", "legally entitled to work",
-           "entitled to work", "allowed to work", "legally allowed to work"]
+           "entitled to work", "allowed to work", "legally allowed to work",
+           # "... authorized for employment in the country where this position is based?"
+           "authorized for employment", "authorised for employment", "eligible for employment",
+           "authorization for employment", "authorisation for employment", "authorized to be employed",
+           "authorised to be employed", "be legally employed", "legally be employed"]
     not: ["relocat*"]
   sponsorship:
     asks: ["sponsorship", "visa sponsorship", "require sponsorship", "need sponsorship", "sponsor", "require a visa",

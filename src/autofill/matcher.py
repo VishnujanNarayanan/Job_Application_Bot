@@ -539,6 +539,134 @@ _WH_ASK = re.compile(r"(where|what|which|who|whom|whose|how|when|name|list|enter
 _YES_NO_ASK = re.compile(r"\b(are|have|do|did|were|was) you\b|^(is|has|does|did) your\b")
 
 
+# ---------------------------------------------------------------------------
+# What a question about the right to work, or a statement to agree to, really says
+# ---------------------------------------------------------------------------
+
+def _sentences(text: str) -> list[tuple[str, bool]]:
+    """(normalised sentence, is it a question) for each sentence of a label."""
+    parts = re.split(r"(?<=[.?!;:])\s+(?=[\"'“‘(]?[A-Z])|(?<=\?)\s+|[\n•]+", re.sub(r"[ \t]+", " ", text or ""))
+    return [(n, "?" in p) for p in parts if (n := norm(p))]
+
+
+#: "... without restriction", "... without needing visa sponsorship": the plain question still.
+_WITHOUT = re.compile(r"\bwithout( \w+){0,6}? (restrict\w*|limit\w*|sponsor\w*|visas?|permits?|authori[sz]ation)\b")
+#: Words that turn "allowed to work" round: what forbids it, or a permission that was lost.
+_NOT_FREE = re.compile(
+    r"\b(non ?compet\w*|restrict\w*|limit(s|ing|ations?)|limited (to|by|right|permission|authori[sz]ation)|prevent\w*|prohibit\w*"
+    r"|preclud\w*|forbid\w*|forbade|barred|hinder\w*|imped\w*|competitors?|denied|refused|revoked|rejected|expir\w*|lost|unable"
+    r"|(not|never|cannot|(are|is|was|were|do|does|did|have|has|would|could|will|can|won)n? t)( \w+){0,2} "
+    r"(authori[sz]ed|allowed|permitted|eligible|entitled|able|have|hold|possess))\b")
+#: "allowed to work night shifts / overtime / from home": a way of working, not the right to work.
+_WAY_OF_WORKING = re.compile(
+    r"\bto( legally| lawfully)? work( (a|an|on|in|the|any|during|through|over))* (nights?|days?|evenings?|mornings?|rotational|rotating"
+    r"|weekends?|shifts?|overtime|holidays?|flexible|extra|long|longer|onsite|site|call|hybrid|\d+)\b")
+_FROM_AFAR = re.compile(r"\bto( legally| lawfully)? work (remote(ly)?|from (home|anywhere)|alone)\b")
+_RIGHT_PAPER = (r"(permits?|authori[sz]ations?|visas?|sponsor\w*|right to work|permission to work)")
+#: "Do you require a work permit ...?": Yes means the applicant has no right to work yet.
+_NEEDS_PAPER = re.compile(
+    r"\b(you|i|applicant|candidate)\b( \w+){0,8}? (need|needs|needing|require|requires|requiring|apply for|obtain)\b"
+    r"(?! to (provide|show|present|submit|prove|demonstrate|verify|have|be))( \w+){0,8}? " + _RIGHT_PAPER + r"\b"
+    r"|^(is|will|would) (a |an |any )?(valid )?(work|residen\w+|employment) (permit|visa|authori[sz]ation)( \w+){0,3} (needed|required)\b")
+_NEEDS_NO_PAPER = re.compile(
+    r"\b(you|i)\b( \w+){0,4}? (not|never|no longer|don t|won t)( \w+){0,6}? (need|require|requiring|needing)\b( \w+){0,8}? " + _RIGHT_PAPER + r"\b"
+    r"|\b(able|allowed|permitted|authori[sz]ed|eligible|entitled|right|can|could|may|legally)\b.*\bwithout( \w+){0,6}? (sponsor\w*|visas?|permits?)\b")
+#: "Are you authorized to work in India or do you require sponsorship?": asked first is the right itself.
+_RIGHT_OR_NEED = re.compile(r"\b(authori[sz]ed|allowed|permitted|eligible|entitled|right|permit)\b.*\bor\b.*\b(need|require)")
+
+
+def _right_to_work_ask(text: str, ftype: str = "") -> str | None:
+    """What a label naming the right to work asks: "have" (Yes = free to work there), "need" (Yes =
+    papers are still needed), or None when neither answers it (a restriction, a non-compete, a shift,
+    a permit that was refused). The sentence that asks decides, not the ones explaining it."""
+    phrases = [p for spec in _table()[0] if spec.key in ("work_authorization", "sponsorship") for p in spec.asks]
+    said = [(n, q) for n, q in _sentences(text) if any(_has_phrase(n, p) for p in phrases) or _NEEDS_PAPER.search(n)]
+    said = [x for x in said if x[1]] or said or [(norm(text), False)]
+    senses = set()
+    for n, _ in said:
+        bare = _WITHOUT.sub(" ", n)
+        if _NEEDS_NO_PAPER.search(n):
+            senses.add("have")
+        elif _NOT_FREE.search(bare) or _WAY_OF_WORKING.search(bare) or (
+                _FROM_AFAR.search(bare) and not re.search(r"\bcountry\b", bare) and not countries_in(text)):
+            senses.add(None)
+        elif ftype in ("text", "textarea") and re.match(r"(what|when|why|who|how|which|where)\b", bare) and not re.search(r"\bwhat extent\b", bare):
+            senses.add(None)  # "What is the source of your right to work?" in a box: never "Yes"
+        elif _NEEDS_PAPER.search(bare) and not _RIGHT_OR_NEED.search(bare):
+            senses.add("need")
+        else:
+            senses.add("have")
+    return senses.pop() if len(senses) == 1 else None
+
+
+def _agreed_text(f: dict[str, Any]) -> str:
+    """What a tick or a Yes would say: the label, with the words around it when it is only "I agree"."""
+    label = f.get("label") or ""
+    if is_generic(label) or len(norm(label).split()) <= 4:
+        return f"{label}\n{f.get('context') or ''}"
+    return label
+
+
+#: "I acknowledge (that) I ...", "I confirm that my ...": what comes after says who it is about.
+_SAYS_OF_ME = re.compile(r"\b(acknowledge|confirm|declare|certify|agree|understand|attest|represent|affirm|warrant|accept|state)"
+                         r"( (and|or) \w+| hereby| below)*( that)? (i|my) ((\w+ ?){1,8})")
+#: ... reading, receiving, agreeing, answering truthfully: a compliance statement ...
+_OF_COMPLIANCE = re.compile(
+    r"^((have|has|had|am|also|hereby|fully|carefully|been|was|do|did|will|freely|voluntarily|personally) )*"
+    r"(read|review\w*|receiv\w*|understood|understand|agree\w*|consent\w*|acknowledg\w*|accept\w*|authori[sz]e|certify|confirm|declare|informed|notified|advised"
+    r"|offered|made aware|aware|provid\w*|given|giving|complet\w*|answer\w*|submit\w*|suppl\w*|enter\w*|shar\w*|disclos\w*|truthful\w*|honest\w*|applying|"
+    r"the (applicant|person|individual|candidate)|responsible|required|to|expected|asked|considered|contacted|voluntarily|have the right to (withdraw|request|access|object))\b")
+_OF_MY_FORM = re.compile(r"^((personal|submitted|electronic|typed|job|candidate|online|above|own) )*(information|data|details|answers?|responses?|application|profile|resume|cv|"
+                         r"statements?|submission|candidacy|participation|consent|signature|name|electronic|acceptance|agreement|acknowledg\w*|rights?|obligations?|duty|duties|responsibilit\w*|employment (is|will be|with|shall|would))\b")
+#: ... and a promise for later under "understand" / "acknowledge" is a notice ("I understand that I will receive ...").
+_LATER = re.compile(r"^(will|may|must|shall|should|can|could|would|cannot|might)\b")
+#: Terms of the job itself, each with its own answer: never agreed to as a policy is.
+_JOB_TERMS = re.compile(r"\b(notice period|days? notice|months? notice|(service|employment|training|year|month) bond|bond (of|for|period|agreement)|non ?compet\w*|non competition|relatives?"
+                        r"|family members?)\b")
+_WORK_TERMS = re.compile(r"\b(salary|ctc|lpa|pay cut|deduct\w*|relocat\w*|shifts?|overtime|weekends?|days? (a|per) week|day (work )?week|work from (the )?office|in (the )?office|on ?site|travel)\b")
+_SOUND = re.compile(r"\b(privacy|personal (data|information)|data (processing|protection|transfer)|true|accurate|correct|truthful|polic(y|ies)|code of conduct|gdpr|"
+                    r"terms (and conditions|of (use|service))|background)\b")
+#: "Do you understand and have you ever violated our policy?": a second question, about the applicant.
+_ALSO_ASKS = re.compile(r"\b(and|or) (have|are|did|do|were|has) you\b(?! (read|review\w*|agree|accept|consent|acknowledge|understand|understood))"
+                        r"|\b(have|has) (you|i) ever\b|\b(violated|breached)\b")
+
+
+def _about_the_applicant(text: str) -> bool:
+    """A statement of fact about the applicant, or a term of the job, worded as an agreement ("I acknowledge
+    I have a relative working here", "I agree to a 90 day notice period"): its answer is the applicant's
+    own, never the Yes that policies, data handling and "all of this is true" always get."""
+    for n, _ in _sentences(text):
+        for m in _SAYS_OF_ME.finditer(n):
+            rest = m.group(6).strip()
+            if len(rest.split()) < 2:
+                continue  # a label cut short ("... Should I agree, my informat"): says nothing yet
+            if m.group(5) == "my":
+                if not _OF_MY_FORM.match(rest):
+                    return True
+            elif _LATER.match(rest):
+                if m.group(1) not in ("understand", "acknowledge", "agree", "accept") and not _OF_COMPLIANCE.match(rest):
+                    return True
+            elif not _OF_COMPLIANCE.match(rest):
+                return True
+    n = norm(text)
+    if _ALSO_ASKS.search(n):
+        return True
+    return len(n.split()) <= 40 and bool(_JOB_TERMS.search(n) or (_WORK_TERMS.search(n) and not _SOUND.search(n)))
+
+
+def _is_marketing(f: dict[str, Any]) -> bool:
+    """Agreeing would sign up for messages: an optional opt-in, or one with a "No" to pick. A policy
+    that only mentions marketing further on is still the policy."""
+    said = f"{f.get('label') or ''} {f.get('context') or ''}"
+    m = _MARKETING.search(said)
+    if not m:
+        return False
+    if not f.get("required"):
+        return True
+    policy = _COMPLIANCE.search(said)
+    return bool(_opt_out(f)) and not (policy and policy.start() < m.start())
+
+
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
         return None
@@ -561,9 +689,13 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if (_date_part(f) or (f.get("type") or "") in ("date", "text")) and re.match(
             r"(please )?(enter|provide|add|type|write|fill in|select) (today s|todays|the current) date\b", norm(f.get("label") or "")):
         return "today_fact"
+    # "Do you require a work permit to work in the United States?": needing one, not having one.
+    if re.search(r"\b(work|residen\w+|employment) permit\b", glab) and "sponsor" not in glab \
+            and _right_to_work_ask(f.get("label") or f.get("context") or "", f.get("type") or "") == "need":
+        return "permit_needed"
     # "Do you possess a valid residency permit in the country for which the position resides?" (HPE,
     # 2026-12-24) with "Not Applicable": a citizen at home needs none, and "No" reads as no right to work.
-    if re.match(r"(do|have) you\b.*\b(residen(cy|ce|t)|work) permit\b", glab) and any(
+    if re.match(r"(do|have) you\b.*\b(residen(cy|ce|t)|work) permit\b", glab) and not _NOT_FREE.search(glab) and any(
             norm(str(o)) in ("not applicable", "n a", "na") for o in f.get("options") or []):
         return "permit_fact"
     # "Citizenship Status" (Medline), "Please indicate your citizenship (please select "Citizen" under
@@ -605,23 +737,25 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     # Compliance is always agreed to, never asked (operator, 2026-12-15, #328); an optional
     # marketing opt-in (SMS updates, newsletters, job alerts) is not compliance and stays empty.
     consent_text = " ".join([f.get("label") or "", f.get("context") or ""] + [str(o) for o in f.get("options") or []])
-    opt_in = _MARKETING.search(" ".join([f.get("label") or "", f.get("context") or ""])) and not f.get("required")
-    if not opt_in and (f.get("type") or "") in ("checkbox", "checkbox_group") and _CONSENT.search(consent_text):
+    # Nor is a statement of fact about the applicant ("I acknowledge I have a relative working here").
+    opt_in = _is_marketing(f)
+    no_consent = opt_in or _about_the_applicant(_agreed_text(f))
+    if not no_consent and (f.get("type") or "") in ("checkbox", "checkbox_group") and _CONSENT.search(consent_text):
         return "consent_box"
     # The same as a list with only an acknowledgement to choose ("Point of data transfer":
     # "I acknowledge this"; Greenhouse's "Acknowledgment of Data Transfer": "Acknowledge / Confirm").
-    if not opt_in and (f.get("type") or "") in ("select", "combobox", "radio") and _only_acknowledgement(f):
+    if not no_consent and (f.get("type") or "") in ("select", "combobox", "radio") and _only_acknowledgement(f):
         return "consent_box"
     # A consent asked as Yes / No ("I agree that PUMA may transfer my candidate profile to a
     # candidate pool ...", Workday, 2026-12-18): agreed to, as a tick box would be. Only a statement
     # of agreeing, never a fact to confirm ("I confirm I have 5 years ...").
     opts_n = {norm(str(o)) for o in f.get("options") or []} - {"", "select one", "select", "please select"}
-    if not opt_in and (f.get("type") or "") in ("select", "combobox", "radio", "button") \
+    if not no_consent and (f.get("type") or "") in ("select", "combobox", "radio", "button") \
             and _AGREE_STATEMENT.match(norm(f.get("label") or "")) and opts_n <= {"yes", "no"}:
         return "consent_box"
     # The same asked as a question about a policy or terms ("Have you read the Littelfuse Privacy
     # Policy?", "Do you agree to the terms in our Privacy Policy?", 2026-12-18): Yes.
-    if not opt_in and (f.get("type") or "") in ("select", "combobox", "radio", "button") and opts_n <= {"yes", "no"} \
+    if not no_consent and (f.get("type") or "") in ("select", "combobox", "radio", "button") and opts_n <= {"yes", "no"} \
             and _AGREE_ASK.match(norm(f.get("label") or "")) and _POLICY.search(norm(f.get("label") or "")):
         return "consent_box"
     # A notice to acknowledge (no question about the candidate), all kept on file as compliance
@@ -632,7 +766,7 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     #    "A Note on AI in the Hiring Process", "Have you read our Privacy Policy?"): "Yes" / "I acknowledge";
     #  - a required single box under a notice ("... a clear background check", "update your spam filter").
     lab_only = " ".join([f.get("label") or "", f.get("context") or ""])
-    if not opt_in and _is_notice(lab_only):
+    if not no_consent and _is_notice(lab_only):
         ftype = f.get("type") or ""
         opts = [str(o) for o in f.get("options") or [] if not _PLACEHOLDER_OPTION.match(str(o))]
         refusal = any(_REFUSE.search(o) and (_ACK_WORD.search(o) or _CONSENT_OPTION.search(o)) for o in opts)
@@ -690,6 +824,14 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         # "At your current employer, are you working on a project with Accenture?": a yes/no
         # question that names the employer, not a box for its name (it was answered "Citesert",
         # Accenture's Workday, 2026-12-18).
+        if key in ("work_authorization", "sponsorship"):
+            # "Do you have a non-compete that limits where you are allowed to work?" holds the words,
+            # not the question; "need authorization" and "without sponsorship" turn it round.
+            sense = _right_to_work_ask(t, f.get("type") or "")
+            if key == "work_authorization":
+                key = {"have": key, "need": "sponsorship" if "sponsor" in norm(t) else "permit_needed"}.get(sense or "")
+            elif any(_NEEDS_NO_PAPER.search(n) for n, _ in _sentences(t)) and sense == "have":
+                key = "work_authorization"
         if key in _NAME_KEYS and _YES_NO_ASK.search(norm(t)) and not _WH_ASK.match(norm(t)):
             key = None
         if key in ("current_ctc", "expected_ctc"):
@@ -1319,7 +1461,7 @@ _CONSENT = re.compile(r"\b(consent|privacy|agree|declare|declaration|acknowledg\
                       r"confirm that|true and (correct|accurate|complete)|best of my knowledge|i understand)\b", re.I)
 _AGREE_ASK = re.compile(r"(have you (read|reviewed|understood)|do you (agree|accept|consent|acknowledge|understand)|"
                         r"did you (read|review)|will you (agree|accept))\b")
-_POLICY = re.compile(r"\b(privacy|policy|policies|notice|terms|conditions|statement|data protection|gdpr)\b")
+_POLICY = re.compile(r"\b(privacy|policy|policies|notice(?! period)|terms|conditions|statement|data protection|gdpr)\b")
 _AGREE_STATEMENT = re.compile(r"(i |we )?(hereby )?(agree|consent|acknowledge|accept|authori[sz]e|give (my )?consent)\b")
 _CONSENT_OPTION = re.compile(r"\b(i )?(consent|agree|accept|acknowledge|confirm|declare|yes|authori[sz]e)\b", re.I)
 _REFUSE = re.compile(r"\b(not|don.t|do not|disagree|decline|no)\b", re.I)
@@ -1546,6 +1688,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         named = countries_in(question) or countries_in(re.sub(r"\bIND\b", "India", str(job.get("location") or "")))
         sure = bool(named) and (home not in named or len(named) == 1)
         abroad = sure and home not in named
+        if key == "permit_needed":
+            if abroad:
+                return "Yes", "fill"
+            return Answer("No", ["No", "Not Applicable", "N/A"]), ("fill" if sure else "review")
         if key == "permit_fact":
             if abroad:
                 return "No", "fill"
@@ -1555,9 +1701,21 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             value = "No" if abroad else "Yes"
             # Asked as a list of grounds ("National of the country for which I am submitting the
             # application", "I hold a work visa"; Dow, 2026-12-24): at home, the citizen's own.
-            own = [str(o) for o in f.get("options") or [] if re.search(r"\b(national|citizen)\b.*\b(the|this) country\b", norm(str(o)))]
+            opts = [str(o) for o in f.get("options") or []]
+            own = [o for o in opts if re.search(r"\b(national|citizen)\b.*\b(the|this) country\b", norm(o))
+                   and not _NEGATIVE.search(norm(o)) and not re.search(r"\b(need|require)\b", norm(o))]
             if sure and not abroad and len(own) == 1:
                 return Answer("Yes", own), "fill"
+            # Several kinds of Yes ("Yes, I hold a work visa" / "Yes, I am a citizen"): the citizen's, or
+            # the one that needs nothing more; never the first.
+            yes = [o for o in opts if re.match(r"yes\b", norm(o))]
+            if value == "Yes" and len(yes) > 1:
+                mine = [o for o in yes if re.search(r"\b(citizen|national)\b", norm(o)) and not _NEGATIVE.search(norm(o))]
+                fits = [o for o in mine if re.search(rf"\b{re.escape(home)}", norm(o))] \
+                    or [o for o in mine if not re.search(r"\b(citizen|national) of (?!the\b|this\b)", norm(o))] \
+                    or [o for o in yes if re.search(r"\b(without|not|no)\b.*\b(sponsor\w*|visa|permit|restrict\w*)\b", norm(o))] \
+                    or [o for o in yes if norm(o) == "yes"]
+                return (Answer("Yes", fits), "fill" if sure else "review") if len(fits) == 1 else (None, "unknown")
         else:
             value = "Yes" if abroad and v.get("sponsorship_abroad", True) else "No"
             # "Indicate all countries for which you require sponsorship ... If this does not apply,
@@ -2053,7 +2211,7 @@ _EMPLOYED_FOLLOWUP = re.compile(
 
 
 #: Keys whose answer is Yes or No.
-_YES_NO_KEYS = {"work_authorization", "sponsorship", "permit_needed", "jobs_country_fact", "employed_here", "employed_there", "adult", "relocate", "relocation", "willing_to_relocate"}
+_YES_NO_KEYS = {"work_authorization", "sponsorship", "permit_needed", "employed_here", "employed_there", "adult", "relocate", "relocation", "willing_to_relocate"}
 
 
 #: The ID an ex-employee is asked for, only "if yes" (the employed-here question just before it).
