@@ -96,3 +96,20 @@ def test_an_answer_saved_to_a_cut_question_is_found_for_the_whole_one() -> None:
     whole = "Do you agree that we may keep your details, " + "and that they are used for hiring at this company only, " * 8 + "or not?"
     assert question_score(whole, whole[:300]) == 2.0
     assert question_score("Something else. " + whole, whole[:300]) < 2.0
+
+
+def test_outside_a_country_is_not_that_country() -> None:
+    from src.autofill.matcher import pick_option
+    assert pick_option(["USA", "India"], ["Outside-USA"]) is None
+    assert pick_option(["USA", "Outside USA"], ["Outside-USA"]) == "Outside USA"
+    assert pick_option(["Outside of India", "India (home)"], ["India"]) == "India (home)"
+    facts = Facts(values={"country": "India"}, answers=[{"asks": ["Country"], "not": [], "answer": "Outside-USA", "choose": [], "options": ["USA", "Outside-USA"],
+                                                       "key": "l1", "source": "learned:l1", "trusted": True, "asked": True}])
+    d = match_form([{"ref": "q", "label": "Country", "type": "combobox", "options": ["USA", "India", "Canada"], "required": True}], facts,
+                   {"company": "Acme"}, site="workday/acme", auto=True)[0]
+    assert d["value"] == "India"
+
+
+def test_an_id_the_company_once_issued() -> None:
+    q = "Have you ever been issued a Acme Employee ID or Acme email address? This includes individuals who were Interns, Co-Ops and Contractors at Acme."
+    assert ask(q, ["Yes", "No"])["value"] == "No"

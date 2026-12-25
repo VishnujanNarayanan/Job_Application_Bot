@@ -337,6 +337,17 @@ def _age_statement(options: list[str], age: int) -> str | None:
     return true[0] if len(true) == 1 else None
 
 
+_OUTSIDE = re.compile(r"\b(outside|non|not|other than|except|excluding|elsewhere)\b")
+
+
+def _one_outside(a: str, b: str) -> bool:
+    """One says "outside" and the other doesn't: "Outside-USA", saved for one company, picked "USA" from
+    another's list of countries (2026-12-25)."""
+    short, long = sorted((a, b), key=len)
+    # Only where it stands before the shared words ("outside usa"), not later in a sentence ("yes, but not on weekends").
+    return bool(re.search(_OUTSIDE.pattern + r"( of| from)?( the)? " + re.escape(short) + r"\b", long)) and not _OUTSIDE.search(short)
+
+
 def pick_option(options: list[str], candidates: list[Any]) -> str | None:
     """The form's own option for an answer, or None. Never the nearest guess."""
     placeholders = _table()[2]
@@ -357,12 +368,12 @@ def pick_option(options: list[str], candidates: list[Any]) -> str | None:
             # "No preference" / "No restrictions" are not a No: they never pick a bare "No".
             if n == "no" and _NOT_A_NO.match(c):
                 continue
-            if n.startswith(c + " ") or c.startswith(n + " "):
+            if (n.startswith(c + " ") or c.startswith(n + " ")) and not _one_outside(n, c):
                 return o
         if len(c) >= 3:
             for o in real:
                 n = norm(o)
-                if len(n) >= 3 and (_has_phrase(n, c) or _has_phrase(c, n)):
+                if len(n) >= 3 and (_has_phrase(n, c) or _has_phrase(c, n)) and not _one_outside(n, c):
                     return o
         if isinstance(cand, (int, float)) or re.fullmatch(r"\d+(?:\.\d+)?", str(cand)):
             if hit := _numeric_option(real, float(cand)):
@@ -751,6 +762,8 @@ _NAME_ON_CARD = re.compile(r"\bname\b.*\b(match\w*|exactly as|same as|as per)\b.
 #: "Please enter your current work location" (Bank of America, 2026-12-25): where the applicant is now, not
 #: the job's place or a preferred one, which "work location" alone can mean.
 _WORK_LOCATION = re.compile(r"(please )?((enter|confirm|provide|specify|state|select|mention) )?(what is )?(your )?(current|present) work location( city)?")
+#: "Have you ever been issued a Cisco Employee ID or Cisco email address?" (2026-12-25): worked there before.
+_ISSUED_ID = re.compile(r"(have you (ever |previously )?(been issued|had|held)|were you (ever )?issued) (an? )?(\w+ ){0,4}(employee (id|number)|email address|badge)\b")
 #: "Do you hold the professional certifications and/or clearance as outlined in the job description?" (PwC)
 _ADVERTS_CERTIFICATES = re.compile(r"\b(certifications?|clearance)\b.*\b(outlined|listed|described|specified|mentioned|stated|required) (in|by) "
                                    r"(the|this) (job|role|position|advert\w*|posting)")
@@ -760,6 +773,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     yes_no = {norm(str(o)) for o in f.get("options") or []} >= {"yes", "no"}
     if yes_no and _IF_FOREIGN.match(norm(f.get("label") or "")):
         return "sponsorship"
+    if yes_no and _ISSUED_ID.match(norm(f.get("label") or f.get("context") or "")):
+        return "employed_here"
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
         return None
     if yes_no and _NAME_ON_CARD.search(norm(f.get("label") or "")):

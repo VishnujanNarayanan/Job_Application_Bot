@@ -1164,6 +1164,14 @@
         const e = id && document.getElementById(id);
         return e && /required and must have a value/i.test(e.textContent);
       })));
+  // The boxes still lost after that, marked for the driver to type into with real keys (Roche's page heard
+  // nothing a script put in, 2026-12-25). Returns their texts, in the order of the marks.
+  window.__jabLost = () => {
+    document.querySelectorAll('[data-jab-lost]').forEach((e) => e.removeAttribute('data-jab-lost'));
+    if (!/(^|\.)myworkday(jobs|site)?\.com$/i.test(location.hostname)) return [];
+    return deepAll('input, textarea').filter((e) => lostText(e) && e.getAttribute('role') !== 'spinbutton')
+      .map((e, i) => { e.setAttribute('data-jab-lost', String(i)); return e.value; });
+  };
   window.__jabRetype = async () => {
     let count = 0;
     if (!/(^|\.)myworkday(jobs|site)?\.com$/i.test(location.hostname)) return count;

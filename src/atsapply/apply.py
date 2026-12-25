@@ -2530,6 +2530,23 @@ WD_LOOKS = 4
 WD_NEXT_ROUNDS = 3
 
 
+def wd_type_lost(page) -> int:
+    """Text Workday shows but did not take, typed again with real keys: Roche's page heard nothing the
+    userscript put in (2026-12-25). Returns how many boxes."""
+    texts = page.evaluate("() => window.__jabLost ? window.__jabLost() : []")
+    done = 0
+    for i, text in enumerate(texts):
+        box = page.locator(f"[data-jab-lost='{i}']").first
+        try:
+            box.fill("", timeout=3000)
+            box.press_sequentially(text, delay=8, timeout=15000)
+            box.press("Tab", timeout=3000)
+            done += 1
+        except Exception:  # noqa: BLE001 - redrawn meanwhile: the next round sees it
+            continue
+    return done
+
+
 def _wd_press_again(page, step: str) -> bool:
     """Next pressed once more where the first press did nothing and no error shows: a list still open
     takes the first press only to close (Intel's disability list, 2026-12-24). The step and the
@@ -3048,6 +3065,8 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             lost = page.evaluate("() => window.__jabRetype ? window.__jabRetype() : 0")
             if lost:  # shown in the box, but not in Workday's own copy of the form (Philips' School)
                 log.info("atsapply_workday_retyped", job_id=job_id, step=step + 1, boxes=lost)
+                if typed := wd_type_lost(page):
+                    log.info("atsapply_workday_typed", job_id=job_id, step=step + 1, boxes=typed)
             submit, nxt = wd_footer(page, site)
             if submit is not None:
                 break
@@ -3088,6 +3107,8 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                     page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
                     wait_filled(page, after=done)
                     page.evaluate("() => window.__jabRetype ? window.__jabRetype() : 0")
+                    if typed := wd_type_lost(page):
+                        log.info("atsapply_workday_typed", job_id=job_id, step=step + 1, boxes=typed)
                     got = wd_resume(page, job_id, log)
                     if got and got[0] == "failed":
                         return _fail(page, job, "resume", "skipped", "the tailored resume did not upload", [got[1]])

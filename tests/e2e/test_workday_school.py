@@ -45,14 +45,14 @@ document.querySelector('button').onclick = (ev) => {
     e.innerHTML = '<p id=error1 data-automation-id=inputAlert><span>Error: </span>The field School or University is required and must have a value.</p>'; return; }
   window.saved = { ...state };
   document.querySelector('li').textContent = 'current step 3 of 3 Review';
-  document.getElementById('main').innerHTML = '<p>Review</p>'; ev.target.textContent = 'Submit'; };
+  document.getElementById('main').innerHTML = '<p>Review</p><p>RESUME_NAME</p>'; ev.target.textContent = 'Submit'; };
 </script>"""
 
 
 @pytest.mark.parametrize("mode", ["unheard", "wiped", "late", "fine"])
 def test_a_school_the_page_lost_is_typed_again(board, monkeypatch, mode) -> None:  # noqa: F811
     board.route("https://acme.wd3.myworkdayjobs.com/**",
-                lambda r, _: r.fulfill(status=200, content_type="text/html", body=PAGE % mode))
+                lambda r, _: r.fulfill(status=200, content_type="text/html", body=(PAGE % mode).replace('RESUME_NAME', A.settings.resume_filename)))
     monkeypatch.setattr(A, "_open_form", lambda page, site, url: page.goto(url) and "form")
     job = dict(_job(URL), site="ats:workday", job_id="workday-x")
     page = board.new_page()

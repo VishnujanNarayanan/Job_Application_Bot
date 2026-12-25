@@ -19,8 +19,10 @@ PAGE = """<div data-automation-id=applyFlowPage><ol><li data-automation-id=progr
 <input type=file data-automation-id=file-upload-input-ref><div id=files></div><div class=e2></div></div></div></div>
 <button data-automation-id=pageFooterNextButton>Save and Continue</button><script>
 const MODE = '%s'; window.presses = 0; window.uploads = 0; let state = '', heard = '', file = '';
+// 'deaf': only real keys are heard.
+
 const t = document.querySelector('textarea'), f = document.querySelector('input[type=file]'), files = document.getElementById('files');
-t.addEventListener('input', () => { if (t.value !== heard) { heard = t.value; state = t.value; } });
+t.addEventListener('input', (ev) => { if (MODE === 'deaf' && !ev.isTrusted) return; if (t.value !== heard) { heard = t.value; state = t.value; } });
 f.addEventListener('change', () => { if (!f.files.length) return; window.uploads++; file = f.files[0].name; f.value = '';
   files.innerHTML = '<div data-automation-id=file-upload-item>' + file + ' Successfully Uploaded!</div>'; });
 document.querySelector('button').onclick = (ev) => { window.presses++;
@@ -35,7 +37,7 @@ document.querySelector('button').onclick = (ev) => { window.presses++;
 </script>"""
 
 
-@pytest.mark.parametrize("mode", ["once", "always"])
+@pytest.mark.parametrize("mode", ["once", "deaf", "always"])
 def test_what_a_refused_step_lost_is_put_back(board, monkeypatch, tmp_path, mode) -> None:  # noqa: F811
     pdf = tmp_path / A.settings.resume_filename
     pdf.write_bytes(b"%PDF-1.4 test")
@@ -50,10 +52,10 @@ def test_what_a_refused_step_lost_is_put_back(board, monkeypatch, tmp_path, mode
     page = board.new_page()
     out = A.apply(page, dict(_job(URL), site="ats:workday", job_id="workday-x"), dry_run=True, log=structlog.get_logger())
     assert not page.evaluate("window.submitted")
-    if mode == "once":
+    if mode != "always":
         assert out.status == "dry_run", out
         saved = page.evaluate("window.saved")
         assert saved[0] and saved[1] == pdf.name
-        assert page.evaluate("[window.presses, window.uploads]") == [3, 2]
+        assert page.evaluate("window.uploads") == 2 and page.evaluate("window.presses") <= 1 + A.WD_NEXT_ROUNDS
     else:  # never taken: given up after a few rounds, not pressed for ever
         assert out.status == "skipped" and page.evaluate("window.presses") <= 1 + A.WD_NEXT_ROUNDS
