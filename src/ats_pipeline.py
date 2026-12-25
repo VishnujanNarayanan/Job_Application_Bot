@@ -165,7 +165,8 @@ def in_focus(title: str, patterns) -> bool:
     2026-12-22: data, DevOps and cloud roles only). No patterns = no focus."""
     if not patterns:
         return True
-    return any(re.search(pat, title or "", re.I) for pat in patterns)
+    title = (title or "").replace("_", " ")  # "..._Databricks Senior Data Engineer_GCC" (PwC): "_" counts as a letter in a pattern
+    return any(re.search(pat, title, re.I) for pat in patterns)
 
 
 def too_old(posted_at: datetime | None, oldest: datetime | None) -> bool:

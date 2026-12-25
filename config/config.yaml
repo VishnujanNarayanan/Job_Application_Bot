@@ -92,8 +92,8 @@ scraper:
   # JobSpy `hours_old`: how far back each run looks. Whole hours; 0 disables
   # the age filter entirely, so 1 is the minimum.
   hours_old:
-    peak: 1
-    off_peak: 1
+    peak: 24        # the terms take turns through the day, so each looks back a whole day (2026-12-26)
+    off_peak: 24
   # Stop after this many jobs reach a verdict in one run. 0 = off;
   # time_budget_minutes is the guard instead.
   short_circuit_count: 0
@@ -135,10 +135,11 @@ scraper:
     # Optional rotating proxies (empty = direct connection).
     proxies: []
   sites:
-    # Indeed and Glassdoor are off while apis.indeed.com times out from this
-    # network. Re-add "indeed" and "glassdoor" once it doesn't.
-    - "linkedin"
+    # Checked from GitHub's servers and the laptop on 2026-12-25: Naukri and Indeed answer both.
+    # Glassdoor refuses GitHub (403) and answers the laptop. LinkedIn limits both (429) after a search or two, so it is last.
     - "naukri"
+    - "indeed"
+    - "linkedin"
   # Search-term rotation. Each run takes `terms_per_run` terms from the stored
   # index (search_rotation_state table) and advances past them. New terms go
   # at the end so the stored index keeps pointing at the same term.
@@ -148,7 +149,7 @@ scraper:
   #
   # Each scraped job costs 1 LLM call to parse, so more terms per run sweeps
   # the list faster but costs more per run; 1 is the cheapest.
-  terms_per_run: 1
+  terms_per_run: 4
   # Each role is searched as-is and with "junior" in front, since junior
   # postings are often titled that way and a plain search ranks them below
   # senior ones. The two are interleaved.

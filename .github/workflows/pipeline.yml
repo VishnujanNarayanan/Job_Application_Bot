@@ -25,8 +25,12 @@ on:
         description: "Scrape, score and build, but send to the test chat only"
         type: boolean
         default: false
-  # schedule:
-  #   - cron: "0 */2 * * *"   # every 2 hours, UTC
+  # After each career-site poll, which cron-job.org starts every 2 hours: the same rhythm, never at the same time.
+  # (By hand only until 2026-12-26: nobody pressed it after 2026-11-28, and Naukri brought nothing for four weeks.)
+  workflow_run:
+    workflows: [ats-poll]
+    types: [completed]
+    branches: [main]
 
 # Never let two runs overlap: they would double-scrape, double-spend Gemini
 # quota, and race on the same rows. The data/run.lock flock in src/main.py
