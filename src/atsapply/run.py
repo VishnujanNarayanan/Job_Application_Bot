@@ -354,9 +354,14 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
         today = state.setdefault("days", {}).setdefault(day, {"applied": 0})
         today["applied"] = int(today.get("applied", 0)) + 1
         defaults = _defaults_text(outcome.defaults)
-        text = (f"✅ Applied ({label}): {title}\n{job['url']}\nApplied on company sites today: {today['applied']}"
+        # Both counts on the match message too: they were only on the message sent when it can't be edited
+        # (operator, 2026-12-25). The second one is this job's own site only.
+        here = sum(1 for r in state.get("tried", {}).values() if r.get("status") == "applied"
+                   and r.get("site") == job["site"] and str(r.get("last") or "").startswith(day))
+        counts = f"Applied today: {today['applied']} on company sites, {here} on {label}"
+        text = (f"✅ Applied ({label}): {title}\n{job['url']}\n{counts}"
                 + defaults)
-        tell(job["job_id"], f"✅ Applied by Job Bot ({label}), {when(now)}" + (f"\n{plain(defaults)}" if defaults else ""),
+        tell(job["job_id"], f"✅ Applied by Job Bot ({label}), {when(now)}\n{counts}" + (f"\n{plain(defaults)}" if defaults else ""),
              text, title=f"Applied ({label}): {title}", shots=outcome.review, review_text=outcome.review_text,
              photo=None if (outcome.review or outcome.review_text) else outcome.screenshot)
     elif outcome.status == "dry_run":

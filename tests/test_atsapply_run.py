@@ -54,6 +54,19 @@ def test_applied_is_marked_counted_and_reported(sent) -> None:
     assert list(state["days"].values())[0]["applied"] == 1
 
 
+def test_the_match_message_counts_todays_applications_in_all_and_on_this_site(sent) -> None:
+    """The edited message had lost the day's count (operator, 2026-12-25)."""
+    today, old = datetime.now().astimezone(), datetime.now().astimezone() - timedelta(days=2)
+    done = lambda site, at, status="applied": {"status": status, "site": site, "last": at.isoformat(), "attempts": 1}  # noqa: E731
+    state = {"days": {f"{today:%Y-%m-%d}": {"applied": 3}},
+             "tried": {"g1": done(JOB["site"], today), "w1": done("ats:workday", today), "w2": done("ats:workday", today),
+                       "g2": done(JOB["site"], old), "g3": done(JOB["site"], today, "skipped")}}
+    runner.report(state, JOB, Outcome("applied", "ok"), dry=False)
+    _, text, status, _ = next(s for s in sent if s[0] == "tell")
+    assert status.splitlines()[1] == "Applied today: 4 on company sites, 2 on Greenhouse"
+    assert "Applied today: 4 on company sites, 2 on Greenhouse" in text
+
+
 def test_dry_runs_keep_their_own_list(sent) -> None:
     state: dict = {}
     runner.report(state, JOB, Outcome("dry_run", "filled"), dry=True)
