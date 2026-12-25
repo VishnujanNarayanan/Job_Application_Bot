@@ -53,7 +53,8 @@ def test_a_figure_the_bot_saved_for_a_date_box_is_not_used() -> None:
     assert (one(f"{EMPLOYER} day", f=facts(answers=bad)), one(f"{WHEN} day", f=facts(answers=bad))) == ("01", "09")
 
 
-@pytest.mark.parametrize("label", ["Graduation Year", "How many days can you work in a month", "Passing year"])
+@pytest.mark.parametrize("label", ["Graduation Year", "How many days can you work in a month", "Passing year",
+                                   "If you are serving notice, when is your last working day?", "When did you graduate, in which year"])
 def test_other_labels_ending_so_are_no_split_date(label) -> None:
     from src.autofill.matcher import _date_part
     assert _date_part({"label": label}) is None

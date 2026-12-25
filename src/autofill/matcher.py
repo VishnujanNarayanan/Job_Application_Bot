@@ -1298,8 +1298,10 @@ _DATE_PART = re.compile(r"dateSection(Month|Day|Year)", re.I)
 
 
 #: The same said by the label's last word: "Start Date in Most Recent/Current Role month", "When are you
-#: available to start? day". Not "Graduation year", nor "How many days ... in a month".
-_DATE_PART_SAID = re.compile(r"^(?!how )(?=.*\b(when|dates?)\b)(\w+ ){2,}(month|day|year)$")
+#: available to start? day". Not "Graduation year", nor "When is your last working day?".
+_DATE_PART_SAID = re.compile(r"^(?!how )(?=.*\b(when|dates?)\b)(\w+ ){2,}"
+                             r"(?<!\bworking )(?<!\bwork )(?<!\blast )(?<!\bfirst )(?<!\bnext )(?<!\bwhich )(?<!\bwhat )(?<!\bper )(?<!\beach )(?<!\ba )"
+                             r"(month|day|year)$")
 
 
 def _date_part(f: dict[str, Any]) -> str | None:
