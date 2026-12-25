@@ -103,13 +103,18 @@ def routed(site: str, job_url_direct: str | None) -> str:
     return site
 
 
+#: A posting's own ending after its requisition ("R-10408866-1", "R0126078-1", "R-2026-51382-1"): a
+#: small number after one of 4+ digits. After a year it is the requisition itself ("2024-15", "R-2026-12").
+_WD_REPOST = re.compile(r"(?<!\d)(?!(?:19|20)\d{2}-)(\d{4,})-[1-9]\d?$")
+
+
 def workday_key(url: str | None) -> tuple[str, str] | None:
     """(company, requisition) of a Workday job's address: the same job however it was found. The
     posting's own ending ("_R-10408866-1") is not part of the requisition."""
     m = _WD_JOB.match(url or "")
     if not m:
         return None
-    req = re.sub(r"(?<=\d)-\d{1,2}$", "", m.group(2))
+    req = _WD_REPOST.sub(r"\1", m.group(2))
     return m.group(1).lower(), req.lower()
 
 

@@ -31,6 +31,17 @@ def test_the_same_requisition_however_found() -> None:
     assert k("https://careers.cisco.com/global/en/job/1") is None
 
 
+def test_only_a_repost_ending_is_dropped_from_a_requisition() -> None:
+    k = lambda req: sites.workday_key("https://acme.wd3.myworkdayjobs.com/en-US/c/job/Pune/Dev_" + req)[1]
+    for a, b in [("2024-15", "2024-16"), ("R-2026-12", "R-2026-13"), ("JR-2025-1", "JR-2025-2"), ("REQ12-3", "REQ12-4"),
+                 ("R-10407548", "R-10407549"), ("JR-0000124703", "JR-0000124704"), ("R-2026-51382", "R-2026-51383"),
+                 ("12345-07", "12345-08")]:
+        assert k(a) != k(b), (a, b)
+    for posted, req in [("R0126078-1", "r0126078"), ("R-10408866-12", "r-10408866"), ("R-2026-51382-1", "r-2026-51382"),
+                        ("ATCI-5355338-S1954564-1", "atci-5355338-s1954564"), ("REQID55310-1", "reqid55310"), ("R9172-1", "r9172")]:
+        assert k(posted) == k(req) == req
+
+
 def test_one_job_found_twice_is_applied_to_once() -> None:
     own, front = row("workday-a", "ats:workday", ABBOTT), row("phenom-a", "ats:phenom", ABBOTT + "/apply")
     ids = lambda rows, known, handled: [r.job_id for r in run._one_each(rows, known, handled)]
