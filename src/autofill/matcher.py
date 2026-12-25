@@ -2588,9 +2588,11 @@ _WHICH_CURRENCY = re.compile(r"\b(which|what|select|choose|pick)( is)?( the| you
 _CAN_DO_JOB = re.compile(r"\b(able|capable|ability|can you)\b.{0,60}\b(perform|fulfil\w*|carry out)\b.{0,80}\b(functions?|duties|requirements|responsibilities|tasks|job|role)\b")
 _CANNOT_ASK = re.compile(r"\b(unable|not able|prevent\w*|limit\w*|restrict\w*|need|require)\b.{0,60}\b(perform|accommodations?)\b")
 #: One of the company's own contract staff now ("Are you a current Vendor Worker?", Bank of America).
-_CONTRACT_STAFF = re.compile(r"^are you (a |an )?(current(ly)? )?(a |an )?(vendor|contingent|agency|contract|temporary|third party) (worker|staff|labou?r|employee)\b"
-                             # "Are you currently working, or have you worked, as third party labor ... to PwC?" got "Yes, employed"
-                             r"|^(are|have) you\b.{0,60}\bas (a |an )?(third party (labou?r|worker|contractor)|contingent worker|independent contractor)\b")
+_CONTRACT_STAFF = re.compile(r"^are you (a |an )?(current(ly)? )?(a |an )?(vendor|contingent|agency|contract|temporary|third party) (worker|staff|labou?r|employee)\b")
+#: "Are you currently working, or have you worked, as third party labor ... to PwC?" got "Yes, employed". The company's own
+#: only: "as an independent contractor for clients in banking?" is another question.
+_CONTRACT_FOR_COMPANY = re.compile(r"^(are|have) you\b.{0,60}\bas (a |an )?(third party (labou?r|worker|contractor)|contingent worker|independent contractor)\b"
+                                   r".{0,60}\b(to|for|at|with) (the |this )?(company|us)\b")
 #: "If you require visa to work in the location of this job, please indicate your nationalities and visa status" (RIB) got the city.
 _VISA_IF_NEEDED = re.compile(r"^if you (will )?(require|need) (a |an )?(\w+ )?(visa|work permit|sponsorship)\b")
 _UNDER_AGE = re.compile(r"\b(younger than|under|below|less than)( the)?( age)?( of)? (18|eighteen)\b")
@@ -2598,12 +2600,12 @@ _UNDER_AGE = re.compile(r"\b(younger than|under|below|less than)( the)?( age)?( 
 _DO_NOT_SAY = re.compile(r"[,;(]?\s*(and |but )?(please )?(do not|don['’]?t|never|without) (mention|includ\w*|state|provid\w*|shar\w*|giv\w*|disclos\w*|enter\w*|add\w*)[^.?!)]*", re.I)
 
 
-def _asked_for(f: dict[str, Any], key: str | None) -> str | None:
+def _asked_for(f: dict[str, Any], key: str | None, names: tuple[str, ...] = ()) -> str | None:
     """``key``, once the question's own words are held against what that key answers."""
     n = norm(question_text(f))
     if _CAN_DO_JOB.search(n) and not _CANNOT_ASK.search(re.sub(r"\bwith or without( an?| any)?( reasonable)? accommodations?\b", " ", n)):
         return "can_do_job"
-    if _CONTRACT_STAFF.match(n):
+    if _CONTRACT_STAFF.match(n) or _CONTRACT_FOR_COMPANY.match(norm(mask_company(question_text(f), names))):
         return "contract_staff"
     if _VISA_IF_NEEDED.match(n):
         return "visa_if_needed"
@@ -2677,7 +2679,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
               or any(_wanted_pay_basis(q) for q in f.get("before") or []) else f
               for i, f in enumerate(fields)]
     matched = [(f, _key_for(f, extra)) for f in fields]
-    matched = [(f, _asked_for(f, k)) for f, k in matched]
+    matched = [(f, _asked_for(f, k, names)) for f, k in matched]
     # A visa's or work permit's country is not where the operator lives ("Country - Visa", HCLTech
     # 2026-12-16): the operator holds none, so it stays empty.
     matched = [(f, None if k == "country" and re.search(r"\b(visa|permit|passport)\b", norm(question_text(f))) else k)
