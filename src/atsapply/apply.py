@@ -1709,7 +1709,10 @@ def _open_form(page, site: sites.Site, url: str) -> str:
     return "none"
 
 
-_SF_APPLY = re.compile(r"^\s*apply now\s*$", re.I)
+#: The job page's Apply link: "Apply now", or "Apply now »" (Swiss Re, 2026-12-23).
+_SF_APPLY = re.compile(r"^\s*apply now\W*$", re.I)
+#: The manual "Apply Now" item of the older layout's Apply menu (EY, 2026-12-24).
+_SF_MANUAL = "#applyOption-top-manual, #applyOption-bottom-manual"
 _SF_LOGIN_JS = "() => !!document.querySelector('input[type=password]:not([id^=fbclc])')"
 
 
@@ -1780,6 +1783,7 @@ def _sf_wait(page, wanted: tuple[str, ...], seconds: float) -> str | None:
             if "login" in wanted and page.evaluate(_SF_LOGIN_JS):
                 return "login"
             if "job" in wanted and (page.locator("#unifyApplyNowTopButton:visible").count()
+                                    or page.locator(_SF_MANUAL).count()
                                     or page.locator("a[href*='/apply/']", has_text=_SF_APPLY).count()):
                 return "job"
         except Exception:  # noqa: BLE001 - the page is navigating
@@ -1891,6 +1895,15 @@ def _sf_enter_once(page, url: str = "") -> str:
                     time.sleep(2)
             else:
                 return "none"
+        elif page.locator(_SF_MANUAL).count():
+            # EY: "Apply now" opens a menu; its manual item does nothing until that button was clicked
+            # (the page's own script fails). Both are clicked from inside the page: a cookie banner may
+            # cover them. Never waited for to show: a script's click can leave the menu undrawn while its
+            # item works. The plain link is there too, but hidden: it is not this layout's way in.
+            item = page.locator(_SF_MANUAL).first
+            item.evaluate("a => { const b = a.closest('.btn-group')?.querySelector('[data-toggle=dropdown]'); if (b) b.click(); }",
+                          timeout=10000)
+            item.evaluate("a => a.click()", timeout=10000)
         else:
             # HCLTech: a plain "Apply now" link. The page can leave its content drawn invisibly (only
             # the logo shows, so a mouse click lands on the empty page), and its address opened

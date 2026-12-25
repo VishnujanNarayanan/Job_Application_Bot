@@ -63,7 +63,9 @@ CLOSED = re.compile(
     r"|job you are looking for (is|was)|couldn.?t find (that|this|the) job|page (you.re looking for )?(was )?not found"
     r"|\b404\b.{0,40}not found|this job (is )?(no longer|not) available"
     # HCLTech (SuccessFactors): "You can't view this job because it's not available at this time."
-    r"|(view|see|open) this (job|position|posting) because it.?s not available", re.I)
+    r"|(view|see|open) this (job|position|posting) because it.?s not available"
+    # SuccessFactors career sites (Swiss Re): "Sorry, this position is not posted any longer."
+    r"|not posted any ?(longer|more)", re.I)
 
 #: Signs a site wants an account first: a password box, or a sign-in wall.
 LOGIN = re.compile(r"sign in to (apply|continue)|log ?in to (apply|continue)|create an account to apply", re.I)
