@@ -123,3 +123,37 @@ def test_a_drafts_wrong_nationality_is_put_right(board) -> None:  # noqa: F811
     A._inject(page, "workday-x", no_files=True)
     A.wait_filled(page)
     assert page.inner_text("button") == "India"
+
+
+def test_the_page_is_not_left_before_the_answers_are_in(board) -> None:  # noqa: F811
+    """A slow reply: the bot went on with the source the site remembered (Ecolab, 2026-12-25)."""
+    import time
+
+    board.route("https://acme.wd3.myworkdayjobs.com/**", lambda r, _: r.fulfill(status=200, content_type="text/html", body="""
+      <div data-automation-id=formField-phoneType><label for=phoneNumber--phoneType>Phone Device Type*</label>
+      <button type=button aria-haspopup=listbox name=phoneType id=phoneNumber--phoneType aria-required=true data-opts="Select One|Landline|Mobile">Landline</button></div>""" + _LISTS))
+    page = board.new_page()
+
+    def slowly(request):
+        if (request.get("url") or "").endswith("/autofill/match"):
+            time.sleep(14)
+        return A._forward_ats(request)
+    page.expose_function("__jabRequest", slowly)
+    page.goto("https://acme.wd3.myworkdayjobs.com/x")
+    A._inject(page, "workday-x", no_files=True)
+    A.wait_filled(page)
+    assert page.inner_text("button") == "Mobile"
+
+
+def test_a_drafts_text_no_rule_answers_is_asked_again(board) -> None:  # noqa: F811
+    """Comcast's past supervisor kept a draft's wrong name (2026-12-25)."""
+    board.route("https://acme.wd3.myworkdayjobs.com/**", lambda r, _: r.fulfill(status=200, content_type="text/html", body="""
+      <fieldset><div data-automation-id=formField-q1><label for=primaryQuestionnaire--q1>Name and contact of at least one past supervisor*</label>
+      <textarea id=primaryQuestionnaire--q1 aria-required=true>Asha Rao</textarea></div></fieldset>"""))
+    page = board.new_page()
+    page.expose_function("__jabRequest", A._forward_ats)
+    page.goto("https://acme.wd3.myworkdayjobs.com/x")
+    A._inject(page, "workday-x", no_files=True)
+    A.wait_filled(page)
+    asked = page.evaluate("() => (window.__jabFallbacks || []).map((x) => [x.question, x.answer])")
+    assert len(asked) == 1 and "supervisor" in asked[0][0] and asked[0][1] is None

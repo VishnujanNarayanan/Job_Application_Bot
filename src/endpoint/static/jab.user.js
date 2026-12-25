@@ -971,7 +971,10 @@
       if (label.split(' ').length <= 2 && (!context || context === label)) context = textBefore(el, label) || context;
       const fieldBox = el.closest('[data-automation-id^="formField-"]');
       const f = {
-        ref: remember(ftype, [el], Object.assign(widget ? { markEl: widget } : {}, had ? { had: true } : {})), label, context,
+        ref: remember(ftype, [el], Object.assign(widget ? { markEl: widget } : {},
+          // A draft's typed answer to a question no rule answers now is no answer either: asked anew
+          // ("past supervisor" kept the operator's own name, Comcast 2026-12-25).
+          had && !(again && /Questionnaire--/.test(el.id || '')) ? { had: true } : {}, again ? { again: true } : {})), label, context,
         name: el.name || '', id: el.id || '', automation_id: el.getAttribute('data-automation-id') || '',
         autocomplete: phoneCodeBox(el, label) ? 'tel-country-code' : (el.getAttribute('autocomplete') || ''), type: ftype, options,
         placeholder: el.getAttribute('placeholder') || '', group: groupOf(el),
@@ -1420,10 +1423,15 @@
 
   // Each dropdown of this pass with no options read yet: its options (or that it is a typeahead).
   // Within a time budget, so a page of many lists still fills.
+  // Tells the bot the script is still getting somewhere (wait_filled): it once went on to the next
+  // page before the answers were in, and the site's remembered ones were sent (Ecolab, 2026-12-25).
+  const beat = () => { window.__jabBeat = (window.__jabBeat || 0) + 1; };
+
   async function readDropdowns(fields) {
     const until = Date.now() + ((AUTO && AUTO.readBudgetMs) || 15000);  // tests set a small one
     for (const f of fields) {
       if (f.type !== 'combobox' || (f.options && f.options.length)) continue;
+      beat();
       const r = refs.get(f.ref);
       const el = r && r.els[0];
       // Read in an earlier pass: kept on a question's button (a fixed list; never a State that
@@ -2505,9 +2513,9 @@
           type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20),
           all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]) });
         totals.missing++;
-        // A draft's dropdown is asked again though it shows a choice: the answer goes over that choice,
-        // else the box stayed marked as unanswered with "No" in it (Thermo Fisher, 2026-12-25).
-        if (r.kind === 'combobox') { const held = readValue(r); if (!isEmpty(held)) r.guessed = held; }
+        // A draft's box is asked again though it shows an answer: the new one goes over it, else the
+        // box stayed marked as unanswered with "No" in it (Thermo Fisher, 2026-12-25).
+        if (r.kind === 'combobox' || r.again) { const held = readValue(r); if (!isEmpty(held)) r.guessed = held; }
         return mark(decision.ref, 'jab-missing', 'asked on Telegram');
       }
       if (fb !== null && fb !== undefined) {
@@ -2699,6 +2707,7 @@
         Object.assign(r, { required: f.required, ftype: f.type, options: f.options });
       });
       let res;
+      window.__jabAsking = true;
       try {
         res = await matchFields({
           url: location.href, job_id: current && current.jobId,
@@ -2709,7 +2718,7 @@
         fields.forEach((f) => { const r = refs.get(f.ref); r && r.els.forEach((x) => handled.delete(x)); });
         say('endpoint not reachable (' + e.message + '). Nothing filled.', [['Retry', run]]);
         return;
-      }
+      } finally { window.__jabAsking = false; beat(); }
       if (current && !current.opened) { current.opened = true; saveSession(current); }
       if (res.job && res.job.company) window.__jabCompany = res.job.company;
       for (const d of res.decisions) {
@@ -2718,6 +2727,7 @@
         // though it looks optional (#290).
         d.required = !!(d.required || (f && f.required));
         if (d.required && refs.get(d.ref)) refs.get(d.ref).required = true;
+        beat();
         try { await apply(d, res.resume); } catch (e) { mark(d.ref, 'jab-missing', 'fill failed: ' + e.message); }
         unseen.forEach((x) => { if (handled.has(x)) { unseen.delete(x); x.classList.remove('jab-unseen'); } });
         const r = refs.get(d.ref);

@@ -1986,7 +1986,7 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         # The employer's own careers page by name, before the generic "Careers page", which
         # also sits inside other options ("College Careers Page / Event" on MongoDB's form, #290).
         for company in _company_names(str(job.get("company") or "")):
-            prefs += [f"{company} careers page", f"{company} careers website", f"{company} career site",
+            prefs += [f"{company} careers page", f"{company} com careers", f"{company} careers website", f"{company} career site",
                       f"{company} careers", f"{company} website"]
         # The careers-page kinds, then Workday's "Other > Not Listed" (Accenture's tree has no careers
         # page), before the loose words: a bare "Website" matched Accenture's "Ad on Website".
@@ -2654,7 +2654,7 @@ _CONTRACT_FOR_COMPANY = re.compile(r"^(are|have) you\b.{0,60}\bas (a |an )?(thir
                                    r".{0,60}\b(to|for|at|with) (the |this )?(company|us)\b")
 #: "If you require visa to work in the location of this job, please indicate your nationalities and visa status" (RIB) got the city.
 _VISA_IF_NEEDED = re.compile(r"^if you (will )?(require|need) (a |an )?(\w+ )?(visa|work permit|sponsorship)\b")
-_UNDER_AGE = re.compile(r"\b(younger than|under|below|less than)( the)?( age)?( of)? (18|eighteen)\b")
+_UNDER_AGE = re.compile(r"\b(younger than|under|below|less than)( the)?(( age)?( of)? (18|eighteen)| (minimum )?(legal |working )+age| minimum age)\b")
 #: "... do not mention your current salary": not what is asked.
 _DO_NOT_SAY = re.compile(r"[,;(]?\s*(and |but )?(please )?(do not|don['’]?t|never|without) (mention|includ\w*|state|provid\w*|shar\w*|giv\w*|disclos\w*|enter\w*|add\w*)[^.?!)]*", re.I)
 

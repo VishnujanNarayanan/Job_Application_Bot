@@ -170,18 +170,22 @@ def wait_filled(page, limit_s: float | None = None, quiet_s: float = 2.5, after:
     waiting for those to stop sat out the whole limit on every page (HCLTech, 2026-12-16)."""
     limit_s = float(limit_s if limit_s is not None else cfg().get("fill_wait_seconds", 45))
     start = time.monotonic()
-    last, since = None, time.monotonic()
-    while time.monotonic() - start < limit_s:
+    last, since, asking = None, time.monotonic(), False
+    # Past the limit only while the userscript is still getting on with the answers (its "beat" moved
+    # in the last seconds, or it waits for the endpoint's reply): a page left early goes out with what
+    # the site remembered (Ecolab, 2026-12-25). Never past three times the limit.
+    while (gone := time.monotonic() - start) < limit_s or (gone < 3 * limit_s and (asking or time.monotonic() - since < 6)):
         try:
-            busy, passes = page.evaluate("() => [!!window.__jabBusy, window.__jabPasses || 0]")
-            sig = page.evaluate(_VALUES_SIG_JS)
+            busy, passes, asking, beat = page.evaluate(
+                "() => [!!window.__jabBusy, window.__jabPasses || 0, !!window.__jabAsking, window.__jabBeat || 0]")
+            sig = (page.evaluate(_VALUES_SIG_JS), beat)
         except Exception:  # noqa: BLE001 - the page is navigating
-            busy, passes, sig = True, 0, None
-        if sig != last:
+            busy, passes, asking, sig = True, 0, False, None
+        if sig != last or asking:
             last, since = sig, time.monotonic()
         # Settled: nothing changed for quiet_s after a pass; a userscript still "busy" (waiting on a
-        # list that never opens) holds it only 6 s more.
-        elif passes >= max(1, after + 1) and time.monotonic() - since >= quiet_s + (6 if busy else 0):
+        # list that never opens) holds it only 10 s more (one box's own time, FIELD_BUDGET_MS, is 8).
+        elif passes >= max(1, after + 1) and time.monotonic() - since >= quiet_s + (10 if busy else 0):
             return
         time.sleep(0.25)
 

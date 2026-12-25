@@ -205,6 +205,7 @@ def test_a_loose_word_never_names_a_source_in_a_list():
                                {"company": "Acme", "location": "Pune"}, site="workday/acme", auto=True)[0].get("value")
     boards = ["Agency", "Internet Job Board - CareerBuilder", "Internet Job Board - Monster", "Other Advertisement", "Online Ad"]
     assert ask([*boards, "Acme Careers Website"]) == "Acme Careers Website"
+    assert ask([*boards, "Internet Job Board - Other", "Acme.com/Careers", "Acme Recruiter"]) == "Acme.com/Careers"  # Ecolab's list
     assert ask([*boards, "Internet Job Board - LinkedIn"]) == "Internet Job Board - LinkedIn"
     assert ask([*boards, "Other"]) == "Other"
     assert ask([*boards, "Other (please specify)"]) == "Other (please specify)"
