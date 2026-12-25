@@ -1552,11 +1552,62 @@ def _sr_fill(page, host, f: dict, value, log=None) -> bool:
         return why("error: " + str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__)
 
 
+#: The AI's answers for the job being applied to ({"question", "value"}): some hold for this job only
+#: and are never saved, and all of them must reach this form. Emptied when the next job starts.
+_RUN_ANSWERS: list[dict] = []
+
+
+def _asked_as(question: str) -> str:
+    return re.sub(r"\s+", " ", (question or "").lower()).strip(" *")
+
+
+def _run_answer(question: str, f: dict):
+    """This run's answer to the question, as this field takes it; None when there is none."""
+    from src.autofill.matcher import norm
+
+    ftype, options = (f.get("type") or ""), [str(o) for o in f.get("options") or []]
+    if ftype in ("checkbox", "file") or not (question or "").strip():
+        return None
+    for a in reversed(_RUN_ANSWERS):
+        if _asked_as(a["question"]) != _asked_as(question):
+            continue
+        picks = a["value"] if isinstance(a["value"], list) else [a["value"]]
+        if options:
+            picks = [next((o for o in options if norm(o) == norm(str(p))), None) for p in picks]
+        if not picks or None in picks:
+            continue
+        if ftype in ("checkbox_group", "multiselect"):
+            return picks
+        value = str(picks[0]) if len(picks) == 1 else None if options else ", ".join(map(str, picks))
+        # A number box, or one part of a split date, takes digits only.
+        digits = ftype == "number" or "dateSection" in f"{f.get('automation_id') or ''} {f.get('id') or ''}"
+        if value and not (digits and not re.fullmatch(r"\s*\d+(\.\d+)?\s*", value)):
+            return value
+    return None
+
+
 def _forward_ats(page_request: dict) -> dict:
-    """The userscript's requests; a question a site refused to leave empty goes as required."""
-    if (page_request.get("url") or "").endswith("/autofill/match") and page_request.get("data"):
+    """The userscript's requests; a question a site refused to leave empty goes as required, and
+    one with no saved answer gets the AI's answer of this run."""
+    matching = (page_request.get("url") or "").endswith("/autofill/match") and page_request.get("data")
+    if matching:
         page_request = dict(page_request, data=demanded.mark(page_request["data"]))
-    return _forward(page_request)
+    reply = _forward(page_request)
+    if not (matching and _RUN_ANSWERS):
+        return reply
+    try:
+        fields = {f.get("ref"): f for f in json.loads(page_request["data"]).get("fields") or []}
+        out = json.loads(reply.get("text") or "{}")
+        for d in out.get("decisions") or []:
+            f = fields.get(d.get("ref")) or {}
+            value = _run_answer(d.get("question") or f.get("label") or "", f) if d.get("action") == "unknown" else None
+            if value is not None:
+                d.update(action="fill", value=value, source="run:llm")
+                d.pop("reason", None)
+    except (ValueError, AttributeError) as exc:  # not the endpoint's JSON (an error page): passed on as it is
+        log.info("atsapply_run_answers_skipped", error=str(exc)[:120])
+        return reply
+    return dict(reply, text=json.dumps(out))
 
 
 def _fail(page, job: dict, tag: str, status: str, detail: str, questions: list[str] | None = None) -> Outcome:
@@ -2660,9 +2711,11 @@ def _is_essay(d: dict) -> bool:
 
 def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
     """Each ask but an essay answered by the AI (drafts.draft: saved answers, profile, resume;
-    one of the form's options) and kept with the saved answers, so the userscript fills it on its
-    next pass. A doubt (an answer already filled, not yet trusted) is kept as it stands. Returns
-    the asks answered."""
+    one of the form's options), so the userscript fills it on its next pass (_RUN_ANSWERS). It is
+    also saved as far as it holds (drafts.scope): for every form, for this company only, or, when it
+    depends on this job or its place, not at all. A doubt (a rule's answer already in the box, not
+    yet trusted) goes as it stands and is never saved: "No sponsorship needed", unsure because the
+    job named no place, would answer for a job abroad. Returns the asks answered."""
     from src.autoapply import drafts
     from src.autofill.learn import record_submission
 
@@ -2678,19 +2731,26 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
         if k == "essay":
             continue  # the operator's own words (bullets)
         if d.get("doubt") and d.get("answer") not in (None, "", []):
-            answer = d["answer"]
-        else:
-            got = drafts.draft(q, job) if k else None
-            answer = got.get("answer") if got else None
+            done.append(d)
+            log.info("atsapply_doubt_kept", job_id=job["job_id"], question=question[:120], answer=str(d["answer"])[:80])
+            continue
+        got = drafts.draft(q, job) if k else None
+        answer = got.get("answer") if got else None
         if answer in (None, "", []):
             log.info("atsapply_ai_skipped", job_id=job["job_id"], question=question[:120], kind=k,
                      options=q["options"][:12], type=q["type"])
             continue
-        rows.append({"question": question, "value": answer, "options": q["options"],
-                     "type": q["type"] or ("radio" if q["options"] else "text"), "source": "", "filled": None,
-                     "asked": True, "by": "llm", "company_only": False})
+        holds = drafts.scope(question, answer, job, url)
+        if holds == "company" and not job.get("company"):
+            holds = "job"  # no company to keep it for
+        if holds != "job":
+            rows.append({"question": question, "value": answer, "options": q["options"],
+                         "type": q["type"] or ("radio" if q["options"] else "text"), "source": "", "filled": None,
+                         "asked": True, "by": "llm", "company_only": holds == "company"})
+        _RUN_ANSWERS.append({"question": question, "value": answer})
+        d["ai_answer"] = answer
         done.append(d)
-        log.info("atsapply_ai_answered", job_id=job["job_id"], question=question[:120], answer=str(answer)[:80])
+        log.info("atsapply_ai_answered", job_id=job["job_id"], question=question[:120], answer=str(answer)[:80], holds=holds)
     if rows:
         record_submission(rows, url, job={"company": job.get("company")} if job.get("company") else None)
     return done
@@ -2724,6 +2784,7 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
     """Apply to one job (``job``: job_id, site, url, apply_url). Never guesses. The outcome says
     which résumé the form carried (``resume``, #353)."""
     note: dict = {}
+    _RUN_ANSWERS.clear()
     said = None
     try:
         outcome = _apply(page, job, dry_run=dry_run, log=log, note=note)
