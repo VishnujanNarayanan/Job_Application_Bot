@@ -80,3 +80,19 @@ def test_a_practice_run_never_submits_when_the_page_moves_on_by_itself(board, mo
     out = A.apply(p, job, dry_run=True, log=structlog.get_logger())
     assert p.evaluate("window.submitted") == 0, out
     assert out.status == "dry_run", out
+
+
+@pytest.mark.parametrize("looks, ends", [(3, "dry_run"), (99, "skipped")])
+def test_a_box_filled_late_is_waited_for_but_not_for_ever(board, monkeypatch, looks, ends) -> None:  # noqa: F811
+    """The Hartford, 2026-12-25: its list was still being read when the job was given up."""
+    quick = SLOW_SAVE.replace("e.innerHTML = '<div role=alert", "e.title = '<div role=alert").replace("2500", "300")
+    board.route("https://acme.wd3.myworkdayjobs.com/**",
+                lambda r, _: r.fulfill(status=200, content_type="text/html", body=quick))
+    monkeypatch.setattr(A, "_open_form", lambda page, site, url: page.goto(url) and "form")
+    seen = []
+    monkeypatch.setattr(A, "empty_required", lambda page: seen.append(1) or (["Source"] if len(seen) <= looks else []))
+    monkeypatch.setattr(A, "wait_filled", lambda page, **k: None)
+    job = dict(_job("https://acme.wd3.myworkdayjobs.com/x/job/y_R1"), site="ats:workday", job_id="workday-x")
+    out = A.apply(board.new_page(), job, dry_run=True, log=structlog.get_logger())
+    assert out.status == ends, out
+    assert len(seen) <= A.WD_LOOKS + 8

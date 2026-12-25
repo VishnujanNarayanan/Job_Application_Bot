@@ -2340,6 +2340,10 @@ def wd_errors(page) -> list[str]:
     return ["Site: " + re.sub(r"\s+", " ", t).strip()[:200] for t in found if t.strip()]
 
 
+#: Extra looks at a Workday step with boxes still empty, before the job is given up.
+WD_LOOKS = 4
+
+
 def _wd_press_again(page, step: str) -> bool:
     """Next pressed once more where the first press did nothing and no error shows: a list still open
     takes the first press only to close (Intel's disability list, 2026-12-24). The step and the
@@ -2712,11 +2716,16 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
         if left and workday:
             # A pick still under way when the page was judged (Nike's "Are you willing to relocate?" was
             # left with its list open, 2026-12-24): one more look before the job is given up.
+            # A long list on a slow page can need more than one (The Hartford's "How Did You Hear" was filled
+            # seconds after it was given up, 2026-12-25).
             log.info("atsapply_second_look", job_id=job_id, left=left[:3])
-            done = page.evaluate("() => window.__jabPasses || 0")
-            page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
-            wait_filled(page, after=done)
-            left = problems(page) + empty_required(page)
+            for _ in range(WD_LOOKS):
+                done = page.evaluate("() => window.__jabPasses || 0")
+                page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
+                wait_filled(page, after=done)
+                left = problems(page) + empty_required(page)
+                if not left:
+                    break
         if left:
             return _fail(page, job, "unanswered", "skipped", "a question has no stored answer", left)
         if step == 0 and resume_attached(page, settings.resume_filename) is False \
