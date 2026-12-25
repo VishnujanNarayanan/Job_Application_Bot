@@ -1808,6 +1808,11 @@ def _based_in_answer(question: str, v: dict[str, Any], f: dict[str, Any] | None 
         where = str((job or {}).get("location") or "")
         pick = next((o for o in places if _same_place(o, where)), places[0])
         return Answer(pick, [pick]), "fill"
+    # Another country, on a job that isn't there ("Are you located in US?", HP in India), is a
+    # statement of fact beside an Indian address, not a filter to relocate past (operator, 2026-12-26).
+    asked = countries_in(question)
+    if asked and "india" not in asked and not asked & countries_in(str((job or {}).get("location") or "")):
+        return Answer("No", ["No", "N", "False"]), "fill"
     return Answer("Yes", ["Yes", "Y", "True"]), "fill"
 
 
@@ -2825,8 +2830,9 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
     matched = [(f, _key_for(f, extra)) for f in fields]
     matched = [(f, _asked_for(f, k, names)) for f, k in matched]
     # A visa's or work permit's country is not where the operator lives ("Country - Visa", HCLTech
-    # 2026-12-16): the operator holds none, so it stays empty.
-    matched = [(f, None if k == "country" and re.search(r"\b(visa|permit|passport)\b", norm(question_text(f))) else k)
+    # 2026-12-16): the operator holds none, so it stays empty. Nor is a professional licence's
+    # ("If licensed outside the US, please provide the Country in which you are licensed", Regeneron).
+    matched = [(f, None if k == "country" and re.search(r"\b(visa|permit|passport|licen[sc]e[ds]?|licensure)\b", norm(question_text(f))) else k)
                for f, k in matched]
     # A list of choices is a question, never the upload: "I certify that all information in my ... resume
     # is true" (I agree / I do not agree) was taken for the resume box and never asked (Palo Alto, 2026-12-24).
