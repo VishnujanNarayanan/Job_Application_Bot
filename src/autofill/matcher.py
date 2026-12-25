@@ -1302,6 +1302,13 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             continue
         if asked_only and not entry.get("asked"):
             continue
+        said_by = norm(str(entry.get("company_name") or ""))
+        if entry.get("asked") and entry.get("by") == "llm" and len(said_by) > 3 and _has_phrase(norm(str(entry["answer"])), said_by) \
+                and said_by not in {norm(str(c)) for c in companies}:
+            continue  # "I'm excited to join Synechron because ...", saved for "Top 3 reasons to join us": never sent to another company
+        if entry.get("asked") and not str(entry.get("source") or "").startswith("answers:") and len(norm(question).split()) > 1 \
+                and all(len(norm(a).split()) == 1 for a in entry["asks"]):
+            continue  # a one-word label ("Experience": Fresher / Experience) is no part of a longer question (Synechron, 2026-12-25)
         if own_only and entry.get("by") and not (named and any(countries_in(a) == named for a in entry["asks"])):
             continue
         if _yes_no_into_box(entry, question, options):

@@ -61,7 +61,8 @@ def test_a_drafts_choice_the_ai_confirms_is_answered(board, monkeypatch) -> None
         const u = document.createElement('ul'); u.setAttribute('role', 'listbox');
         for (const x of ['Select One', 'Yes', 'No']) { const l = document.createElement('li'); l.setAttribute('role', 'option'); l.textContent = x;
           l.onclick = () => { if (b.textContent !== x) b.textContent = x; u.remove(); }; u.append(l); }
-        document.body.append(u); };</script>"""))
+        document.body.append(u); };
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelector('ul')?.remove(); });</script>"""))
     page = board.new_page()
     page.expose_function("__jabRequest", A._forward_ats)
     page.goto("https://acme.wd3.myworkdayjobs.com/x")
@@ -73,3 +74,21 @@ def test_a_drafts_choice_the_ai_confirms_is_answered(board, monkeypatch) -> None
     page.evaluate("(a) => window.__jabRescan(true, a)", [{"question": asked[0]["question"], "value": "No", "at": asked[0]["at"]}])
     page.wait_for_timeout(5000)
     assert page.inner_text("button") == "No" and not A.problems(page)
+
+
+def test_a_drafts_wrong_nationality_is_put_right(board) -> None:  # noqa: F811
+    board.route("https://acme.wd3.myworkdayjobs.com/**", lambda r, _: r.fulfill(status=200, content_type="text/html", body="""
+      <div data-automation-id=formField-nationality><label for=personalInfoPerson--nationality>Primary Nationality*</label>
+      <button type=button aria-haspopup=listbox name=nationality id=personalInfoPerson--nationality aria-required=true>British Indian Ocean Territory</button></div>
+      <script>const b = document.querySelector('button'); b.onclick = () => { if (document.querySelector('ul')) return;
+        const u = document.createElement('ul'); u.setAttribute('role', 'listbox');
+        for (const x of ['Select One', 'British Indian Ocean Territory', 'India', 'Indonesia']) { const l = document.createElement('li'); l.setAttribute('role', 'option');
+          l.textContent = x; l.onclick = () => { b.textContent = x; u.remove(); }; u.append(l); }
+        document.body.append(u); };
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelector('ul')?.remove(); });</script>"""))
+    page = board.new_page()
+    page.expose_function("__jabRequest", A._forward_ats)
+    page.goto("https://acme.wd3.myworkdayjobs.com/x")
+    A._inject(page, "workday-x", no_files=True)
+    A.wait_filled(page)
+    assert page.inner_text("button") == "India"

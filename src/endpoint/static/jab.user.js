@@ -932,7 +932,9 @@
       // A Workday question's dropdown is answered again even when a saved application holds a value:
       // the draft can hold a wrong one (Accenture's work authorisation read "No", 2026-12-18).
       const redo = /myworkday(jobs|site)?\.com$/.test(location.hostname)
-        && el.matches('button[aria-haspopup="listbox"]') && !!el.closest('fieldset');
+        && el.matches('button[aria-haspopup="listbox"]') && (!!el.closest('fieldset')
+          // The nationality too, by the bots: drafts kept "British Indian Ocean Territory" (PwC, M&G, Medline 2026-12-25).
+          || (!!AUTO && /^personalInfo\w*--(nationality|citizenship)/i.test(el.id || '')));
       const had = hasValue(el) && !isFile && !redo;
       // So is a box to type in, once, when the page first shows it filled: a draft kept "INR" as the
       // salary from before the rule was right (Bank of America, 2026-12-25). With no answer known it stays.
@@ -1725,7 +1727,7 @@
       const hit = tree.find((t) => n(t.label) === w)
         || (/^(others?|online|internet|website)$/.test(w)  // one loose word, only where the option opens with it
           // ("Facebook, Twitter or other social network" was taken for "Other", Philips 2026-12-25)
-          ? tree.find((t) => n(t.label).startsWith(w + ' '))
+          ? tree.find((t) => n(t.label).startsWith(w + ' ') && !/^\s*others?\s*[(:-]/i.test(t.label))  // "Other (Conference)" says a conference (RIB)
           : w.length >= 4 && tree.find((t) => n(t.label).includes(w) || (n(t.label).length >= 4 && w.includes(n(t.label)))));
       if (hit) return { want, hit };
     }

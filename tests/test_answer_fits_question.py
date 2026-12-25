@@ -141,3 +141,18 @@ def test_contract_work_for_the_company_is_not_being_employed():
     d = match_form([{"ref": "q", "label": q, "type": "combobox", "options": ["Yes", "No"], "required": True}], facts,
                    {"company": "Acme", "location": "Pune"}, site="workday/acme", auto=True)[0]
     assert d.get("value") == "No"
+
+
+def test_saved_answers_that_belong_to_another_question_or_company():
+    """Synechron (2026-12-25)."""
+    row = {"source": "learned:l1", "asked": True, "by": "llm", "options": None}
+    facts = Facts(values=VALUES, answers=[
+        {**row, "asks": ["Experience"], "answer": "Experience", "options": ["Fresher", "Experience"], "company_name": "Other Co"},
+        {**row, "source": "learned:l2", "asks": ["Top 3 reasons to join us."], "answer": "I want to join Zenith Labs because of its data work and its people.",
+         "company_name": "Zenith Labs"}])
+    ask = lambda q, t, o, c: match_form([{"ref": "q", "label": q, "type": t, "options": o, "required": True}], facts,  # noqa: E731
+                                        {"company": c, "location": "Pune"}, site="workday/x", auto=True)[0].get("value")
+    assert ask("What are your Industry and Domain Experience?", "textarea", [], "Acme") is None
+    assert ask("Experience", "combobox", ["Fresher", "Experience"], "Acme") == "Experience"
+    assert ask("Top 3 reasons to join us.", "textarea", [], "Acme") is None
+    assert "Zenith" in ask("Top 3 reasons to join us.", "textarea", [], "Zenith Labs")

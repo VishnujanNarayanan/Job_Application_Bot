@@ -20,6 +20,7 @@ TREES = [
     ([("LinkedIn", "Job Board"), ("Acme Careers", "Company Website")], "Acme Careers"),
     ([("Kinapse, an Acme Company", "Company Website"), ("Acme Site", "Company Website"), ("LinkedIn", "Job Board")], "Acme Site"),
     ([("Kinapse, an Acme Company", "Company Website"), ("Chiltern, an Acme Company", "Company Website"), ("LinkedIn", "Job Board")], "LinkedIn"),
+    ([("Other (Conference)", "Other"), ("LinkedIn", "Job Board")], "LinkedIn"),
     ([("Referral", "Employee"), ("Not Listed", "Other")], "Not Listed"),
 ]
 
