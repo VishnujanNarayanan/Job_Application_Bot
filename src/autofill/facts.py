@@ -23,6 +23,7 @@ submitted unchanged twice.
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,7 +36,8 @@ from src.config import settings
 _ROOT = Path(__file__).resolve().parents[2]
 PROFILE_JSON = _ROOT / "master_profile.json"
 ANSWERS_PATH = _ROOT / "data" / "ats_answers.yaml"
-LEARNED_PATH = _ROOT / "data" / "ats_learned.yaml"
+# JAB_LEARNED gives a practice run its own copy, so its guesses never reach the live bots' file.
+LEARNED_PATH = Path(os.environ.get("JAB_LEARNED") or _ROOT / "data" / "ats_learned.yaml")
 #: Rules the operator confirmed once on Telegram ("keep" its guess, #290): the bots fill them
 #: without asking again (salary from the CTC rule, work rights with no country named, ...).
 CONFIRMED_PATH = _ROOT / "data" / "ats_confirmed.yaml"
@@ -272,7 +274,7 @@ def load_facts(profile_path: Path = PROFILE_JSON, answers_path: Path = ANSWERS_P
     values = profile_facts(profile)
     data = load_answers_file(answers_path)
     if learned_path is None:
-        learned_path = answers_path.with_name(LEARNED_PATH.name)
+        learned_path = LEARNED_PATH if os.environ.get("JAB_LEARNED") else answers_path.with_name(LEARNED_PATH.name)
 
     salary_cfg = data.get("salary") or {}
     salary = Salary(current=salary_cfg.get("current_ctc_lpa"),
