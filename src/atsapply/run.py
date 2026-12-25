@@ -237,8 +237,50 @@ def queue(state: dict, dry: bool) -> list[dict]:
     still = {j: w for j, w in waiting.items() if j not in seen}
     fresh_tried = {j: r for j, r in tried.items() if j not in seen}
     held = [str(h).lower() for h in (cfg().get("hold_boards") or [])]
-    return [j for j in first + [j for j in candidates(fresh_tried, still) if j["job_id"] not in seen]
+    line = [j for j in first + [j for j in candidates(fresh_tried, still) if j["job_id"] not in seen]
             if not any(h in j["job_id"].lower() for h in held)]
+    down = state.get("down", {})  # a page that read as down lets the others go first
+    return sorted(line, key=lambda j: int((down.get(j["job_id"]) or {}).get("n") or 0))
+
+
+#: A page that says the site is down this many times, while another job's page opened or for this
+#: long, is the job's own fault after all: a used try.
+MAX_DOWN = 3
+DOWN_HOURS = 12
+
+
+def note_down(state: dict, job: dict, *, now: datetime | None = None) -> bool:
+    """Count one "the site is down" for this job. True when it is to be a used try: read as down
+    MAX_DOWN times though the site worked for another job since, or for DOWN_HOURS. A real outage
+    uses no job's tries before that."""
+    now = now or datetime.now().astimezone()
+    rec = state.setdefault("down", {}).setdefault(job["job_id"], {"n": 0, "since": now.isoformat()})
+    rec["n"] = int(rec["n"]) + 1
+    since = datetime.fromisoformat(rec["since"])
+    up = state.get("up", {}).get(sites.kind(job["site"]))
+    return rec["n"] >= MAX_DOWN and (now - since >= timedelta(hours=DOWN_HOURS)
+                                     or bool(up) and datetime.fromisoformat(up) >= since)
+
+
+def note_up(state: dict, job: dict) -> None:
+    """This job's page opened: the site is up."""
+    state.get("down", {}).pop(job["job_id"], None)
+    state.setdefault("up", {})[sites.kind(job["site"])] = datetime.now().astimezone().isoformat()
+
+
+def _count_down(job: dict) -> bool:
+    with _state_locked():
+        state = load_state()
+        spent = note_down(state, job)
+        save_state(state)
+    return spent
+
+
+def _count_up(job: dict) -> None:
+    with _state_locked():
+        state = load_state()
+        note_up(state, job)
+        save_state(state)
 
 
 def _title(job: dict) -> str:
@@ -432,7 +474,11 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
             outcome = _apply_one(page, job, dry=dry)
             _close_others(context, page)  # a pop-up the job opened (the bot works in Edge's one tab)
             log.info("atsapply_outcome", worker=who, job_id=job["job_id"], status=outcome.status, detail=outcome.detail)
-            if outcome.status == "error" and not_the_jobs_fault(outcome.detail):
+            fault = outcome.status == "error" and not_the_jobs_fault(outcome.detail)
+            is_down = fault and "the site is down" in outcome.detail
+            if not fault and outcome.status != "login":  # a refused account is skipped without opening the site
+                _count_up(job)
+            if fault and not (is_down and _count_down(job)):
                 # Offline, or Edge gone: every next job would fail the same way. Stop without using a try.
                 log.warning("atsapply_stopped_offline", worker=who, job_id=job["job_id"], detail=outcome.detail[:120])
                 done.append({**job, "status": "offline", "detail": outcome.detail})

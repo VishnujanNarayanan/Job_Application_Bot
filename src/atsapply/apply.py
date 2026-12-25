@@ -1873,9 +1873,17 @@ WD_NEXT = ("[data-automation-id=pageFooterNextButton], [data-automation-id=Googl
            "[data-automation-id=SignInWithEmailButton], [data-automation-id=createAccountSubmitButton], "
            "[data-automation-id=signInSubmitButton]")
 #: Workday down for every company (its Saturday maintenance, 2026-12-19: "We are experiencing a
-#: service interruption"): no job's fault, never "closed"; the run stops and tries later.
-WD_DOWN = re.compile(r"experiencing a service interruption|service will be restored|scheduled maintenance|"
-                     r"(temporarily|currently) unavailable|down for maintenance", re.I)
+#: service interruption"): no job's fault, never "closed"; the run stops and tries later. Only what
+#: Workday says of itself, and never beside a job: an advert's "Visa sponsorship is currently
+#: unavailable" or "scheduled maintenance" read as an outage kept its job first in the queue.
+WD_DOWN = re.compile(r"experiencing a service interruption|your service will be restored|"
+                     r"\b(workday|(the|this|our) (site|system|service|page|website)) is (temporarily |currently )?"
+                     r"(unavailable|(down|offline)( for (scheduled |planned )?maintenance)?|undergoing (scheduled |planned )?maintenance)\b", re.I)
+#: Workday's maintenance page by its address (a job's own address may say "Maintenance-Engineer").
+WD_DOWN_PAGE = re.compile(r"^https?://[^/]+/(?:[\w-]+/)?maintenance(?:-page)?(?:\.html?)?/?(?:[?#]|$)", re.I)
+#: A job's page: its title, its text, its Apply.
+WD_JOB_SHOWN = ("[data-automation-id=jobPostingHeader], [data-automation-id=jobPostingDescription], "
+                "[data-automation-id=adventureButton], [data-automation-id=continueButton]")
 #: Already applied: Workday says so on the job page or instead of the form.
 WD_APPLIED = re.compile(r"you.ve already applied|you have already applied|already (been )?submitted an application", re.I)
 #: The company has moved its applications off Workday (Kraft Heinz, 2026-12-18: "Applications through
@@ -2256,8 +2264,8 @@ def _wd_enter(page, url: str) -> str:
         pass
     resp = page.goto(wd_english(url), wait_until="domcontentloaded", timeout=60000)
     time.sleep(1.5)
-    if "maintenance" in (page.url or "").lower() or WD_DOWN.search(_text(page, 3000)) \
-            or (resp is not None and resp.status in (502, 503, 504)):
+    if WD_DOWN_PAGE.search(page.url or "") or (resp is not None and resp.status in (502, 503, 504)) \
+            or (WD_DOWN.search(_text(page, 3000)) and not page.locator(WD_JOB_SHOWN).count()):
         return "down"
     if resp is not None and resp.status in (404, 410):
         return "closed"
