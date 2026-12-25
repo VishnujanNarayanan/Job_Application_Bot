@@ -1713,7 +1713,10 @@
     for (const want of wants) {
       const w = n(String(want));
       const hit = tree.find((t) => n(t.label) === w)
-        || (w.length >= 4 && tree.find((t) => n(t.label).includes(w) || (n(t.label).length >= 4 && w.includes(n(t.label)))));
+        || (/^(others?|online|internet|website)$/.test(w)  // one loose word, only where the option opens with it
+          // ("Facebook, Twitter or other social network" was taken for "Other", Philips 2026-12-25)
+          ? tree.find((t) => n(t.label).startsWith(w + ' '))
+          : w.length >= 4 && tree.find((t) => n(t.label).includes(w) || (n(t.label).length >= 4 && w.includes(n(t.label)))));
       if (hit) return { want, hit };
     }
     // A choice that names a category ("Company website": JLL lists "JLL Careers" under "Company
