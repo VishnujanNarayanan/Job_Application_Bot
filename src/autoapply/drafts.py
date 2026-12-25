@@ -97,6 +97,36 @@ def kind(q: dict[str, Any]) -> str | None:
     return "short"
 
 
+#: A question answered from this job or its place: true here, not on the next job.
+_THIS_JOB = re.compile(
+    r"\b(this|the|our|your) ([a-z]+ )?(job|role|position|opening|vacancy|opportunity|posting|advert\w*|requisition|location|office|site|"
+    r"country|city|region|shift|team|hours|schedule)\b|\bappl(y|ying|ied) (for|to)\b|\brelevant\b|\brelocat\w*|\bcommut\w*|"
+    r"\b(on ?site|on site|in office|hybrid|remote\w*|office|wfo|wfh|work from)\b|\b(work|working|job|office) (location|city|place|mode|model)s?\b|"
+    r"\b(prefer\w*|desired|choice of|which|what) ([a-z]+ )?(location|office|site|branch|city to work)s?\b|\blocation prefer\w*|"
+    r"\b(based|located|live|living|reside|residing|work|working) (in|near|within|from|out of|at) [a-z]|\bwithin \d+ (miles?|km|kilomet\w+)\b|"
+    r"\b(shifts?|night|weekends?|time ?zone|working hours)\b", re.I)
+_THIS_COMPANY = re.compile(r"\b(us|our|we)\b|\b(this|the|your) (company|organi[sz]ation|firm|employer|group|business)\b", re.I)
+
+
+def scope(question: str, answer: Any, job: dict[str, Any] | None = None, url: str = "") -> str:
+    """How far an AI answer holds: "job" (it depends on the job or its place: "Preferred work
+    location"), "company" (on who is asking), or "any" (every later form)."""
+    from src.autofill.learn import company_scope
+    from src.autofill.matcher import ats_of, company_names, mask_company, norm
+
+    job, n = job or {}, norm(question)
+    role = norm(str(job.get("role") or ""))
+    if _THIS_JOB.search(n) or (len(role) >= 5 and role in n):
+        return "job"
+    site = ats_of(url)
+    names = company_names(job, site)
+    said = " ".join(str(a) for a in (answer if isinstance(answer, list) else [answer]))
+    if _THIS_COMPANY.search(n) or company_scope(question, job, site or "?") \
+            or any(names and "company" in mask_company(t, names).split() and "company" not in norm(t).split() for t in (question, said)):
+        return "company"
+    return "any"
+
+
 # ---------------------------------------------------------------- bullets (no LLM)
 
 def _clean(text: str) -> str:

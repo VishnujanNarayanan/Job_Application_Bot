@@ -97,6 +97,25 @@ def test_the_opening_status_says_who_applies() -> None:
     assert ms.opening_status("linkedin", on) is None  # Easy Apply shows only on the job's page
 
 
+def test_a_phenom_match_applied_to_on_workday_is_not_marked_by_hand(world, monkeypatch) -> None:
+    direct = "https://acme.wd3.myworkdayjobs.com/careers/job/Pune/Data-Engineer_R1/apply"
+    rows = [SimpleNamespace(job_id=j, site="ats:phenom", location="Pune", job_url_direct=u)
+            for j, u in (("front", direct), ("other", "https://jobs.example.com/1"))]
+    from src.state import db
+
+    @contextmanager
+    def scope():
+        yield SimpleNamespace(execute=lambda q: SimpleNamespace(all=lambda: rows))
+
+    said = {}
+    monkeypatch.setattr(db, "session_scope", scope)
+    monkeypatch.setattr(ms.time, "sleep", lambda s: None)
+    monkeypatch.setattr(ms, "set_status", lambda j, status, **k: said.update({j: status}) or True)
+    assert ms.mark_new(["workday"], set()) == 2
+    assert said["front"] == "🤖 Job Bot will apply (Workday)"
+    assert said["other"] == "✋ Apply by hand: Job Bot doesn't apply on Phenom"
+
+
 def test_markdown_in_a_reason_cannot_break_the_message() -> None:
     assert ms.plain("needs *an* [answer] to my_field`") == "needs an answer to myfield"
 
