@@ -44,3 +44,23 @@ def test_other_overall_and_level_boxes_are_left_alone() -> None:
         assert q(f) is f, label
     text = {"label": "Language", "type": "text", "options": []}
     assert q(text) is text
+
+
+def test_the_level_is_the_saved_english_not_a_skill_rating() -> None:
+    """Bank of America's "Written and Spoken" got "Intermediate", and "fluent" stayed unticked (2026-12-25)."""
+    from src.autofill.facts import Facts
+    from src.autofill.matcher import match_form
+
+    saved = {"key": "english", "asks": ["english proficiency"], "answer": "Fluent", "choose": ["Fluent", "Advanced"],
+             "source": "answers:english", "trusted": True}
+
+    def pick(label, options, kind="combobox", answers=(saved,)):
+        f = {"ref": "q", "label": label, "type": kind, "options": options, "required": True}
+        return match_form([f], Facts(values={}, answers=list(answers)), {}, auto=True)[0].get("value")
+    for label in ("Written and Spoken", "Speaking", "Reading/Writing", "Comprehension"):
+        assert pick(label, ["Beginner", "Intermediate", "Advanced"]) == "Advanced", label
+        assert pick(label, ["Basic", "Intermediate", "Fluent"]) == "Fluent", label
+        assert pick(label, ["Basic", "Intermediate", "Expert"]) == "Expert", label
+        assert pick(label, ["1 - Beginner", "2 - Intermediate", "3 - Advanced", "4 - Native"]) == "3 - Advanced", label
+    assert pick("I am fluent in this language.", [], "checkbox") is True
+    assert pick("I am fluent in this language.", [], "checkbox", ()) is None

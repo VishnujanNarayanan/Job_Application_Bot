@@ -2560,7 +2560,8 @@ def _upload_question(f: dict[str, Any]) -> dict[str, Any]:
 
 
 _LANGUAGE_BOX = re.compile(r"(select )?(a |your )?language( name)?( \d+)?")
-_ABILITY_BOX = re.compile(r"(speaking|spoken|reading|writing|written|listening|comprehension|understanding|translation)"
+_ABILITY = r"(speaking|spoken|reading|writing|written|listening|comprehension|understanding|translation)"
+_ABILITY_BOX = re.compile(_ABILITY + r"((,| and| or| &)? " + _ABILITY + r")*"
                           r"( (skills?|level|proficiency|ability))?")
 _LEVEL_BOX = re.compile(r"overall( (level|proficiency|rating))?|proficiency( level)?|fluency( level)?|language level")
 _LANGUAGE_SCALE = re.compile(r"\b(a1|a2|b1|b2|c1|c2|native|mother tongue|fluent|bilingual)\b", re.I)
@@ -2584,7 +2585,29 @@ def _language_question(f: dict[str, Any]) -> dict[str, Any]:
         if levels >= 2 and (_ABILITY_BOX.fullmatch(label)
                             or _LEVEL_BOX.fullmatch(label) and any(_LANGUAGE_SCALE.search(o) for o in options)):
             asks = "English proficiency"
-    return {**f, "label": asks, "context": asks} if asks else f
+    return {**f, "label": asks, "context": asks, "_english_level": asks == "English proficiency"} if asks else f
+
+
+def _english_level(options: list[str], facts: Facts) -> str | None:
+    """The level of English the operator saved, on this form's scale: their answer or its other names in
+    their order, else the scale's top short of "Native". It was read as a rating of a skill, and went out as
+    "Intermediate" (Bank of America's "Written and Spoken", 2026-12-25)."""
+    saved = next((a for a in facts.answers if a.get("key") == "english" and a.get("answer")), None)
+    if saved is None:
+        return None
+    for want in [saved["answer"], *(saved.get("choose") or [])]:
+        if (hit := next((o for o in options if norm(o) == norm(str(want))), None)) is not None:
+            return hit
+    for want in [saved["answer"], *(saved.get("choose") or [])]:  # "Advanced - C1", "3 - Advanced"
+        if (hit := next((o for o in options if re.search(rf"\b{re.escape(norm(str(want)))}\b", norm(o))
+                         and not re.search(r"\bnative\b", o, re.I)), None)) is not None:
+            return hit
+    ranked = [(r, o) for o in options if not re.search(r"\b(native|mother tongue)\b", o, re.I)
+              and (r := max((v for k, v in _SCALE_RANK.items() if re.search(rf"\b{re.escape(k)}\b", norm(o))), default=None)) is not None]
+    return max(ranked)[1] if ranked else None
+
+
+_FLUENT_BOX = re.compile(r"i am fluent in this language", re.I)
 
 
 #: "Have you ever worked for us? If yes, please provide your email and ID": what a Yes would have to add.
@@ -2723,8 +2746,19 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     """:func:`_match_form`, with "is a bot or an AI applying?" left to the operator, whatever rule or saved answer fits."""
     from src.autofill.who_applies import asks_who_applies
 
+    def english(f: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
+        """The Languages section's level box and its "fluent" tick (its language is English: the first one saved)."""
+        g = _language_question(f)
+        level = _english_level([str(o) for o in g.get("options") or []], facts) if g.get("_english_level") else None
+        if f.get("type") == "checkbox" and _FLUENT_BOX.match((f.get("label") or "").strip()):
+            level = True if (_english_level(["Fluent", "Intermediate"], facts) == "Fluent") else None
+        if level is None:
+            return d
+        return {"ref": f.get("ref"), "key": "english", "question": question_text(f), "source": "answers:english",
+                "required": bool(f.get("required")), "action": "fill", "value": level}
+
     return [{"ref": d.get("ref"), "action": "unknown", "key": None, "reason": "asks who is applying: only the operator answers"}
-            if d.get("action") == "fill" and asks_who_applies(question_text(f), ask_ai=auto) else d
+            if d.get("action") == "fill" and asks_who_applies(question_text(f), ask_ai=auto) else english(f, d)
             for f, d in zip(fields, _match_form(fields, facts, job, site, today, prefilled, auto))]
 
 
