@@ -59,3 +59,12 @@ def test_what_a_refused_step_lost_is_put_back(board, monkeypatch, tmp_path, mode
         assert page.evaluate("window.uploads") == 2 and page.evaluate("window.presses") <= 1 + A.WD_NEXT_ROUNDS
     else:  # never taken: given up after a few rounds, not pressed for ever
         assert out.status == "skipped" and page.evaluate("window.presses") <= 1 + A.WD_NEXT_ROUNDS
+
+
+@pytest.mark.parametrize("wrapper, found", [("resumeAttachments--attachments", True), ("otherDocuments--attachments", False)])
+def test_a_resume_box_in_an_unnamed_wrapper(board, wrapper, found) -> None:  # noqa: F811
+    page = board.new_page()
+    page.set_content(f"""<div role=group aria-labelledby=S><h4 id=S>Resume/CV</h4>
+      <div data-automation-id="formField-" data-fkit-id="{wrapper}"><label>Upload a file (5MB max)</label>
+      <input type=file data-automation-id=file-upload-input-ref></div></div>""")
+    assert page.evaluate(A._WD_RESUME_JS, "x")["box"] is found

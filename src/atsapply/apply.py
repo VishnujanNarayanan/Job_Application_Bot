@@ -2610,7 +2610,10 @@ _WD_RESUME_JS = """(stem) => {
         const said = by.map(i => (document.getElementById(i) || {}).textContent || '').join(' ');
         const head = said.trim() ? '' : ((g.querySelector('h2, h3, h4, h5, legend, label') || {}).textContent || '');
         return [...by, g.getAttribute('data-automation-id') || '', said, head].join(' ').replace(/[-_\\/]+/g, ' '); };
-    const cv = (e) => /(^|[^a-z])(resume|r\u00e9sum\u00e9|cv|curriculum vitae|lebenslauf)(?![a-z])/i.test(names(e));
+    // Workday's own name for the box, whatever its heading: Philips' and Syneos' sit in an unnamed wrapper,
+    // under "Upload a file" (2026-12-25).
+    const cv = (e) => !!e.closest('[data-fkit-id^="resumeAttachments--"]')
+        || /(^|[^a-z])(resume|r\u00e9sum\u00e9|cv|curriculum vitae|lebenslauf)(?![a-z])/i.test(names(e));
     document.querySelectorAll('[data-jab-resume]').forEach(e => e.removeAttribute('data-jab-resume'));
     const box = [...document.querySelectorAll('input[data-automation-id=file-upload-input-ref]')].find(cv);
     if (box) box.setAttribute('data-jab-resume', '1');
