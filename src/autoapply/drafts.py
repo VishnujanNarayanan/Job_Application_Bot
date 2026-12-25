@@ -53,7 +53,7 @@ _NEVER = re.compile(
     r"related to (anyone|someone|any|an)|relatives?|relationship with|family members?|their name|outside employment|consulting|business (interests|activities)|"
     r"moonlight\w*|post employment|obligation|non ?compete|non ?solicit|conflict of interest|criminal|convict\w*|"
     r"felony|lawsuit|litigation|background check|clearance|visa|sponsor\w*|work (permit|authori[sz]ation)|"
-    r"right to work|accommodations?|referr\w*|referred|computer|laptop|ram\b|ssd|post employment)\b", re.I)
+    r"right to work|accommodations?|referr\w*|referred|computer(?! (science|engineering|applications?|vision|systems?|related))|laptop|ram\b|ssd|post employment)\b", re.I)
 # A follow-up ("If yes, please describe"): its parent question is not shown, so it is not guessed at.
 _FOLLOW_UP = re.compile(r"^\W*(if (yes|so|no|applicable|any|other|you (have|are|answered|selected|chose)))\b", re.I)
 # The bullet answers "experience with X" asks, not "how would you design" or "how many years".
