@@ -142,7 +142,7 @@ def opening_status(site: str, enabled: list[str], location: str | None = None,
 
 
 def mark_new(enabled: list[str], skip: set[str], *, held: list[str] | None = None,
-             hours: float = 48, limit: int = 20) -> int:
+             hours: float = 48, limit: int = 20, tested: list[str] | None = None) -> int:
     """Give each recent match without a status its opening one (at most ``limit`` a call,
     a second apart: Telegram's pace for one chat). ``skip``: jobs a bot already has (tried or
     waiting), whose own outcome sets their status. Returns how many were marked."""
@@ -155,7 +155,7 @@ def mark_new(enabled: list[str], skip: set[str], *, held: list[str] | None = Non
     since = datetime.now(timezone.utc) - timedelta(hours=hours)
     with session_scope() as s:
         rows = s.execute(
-            select(Applied.job_id, AllJobs.site, AllJobs.location, AllJobs.job_url_direct)
+            select(Applied.job_id, AllJobs.site, AllJobs.location, AllJobs.job_url_direct, AllJobs.job_url)
             .join(AllJobs, AllJobs.job_id == Applied.job_id)
             .where(Applied.built_at >= since, Applied.user_status == "pending",
                    Applied.telegram_message.isnot(None), AllJobs.site != "linkedin",
@@ -169,7 +169,10 @@ def mark_new(enabled: list[str], skip: set[str], *, held: list[str] | None = Non
         if r.job_id in skip:
             continue
         # A Phenom front is applied to on the company's Workday, as the runner's own queue has it.
-        status = opening_status(sites.routed(r.site, r.job_url_direct), enabled, r.location, held, r.job_id)
+        site = sites.routed(r.site, r.job_url_direct)
+        # A Workday company not tested yet reads as a held one: by hand.
+        shut = [r.job_id.lower()] if sites.untested_workday(site, tested, r.job_id, r.job_url_direct, getattr(r, "job_url", None)) else []
+        status = opening_status(site, enabled, r.location, [*(held or []), *shut], r.job_id)
         if status and set_status(r.job_id, status, only_if_new=True):
             marked += 1
             time.sleep(1)

@@ -1717,10 +1717,14 @@
 
   // The first of ``wants`` the list has: the same name, else a name holding it or held by it.
   const LOOSE_SOURCE = /^(others?|online|internet|website)$/;
+  // "Other" by a longer name that says nothing more. "Other Event", "Other Advertisement" (Comcast) name a
+  // way of hearing that is not true, and are never taken.
+  const PLAIN_OTHER = /^others?( (source|sources|website|web site|site|not listed|not specified|unspecified|please specify|specify|please explain|please describe|method|methods|channel|channels|means|ways?|reason|option))*$/;
   // Nothing better in the list or its search: a loose word after all, so the form isn't left standing.
   const pickLoosely = (tree, wants) => {
     for (const want of wants.filter((x) => LOOSE_SOURCE.test(n(String(x))))) {
-      const hit = tree.find((t) => n(t.label).startsWith(n(String(want)) + ' '));
+      const w = n(String(want));
+      const hit = tree.find((t) => (/^others?$/.test(w) ? PLAIN_OTHER.test(n(t.label)) : n(t.label).startsWith(w + ' ')));
       if (hit) return { want, hit };
     }
     return null;
@@ -1741,7 +1745,7 @@
         || (LOOSE_SOURCE.test(w)  // one loose word is not the name of a source it sits in: "online" took "Online Career
           // Center Mexico" (Citi), "internet" "Internet Job Board - CareerBuilder" (Ecolab), both sent 2026-12-25.
           // "Other ..." only where the rest names no other way of hearing ("Other (Conference)", "Other Advertisement").
-          ? /^others?$/.test(w) && tree.find((t) => /^others? /.test(n(t.label)) && !/^\s*others?\s*[(:-]|\bads?\b|advert/i.test(t.label))
+          ? /^others?$/.test(w) && tree.find((t) => PLAIN_OTHER.test(n(t.label)))
           // "Job board" is no board by another name ("Online Career Center Mexico SAPI Job Board").
           : /^job (board|site|portal)s?$/.test(w)
             ? tree.find((t) => /^(other |online |internet )?job (board|site|portal)s?$|\blinked ?in\b.*\bjob |\bother job (board|site|portal)/.test(n(t.label)))

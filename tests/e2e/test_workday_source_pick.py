@@ -22,6 +22,8 @@ TREES = [
     ([("Kinapse, an Acme Company", "Company Website"), ("Chiltern, an Acme Company", "Company Website"), ("LinkedIn", "Job Board")], "LinkedIn"),
     ([("Other (Conference)", "Other"), ("LinkedIn", "Job Board")], "LinkedIn"),
     ([("Online Career Center México SAPI Job Board", "Job Board"), ("Internet Job Board - CareerBuilder", "Internet"), ("Other Advertisement", "Other")], None),
+    ([("Other Event", "Event"), ("Other Advertisement", "Other"), ("LinkedIn", "Job Board")], "LinkedIn"),  # Comcast
+    ([("Other Event", "Event"), ("Other Source", "Other")], "Other Source"),
     ([("Referral", "Employee"), ("Not Listed", "Other")], "Not Listed"),
 ]
 
