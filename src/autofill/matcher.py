@@ -352,6 +352,9 @@ def pick_option(options: list[str], candidates: list[Any]) -> str | None:
     """The form's own option for an answer, or None. Never the nearest guess."""
     placeholders = _table()[2]
     real = [o for o in options if norm(o) not in placeholders]
+    # "Indian" sits inside "British Indian Ocean Territory" (M&G, Medline 2026-12-24) and "American Indian".
+    if any(norm(str(c)) in ("india", "indian") for c in candidates):
+        real = [o for o in real if not re.search(r"\bindian ocean\b|\bamerican indian\b", norm(o))]
     for cand in candidates:
         if cand is None or cand == "":
             continue
@@ -465,6 +468,9 @@ def salary_text(lpa: float, label: str, ftype: str, hint: str = "") -> tuple[str
     n = norm(raw)
     if _OTHER_CURRENCY.search(raw):
         return foreign_salary(lpa, raw)
+    # "Enter salary in full figures (e.g. For 6 Lakhs - enter 600000)" (Synechron): rupees, whatever unit the example names.
+    if re.search(r"\b(in )?full (figures?|amount|number)\b|\benter \d{5,}\b", n):
+        return str(round(lpa * 100000)), "annual rupees, as the label asks"
     if re.search(r"\b(lpa|l p a|lakh|lakhs|lac|lacs|lakh per annum|in l)\b", n):
         return _num(lpa), "in LPA, as the label asks"
     if re.search(r"\b(per month|monthly|month)\b", n):
@@ -814,7 +820,7 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if _pay_basis(f):
         return "pay_basis"
     # "In which country/region do you have citizenship?" (Amazon, 2026-12-24) was read as the state.
-    if re.fullmatch(r"(your )?(nationality|citizenship|country of citizenship)"
+    if re.fullmatch(r"(your )?((primary |current )?nationality|citizenship|country of citizenship)"
                     r"|(in )?(which|what) (country|countries)( or region| region)? (do you (have|hold)( your)? citizenship( in)?|are you a citizen of)", glab):
         return "nationality_fact"
     # The date beside a signature: "Date : month" (Blue Yonder's attestation, 2026-12-24), "Date signed".
@@ -1891,7 +1897,11 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             return date_text(born, f), "fill"
         age = age_on(born, today)
         if key == "adult":
-            return ("Yes" if age >= 18 else "No"), "fill"
+            # "Are you younger than 18 years old?" (GE HealthCare, 2026-12-25) was answered Yes.
+            under = _UNDER_AGE.search(norm(question_text(f)))
+            if under and not re.match(r"are you\b", norm(question_text(f))):
+                return None, "unknown"      # "If you are under 18, can you ...?"
+            return ("Yes" if (age >= 18) != bool(under) else "No"), "fill"
         said = _age_statement([str(o) for o in f.get("options") or []], age)
         return Answer(str(age), [said, age] if said else [age]), "fill"
     if key == "jobs_country_fact":
@@ -1953,6 +1963,11 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         return Answer("Yes", ["Yes"]), "fill"
     if key == "contract_staff":
         return Answer("No", ["No"]), "fill"
+    if key == "visa_if_needed":
+        home = str(v.get("citizenship") or "").strip()
+        if not home or f.get("options") or (countries_in(question_text(f)) or _job_countries(job)) != {norm(home)}:
+            return None, "unknown"
+        return f"Not applicable (citizen of {home})", "fill"
     if key == "how_heard":
         site = str(job.get("site") or "").lower()
         prefs = [name for k, name in _BOARDS.items() if k in site]
@@ -2574,6 +2589,9 @@ _CAN_DO_JOB = re.compile(r"\b(able|capable|ability|can you)\b.{0,60}\b(perform|f
 _CANNOT_ASK = re.compile(r"\b(unable|not able|prevent\w*|limit\w*|restrict\w*|need|require)\b.{0,60}\b(perform|accommodations?)\b")
 #: One of the company's own contract staff now ("Are you a current Vendor Worker?", Bank of America).
 _CONTRACT_STAFF = re.compile(r"^are you (a |an )?(current(ly)? )?(a |an )?(vendor|contingent|agency|contract|temporary|third party) (worker|staff|labou?r|employee)\b")
+#: "If you require visa to work in the location of this job, please indicate your nationalities and visa status" (RIB) got the city.
+_VISA_IF_NEEDED = re.compile(r"^if you (will )?(require|need) (a |an )?(\w+ )?(visa|work permit|sponsorship)\b")
+_UNDER_AGE = re.compile(r"\b(younger than|under|below|less than)( the)?( age)?( of)? (18|eighteen)\b")
 #: "... do not mention your current salary": not what is asked.
 _DO_NOT_SAY = re.compile(r"[,;(]?\s*(and |but )?(please )?(do not|don['’]?t|never|without) (mention|includ\w*|state|provid\w*|shar\w*|giv\w*|disclos\w*|enter\w*|add\w*)[^.?!)]*", re.I)
 
@@ -2585,6 +2603,8 @@ def _asked_for(f: dict[str, Any], key: str | None) -> str | None:
         return "can_do_job"
     if _CONTRACT_STAFF.match(n):
         return "contract_staff"
+    if _VISA_IF_NEEDED.match(n):
+        return "visa_if_needed"
     if key == "salary_currency" and not f.get("options") and _PAY.search(n) and _AMOUNT_WITH_CURRENCY.search(n) \
             and not _WHICH_CURRENCY.search(n):
         return "current_ctc" if pay_side(n) == "current" else "expected_ctc"
@@ -2760,7 +2780,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
             asked = None  # the operator's rule for every such question, before the AI's one-off guess
         if asked is not None and not f.get("options") and not _says_enough(question, asked["answer"], asked, asked_score):
             asked = None
-        if asked is not None and key == "employed_there" and norm(question) not in {norm(a) for a in asked["asks"]}:
+        if asked is not None and key in ("employed_there", "visa_if_needed") and norm(question) not in {norm(a) for a in asked["asks"]}:
             asked = None  # a No given about another company: this one is in the profile
         f = _as_entry_field(f, facts.values)
         what_done = bool(_ENTRY_DESCRIPTION.fullmatch(norm(f.get("label") or ""))

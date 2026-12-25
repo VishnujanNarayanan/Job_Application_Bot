@@ -1710,6 +1710,8 @@
 
   // The first of ``wants`` the list has: the same name, else a name holding it or held by it.
   function pickFromTree(tree, wants) {
+    // "India" / "Indian" is never "British Indian Ocean Territory" (M&G, Medline 2026-12-24).
+    if (wants.some((x) => /^indian?$/.test(n(String(x))))) tree = tree.filter((t) => !/indian ocean|american indian/.test(n(t.label)));
     for (const want of wants) {
       const w = n(String(want));
       const hit = tree.find((t) => n(t.label) === w)

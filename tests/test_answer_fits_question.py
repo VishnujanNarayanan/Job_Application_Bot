@@ -110,3 +110,26 @@ def test_education_and_work_location():
     assert pick("What is your current highest level of completed education?", ed).startswith("Bachelor")
     assert pick("Please confirm your current work location", ["Chennai", "Mumbai", "Other"]) == "Other"
     assert pick("Please confirm your current work location", ["Chennai", "Pune", "Other"]) == "Pune"
+
+
+def test_wrong_answers_read_off_finished_forms():
+    """M&G, Medline, GE HealthCare, Synechron and RIB (2026-12-25)."""
+    from src.autofill.matcher import pick_option, salary_text
+    facts = Facts(values={**VALUES, "citizenship": "India", "country": "India", "date_of_birth": "2000-01-01"}, answers=[])
+    yn = ["Yes", "No"]
+    ask = lambda q, t, o, loc="Pune, India": match_form(  # noqa: E731
+        [{"ref": "q", "label": q, "type": t, "options": o, "required": True}], facts,
+        {"company": "Acme", "location": loc}, site="workday/acme", auto=True)[0].get("value")
+    lands = ["British Indian Ocean Territory", "India", "Indonesia"]
+    assert ask("Primary Nationality", "combobox", lands) == "India"
+    assert pick_option(lands[:1], ["Indian", "India"]) is None
+    assert pick_option(["American Indian or Alaska Native", "Asian Indian"], ["Indian"]) == "Asian Indian"
+    assert ask("Are you younger than 18 years old? Note: this question is used to avoid child labor issues", "combobox", yn) == "No"
+    assert ask("Are you under 18?", "radio", yn) == "No"
+    assert ask("Are you at least 18 years of age?", "radio", yn) == "Yes"
+    assert ask("If you are under 18, can you provide a work permit?", "radio", yn) is None
+    assert salary_text(6, "What is your current salary? Enter salary in full figures (e.g. For 6 Lakhs - enter 600000).", "text")[0] == "600000"
+    assert salary_text(6, "Salary in lakhs", "text")[0] == "6"
+    visa = "If you require visa to work in the location of this job post, please indicate your nationalities and your current visa status if any."
+    assert ask(visa, "textarea", []) == "Not applicable (citizen of India)"
+    assert ask(visa, "textarea", [], "Berlin, Germany") is None

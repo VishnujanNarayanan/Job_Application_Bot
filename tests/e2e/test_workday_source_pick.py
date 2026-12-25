@@ -15,6 +15,8 @@ TREES = [
     ([("Connection in the company", "Employee Referral"), ("104.com", "Job Board"), ("51job.com", "Job Board"), ("LinkedIn", "Job Board")], "LinkedIn"),
     ([("Connection in the company", "Employee Referral"), ("104.com", "Job Board"), ("51job.com", "Job Board")], None),
     ([("Acme Careers", "Company Website"), ("Agency", "Other")], "Acme Careers"),
+    ([("Online Career Center México SAPI Job Board", "Job Board"), ("Citi Careers Website", "Company Website")], "Citi Careers Website"),
+    ([("Billboards, Posters, Banners or other outdoor ads", "Advertising"), ("University/College Website", "University"), ("Acme Careers", "Company Website")], "Acme Careers"),
     ([("Referral", "Employee"), ("Not Listed", "Other")], "Not Listed"),
 ]
 
