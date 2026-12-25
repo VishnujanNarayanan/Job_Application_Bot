@@ -102,6 +102,16 @@ def test_a_box_for_robots_is_never_filled(zoo) -> None:
     page = zoo.open("https://puma.wd502.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_honeypot.html")
     assert zoo.value(page, "#em") == "test@example.com"
     assert (zoo.value(page, "#web"), zoo.value(page, "#site2")) == ("", "")
+    assert (zoo.value(page, "#blank"), zoo.value(page, "#hum")) == ("", "")
+    no_errors(page)
+
+
+def test_leave_blank_if_none_is_not_a_trap(zoo) -> None:
+    """An instruction to the applicant: the box is filled when the answer is known, else asked."""
+    page = zoo.open("https://job-boards.greenhouse.io/acme/jobs/1", "leave_blank_if_none.html")
+    assert (zoo.value(page, "#ln"), zoo.value(page, "#ct")) == ("Person", "Pune")
+    sent = [f["label"] for name, body in zoo.calls if name == "/autofill/match" for f in body.get("fields", [])]
+    assert any("Robot Framework" in q for q in sent), sent
     no_errors(page)
 
 

@@ -52,6 +52,7 @@ from src.autofill.matcher import (
     is_place_filter,
     norm,
     question_score,
+    twins,
 )
 
 log = structlog.get_logger(__name__)
@@ -197,11 +198,17 @@ def _next_id(rows: list[dict[str, Any]]) -> str:
 
 def _same_words(a: str, b: str) -> bool:
     """Whether two wordings share most of their words, both ways."""
+    if twins(a, b):
+        return False  # "... month" and "... day": two boxes
     x, y = set(norm(a).split()), set(norm(b).split())
     return bool(x and y) and len(x & y) / len(x | y) >= 0.6
 
 
-def _correct(row: dict[str, Any], value: Any, today: str) -> None:
+def _correct(row: dict[str, Any], value: Any, today: str, by: str | None = None) -> None:
+    # Whose answer it is now: the operator's correction of the bot's is the operator's own.
+    row.pop("by", None)
+    if by:
+        row["by"] = by
     if row.get("answer") is not None and not _same_value(row["answer"], value):
         row.setdefault("history", []).append({"answer": row["answer"], "until": today})
     row["answer"] = value
@@ -236,7 +243,7 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
                 if row is None:
                     continue
                 if changed:
-                    _correct(row, value, day)
+                    _correct(row, value, day, f.get("by"))
                     counts["corrected"] += 1
                 else:
                     row["confirms"] = int(row.get("confirms") or 0) + 1
@@ -268,7 +275,8 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
                 # Two questions can fill the same unanswered entry: an answer to "Role Description" was
                 # written over "What aspect of the role description interests you?" (Alcon, 2026-12-24).
                 # An answer to a question that was asked corrects a row of its own wording only.
-                if row is not None and f.get("asked") and replaces.startswith("unanswered:") and not _same_words(question, row.get("ask") or ""):
+                if row is not None and (twins(question, row.get("ask") or "") or f.get("asked") and replaces.startswith("unanswered:")
+                                        and not _same_words(question, row.get("ask") or "")):
                     replaces = None
                     row = next((r for r in rows if r.get("company") == scope and norm(r.get("ask") or "") == norm(question)), None)
             else:
@@ -277,7 +285,7 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
                           default=(0.0, None), key=lambda t: t[0])
                 row = row[1] if row[0] >= SAME else None
             if row is not None:
-                _correct(row, value, day)
+                _correct(row, value, day, f.get("by"))
                 counts["corrected"] += 1
                 if f.get("asked"):
                     row["asked"] = True

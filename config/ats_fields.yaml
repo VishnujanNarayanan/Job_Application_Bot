@@ -96,7 +96,11 @@ fields:
            "authorized to lawfully work", "authorised to lawfully work", "authorized to legally work",
            "authorised to legally work", "lawfully authorized", "lawfully authorised", "eligible to lawfully work",
            "eligible to legally work", "legally able to work", "lawfully work", "legally entitled to work",
-           "entitled to work", "allowed to work", "legally allowed to work"]
+           "entitled to work", "allowed to work", "legally allowed to work",
+           # "... authorized for employment in the country where this position is based?"
+           "authorized for employment", "authorised for employment", "eligible for employment",
+           "authorization for employment", "authorisation for employment", "authorized to be employed",
+           "authorised to be employed", "be legally employed", "legally be employed"]
     not: ["relocat*"]
   sponsorship:
     asks: ["sponsorship", "visa sponsorship", "require sponsorship", "need sponsorship", "sponsor", "require a visa",
@@ -221,7 +225,8 @@ fields:
            "available to join in days", "availability to join in days", "joining in days",
            # Micron's Workday (2026-12-18)
            "when would you be available if an offer was accepted", "when would you be available to start",
-           "when can you start", "earliest start", "earliest you can join", "available to start"]
+           "when can you start", "earliest start", "earliest you can join", "available to start",
+           "when would you be able to start", "when will you be able to start"]
     not: ["are you serving", "currently serving", "buyout", "buy out", "negotiable", "last working", "last work day", "last workday", "relieving date", "date of relieving", "privacy notice", "notice of",
           "notice at collection", "read the", "acknowledge", "agree"]
   start_date:
