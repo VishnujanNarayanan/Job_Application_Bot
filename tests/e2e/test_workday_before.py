@@ -6,7 +6,7 @@ pytest.importorskip("playwright.sync_api")
 
 from src.atsapply import apply as A  # noqa: E402
 from tests.e2e.test_atsapply_zoo import _job, board  # noqa: E402,F401
-from tests.e2e.test_form_zoo import browser  # noqa: E402,F401 - the shared browser fixture
+from tests.e2e.test_form_zoo import browser, zoo  # noqa: E402,F401 - the shared browser fixture
 
 
 def test_the_questions_above_a_box_go_with_it(board, monkeypatch) -> None:  # noqa: F811
@@ -74,6 +74,37 @@ def test_a_drafts_choice_the_ai_confirms_is_answered(board, monkeypatch) -> None
     page.evaluate("(a) => window.__jabRescan(true, a)", [{"question": asked[0]["question"], "value": "No", "at": asked[0]["at"]}])
     page.wait_for_timeout(5000)
     assert page.inner_text("button") == "No" and not A.problems(page)
+
+
+_LISTS = """<script>for (const b of document.querySelectorAll('button')) b.onclick = () => { if (document.querySelector('ul')) return;
+        const u = document.createElement('ul'); u.setAttribute('role', 'listbox');
+        for (const x of b.dataset.opts.split('|')) { const l = document.createElement('li'); l.setAttribute('role', 'option');
+          l.textContent = x; l.onclick = () => { b.textContent = x; u.remove(); }; u.append(l); }
+        document.body.append(u); };
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelector('ul')?.remove(); });</script>"""
+
+
+@pytest.mark.parametrize("opts,want", [("Select One|Landline|Mobile", "Mobile"), ("Select One|Fax|Landline", "Landline")])
+def test_a_drafts_landline_becomes_the_mobile(board, opts, want) -> None:  # noqa: F811
+    """Dow (2026-12-25). A list with no mobile keeps what it had."""
+    board.route("https://acme.wd3.myworkdayjobs.com/**", lambda r, _: r.fulfill(status=200, content_type="text/html", body=f"""
+      <div data-automation-id=formField-phoneType><label for=phoneNumber--phoneType>Phone Device Type*</label>
+      <button type=button aria-haspopup=listbox name=phoneType id=phoneNumber--phoneType aria-required=true data-opts="{opts}">Landline</button></div>""" + _LISTS))
+    page = board.new_page()
+    page.expose_function("__jabRequest", A._forward_ats)
+    page.goto("https://acme.wd3.myworkdayjobs.com/x")
+    A._inject(page, "workday-x", no_files=True)
+    A.wait_filled(page)
+    assert page.inner_text("button") == want and not A.problems(page)
+
+
+@pytest.mark.parametrize("draft,want", [("held", "JLL Careers"), ("true", "Acme Careers")])
+def test_the_source_of_the_last_application_is_checked(zoo, draft, want) -> None:  # noqa: F811
+    zoo.job = {"found": True, "company": "Acme", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+    page = zoo.open(f"https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually?tree=jll&draft={draft}",
+                    "workday_questions.html", auto={"jobId": "job-1", "noFiles": True})
+    zoo.settle(page, 6000)
+    assert page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)") == [want]
 
 
 def test_a_drafts_wrong_nationality_is_put_right(board) -> None:  # noqa: F811

@@ -611,6 +611,9 @@
 
   // The two questions above a Workday box. Each box can be sent by itself, and "Please Enter Salary amount"
   // says which salary only by the question before it (NCR, 2026-12-25).
+  // Boxes a saved application fills in by itself and got wrong: the nationality, the phone's kind ("Landline", Dow).
+  const OWN_FACT = /^personalInfo\w*--(nationality|citizenship)|--phoneType$/i;
+  const SOURCE_BOX = /^source--source$/i;
   const seenBoxes = new Set();  // questionnaire boxes this script has looked at on this page
   function questionsBefore(box) {
     if (!box) return [];
@@ -934,15 +937,15 @@
       const redo = /myworkday(jobs|site)?\.com$/.test(location.hostname)
         && el.matches('button[aria-haspopup="listbox"]') && (!!el.closest('fieldset')
           // The nationality too, by the bots: drafts kept "British Indian Ocean Territory" (PwC, M&G, Medline 2026-12-25).
-          || (!!AUTO && /^personalInfo\w*--(nationality|citizenship)/i.test(el.id || '')));
+          || (!!AUTO && OWN_FACT.test(el.id || '')));
       const had = hasValue(el) && !isFile && !redo;
       // So is a box to type in, once, when the page first shows it filled: a draft kept "INR" as the
       // salary from before the rule was right (Bank of America, 2026-12-25). With no answer known it stays.
       // The bots only: by hand, what the box holds may be the operator's own typing. Noted only once it holds
       // something: Workday draws the box empty and puts the draft's text in later (Roche).
-      const again = AUTO && had && !redo && /myworkday(jobs|site)?\.com$/.test(location.hostname) && /Questionnaire--/.test(el.id || '')
+      const again = AUTO && had && !redo && /myworkday(jobs|site)?\.com$/.test(location.hostname) && (/Questionnaire--/.test(el.id || '') || SOURCE_BOX.test(el.id || ''))
         && !/dateSection/i.test((el.id || '') + (el.getAttribute('data-automation-id') || '')) && !seenBoxes.has(el.id);
-      if (had && /Questionnaire--/.test(el.id || '')) seenBoxes.add(el.id);
+      if (had && (/Questionnaire--/.test(el.id || '') || SOURCE_BOX.test(el.id || ''))) seenBoxes.add(el.id);
       if (had && !OVERWRITE && !again) { handled.add(el); prefilled.add(labelOf(el) || contextOf(el, []).slice(0, 300)); keptAsHad.push(el); continue; }
       if (isFile && hasValue(el)) { handled.add(el); continue; }
 
@@ -1787,6 +1790,18 @@
       if (window.__jabTrace) console.log('[jab prompt] ' + m);
     };
     const close = () => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    // Filled in from the last application there: kept when it is one of the answers, else taken out and
+    // chosen again (Citi remembered "Online Career Center Mexico", 2026-12-25).
+    if (chosen()) {
+      const item = box.querySelector('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li');
+      const said = clean((item && item.textContent) || '');
+      if (!AUTO || pickFromTree([{ label: said, path: [] }], wants)) return true;
+      const x = item.querySelector('[data-automation-id="DELETE_charm"], [aria-label*="remove" i], [aria-label*="delete" i], [role="button"], button');
+      if (x) pressOn(x); else { el.focus(); el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', keyCode: 8, bubbles: true })); }
+      for (let t = 0; t < 15 && chosen(); t++) await sleep(100);
+      trace('held ' + JSON.stringify(said) + ', no answer of ours: ' + (chosen() ? 'would not go' : 'taken out'));
+      if (chosen()) return true;
+    }
     el.focus();
     pressOn(el);
     for (let t = 0; t < 25 && !shownItems().length; t++) await sleep(POLL_MS);
@@ -2476,6 +2491,7 @@
       }
       return mark(decision.ref, 'jab-missing', 'attach your resume (the PDF is in Downloads)');
     }
+    if (a === 'unknown' && el && OWN_FACT.test(el.id || '') && !isEmpty(readValue(r))) return;  // none of the list's is known: left as it was
     if (a === 'unknown' && NEVER_SKIP && !r.had && (decision.required || r.required)) {
       const fb = fallbackValue(decision.question || '', r.kind === 'checkbox' ? 'checkbox' : (r.ftype || r.kind),
         r.options || (r.radios ? r.radios.map((x) => optText(x)) : []), (AUTO && AUTO.years) || 1);
