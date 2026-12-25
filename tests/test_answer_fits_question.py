@@ -182,3 +182,34 @@ def test_wrong_answers_sent_on_the_first_workday_day():
     assert ask("Degree", ["High School", "Bachelors", "Masters"]) == "Bachelors"
     assert salary_text(6, "What's your desired annual salary? (Please express in your local currency. For example USD, CAD, EUR, etc)", "text")[0] == "600000"
     assert salary_text(6, "Expected salary in USD", "text")[0] != "600000"
+
+
+def test_somebody_elses_contact_details_are_never_the_operators_own():
+    """Comcast's past supervisor got the operator's own name (2026-12-25)."""
+    facts = Facts(values={**VALUES, "full_name": "Asha Rao", "email": "asha@example.com", "phone": "+91 90000 00000"}, answers=[])
+    ask = lambda q: match_form([{"ref": "q", "label": q, "type": "text", "options": [], "required": True}], facts,  # noqa: E731
+                               {"company": "Acme", "location": "Pune"}, site="workday/acme", auto=True)[0]
+    for q in ("Please include the name and contact information for at least one past supervisor.", "Supervisor name",
+              "Name and phone number of a professional reference", "Manager's email"):
+        assert ask(q)["action"] == "unknown", q
+    assert ask("Full name")["value"] == "Asha Rao"
+    from src.autoapply import drafts
+    assert drafts.kind({"question": "Please include the name and contact information for at least one past supervisor.", "options": [], "type": "text"}) is None
+    assert ask("Phone number for the recruiter to reach you")["value"]
+
+
+def test_a_loose_word_never_names_a_source_in_a_list():
+    """Ecolab's list is an ordinary dropdown: "Internet" took "Internet Job Board - CareerBuilder" (sent 2026-12-25)."""
+    facts = Facts(values={"how_heard": "Company website"}, answers=[])
+    ask = lambda o: match_form([{"ref": "q", "label": "How Did You Hear About Us?", "type": "combobox", "options": o, "required": True}], facts,  # noqa: E731
+                               {"company": "Acme", "location": "Pune"}, site="workday/acme", auto=True)[0].get("value")
+    boards = ["Agency", "Internet Job Board - CareerBuilder", "Internet Job Board - Monster", "Other Advertisement", "Online Ad"]
+    assert ask([*boards, "Acme Careers Website"]) == "Acme Careers Website"
+    assert ask([*boards, "Internet Job Board - LinkedIn"]) == "Internet Job Board - LinkedIn"
+    assert ask([*boards, "Other"]) == "Other"
+    assert ask([*boards, "Other (please specify)"]) == "Other (please specify)"
+    assert ask([*boards, "Internet Search"]) == "Internet Search"
+    assert ask([*boards, "LinkedIn, Monster, Indeed or other Job Board"]) == "LinkedIn, Monster, Indeed or other Job Board"
+    assert ask(["Job Board", "Referral"]) == "Job Board"
+    assert ask(["Facebook", "Job Board/Job Portal", "LinkedIn"]) == "Job Board/Job Portal"
+    assert ask(boards) is None

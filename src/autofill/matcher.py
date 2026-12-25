@@ -2290,6 +2290,29 @@ def _closest_words(wanted: list[Any], options: list[str], question: str, facts: 
 _OTHER_SUBJECT = re.compile(r"\b(bachelors?|masters?|associates?|doctor(ate)?)( s)?( degree)? (of|in) (?!.*\b(technology|engineering|computer|computing|information|science)\b)\w+")
 
 
+#: Words too loose to name a source: each sits in the name of a board or event that was never used.
+_LOOSE_SOURCE = re.compile(r"others?|online|internet|website|web|(job|online job|internet job) (board|site|portal)s?|not listed")
+_PLAIN_SOURCE = re.compile(r"(others?|online|internet|web|website|not listed)( (sources?|website|web|site|search|not listed|not specified|unspecified|"
+                           r"please (specify|explain|describe)|specify|methods?|channels?|means|ways?|reason|option|or))*"
+                           r"|(other |online |internet |external )?(job|career) (board|site|portal|search|website)s?( (or )?(other|(job|career) (board|site|portal)s?))*|.*\bother (online )?job (board|site|portal)s?")
+
+
+def _true_source(options: list[str], wanted: list[Any]) -> str | None:
+    """"How did you hear about us?" from a list. A loose word is taken only for an option that says no
+    more than it does: "Internet" had picked "Internet Job Board - CareerBuilder" (Ecolab, sent
+    2026-12-25), as "Other" would pick "Other Advertisement"."""
+    for w in wanted:
+        if _LOOSE_SOURCE.fullmatch(norm(str(w))):
+            exact = [o for o in options if norm(o) == norm(str(w))]
+            head = norm(str(w)).split()[0]
+            hit = (exact or [o for o in options if head in norm(o).split() and _PLAIN_SOURCE.fullmatch(norm(o))] or [None])[0]
+        else:
+            hit = pick_option(options, [w])
+        if hit:
+            return hit
+    return None
+
+
 def _own_degree(wanted: list[Any], options: list[str]) -> tuple[list[Any], list[str]]:
     """A plain "Bachelor" is never a degree in another subject: a B.Tech was sent as "Bachelor of Music"
     (Vanguard, 2026-12-25). With no plain one listed, the nearest true kind, then "Other"."""
@@ -2340,7 +2363,7 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
         wanted, options = _closest_words(wanted, options, decision.get("question") or "", facts)
         if key == "degree":
             wanted, options = _own_degree(wanted, options)
-        pick = pick_option(options, wanted)
+        pick = _true_source(options, wanted) if key == "how_heard" else pick_option(options, wanted)
         if pick is None and key == "years_experience" and {norm(o) for o in options} <= {"yes", "no"}:
             # "How many years of X?" offered only Yes / No (Graphient): the form means "any
             # experience of X?", and the years rule never answers under 2, so Yes (#290).
@@ -2588,10 +2611,18 @@ _PHONE_BOX = re.compile(r"\b(phone|telephone|whatsapp|(mobile|cell|contact|cellu
 _ANOTHER_DAY = re.compile(r"\b(last|final) (working |work )?(day|date)\b|\blwd\b|^(if .{0,40} )?when\b")
 
 
+#: Somebody else's name, phone or email is asked: "the name and contact information for at least one past
+#: supervisor" got the operator's own (Comcast, 2026-12-25).
+_SOMEBODY_ELSE = re.compile(r"\b(supervisors?|managers?|references?|referees?|referrers?|emergency contact|next of kin|guardians?|spouse)\b")
+_OWN_CONTACT = {"full_name", "first_name", "last_name", "preferred_name", "email", "phone"}
+
+
 def _fact_fits(f: dict[str, Any], key: str) -> bool:
     """Whether a box to type in asks for the fact ``key`` at all. A word of the question had been enough:
     the phone number went to "have you built iOS and Android (mobile) apps?", the employer to "what motivates
     you to choose this company?", the field of study to "have you led major incidents?"."""
+    if key in _OWN_CONTACT and _SOMEBODY_ELSE.search(norm(question_text(f))):
+        return False
     if key not in _BARE_FACTS or f.get("options") or (f.get("type") or "text") not in ("text", "textarea", "search", ""):
         return True
     n = norm(question_text(f))
