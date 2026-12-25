@@ -2544,7 +2544,37 @@ def wd_type_lost(page) -> int:
             done += 1
         except Exception:  # noqa: BLE001 - redrawn meanwhile: the next round sees it
             continue
+    # A date shown in its parts and refused as empty (Philips' "From", 2026-12-25): each part typed again.
+    parts = page.evaluate(_WD_LOST_DATES_JS)
+    for i, text in enumerate(parts):
+        box = page.locator(f"[data-jab-lost-date='{i}']").first
+        try:
+            box.focus(timeout=3000)
+            box.press("Backspace", timeout=3000)
+            box.press_sequentially(text, delay=60, timeout=5000)
+            if i + 1 == len(parts):
+                box.press("Tab", timeout=3000)
+            done += 1
+        except Exception:  # noqa: BLE001
+            continue
     return done
+
+
+#: The parts of each date Workday refuses as empty while showing it, marked; returns their digits.
+_WD_LOST_DATES_JS = """() => {
+    document.querySelectorAll('[data-jab-lost-date]').forEach(e => e.removeAttribute('data-jab-lost-date'));
+    const out = [];
+    for (const err of document.querySelectorAll('[data-automation-id=inputAlert]')) {
+        if (!/required and must have a value/i.test(err.textContent)) continue;
+        const field = err.closest('[data-automation-id^="formField-"]');
+        for (const e of field ? field.querySelectorAll('input[role=spinbutton]') : []) {
+            const v = e.value || e.getAttribute('aria-valuetext') || '';
+            if (!/^\\d+$/.test(v)) continue;
+            e.setAttribute('data-jab-lost-date', String(out.length));
+            out.push(/Year/.test(e.getAttribute('data-automation-id') || '') ? v : v.padStart(2, '0'));
+        }
+    }
+    return out; }"""
 
 
 def _wd_press_again(page, step: str) -> bool:

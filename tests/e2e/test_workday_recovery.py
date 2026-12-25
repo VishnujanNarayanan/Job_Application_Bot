@@ -68,3 +68,14 @@ def test_a_resume_box_in_an_unnamed_wrapper(board, wrapper, found) -> None:  # n
       <div data-automation-id="formField-" data-fkit-id="{wrapper}"><label>Upload a file (5MB max)</label>
       <input type=file data-automation-id=file-upload-input-ref></div></div>""")
     assert page.evaluate(A._WD_RESUME_JS, "x")["box"] is found
+
+
+def test_a_date_shown_but_refused_is_typed_again_with_real_keys(board) -> None:  # noqa: F811
+    page = board.new_page()
+    part = '<input role=spinbutton data-automation-id=dateSection{0}-input value="{1}">'
+    page.set_content(f"""<div data-automation-id=formField-startDate>{part.format('Month', 6)}{part.format('Year', 2025)}
+      <p data-automation-id=inputAlert>Error: The field From is required and must have a value.</p></div>
+      <div data-automation-id=formField-endDate>{part.format('Month', 7)}{part.format('Year', 2026)}</div><script>window.heard = [];
+      document.querySelectorAll('input').forEach((e) => e.addEventListener('keydown', (ev) => {{ if (ev.isTrusted) window.heard.push(ev.key); }}));</script>""")
+    assert A.wd_type_lost(page) == 2
+    assert page.evaluate("window.heard") == ["Backspace", "0", "6", "Backspace", "2", "0", "2", "5", "Tab"]
