@@ -148,13 +148,14 @@ def mark_new(enabled: list[str], skip: set[str], *, held: list[str] | None = Non
     waiting), whose own outcome sets their status. Returns how many were marked."""
     from sqlalchemy import select
 
+    from src.atsapply import sites
     from src.state.db import session_scope
     from src.state.models import AllJobs, Applied
 
     since = datetime.now(timezone.utc) - timedelta(hours=hours)
     with session_scope() as s:
         rows = s.execute(
-            select(Applied.job_id, AllJobs.site, AllJobs.location)
+            select(Applied.job_id, AllJobs.site, AllJobs.location, AllJobs.job_url_direct)
             .join(AllJobs, AllJobs.job_id == Applied.job_id)
             .where(Applied.built_at >= since, Applied.user_status == "pending",
                    Applied.telegram_message.isnot(None), AllJobs.site != "linkedin",
@@ -167,7 +168,8 @@ def mark_new(enabled: list[str], skip: set[str], *, held: list[str] | None = Non
             break
         if r.job_id in skip:
             continue
-        status = opening_status(r.site, enabled, r.location, held, r.job_id)
+        # A Phenom front is applied to on the company's Workday, as the runner's own queue has it.
+        status = opening_status(sites.routed(r.site, r.job_url_direct), enabled, r.location, held, r.job_id)
         if status and set_status(r.job_id, status, only_if_new=True):
             marked += 1
             time.sleep(1)
