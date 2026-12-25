@@ -736,9 +736,27 @@ def _pay_basis(f: dict[str, Any]) -> str | None:
     return yearly[0] if len(yearly) == 1 else None
 
 
+#: "If you are a foreign national, will you ... require sponsorship?" (The Hartford, 2026-12-25): asked of
+#: everyone, with a Yes / No; not the follow-up to a question above.
+_IF_FOREIGN = re.compile(r"^if you are (not )?(an? )?(foreign national|non citizen|citizen)\b.*\bsponsor")
+#: "... the name and address you provide matches exactly with the name on your Aadhaar card" (Bristol Myers
+#: Squibb, 2026-12-25): a statement to confirm, not the address box. The operator's own rule answers it.
+_NAME_ON_CARD = re.compile(r"\bname\b.*\b(match\w*|exactly as|same as|as per)\b.*\b(aadha\w*|pan|passport|government)\b")
+#: "Do you hold the professional certifications and/or clearance as outlined in the job description?" (PwC)
+_ADVERTS_CERTIFICATES = re.compile(r"\b(certifications?|clearance)\b.*\b(outlined|listed|described|specified|mentioned|stated|required) (in|by) "
+                                   r"(the|this) (job|role|position|advert\w*|posting)")
+
+
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
+    yes_no = {norm(str(o)) for o in f.get("options") or []} >= {"yes", "no"}
+    if yes_no and _IF_FOREIGN.match(norm(f.get("label") or "")):
+        return "sponsorship"
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
         return None
+    if yes_no and _NAME_ON_CARD.search(norm(f.get("label") or "")):
+        return None
+    if _ADVERTS_CERTIFICATES.search(norm(f.get("label") or "")):
+        return "adverts_certificates"
     glab = norm(f.get("label") or f.get("context") or "")
     # "Title" offering Mr. / Ms. (HCLTech): a salutation, not the job title (2026-12-16).
     if glab in ("title", "salutation", "prefix", "name prefix") and \
@@ -1180,6 +1198,12 @@ def _mask_company(text: str, names: tuple[str, ...]) -> str:
     return " ".join(out)
 
 
+def _mask_phrase(phrase: str, names: Any) -> str:
+    """``mask_company`` for a rule's phrase, keeping what it says about where it may match: "^" (the
+    question's start) and a last "*" (a word's start), which the plain words lose."""
+    return ("^" if phrase.startswith("^") else "") + mask_company(phrase, names) + ("*" if phrase.rstrip().endswith("*") else "")
+
+
 # A Yes / No picked from a list never fills a box that asks for an amount or a name: the
 # operator ticked Yes on "How many years as an AI engineer 5+?" (two buttons on LinkedIn);
 # the same words as a text box elsewhere want a number, not "Yes".
@@ -1250,7 +1274,7 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             nq = norm(q_cmp)
             if any(_has_phrase(nq, n) for n in entry.get("not") or []):
                 continue
-            hit = [a for a in entry["asks"] if _has_phrase(nq, mask_company(a, names) if names else a)]
+            hit = [a for a in entry["asks"] if _has_phrase(nq, _mask_phrase(a, names) if names else a)]
             if hit and not (pay_side(question) and pay_side(hit[0]) and pay_side(question) != pay_side(hit[0])):
                 score = SAME + max(len(h) for h in hit) / 1000
                 if score >= best[1]:
@@ -1786,6 +1810,12 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
                 return Answer(str(days), choose), "fill"
             return Answer(f"{days} days", choose), "fill"
         return date_answer(today + timedelta(days=days), f), "fill"
+    if key == "adverts_certificates":
+        # The advert names none: "Not applicable" (operator, 2026-12-25). It names one, or was not read: asked.
+        na = [o for o in f.get("options") or [] if norm(str(o)) in ("not applicable", "n a", "na")]
+        if job.get("asks_certificates") is False and na:
+            return Answer(str(na[0]), na), "fill"
+        return None, "unknown"
     if key == "current_job_start":
         rows = v.get("_work") or []
         start = rows[0]["start"] if rows else None

@@ -132,6 +132,16 @@ _JOB_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _JOB_TTL = 600.0
 
 
+#: A certification, licence or clearance an advert asks for; "certificate management" is work, not one.
+_CERTIFICATES = re.compile(r"\bcertifi(ed|cations?)\b|\bcertificates?\b(?! (management|rotation|authorit))|\bclearances?\b"
+                           r"|\b(professional|valid|active) licen[sc]e", re.I)
+
+
+def asks_certificates(advert: str | None) -> bool | None:
+    """Whether the advert names a certification or clearance; None when there is no advert to read."""
+    return bool(_CERTIFICATES.search(advert)) if (advert or "").strip() else None
+
+
 def _job_facts(job_id: str | None) -> dict[str, Any]:
     """The advert's company, site, location and salary range, from the database when reachable."""
     if not job_id:
@@ -150,12 +160,13 @@ def _job_facts(job_id: str | None) -> dict[str, Any]:
             # The facts' columns only (#201), not the whole row.
             job = session.execute(
                 select(AllJobs.company, AllJobs.role, AllJobs.site, AllJobs.location,
-                       AllJobs.salary_min_lpa, AllJobs.salary_max_lpa)
+                       AllJobs.salary_min_lpa, AllJobs.salary_max_lpa, AllJobs.jd_text)
                 .where(AllJobs.job_id == job_id)).first()
             if job is not None:
                 facts = {"found": True, "company": job.company, "role": job.role, "site": job.site,
                          "location": job.location,
-                         "salary_min_lpa": job.salary_min_lpa, "salary_max_lpa": job.salary_max_lpa}
+                         "salary_min_lpa": job.salary_min_lpa, "salary_max_lpa": job.salary_max_lpa,
+                         "asks_certificates": asks_certificates(job.jd_text)}
             else:
                 facts = {"found": False}
     except Exception as exc:  # noqa: BLE001 - the form still fills without it

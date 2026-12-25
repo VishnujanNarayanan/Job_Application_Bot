@@ -1,0 +1,47 @@
+"""Questions from the 2026-12-25 Workday practice runs."""
+import pytest
+
+from src.autofill.facts import Facts
+from src.autofill.matcher import match_form
+from src.endpoint.autofill import asks_certificates
+
+FACTS = Facts(values={"citizenship": "India", "country": "India", "address": "1 Test Road"},
+              answers=[{"asks": ["matches exactly with the name on your aadha*"], "not": [], "answer": "Yes", "choose": ["Yes"], "key": "aadhaar",
+                        "options": [], "source": "answers:aadhaar", "trusted": True}])
+CERTS = "Do you hold the professional certifications and/or clearance as outlined in the job description?"
+
+
+def ask(label, options, **job):
+    return match_form([{"ref": "q", "label": label, "type": "combobox", "options": options, "required": True}], FACTS,
+                      {"company": "Acme", "location": "Pune, India", **job}, site="workday/acme", auto=True)[0]
+
+
+@pytest.mark.parametrize("advert, value", [
+    ("Build pipelines. Certificate management and encryption.", "Not applicable"),
+    ("AWS Certified Solutions Architect preferred.", None),
+    ("Security clearance needed.", None),
+    ("", None),
+])
+def test_certificates_follow_the_advert(advert, value) -> None:
+    d = ask(CERTS, ["Yes", "No", "Not applicable"], asks_certificates=asks_certificates(advert))
+    assert d.get("value") == value and (d["action"] == "fill") == bool(value)
+
+
+def test_a_foreign_nationals_sponsorship_question_is_asked_of_everyone() -> None:
+    q = "If you are a foreign national, will you now or in the future require sponsorship for employment visa status?"
+    assert ask(q, ["Select One", "Yes", "No"])["value"] == "No"
+    assert ask(q, ["Select One", "Yes", "No"], location="Austin, TX, United States")["value"] == "Yes"
+    assert ask("If you are a foreign national, please give details", [])["action"] != "fill"
+
+
+def test_a_statement_about_the_name_on_a_card_is_not_the_address() -> None:
+    d = ask("Please acknowledge that the name and address you provide in your application matches exactly with the name on your "
+            "Aadhaar card. If it doesn't, please go back to the My Information section to correct it.", ["Yes", "No"])
+    assert (d["action"], d["value"]) == ("fill", "Yes")
+    assert ask("Current address", [])["value"] == "1 Test Road"
+
+
+def test_the_advert_column_is_read() -> None:
+    from src.state.models import AllJobs
+    assert "AllJobs.jd_text" in __import__("inspect").getsource(__import__("src.endpoint.autofill", fromlist=["x"])._job_facts)
+    assert hasattr(AllJobs, "jd_text")
