@@ -599,6 +599,44 @@ def _right_to_work_ask(text: str, ftype: str = "") -> str | None:
     return senses.pop() if len(senses) == 1 else None
 
 
+#: The job's own place, unnamed: "the country where this position is based", "the country you are applying to".
+_JOB_PLACE = re.compile(
+    r"\b(country|countries|location|region|state|place|nation|jurisdiction)\b( \w+){0,8}? "
+    r"(apply|applying|applied|application|position|job|role|vacancy|opening|based|located|employment|work|working|worked|resides)\b"
+    r"|\bwhere( \w+){0,3} (position|job|role|vacancy|opening)\b"
+    r"|\b(position|job|role|vacancy|opening) s (country|location)\b|\b(this|that|hiring|job|work) (country|location)\b")
+_RIGHTS = re.compile(r"\b(authori[sz]ed|authori[sz]ation|eligible|eligibility|entitled|right to|rights|legally|lawfully|permits?|visas?|sponsor|sponsorship"
+                     r"|citizens?|citizenship|nationals?|residents?|residency)\b")
+_HOME_ASK = re.compile(r"^(are|were) you (currently |also |already )?(a |an |the )?(legal |lawful |permanent |current )*(citizen|national|resident)\b")
+_ELSEWHERE = re.compile(r"\b(other than|another|different|any other|outside|besides|not (a|an|the)|ever)\b")
+
+
+def _of_the_jobs_country(question: str) -> str | None:
+    """"citizen" / "resident" when asked whether the applicant is one of the job's own country, unnamed."""
+    for n, _ in _sentences(question):
+        m = _HOME_ASK.match(n)
+        if m and _JOB_PLACE.search(n) and not _ELSEWHERE.search(n) and not countries_in(question):
+            return "resident" if m.group(5) == "resident" else "citizen"
+    return None
+
+
+def _job_countries(job: dict[str, Any] | None) -> set[str]:
+    """The countries a job's location names. One may carry only its country's code ("Navi Mumbai (IND)",
+    "IND-Pune"; Dow, 2026-12-24) or a city alone ("Bengaluru")."""
+    where = str((job or {}).get("location") or "")
+    found = countries_in(re.sub(r"\bIND\b", "India", where))
+    if not found and where:
+        from src.scraper.ats import in_india
+
+        if in_india(where):
+            return {"india"}
+    return found
+
+
+#: Keys answered from where the job is: an answer the bot saved for one job's country is no answer for another's.
+_BY_COUNTRY_KEYS = frozenset({"work_authorization", "sponsorship", "permit_fact", "permit_needed", "jobs_country_fact"})
+
+
 def _agreed_text(f: dict[str, Any]) -> str:
     """What a tick or a Yes would say: the label, with the words around it when it is only "I agree"."""
     label = f.get("label") or ""
@@ -689,6 +727,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if (_date_part(f) or (f.get("type") or "") in ("date", "text")) and re.match(
             r"(please )?(enter|provide|add|type|write|fill in|select) (today s|todays|the current) date\b", norm(f.get("label") or "")):
         return "today_fact"
+    if _of_the_jobs_country(f.get("label") or f.get("context") or ""):
+        return "jobs_country_fact"
     # "Do you require a work permit to work in the United States?": needing one, not having one.
     if re.search(r"\b(work|residen\w+|employment) permit\b", glab) and "sponsor" not in glab \
             and _right_to_work_ask(f.get("label") or f.get("context") or "", f.get("type") or "") == "need":
@@ -1102,12 +1142,15 @@ def _unit_of(text: str) -> tuple[str, str]:
 
 def _operator_answer(question: str, options: Any, facts: Facts,
                      site: str = "", asked_only: bool = False,
-                     companies: Any = ()) -> tuple[dict[str, Any] | None, float]:
+                     companies: Any = (), own_only: bool = False) -> tuple[dict[str, Any] | None, float]:
     """The operator's entry for the most alike stored question, and how alike.
 
     ``companies``: the names of the company asking now. Both sides are compared with the
     company's name said as "company", so an answer given for one company serves them all.
-    An answer the operator gave on the questions bot holds for every company and site (#290)."""
+    An answer the operator gave on the questions bot holds for every company and site (#290).
+    ``own_only``: the answer depends on the job's country, so one the bot wrote itself for another
+    job is passed over, unless both questions name the same country."""
+    named = countries_in(question) if own_only else set()
     best: tuple[dict[str, Any] | None, float] = (None, 0.0)
     companies = list(companies or ())
     pay_q = bool(pay_side(question) or _PAY.search(norm(question)))
@@ -1115,6 +1158,8 @@ def _operator_answer(question: str, options: Any, facts: Facts,
         if entry.get("answer") is None or entry.get("key") in field_keys():
             continue
         if asked_only and not entry.get("asked"):
+            continue
+        if own_only and entry.get("by") and not (named and any(countries_in(a) == named for a in entry["asks"])):
             continue
         if _yes_no_into_box(entry, question, options):
             continue
@@ -1678,14 +1723,22 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             return ("Yes" if age >= 18 else "No"), "fill"
         said = _age_statement([str(o) for o in f.get("options") or []], age)
         return Answer(str(age), [said, age] if said else [age]), "fill"
-    if key in ("work_authorization", "sponsorship", "permit_fact"):
+    if key == "jobs_country_fact":
+        # "Are you a citizen / resident of the country you are applying to?": true only when that is home.
+        # The job's country unknown: not answered, a Yes would be a guess.
+        kind = _of_the_jobs_country(f.get("label") or f.get("context") or "")
+        home = norm(str(v.get("citizenship" if kind == "citizen" else "country") or ""))
+        there = _job_countries(job)
+        if not home or not there or (home in there and len(there) > 1):
+            return None, "unknown"
+        return ("Yes" if home in there else "No"), "fill"
+    if key in ("work_authorization", "sponsorship", "permit_fact", "permit_needed"):
         home = norm(str(v.get("citizenship") or ""))
         if not home:
             return None, "unknown"
         # The countries the question names ("the United States or Canada": abroad when none of
         # them is home), else the job's.
-        # A place may carry only its country's code: "Navi Mumbai (IND)", "IND-Pune" (Dow, 2026-12-24).
-        named = countries_in(question) or countries_in(re.sub(r"\bIND\b", "India", str(job.get("location") or "")))
+        named = countries_in(question) or _job_countries(job)
         sure = bool(named) and (home not in named or len(named) == 1)
         abroad = sure and home not in named
         if key == "permit_needed":
@@ -2211,7 +2264,7 @@ _EMPLOYED_FOLLOWUP = re.compile(
 
 
 #: Keys whose answer is Yes or No.
-_YES_NO_KEYS = {"work_authorization", "sponsorship", "permit_needed", "employed_here", "employed_there", "adult", "relocate", "relocation", "willing_to_relocate"}
+_YES_NO_KEYS = {"work_authorization", "sponsorship", "permit_needed", "jobs_country_fact", "employed_here", "employed_there", "adult", "relocate", "relocation", "willing_to_relocate"}
 
 
 #: The ID an ex-employee is asked for, only "if yes" (the employed-here question just before it).
@@ -2377,7 +2430,15 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         # A location filter (from the job's place), "fits your expectations?" (Yes) and a consent
         # box (always ticked: required acknowledgements, operator 2026-12-15) are answered by
         # their rules, never from a saved answer.
-        asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True, companies=names) \
+        # Where the job is decides ("authorized to work in the country where this position is based?"):
+        # the bot's own saved Yes from a job at home is no answer for one elsewhere. At home, with no
+        # rule that fits, it still serves.
+        by_place = key in _BY_COUNTRY_KEYS or bool(_RIGHTS.search(norm(question)) and _JOB_PLACE.search(norm(question))
+                                                   and not countries_in(question))
+        at_home = by_place and _job_countries(job) == {norm(str(facts.values.get("citizenship") or ""))}
+        not_bots = by_place and not at_home
+        asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True, companies=names,
+                                              own_only=not_bots or key in _BY_COUNTRY_KEYS) \
             if question and key not in ("based_in_place", "fits_expectations", "consent_box") else (None, 0.0)
         if asked is not None and ftype in _CHOICE_TYPES and f.get("options") and asked.get("answer") != LEAVE_EMPTY \
                 and pick_option([str(o) for o in f["options"]], [*(asked.get("choose") or []), asked["answer"]]) is None:
@@ -2429,7 +2490,8 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                 if action == "review":
                     # A doubt the operator settled once on Telegram is never a doubt again (#290):
                     # their own answer to this question, else the rule they confirmed.
-                    mine, score = _operator_answer(question, f.get("options"), facts, site, companies=names) if question else (None, 0)
+                    mine, score = _operator_answer(question, f.get("options"), facts, site, companies=names,
+                                                   own_only=not_bots) if question else (None, 0)
                     if mine is not None and score >= SAME and mine.get("trusted", True) and mine.get("asked"):
                         value = Answer(mine["answer"], mine.get("choose") or [], mine.get("only_if_required", False))
                         action, source = "fill", mine.get("source")
@@ -2441,7 +2503,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
             value, action, source = _na_form(m.group("val")), "review", "rule:says_na"
         if value is None and action == "unknown" and question and not what_done:
             # Not a known key, or a known key with no value: the operator's own answers.
-            own, score = _operator_answer(question, f.get("options"), facts, site, companies=names)
+            own, score = _operator_answer(question, f.get("options"), facts, site, companies=names, own_only=not_bots)
             if own is not None:
                 value = Answer(own["answer"], own.get("choose") or [], own.get("only_if_required", False))
                 action = "fill" if score >= SAME and own.get("trusted", True) else "review"
@@ -2469,7 +2531,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         if not ok and key and source and source.startswith("fact:") and ftype in _CHOICE_TYPES:
             # A field the table read as a profile fact whose value is no option here
             # ("relatives working at the company?": Yes/No): try the operator's answers.
-            own, score = _operator_answer(question, f.get("options"), facts, site, companies=names)
+            own, score = _operator_answer(question, f.get("options"), facts, site, companies=names, own_only=not_bots)
             if own is not None:
                 retry = {"ref": ref, "key": None, "question": question, "source": own.get("source")}
                 act = "fill" if score >= SAME and own.get("trusted", True) else "review"

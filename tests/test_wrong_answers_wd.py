@@ -179,3 +179,64 @@ def test_employers_are_read_from_the_profile(tmp_path) -> None:
         {"company": "Independent (retail client)", "employment_type": "freelance", "start_date": "2024-01", "end_date": "2024-05"}]}))
     v = load_facts(tmp_path / "p.json", tmp_path / "none.yaml", tmp_path / "none2.yaml").values
     assert v["_employers"] == [{"company": "Acme Analytics", "current": True}, {"company": "Umbrella Labs", "current": False}]
+
+
+# --- questions about the job's own country ----------------------------------------------------------
+
+AUTH = "Are you authorized for employment in the country where this position is based?"
+CITIZEN = "Are you a Citizen of the country you are applying to?"
+RESIDENT = "Are you a resident of the country you are applying to?"
+OTHER = "Do you have legal rights to be in the country this job is located in?"      # no rule knows it
+
+
+def _saved(tmp_path, q, answer="Yes", by="llm") -> Facts:
+    (tmp_path / "p.json").write_text(json.dumps({"personal": {"name": "Test Person", "location": "Pune, India"}}))
+    (tmp_path / "a.yaml").write_text("answers:\n  citizenship: India\n")
+    record_submission([{"question": q, "value": answer, "options": list(YN), "type": "radio", "source": "", "filled": None,
+                        "asked": True, "by": by, "company_only": False}], "https://initech.wd1.myworkdayjobs.com/x",
+                      job={"company": "Initech"}, path=tmp_path / "ats_learned.yaml", answers_path=tmp_path / "a.yaml")
+    return load_facts(tmp_path / "p.json", tmp_path / "a.yaml", tmp_path / "ats_learned.yaml")
+
+
+@pytest.mark.parametrize("q", [AUTH, CITIZEN, RESIDENT])
+def test_the_jobs_country_beats_the_bots_saved_yes(tmp_path, q) -> None:
+    f = lambda: _saved(tmp_path, q)
+    assert ask(q, loc=US, facts=f()) == "No"
+    assert ask(q, loc=HOME, facts=f()) == ask(q, loc="Bengaluru", facts=f()) == "Yes"
+
+
+@pytest.mark.parametrize("q", [AUTH, CITIZEN, RESIDENT])
+def test_and_the_bots_saved_no_at_home(tmp_path, q) -> None:
+    assert ask(q, loc=HOME, facts=_saved(tmp_path, q, "No")) == "Yes"
+
+
+def test_a_country_not_known_does_not_reuse_the_bots_answer(tmp_path) -> None:
+    for q in (CITIZEN, RESIDENT, OTHER):
+        assert ask(q, loc="", facts=_saved(tmp_path, q)) is None
+    d = match_form([{"ref": "r", "label": AUTH, "type": "radio", "options": list(YN), "required": True}], _saved(tmp_path, AUTH),
+                   {"company": "Globex"}, auto=True)[0]
+    assert str(d["source"]).startswith("fact:")
+
+
+def test_a_question_no_rule_knows_uses_it_at_home_only(tmp_path) -> None:
+    assert (ask(OTHER, loc=HOME, facts=_saved(tmp_path, OTHER)), ask(OTHER, loc=US, facts=_saved(tmp_path, OTHER))) == ("Yes", None)
+
+
+@pytest.mark.parametrize("q", [AUTH, CITIZEN, RESIDENT, OTHER])
+@pytest.mark.parametrize("loc", [HOME, US, ""])
+def test_the_operators_own_answer_still_wins(tmp_path, q, loc) -> None:
+    for mine in YN:
+        assert ask(q, loc=loc, facts=_saved(tmp_path, q, mine, by=None)) == mine
+
+
+def test_correcting_the_bots_answer_makes_it_the_operators(tmp_path) -> None:
+    _saved(tmp_path, CITIZEN, "Yes", by="llm")
+    assert ask(CITIZEN, loc=US, facts=_saved(tmp_path, CITIZEN, "Yes", by=None)) == "Yes"
+    assert ask(CITIZEN, loc=US, facts=_saved(tmp_path, CITIZEN, "Yes", by="llm")) == "No"
+
+
+def test_other_saved_bot_answers_are_used_as_before(tmp_path) -> None:
+    q = "This role is based in the location shown in the advert. Can you work this way?"
+    assert ask(q, loc=US, facts=_saved(tmp_path, q)) == "Yes"
+    q = "Are you a citizen of a country other than the one you are applying to?"
+    assert ask(q, loc=HOME, facts=_saved(tmp_path, q, "No")) == "No"

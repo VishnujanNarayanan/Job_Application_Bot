@@ -201,7 +201,11 @@ def _same_words(a: str, b: str) -> bool:
     return bool(x and y) and len(x & y) / len(x | y) >= 0.6
 
 
-def _correct(row: dict[str, Any], value: Any, today: str) -> None:
+def _correct(row: dict[str, Any], value: Any, today: str, by: str | None = None) -> None:
+    # Whose answer it is now: the operator's correction of the bot's is the operator's own.
+    row.pop("by", None)
+    if by:
+        row["by"] = by
     if row.get("answer") is not None and not _same_value(row["answer"], value):
         row.setdefault("history", []).append({"answer": row["answer"], "until": today})
     row["answer"] = value
@@ -236,7 +240,7 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
                 if row is None:
                     continue
                 if changed:
-                    _correct(row, value, day)
+                    _correct(row, value, day, f.get("by"))
                     counts["corrected"] += 1
                 else:
                     row["confirms"] = int(row.get("confirms") or 0) + 1
@@ -277,7 +281,7 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
                           default=(0.0, None), key=lambda t: t[0])
                 row = row[1] if row[0] >= SAME else None
             if row is not None:
-                _correct(row, value, day)
+                _correct(row, value, day, f.get("by"))
                 counts["corrected"] += 1
                 if f.get("asked"):
                     row["asked"] = True

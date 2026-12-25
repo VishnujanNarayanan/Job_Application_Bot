@@ -279,6 +279,7 @@ def _entry(key: str | None, asks: list[str], raw: dict[str, Any], source: str) -
             "choose": list(raw.get("choose") or []), "only_if_required": bool(raw.get("only_if_required")),
             "options": list(raw.get("options") or []), "company": raw.get("company"),
             "source": source, "trusted": True, "asked": bool(raw.get("asked")),
+            "by": raw.get("by"),  # who wrote it: "llm" / "bullet" is the bot, None the operator
             "company_name": raw.get("company_name"), "not": [n for n in raw.get("not") or [] if n]}
 
 
@@ -322,6 +323,7 @@ def load_facts(profile_path: Path = PROFILE_JSON, answers_path: Path = ANSWERS_P
             target.update(answer=row.get("answer"), choose=[], only_if_required=False,
                           source=f"learned:{row['id']}", trusted=trusted,
                           asked=bool(row.get("asked")) or bool(target.get("asked")),
+                          by=row.get("by"),
                           options=list(row.get("options") or target.get("options") or []),
                           company_name=row.get("company_name") or target.get("company_name"))
             continue
