@@ -518,7 +518,7 @@ def question_text(f: dict[str, Any]) -> str:
 
 # "If yes, please give their name and job title": a follow-up about someone or
 # something else. Never a profile fact; only the operator's own answers.
-_FOLLOW_UP = re.compile(r"^(if (yes|so|applicable|any|other)|if you (have|are|answered|selected|chose|do)"
+_FOLLOW_UP = re.compile(r"^(if (yes|no|so|applicable|any|other)|if you (have|are|answered|selected|chose|do)"
                         r"|if there|please (provide|specify|explain|give|share) (the )?details)\b")
 
 
@@ -2366,6 +2366,10 @@ _UPLOAD_ONLY = re.compile(r"^((drag|drop|select|choose|browse|upload|attach|clic
                           r"docx|pdf|rtf|odt|txt|allowed|types?|formats?|accepted|supported)\b ?)*$")
 
 
+#: "If No, then please provide further detail below": the mirror of "If yes, ...", for a parent answered No.
+_IF_NO = re.compile(r"^if (your answer (is|was) |you (answered|selected|said|chose) |answered )?no\b")
+
+
 def _upload_question(f: dict[str, Any]) -> dict[str, Any]:
     context = f.get("context") or ""
     if context and not _UPLOAD_ONLY.match(norm(context)):
@@ -2506,6 +2510,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     form_has_code = any(k == "phone_country_code" for _, k in matched) or any(
         _key_for({"label": label}, extra) == "phone_country_code" for label in prefilled or [])
     out = []
+    parent: str | None = None  # what the Yes / No question above was answered
     for f, key in matched:
         ref = f.get("ref")
         if _MACHINERY.search(" ".join(str(f.get(a) or "") for a in ("name", "id", "label"))):
@@ -2597,6 +2602,15 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                 value = Answer(own["answer"], own.get("choose") or [], own.get("only_if_required", False))
                 action = "fill" if score >= SAME and own.get("trusted", True) else "review"
                 source = own.get("source")
+        if _IF_NO.match(norm(f.get("label") or "")) and parent != "no" and (parent or value is None or action != "fill"):
+            # Its parent was not answered No, as far as this page tells: left empty and not asked. One that
+            # must hold something says it doesn't apply, when the parent's Yes is known.
+            if not f.get("required"):
+                out.append({"ref": ref, "key": None, "question": question, "source": None, "action": "skip",
+                            "reason": "only for a No above"})
+                continue
+            if parent:
+                value, action, source = (Answer("N/A", ["N/A", "Not Applicable", "None"]), "fill", "rule:if_no")
         decision: dict[str, Any] = {"ref": ref, "key": key, "question": question, "source": source}
         if f.get("required"):
             # Told back: a box the page shows as optional can be required by the bot (a site that
@@ -2628,6 +2642,8 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                                            own.get("only_if_required", False)), act, None, facts):
                     decision = retry
         out.append(decision)
+        if {"yes", "no"} <= _option_set(f.get("options")):
+            parent = norm(str(decision.get("value") or "")) or None
     return _one_resume_box(fields, out)
 
 
