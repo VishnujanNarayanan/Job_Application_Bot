@@ -2869,7 +2869,7 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
             done.append(d)
             log.info("atsapply_doubt_kept", job_id=job["job_id"], question=question[:120], answer=str(d["answer"])[:80])
             continue
-        got = drafts.draft(q, job) if k else None
+        got = drafts.draft(q, job)  # k None: only from a saved fact (known_facts)
         answer = got.get("answer") if got else None
         if answer in (None, "", []):
             log.info("atsapply_ai_skipped", job_id=job["job_id"], question=question[:120], kind=k,

@@ -39,7 +39,7 @@ log = structlog.get_logger()
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILE_YAML = ROOT / "master_profile.yaml"
-FREE = ["groq", "gemini-free"]  # the ATS rule: free tiers only, never the paid account (PR #147)
+FREE = ["groq", "gemini-free", "openrouter"]  # free tiers only, never the paid account (PR #147); OpenRouter (openrouter/free) last
 
 # What the LLM never answers: facts only the operator holds, private data, declarations.
 _NEVER = re.compile(
@@ -420,7 +420,14 @@ def draft(q: dict[str, Any], job: dict[str, Any] | None = None) -> dict[str, Any
     job = job or {}
     k = kind(q)
     if k is None:
-        return None
+        # Never made up; but asked for a fact that is saved, in other words, it is that fact.
+        try:
+            from src.autoapply import known_facts
+
+            return known_facts.answer(q, job)
+        except Exception as exc:  # noqa: BLE001 - asked, as before
+            log.warning("known_facts_failed", id=q.get("id"), error=str(exc)[:200])
+            return None
     if k == "essay":
         got = bullet_answer(q["question"], str(job.get("company") or q.get("company") or ""))
         if got:

@@ -1183,6 +1183,10 @@ def _option_band(option: str) -> tuple[float, float] | None:
     v = _lpa(m.group(1), unit)
     if v is None and float(m.group(1)) < 100:
         v = float(m.group(1))  # a bare "3" in a list of LPA bands
+    if v is not None and re.match(r"\W*(less than|below|under|upto|within|<)", t):  # "Less than 5 lacs" holds 3.6 (Dr Reddy's)
+        return (0.0, v)
+    if v is not None and re.match(r"\W*(more than|above|over|greater than|>)", t):
+        return (v, math.inf)
     return (v, v) if v is not None else None
 
 
