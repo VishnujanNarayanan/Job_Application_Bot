@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<!-- A SuccessFactors career site's job page, the menu layout (EY, 2026-12-24): the plain link is
+     there but hidden and does nothing useful; "Apply now" is a button that opens a menu, whose
+     "Apply Now" item (the manual application) is the way in. A cookie banner covers the page. -->
+<html><head><title>DevOps Engineer Job Details | Example Co</title>
+<style>.dropdown-menu{display:none} .open .dropdown-menu{display:block} #banner{position:fixed;inset:0;background:#fff;z-index:9}</style></head><body>
+<div id="banner">This site uses cookies. <button>Modify Cookie Preferences</button></div>
+<h1>DevOps Engineer</h1>
+<div class="jobDisplay">
+  <a class="btn btn-primary btn-large btn-lg apply dialogApplyBtn " href="/talentcommunity/apply/1002/?locale=en_US" style="display: none;">Apply now »</a>
+  <div class="social-apply-button-container"><div class="btn-group btn-social btn-social-apply">
+    <button class="btn btn-primary btn-large btn-lg dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-label="Apply now" href="/talentcommunity/apply/1002/?locale=en_US" value="">Apply now
+      <span class="caret"></span></button>
+    <ul class="dropdown-menu socialbutton">
+      <li class="social-apply-option" style="display:none"><a role="menuitem" href="#" id="applyOption-top-linkedin" class="applyOption">Start applying with LinkedIn</a></li>
+      <li class="social-apply-option"><a role="menuitem" href="#" id="applyOption-top-manual" class="applyOption" aria-label="Apply Now">
+          Apply Now
+      </a></li>
+    </ul>
+  </div></div>
+</div>
+<script>
+  // As on EY's page: the button's click notes which menu is in use, and the item's click fails
+  // without it. A script's click leaves the menu undrawn, yet the item then works.
+  let menu = null;
+  document.querySelector('.dropdown-toggle').addEventListener('click', e => {
+    menu = e.currentTarget.parentElement; if (e.isTrusted) menu.classList.add('open'); });
+  document.getElementById('applyOption-top-manual').addEventListener('click', e => {
+    e.preventDefault(); menu.querySelector('ul'); location.href = '/signin'; });
+</script>
+</body></html>
