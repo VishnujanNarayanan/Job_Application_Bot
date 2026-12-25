@@ -156,3 +156,29 @@ def test_saved_answers_that_belong_to_another_question_or_company():
     assert ask("Experience", "combobox", ["Fresher", "Experience"], "Acme") == "Experience"
     assert ask("Top 3 reasons to join us.", "textarea", [], "Acme") is None
     assert "Zenith" in ask("Top 3 reasons to join us.", "textarea", [], "Zenith Labs")
+
+
+def test_wrong_answers_sent_on_the_first_workday_day():
+    """Synechron, Vanguard and Ecolab (2026-12-25)."""
+    from src.autofill.matcher import salary_text
+    facts = Facts(values={**VALUES, "degree": "B.Tech", "degree_full": "Bachelor of Technology"},
+                  answers=[{"source": "learned:l1", "asked": True, "by": "llm", "asks": ["Degree"], "answer": "B.Eng", "options": ["B.Eng"]}])
+    ask = lambda q, o: match_form([{"ref": "q", "label": q, "type": "combobox", "options": o, "required": True}], facts,  # noqa: E731
+                                  {"company": "Acme", "location": "Pune"}, site="workday/acme", auto=True)[0].get("value")
+    yn = ["Yes", "No"]
+    for q in ("Do you have a disability that would interfere with your ability to perform this job?",
+              "Do you have any medical condition that may affect your ability to perform the job?",
+              "Does anything limit your ability to carry out the duties of this role?"):
+        assert ask(q, yn) != "Yes", q
+    assert ask("Are you able to perform the essential functions of the job with or without reasonable accommodation?", yn) == "Yes"
+    arts = ["Associate", "Bachelor of Arts", "Bachelor of Music"]
+    assert ask("Degree", [*arts, "Bachelor of Technology"]) == "Bachelor of Technology"
+    assert ask("Degree", [*arts, "Bachelor of Science", "Master of Science"]) == "Bachelor of Science"
+    assert ask("Degree", [*arts, "Bachelor's Degree"]) == "Bachelor's Degree"
+    assert ask("Degree", [*arts, "Other"]) == "Other"
+    assert ask("Degree", ["Select One", "M.Eng", "B.Eng", "High School", "Other"]) == "B.Eng"
+    assert ask("Highest education qualification", ["Banking Graduate", "Engineering Graduate", "Other Graduate"]) == "Engineering Graduate"
+    assert ask("Degree", arts) is None
+    assert ask("Degree", ["High School", "Bachelors", "Masters"]) == "Bachelors"
+    assert salary_text(6, "What's your desired annual salary? (Please express in your local currency. For example USD, CAD, EUR, etc)", "text")[0] == "600000"
+    assert salary_text(6, "Expected salary in USD", "text")[0] != "600000"

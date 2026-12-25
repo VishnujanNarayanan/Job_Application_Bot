@@ -1713,6 +1713,16 @@
   }
 
   // The first of ``wants`` the list has: the same name, else a name holding it or held by it.
+  const LOOSE_SOURCE = /^(others?|online|internet|website)$/;
+  // Nothing better in the list or its search: a loose word after all, so the form isn't left standing.
+  const pickLoosely = (tree, wants) => {
+    for (const want of wants.filter((x) => LOOSE_SOURCE.test(n(String(x))))) {
+      const hit = tree.find((t) => n(t.label).startsWith(n(String(want)) + ' '));
+      if (hit) return { want, hit };
+    }
+    return null;
+  };
+
   function pickFromTree(tree, all) {
     // A board by name only after the company's own site, also where that is a category ("JLL Careers").
     const board = (x) => /^linked ?in$/.test(n(String(x)));
@@ -1725,9 +1735,13 @@
     for (const want of wants) {
       const w = n(String(want));
       const hit = tree.find((t) => n(t.label) === w)
-        || (/^(others?|online|internet|website)$/.test(w)  // one loose word, only where the option opens with it
-          // ("Facebook, Twitter or other social network" was taken for "Other", Philips 2026-12-25)
-          ? tree.find((t) => n(t.label).startsWith(w + ' ') && !/^\s*others?\s*[(:-]/i.test(t.label))  // "Other (Conference)" says a conference (RIB)
+        || (LOOSE_SOURCE.test(w)  // one loose word is not the name of a source it sits in: "online" took "Online Career
+          // Center Mexico" (Citi), "internet" "Internet Job Board - CareerBuilder" (Ecolab), both sent 2026-12-25.
+          // "Other ..." only where the rest names no other way of hearing ("Other (Conference)", "Other Advertisement").
+          ? /^others?$/.test(w) && tree.find((t) => /^others? /.test(n(t.label)) && !/^\s*others?\s*[(:-]|\bads?\b|advert/i.test(t.label))
+          // "Job board" is no board by another name ("Online Career Center Mexico SAPI Job Board").
+          : /^job (board|site|portal)s?$/.test(w)
+            ? tree.find((t) => /^(other |online |internet )?job (board|site|portal)s?$|\blinked ?in\b.*\bjob |\bother job (board|site|portal)/.test(n(t.label)))
           : w.length >= 4 && tree.find((t) => n(t.label).includes(w) || (n(t.label).length >= 4 && w.includes(n(t.label)))));
       if (hit) return { want, hit };
     }
@@ -1741,7 +1755,7 @@
       // "Job Board" the first is one board among many, never used ("104.com", Syneos 2026-12-25).
       if (hit && /job ?boards?|job sites?|social|online|internet|other/i.test(hit.path.join(' ')) ) {
         const under = tree.filter((t) => t.path.join('|') === hit.path.join('|'));
-        const own = under.find((t) => /linked ?in/i.test(t.label)) || under.find((t) => /^(other|others|not listed|any)\b/i.test(t.label))
+        const own = under.find((t) => /linked ?in/i.test(t.label)) || under.find((t) => /^(other|others|not listed|any)\b/i.test(t.label) && !/^\s*others?\s*[(:-]|\bads?\b|advert/i.test(t.label))
           || under.find((t) => t.path.some((c) => n(c) === n(t.label)));
         if (own) return { want, hit: own };
         continue;
@@ -1840,7 +1854,7 @@
     if (tree && tree.length) {
       const until = Date.now() + 14000;
       el.__jabTree = tree;
-      const found = pickFromTree(tree, wants);
+      let found = pickFromTree(tree, wants);
       trace('tree ' + JSON.stringify(tree.slice(0, 60).map((t) => t.path.concat(t.label).join(' > '))));
       trace('tree of ' + tree.length + ' options; pick ' + JSON.stringify(found && [found.want, found.hit.path, found.hit.label]));
       if (!found) {
@@ -1886,7 +1900,13 @@
         setNative(el, '');
         fire(el, 'input');
         close();
-        return false;
+        found = pickLoosely(tree, wants);
+        trace('nothing better: ' + JSON.stringify(found && found.hit.label));
+        if (!found) return false;
+        await sleep(200);
+        el.focus();
+        pressOn(el);
+        for (let t = 0; t < 25 && !shownItems().length; t++) await sleep(POLL_MS);
       }
       for (const step of [...found.hit.path, found.hit.label]) {
         let item = null;
