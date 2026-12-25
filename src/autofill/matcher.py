@@ -976,6 +976,23 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
         # an unticked box (TopLegal, 2026-12-23).
         if score < SAME and len(a.split()) >= 2 and _has_phrase(q, ask) and (len(qc) <= 15 or len(ac) * 4 >= len(qc)):
             score = SAME + len(a) / 1000
+#: Words that make two otherwise equal labels two boxes ("... month" / "... day", "From" / "To").
+_PARTS = tuple(frozenset(x.split()) for x in ("month day year", "from to", "first last middle", "min max minimum maximum", "start end"))
+
+
+def twins(a: str, b: str) -> bool:
+    """Two boxes of one question, told apart by a part's name only: never the same question."""
+    x, y = norm(a).split(), norm(b).split()
+    if not x or not y:
+        return False
+    if x[-1] != y[-1] and {x[-1], y[-1]} <= _PARTS[0]:
+        return True
+    if max(len(x), len(y)) >= 5 and (x[:-1] == y and x[-1] in _PARTS[0] or y[:-1] == x and y[-1] in _PARTS[0]):
+        return True  # the whole date, and one part of it
+    dx, dy = set(x) - set(y), set(y) - set(x)
+    return bool(dx and dy) and any(dx | dy <= part for part in _PARTS)
+
+
         # The same phrase with filler words between ("working from office" in "... working from the
         # office?", 6sense 2026-12-17: a saved answer missed, the question asked): its content words
         # in order, side by side among the question's. Only a short phrase (2-4 words, a word of
@@ -995,6 +1012,8 @@ def question_score(question: str, ask: str, options: Any = (), ask_options: Any 
         if score < LIKELY and small <= big and len(big) - len(small) <= 2 and not small <= _BARE_WORDS \
                 and any(len(w) >= 3 for w in small):
             score = LIKELY
+    if twins(q, a):
+        return 0.0
     qo, ao = _option_set(options), _option_set(ask_options)
     if (len(qo) >= 3 and len(ao) >= 3 and not qo <= _COMMON_OPTIONS
             and len(qo & ao) / len(qo | ao) >= 0.8 and qc & ac):
