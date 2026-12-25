@@ -1646,6 +1646,8 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         return Answer("Yes", ["Yes", "Y", "True"]), "fill"
     if key == "employed_here":
         return Answer("No", ["No", "N", "False"]), "fill"
+    if key == "employed_there":
+        return Answer("Yes", ["Yes", "Y", "True"]), "fill"
     if key == "employed_here_followup":
         opts = [str(o) for o in f.get("options") or []]
         none = [o for o in opts if re.match(r"\s*(none|no\b|not applicable|n/?a\b|never|i have not|i haven.t|does not apply)", o, re.I)]
@@ -1956,7 +1958,7 @@ _SANCTIONED = re.compile(r"\b(sanction(s|ed)?|embargo(es|ed)?|restricted countr(
 _EMPLOYED_HERE = re.compile(
     r"^(are|have|were|do|did) you (currently |ever |previously |presently |now |already )?(been )?"
     r"(employed|working|work|worked|an employee|a current employee|a former employee|an ex employee|a former|an ex)"
-    r"( (at|for|with|by|in|of))? (the )?company\b")
+    r"( (at|for|with|by|in|of))? (the )?company\b(?!.*\bcompetitors?\b)")
 
 
 #: Both tenses in one: "Are you currently or have you previously been directly employed, accepted an
@@ -1973,11 +1975,57 @@ _EMPLOYED_BY_NAMED = re.compile(
     r"employed (?:by|at|with) (?:the )?([A-Z][\w&.'-]+)")
 
 
-def _employed_elsewhere(question: str, facts: Any) -> bool:
-    """Asked about a named company that is not the operator's own employer."""
+#: Asked about today only ("Are you currently employed by ...?"), nothing about the past.
+_PAST_TOO = re.compile(r"\b(ever|previous\w*|former\w*|before|past|have you|were you|did you|been|ex)\b")
+#: Someone else's employer, or another company measured against the one named ("a competitor of Acme").
+_OTHER_PARTY = re.compile(r"\b(competitors?|customers?|clients?|vendors?|suppliers?|partners?|auditors?|relatives?|family|spouse)\b", re.I)
+
+
+def _employer_named(text: str, facts: Any) -> tuple[bool, bool] | None:
+    """(surely, is it the current one) for the profile's employer that ``text`` names, else None. Not
+    surely: only the start of the name is there, or more follows it ("Acme" / "Acme Analytics")."""
+    rows = facts.values.get("_employers")
+    if rows is None:
+        rows = [{"company": w.get("company"), "current": w.get("current")} for w in facts.values.get("_work") or []]
+    rows = [*rows]
+    now = str(facts.values.get("current_company") or "")
+    if now and not any(norm(str(r["company"])) == norm(now) for r in rows):
+        rows.append({"company": now, "current": True})
+    maybe = None
+    for r in rows:
+        names = [n for n in _company_names(str(r.get("company") or "")) if norm(n)]
+        for name in names:
+            words = r"\W+".join(re.escape(w) for w in re.findall(r"\w+", name))
+            for m in re.finditer(rf"(?<!\w){words}(?!\w)", text or "", re.I):
+                if not m.group(0)[:1].isupper() and not m.group(0)[:1].isdigit():
+                    continue  # "target" the word, not Target the company
+                after = re.match(r"[ \t]+([A-Z][\w&.-]*)", text[m.end():])
+                if after is None or _LEGAL.fullmatch(" " + after.group(1)):
+                    return True, bool(r.get("current"))
+                maybe = maybe or (False, bool(r.get("current")))
+        first = re.match(r"\w+", names[-1]) if names else None
+        if first and len(first.group(0)) >= 3 and re.search(rf"(?<!\w){re.escape(first.group(0))}(?!\w)", text or "") and first.group(0)[:1].isupper():
+            maybe = maybe or (False, bool(r.get("current")))
+    return maybe
+
+
+def _employed_by(question: str, facts: Any) -> str | None:
+    """Asked whether the applicant is or was employed by a company it names: "employed_there" for any
+    employer in the profile, "employed_here" (No) for none of them, None when it can't be told.
+    "Currently employed by ...?" is about the current employer only."""
     m = _EMPLOYED_BY_NAMED.match(question or "")
-    own = norm(str(facts.values.get("current_company") or ""))
-    return bool(m and own and norm(m.group(1)) not in own.split())
+    if not m or not (facts.values.get("current_company") or facts.values.get("_employers")):
+        return None
+    asked = re.split(r"[?;]|\.\s", question[m.start(1):])[0]
+    if _OTHER_PARTY.search(asked):
+        return None
+    known = _employer_named(asked, facts)
+    if known is None:
+        return "employed_here"
+    sure, current = known
+    if not _PAST_TOO.search(norm(question)):
+        return "employed_here" if sure and not current else None
+    return "employed_there" if sure else None
 
 
 #: Past outside work for the company: "In the past 24 months, have you held any independent contractor
@@ -1993,7 +2041,7 @@ _CONTRACTED_HERE = re.compile(
 _EMPLOYED_HERE_PRONOUN = re.compile(
     r"^(are|have|were|do|did) you (currently |ever |previously |presently |now |already )?(been )?"
     r"(employed|working|work|worked|an employee|a current employee|a former employee|an ex employee|a former|an ex)"
-    r"( (at|for|with|by|in|of))? (here|us|this company|our company|this organi[sz]ation|our organi[sz]ation|this firm|our firm)\b")
+    r"( (at|for|with|by|in|of))? (here|us|this company|our company|this organi[sz]ation|our organi[sz]ation|this firm|our firm)\b(?!.*\bcompetitors?\b)")
 
 #: A question only for someone who is or was the hiring company's employee ("company" is its name, masked).
 _EMPLOYED_FOLLOWUP = re.compile(
@@ -2005,7 +2053,7 @@ _EMPLOYED_FOLLOWUP = re.compile(
 
 
 #: Keys whose answer is Yes or No.
-_YES_NO_KEYS = {"work_authorization", "sponsorship", "employed_here", "adult", "relocate", "relocation", "willing_to_relocate"}
+_YES_NO_KEYS = {"work_authorization", "sponsorship", "permit_needed", "jobs_country_fact", "employed_here", "employed_there", "adult", "relocate", "relocation", "willing_to_relocate"}
 
 
 #: The ID an ex-employee is asked for, only "if yes" (the employed-here question just before it).
@@ -2123,10 +2171,24 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         # employment type": a follow-up to a No -- left empty, or its "None" / "Not applicable" option.
         matched = [(f, "employed_here_followup" if _EMPLOYED_FOLLOWUP.search(norm(mask_company(question_text(f), names)))
                     and _named_company(question_text(f), names) else k) for f, k in matched]
-    matched = [(f, "employed_here" if k in (None, "current_company") and {"yes", "no"} <= {norm(str(o)) for o in f.get("options") or []}
-                and _employed_elsewhere(question_text(f), facts) else k) for f, k in matched]
+    matched = [(f, _employed_by(question_text(f), facts) or k if k in (None, "current_company")
+                and {"yes", "no"} <= {norm(str(o)) for o in f.get("options") or []} else k) for f, k in matched]
     matched = [(f, "employed_here" if k in (None, "skill_experience", "current_company")
                 and _EMPLOYED_HERE_PRONOUN.match(norm(question_text(f))) else k) for f, k in matched]
+    # The company applied to can be a past employer: "worked here before?" is then Yes, and what it asks
+    # its former employees is the operator's to say.
+    was = _employer_named(str(job.get("company") or ""), facts) if names else None
+    if was is not None and was[0]:
+        def here(f: dict[str, Any], k: str | None) -> str | None:
+            q = question_text(f)
+            if k == "employed_here_followup":
+                return None
+            if k != "employed_here" or not (_named_company(q, names) or _EMPLOYED_HERE_PRONOUN.match(norm(q))):
+                return k
+            if _PAST_TOO.search(norm(q)):
+                return "employed_there" if not _CONTRACTED_HERE.match(norm(mask_company(q, names))) else None
+            return None if was[1] else k
+        matched = [(f, here(f, k)) for f, k in matched]
     # "If Yes, then provide your employee ID, else enter N/A" after "Have you worked with HCL in the
     # past?" (HCLTech, 2026-12-16): the same follow-up, though it doesn't name the company, and it may
     # come alone (each field is sent by itself). The operator never worked at a company applied to.
@@ -2164,6 +2226,8 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
             # The saved answer isn't one of this field's options ("360000" saved over a Yes/No
             # "ECTC upto 32LPA"): it steps aside and the rules answer (#290).
             asked = None
+        if asked is not None and key == "employed_there" and norm(question) not in {norm(a) for a in asked["asks"]}:
+            asked = None  # a No given about another company: this one is in the profile
         f = _as_entry_field(f, facts.values)
         what_done = bool(_ENTRY_DESCRIPTION.fullmatch(norm(f.get("label") or ""))
                          and _SECTION.match(norm(f.get("group") or "")))

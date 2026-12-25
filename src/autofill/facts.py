@@ -186,6 +186,7 @@ def profile_facts(profile: dict[str, Any]) -> dict[str, Any]:
     if settings.get("relocation", {}).get("enabled"):
         out["willing_to_relocate"] = "Yes"
     out["_work"] = work_entries(profile)
+    out["_employers"] = employers(profile)
     out["_education"] = education_entries(profile)
     return {k: v for k, v in out.items() if v not in (None, "")}
 
@@ -228,6 +229,22 @@ def work_entries(profile: dict[str, Any]) -> list[dict[str, Any]]:
                      "bullets": _bullets(w)})
     rows.sort(key=lambda r: (r["current"], r["end"] or (9999, 12), r["start"]), reverse=True)
     return rows
+
+
+#: An entry's name that is no company: work done alone.
+_NO_COMPANY = re.compile(r"(independent|freelanc\w*|self[ -]?employed|consultant|various|confidential|stealth)"
+                         r"( (contractor|consultant|consulting|developer|engineer|work|clients?|projects?|startup))?", re.I)
+
+
+def employers(profile: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every company the profile names as an employer or client, dated or not, and whether it is the
+    current one: "have you ever been employed by ...?" is asked about all of them."""
+    out = []
+    for w in profile.get("work_experience") or []:
+        name = re.sub(r"\s*\([^)]*\)", "", str(w.get("company") or "")).strip()
+        if name and not _NO_COMPANY.fullmatch(name):
+            out.append({"company": name, "current": str(w.get("end_date", "")).strip().lower() == "present"})
+    return out
 
 
 def education_entries(profile: dict[str, Any]) -> list[dict[str, Any]]:
