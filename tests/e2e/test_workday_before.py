@@ -157,3 +157,25 @@ def test_a_drafts_text_no_rule_answers_is_asked_again(board) -> None:  # noqa: F
     A.wait_filled(page)
     asked = page.evaluate("() => (window.__jabFallbacks || []).map((x) => [x.question, x.answer])")
     assert len(asked) == 1 and "supervisor" in asked[0][0] and asked[0][1] is None
+
+
+def test_a_false_source_is_put_right_before_the_page_is_left(board) -> None:  # noqa: F811
+    """The userscript's own press did not take (Ecolab, 2026-12-25): the bot clicks, and never leaves a false one."""
+    deaf = "const real = b.onclick; b.onclick = (e) => { if (e.isTrusted) real(e); };"
+    board.route("https://acme.wd3.myworkdayjobs.com/**", lambda r, _: r.fulfill(status=200, content_type="text/html", body="""
+      <div data-automation-id=formField-source><label for=source--source>How Did You Hear About Us?*</label>
+      <button type=button aria-haspopup=listbox name=source id=source--source aria-required=true
+        data-opts="Select One|Internet Job Board - CareerBuilder|Internet Job Board - Other|Referral">Internet Job Board - CareerBuilder</button></div>"""
+                                                                            + _LISTS + "<script>window.jam = () => { const b = document.querySelector('button'); " + deaf + " }</script>"))
+    page = board.new_page()
+    page.expose_function("__jabRequest", A._forward_ats)
+    page.goto("https://acme.wd3.myworkdayjobs.com/x")
+    A._inject(page, "workday-x", no_files=True)
+    A.wait_filled(page)
+    assert page.inner_text("button") == "Internet Job Board - Other"
+    page.evaluate("() => { document.querySelector('button').textContent = 'Internet Job Board - CareerBuilder'; jam(); }")
+    assert A.wd_source(page, "workday-x", structlog.get_logger()) is None
+    assert page.inner_text("button") == "Internet Job Board - Other"
+    page.evaluate("() => { const b = document.querySelector('button'); b.textContent = 'Internet Job Board - CareerBuilder'; b.onclick = null; }")
+    page.set_default_timeout(1000)
+    assert A.wd_source(page, "workday-x", structlog.get_logger()) == "Internet Job Board - CareerBuilder"

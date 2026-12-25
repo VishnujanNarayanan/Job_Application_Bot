@@ -1898,7 +1898,16 @@
           for (const t of ['keydown', 'keypress', 'keyup']) {
             el.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
           }
-          for (let t = 0; t < 14 && listNow() === was && !chosen(); t++) await sleep(100);
+          // Results come late, the last word's sometimes after this one was typed: read once they stand still
+          // (Citi's "Citi Jobs Career Site" was pressed as the list changed under it, 2026-12-25).
+          let seen = was, still = 0;
+          for (let t = 0; t < 35 && !chosen() && !(still >= 6 && seen !== was) && !(still >= 20); t++) {
+            await sleep(100);
+            const now = listNow();
+            still = now === seen ? still + 1 : 0;
+            seen = now;
+          }
+          beat();
           if (chosen()) {
             // Workday picks a lone result itself: kept only when it is one of the answers (Philips'
             // "website" picked "Trade Show / Career Fair").
@@ -1948,6 +1957,8 @@
       }
       for (let t = 0; t < 20 && !chosen(); t++) await sleep(POLL_MS);
       close();
+      // Picked by its category ("JLL Careers" under "Company Website"): right, though its own words don't say so.
+      if (chosen()) for (const r of refs.values()) if (r.els[0] === el) r.source = clean(found.hit.label);
       return chosen();
     }
     // No list to read (a box that lists only what is typed): each choice searched in turn.
@@ -2673,6 +2684,23 @@
       }
     }
   }
+  // The source box, when it holds something other than our answer: {id, held, want}, else null. The bot
+  // looks before it leaves the page: a false source the site remembered went out (Citi, Ecolab 2026-12-25).
+  window.__jabSourceWrong = () => {
+    const el = [...document.querySelectorAll('[id="source--source"]')].find((x) => x.isConnected);
+    if (!el) return null;
+    const box = promptBox(el);
+    const item = box && box.querySelector('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li');
+    const held = clean(box ? (item && item.textContent) || '' : shownText(el));
+    const r = [...refs.values()].find((x) => x.els[0] === el && x.decision && x.decision.action === 'fill')
+      || [...refs.values()].reverse().find((x) => x.decision && x.decision.key === 'how_heard' && x.decision.action === 'fill');
+    if (!held || !r || PLACEHOLDER.test(held)) return null;
+    const wants = [String(r.decision.value)].concat(r.decision.alts || []);
+    const ok = box ? !!pickFromTree([{ label: held, path: [] }], wants) || r.source === held : n(held) === n(wants[0]);
+    if (window.__jabTrace) console.log('[jab prompt] source at the end: ' + JSON.stringify([held, wants[0], ok]));
+    return ok ? null : { held, want: wants[0], prompt: !!box };
+  };
+
   // What the boxes of each question show now, for the bot to check an answer went in ([] when the
   // question is on the page no more). A box the site drew again is read by its label.
   window.__jabShows = (asks) => asks.map((a) => {

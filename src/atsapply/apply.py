@@ -2709,6 +2709,42 @@ def _same_skill(a: str, b: str) -> bool:
     return x == y or bool(set(x) - _SKILL_EXTRAS) and set(x) - _SKILL_EXTRAS == set(y) - _SKILL_EXTRAS
 
 
+def wd_source(page, job_id: str, log) -> str | None:
+    """The "How Did You Hear About Us?" box read once more before the page is left. When it holds a source
+    that is not the answer (the site's own memory of the last application), it is put right with real clicks.
+    Returns the false source still there, None when all is well."""
+    wrong = None
+    for _ in range(3):
+        try:
+            wrong = page.evaluate("() => window.__jabSourceWrong ? window.__jabSourceWrong() : null")
+        except Exception:  # noqa: BLE001 - the page is navigating
+            return None
+        if not wrong:
+            return None
+        log.info("atsapply_source_wrong", job_id=job_id, held=wrong["held"][:80], want=wrong["want"][:80])
+        try:
+            if wrong["prompt"]:
+                box = page.locator('[data-automation-id="multiselectInputContainer"]:has([id="source--source"])').first
+                box.locator('[data-automation-id="DELETE_charm"]').first.click(timeout=4000)
+                page.wait_for_timeout(600)
+                done = page.evaluate("() => window.__jabPasses || 0")
+                page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
+                wait_filled(page, after=done)
+            else:
+                page.keyboard.press("Escape")
+                page.locator('[id="source--source"]').first.click(timeout=4000)
+                page.get_by_role("option", name=wrong["want"], exact=True).first.click(timeout=5000)
+                page.wait_for_timeout(500)
+        except Exception as exc:  # noqa: BLE001 - looked at again
+            log.info("atsapply_source_click_failed", job_id=job_id, error=str(exc)[:160])
+            page.wait_for_timeout(800)
+    try:
+        wrong = page.evaluate("() => window.__jabSourceWrong ? window.__jabSourceWrong() : null")
+    except Exception:  # noqa: BLE001
+        return None
+    return wrong["held"] if wrong else None
+
+
 def wd_skills(page, job: dict, log) -> list[str]:
     """Workday's Skills box when the company requires one ("Type to Add Skills", Genpact,
     2026-12-24: left empty, the step refused): the advert's skills the operator's bullets name,
@@ -3136,6 +3172,8 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 if nxt is not None or find_button(page, site.submit) is not None:
                     break
                 time.sleep(0.75)
+        if workday and (false := wd_source(page, job_id, log)):
+            return _fail(page, job, "source", "error", f"the source box kept a false answer: {false[:80]}")
         if workday:
             wd_settle(page, limit_s=10)
             lost = page.evaluate("() => window.__jabRetype ? window.__jabRetype() : 0")
