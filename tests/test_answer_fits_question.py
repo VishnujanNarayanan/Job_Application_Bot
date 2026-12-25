@@ -253,3 +253,19 @@ def test_one_box_of_a_date_is_never_drafted():
     from src.autoapply import drafts
     for q in ("To month", "From year", "End Date Month"):
         assert drafts.kind({"question": q, "options": [], "type": "text"}) is None, q
+
+
+def test_a_box_for_countries_never_gets_the_yes_of_work_rights() -> None:
+    from src.autofill.facts import Facts
+    from src.autofill.matcher import match_form
+
+    saved = {"key": "other_work_countries", "asks": ["additional countries where you have work authorization"], "answer": "None",
+             "choose": [], "source": "answers:other_work_countries", "trusted": True}
+
+    def got(q, options=(), answers=(saved,)):
+        f = {"ref": "q", "label": q, "type": "combobox" if options else "text", "options": list(options), "required": True}
+        return match_form([f], Facts(values={"citizenship": "India"}, answers=list(answers)), {"location": "Pune, India"}, auto=True)[0].get("value")
+    q = "Please list any additional countries where you have work authorization."
+    assert got(q) == "None" and got(q, answers=()) is None
+    assert got("Are you authorized to work in the country for which you are applying?", ["Yes", "No"]) == "Yes"
+    assert got("Are you authorized to work in India?", ["Yes", "No"]) == "Yes"

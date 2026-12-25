@@ -423,6 +423,9 @@ _CURRENCY_OF = (("USD", r"\busd\b|\bus ?\$|\bdollars?\b|\$"), ("EUR", r"\beur\b|
                 ("CNY", r"\bcny\b|\brmb\b|\byuan\b|\brenminbi\b"))  # by name only: ¥ is yen too, asked
 
 
+_RUPEES = re.compile(r"\b(inr|rs|rupees?|lpa|lakhs?|lacs?)\b|₹", re.I)
+
+
 def _rates() -> dict[str, float]:
     try:
         from src.config import settings
@@ -2229,9 +2232,14 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
             options = [str(o) for o in f.get("options") or []]
             if not options:
                 return lpa, "fill"
+            shown = " ".join([label, *options])
+            if _OTHER_CURRENCY.search(shown) and not _RUPEES.search(shown):
+                return None, "unknown"  # dollar bands were read as lakhs: converted by known_facts, or asked
             pick = salary_option(options, lpa, "current" if key == "current_ctc" else "expected")
             return (pick, "fill") if pick is not None else (None, "unknown")
         text, _why = salary_text(lpa, label, ftype, str(f.get("placeholder") or ""))
+        if key == "expected_ctc" and facts.salary.usd_times != 1 and _why.endswith("USD, as the label asks"):
+            text, _why = salary_text(lpa * facts.salary.usd_times, label, ftype)
         if not text:
             return None, "unknown"
         # The same figure in the other forms forms ask for; a form that rejects the first
@@ -2709,6 +2717,9 @@ _UNDER_AGE = re.compile(r"\b(younger than|under|below|less than)( the)?(( age)?(
 _DO_NOT_SAY = re.compile(r"[,;(]?\s*(and |but )?(please )?(do not|don['’]?t|never|without) (mention|includ\w*|state|provid\w*|shar\w*|giv\w*|disclos\w*|enter\w*|add\w*)[^.?!)]*", re.I)
 
 
+_WHICH_COUNTRIES = re.compile(r"\b(list|name|specify|state|which|what|enter|provide|select)\b.{0,40}\b(country|countries)\b")
+
+
 def _asked_for(f: dict[str, Any], key: str | None, names: tuple[str, ...] = ()) -> str | None:
     """``key``, once the question's own words are held against what that key answers."""
     n = norm(question_text(f))
@@ -2718,6 +2729,8 @@ def _asked_for(f: dict[str, Any], key: str | None, names: tuple[str, ...] = ()) 
         return "contract_staff"
     if _VISA_IF_NEEDED.match(n):
         return "visa_if_needed"
+    if key == "work_authorization" and _WHICH_COUNTRIES.search(n) and not {"yes", "no"} <= {norm(str(o)) for o in f.get("options") or []}:
+        return None  # wants names of countries, never the "Yes" of being allowed to work (Toro, 2026-12-25)
     if key == "salary_currency" and not f.get("options") and _PAY.search(n) and _AMOUNT_WITH_CURRENCY.search(n) \
             and not _WHICH_CURRENCY.search(n):
         return "current_ctc" if pay_side(n) == "current" else "expected_ctc"
