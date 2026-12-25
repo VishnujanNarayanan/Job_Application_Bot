@@ -214,3 +214,42 @@ def test_a_loose_word_never_names_a_source_in_a_list():
     assert ask(["Job Board", "Referral"]) == "Job Board"
     assert ask(["Facebook", "Job Board/Job Portal", "LinkedIn"]) == "Job Board/Job Portal"
     assert ask(boards) is None
+
+
+def test_a_yes_no_list_asks_only_what_comes_before_if_yes():
+    """"Any relatives here? If yes, provide their name" over Yes / No took the details' answer (2026-12-25)."""
+    answers = [{"key": "relatives", "asks": ["any relatives"], "answer": "No"},
+               {"key": "relatives_details", "asks": ["if yes please provide their name"], "answer": "N/A"}]
+    facts = Facts(values={**VALUES, "email": "asha@example.com", "gender": "Male"},
+                  answers=answers + [{"key": "gender", "asks": ["gender"], "answer": "Male", "choose": ["Male"]}])
+    ask = lambda q, o, t="combobox": match_form([{"ref": "q", "label": q, "type": t, "options": o, "required": True}], facts,  # noqa: E731
+                                                {"company": "Acme", "location": "Pune"}, site="workday/acme", auto=True)[0]
+    assert ask("Do you have any relatives employed by the Company? If yes, please provide their name.", ["Yes", "No"])["value"] == "No"
+    assert ask("Have you worked in this group of firms? If yes, please provide your email.", ["Yes", "No"]).get("value") != "asha@example.com"
+    assert ask("Please Select One", ["Select One", "Decline to State", "Female", "Male"])["value"] == "Male"
+    assert ask("Please Select One", ["Red", "Blue"])["action"] == "unknown"
+
+
+def test_a_bare_details_box_is_a_follow_up_the_ai_never_fills():
+    """BlackRock's "Please provide details." under a declaration got a summary of the resume (2026-12-25)."""
+    from src.autoapply import drafts
+    kind = lambda q: drafts.kind({"question": q, "options": [], "type": "textarea"})  # noqa: E731
+    assert kind("Please provide details.") is None
+    assert kind("Please provide further details below") is None
+    assert kind("Please provide details of a project you are proud of") == "essay"
+
+
+def test_a_notice_box_that_counts_days_gets_the_number():
+    """athenahealth's "(Days required to Join)" took "0 days" for an empty box (2026-12-25)."""
+    facts = Facts(values={**VALUES, "notice_days": 0}, answers=[])
+    ask = lambda q: str(match_form([{"ref": "q", "label": q, "type": "text", "options": [], "required": True}], facts,  # noqa: E731
+                                   {"company": "Acme", "location": "Pune"}, site="workday/acme", auto=True)[0]["value"])
+    assert ask("Notice Period (Days required to Join)") == "0"
+    assert ask("Notice period (in days)") == "0"
+    assert ask("What is your notice period?") == "0 days"
+
+
+def test_one_box_of_a_date_is_never_drafted():
+    from src.autoapply import drafts
+    for q in ("To month", "From year", "End Date Month"):
+        assert drafts.kind({"question": q, "options": [], "type": "text"}) is None, q

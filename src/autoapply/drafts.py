@@ -57,7 +57,10 @@ _NEVER = re.compile(
     r"felony|lawsuit|litigation|background check|clearance|visa|sponsor\w*|work (permit|authori[sz]ation)|"
     r"right to work|accommodations?|referr\w*|referred|computer(?! (science|engineering|applications?|vision|systems?|related))|laptop|ram\b|ssd|post employment)\b", re.I)
 # A follow-up ("If yes, please describe"): its parent question is not shown, so it is not guessed at.
-_FOLLOW_UP = re.compile(r"^\W*(if (yes|so|no|applicable|any|other|you (have|are|answered|selected|chose)))\b", re.I)
+_FOLLOW_UP = re.compile(r"^\W*(if (yes|so|no|applicable|any|other|you (have|are|answered|selected|chose)))\b|"
+                        r"^\W*(please )?(provide|give|add|enter|specify)( us)?( with)?( any| the| more| further| additional)* (details?|explanation|information)( below| here)?\W*$|"
+                        # One box of a date ("To month" got 6, the month the job began, Jabil 2026-12-25).
+                        r"^\W*(from|to|start|end)( date)? (day|month|year|date)\W*$", re.I)
 # The bullet answers "experience with X" asks, not "how would you design" or "how many years".
 _EXPERIENCE = re.compile(r"\b(experience\w*|used|using|worked|work with|hands on|familiar\w*|proficien\w*|knowledge|exposure|expertise)\b", re.I)
 _HOW_MANY = re.compile(r"\bhow (many|much|long)\b|\byears?\b", re.I)

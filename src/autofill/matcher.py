@@ -1875,7 +1875,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
                 if fit:
                     choose.insert(0, fit)
             choose += ["Immediate", "Immediately", "Immediate joiner"]
-            if (f.get("type") or "") == "number":
+            # "Notice Period (Days required to Join)" is a box for the number, though it is type=text: "0 days" was
+            # refused as empty (athenahealth, 2026-12-25).
+            in_days = not opts and re.search(r"\b(in days|days required|(number|no) of days|how many days|notice period days)\b", norm(question))
+            if (f.get("type") or "") == "number" or in_days:
                 return Answer(str(days), choose), "fill"
             return Answer(f"{days} days", choose), "fill"
         return date_answer(today + timedelta(days=days), f), "fill"
@@ -2580,6 +2583,26 @@ def _language_question(f: dict[str, Any]) -> dict[str, Any]:
     return {**f, "label": asks, "context": asks} if asks else f
 
 
+#: "Have you ever worked for us? If yes, please provide your email and ID": what a Yes would have to add.
+_IF_YES_TAIL = re.compile(r"(?<=\?)\s*\(?\s*if\s+(?:yes|so)\b[^?]*$", re.I)
+_BARE_SELECT = re.compile(r"(?:please )?(?:select|choose)(?: one| an option)?")
+
+
+def _plain_choice(f: dict[str, Any], facts: Facts) -> dict[str, Any]:
+    """A list read by what it offers: a Yes / No list asks only the question before "If yes, please provide
+    ..." (Rakuten's relatives went to the details' rule, Johnson & Johnson's to the email's, 2026-12-25), and
+    "Please Select One" over Male / Female asks the gender (NVIDIA). One answered before under its whole
+    text stays as it is."""
+    offered = {norm(str(o)) for o in f.get("options") or []}
+    label = str(f.get("label") or "")
+    if {"yes", "no"} <= offered and len(cut := _IF_YES_TAIL.sub("", label).strip()) >= 12 and cut != label.strip() \
+            and not any(norm(a) == norm(label) for x in facts.answers for a in x.get("asks") or []):
+        return {**f, "label": cut}
+    if {"male", "female"} <= offered and _BARE_SELECT.fullmatch(norm(label)) and not (f.get("context") or "").strip():
+        return {**f, "label": "Gender"}
+    return f
+
+
 def _last_question(f: dict[str, Any], facts: Facts) -> dict[str, Any]:
     """A page of policy that ends in its question ("... Are you a relative of a current Public Official?",
     State Street, 2026-12-25): that question is the field's; the words before it matched an address box.
@@ -2700,7 +2723,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
     so a correction lands on the answer it corrects.
     """
     job = job or {}
-    fields = [_last_question(f, facts) for f in fields]
+    fields = [_plain_choice(_last_question(f, facts), facts) for f in fields]
     if not _job_countries(job):
         # The advert says "Remote": the form's own questions say where. Wellth's asked "authorized to work in the
         # United States?" (No) and then plain "require sponsorship?", answered No: together, untrue.
