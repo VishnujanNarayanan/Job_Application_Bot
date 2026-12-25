@@ -91,3 +91,9 @@ def test_a_barred_topic_goes_through_the_saved_facts(ai) -> None:
     ai["fact"] = "current_ctc"
     q = {"question": "What is your CCTC in LPA ?", "options": [], "type": "text"}
     assert drafts.kind(q) is None and drafts.draft(q, INDIA)["answer"] == "3.6"
+
+
+def test_relatives_elsewhere_are_not_the_saved_fact(ai) -> None:
+    ai.update(fact="relatives", option="No")
+    assert ask("Is any of your kin on our payroll?", ["Yes", "No"]) == "No"
+    assert ask("Do any of your relatives work for a competitor of Acme?", ["Yes", "No"]) is None

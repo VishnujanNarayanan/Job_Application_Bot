@@ -418,6 +418,10 @@ def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | Non
 def draft(q: dict[str, Any], job: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """A suggestion for question ``q`` ({"answer", "source", "by"}), or None to ask plainly."""
     job = job or {}
+    from src.atsapply.sites import HUMAN_CHECK
+
+    if HUMAN_CHECK.search(q.get("question") or ""):
+        return None  # is a bot or an AI applying: only the operator says
     k = kind(q)
     if k is None:
         # Never made up; but asked for a fact that is saved, in other words, it is that fact.

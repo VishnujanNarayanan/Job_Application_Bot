@@ -41,6 +41,7 @@ _WANTED = re.compile(r"\b(expect\w*|ectc|desired?|target\w*|minimum|accept|want|
 #: An ID, a login or another person's details: never a saved fact, whatever the AI says.
 _NOT_A_FACT = re.compile(r"\b(national id|employee id|passport (no|number)|ssn|social security|uan|user ?name|telegram|chess|"
                          r"(supervisor|manager|referee|reference)s?|emergency contact|next of kin|password|otp|bank|account number)\b", re.I)
+_ELSEWHERE = re.compile(r"\b(competitors?|clients?|customers?|suppliers?|vendors?|partners?|government|public official|auditors?)\b", re.I)
 _FOLLOW_UP = re.compile(r"^\W*if (yes|so)\b", re.I)
 
 SYSTEM = ("You match a job application's question to facts the applicant has saved. You never answer from your own knowledge "
@@ -169,6 +170,8 @@ def answer(q: dict[str, Any], job: dict[str, Any] | None = None) -> dict[str, An
     if key not in menu:
         log.info("known_fact_none", question=text[:120], said=key[:40])
         return None
+    if key == "relatives" and _ELSEWHERE.search(text):
+        return None  # the saved fact is about the company applied to, no other
     about, value = menu[key]
     if follow:
         # "If yes, please give their name": nothing to add after a saved No.
