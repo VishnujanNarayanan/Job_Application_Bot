@@ -14,6 +14,7 @@ job and tells the operator.
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import os
@@ -2033,22 +2034,81 @@ def _wd_tenant(url: str) -> str:
     return (u.hostname or "").split(".myworkday")[0] + "/" + (site[0] if site else "")
 
 
-def _wd_known(tenant: str) -> str | None:
+def _wd_company(url: str) -> str:
+    """Whose accounts these are: one per company, whichever of its career sites the job is on
+    ("acme.wd3"; on Workday's shared myworkdaysite.com the company is in the path: "wd1/acme")."""
+    u = urllib.parse.urlparse(url)
+    host = (u.hostname or "").split(".myworkday")[0]
+    parts = [x for x in u.path.split("/") if x and not re.fullmatch(r"[a-z]{2}-[A-Z]{2}", x)]
+    if "myworkdaysite" in (u.hostname or "") and len(parts) > 1 and parts[0] == "recruiting":
+        return f"{host}/{parts[1]}"
+    return host
+
+
+def _wd_accounts() -> dict:
     try:
-        return (json.loads(WD_ACCOUNTS.read_text()) or {}).get(tenant)
+        return json.loads(WD_ACCOUNTS.read_text()) or {}
     except (FileNotFoundError, ValueError):
-        return None
+        return {}
+
+
+def _wd_save(known: dict) -> None:
+    WD_ACCOUNTS.parent.mkdir(parents=True, exist_ok=True)
+    tmp = WD_ACCOUNTS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(known, indent=1, sort_keys=True))
+    tmp.replace(WD_ACCOUNTS)
+
+
+def _wd_known(tenant: str) -> str | None:
+    return _wd_accounts().get(tenant)
 
 
 def _wd_remember(tenant: str, how: str) -> None:
-    try:
-        known = json.loads(WD_ACCOUNTS.read_text()) or {}
-    except (FileNotFoundError, ValueError):
-        known = {}
+    known = _wd_accounts()
     if known.get(tenant) != how:
         known[tenant] = how
-        WD_ACCOUNTS.parent.mkdir(parents=True, exist_ok=True)
-        WD_ACCOUNTS.write_text(json.dumps(known, indent=1, sort_keys=True))
+        _wd_save(known)
+
+
+#: In WD_ACCOUNTS: the companies that refused the bot's password ({"acme.wd3": {at, salt, hash}}).
+#: Every further try could lock the account, so their jobs are skipped until the password in use is
+#: another one (the hash says so; the password itself is never kept) or the entry is deleted.
+WD_REFUSED = "_refused"
+#: The page's own words for a password it does not take; and for a passing fault, which is no refusal.
+WD_WRONG = re.compile(r"(wrong|incorrect|invalid|not valid|do(es)?n.t match|not recogni[sz]ed).{0,60}(password|email|user ?name|account|credential)"
+                      r"|(password|email|user ?name|account|credential)\w*.{0,60}(wrong|incorrect|invalid|not valid|do(es)?n.t match|not recogni[sz]ed)"
+                      r"|\blocked\b|too many (failed |sign.?in |login )?attempts", re.I)
+WD_PASSING = re.compile(r"something went wrong|unexpected error|unavailable|timed? ?out|session (has )?(expired|ended)", re.I)
+
+
+def _wd_hash(password: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 200_000).hex()
+
+
+def _wd_is_refused(company: str) -> bool:
+    """This company refused the very password in use now."""
+    rec = (_wd_accounts().get(WD_REFUSED) or {}).get(company)
+    if not rec or not wd_password():
+        return False
+    try:
+        return _wd_hash(wd_password(), rec["salt"]) == rec["hash"]
+    except (KeyError, TypeError, ValueError):
+        return True  # an entry that can't be read still says stop
+
+
+def _wd_note_refused(company: str, password: str) -> None:
+    known, salt = _wd_accounts(), os.urandom(16).hex()
+    known.setdefault(WD_REFUSED, {})[company] = {
+        "at": datetime.now().isoformat(timespec="seconds"), "salt": salt, "hash": _wd_hash(password, salt)}
+    _wd_save(known)
+
+
+def _wd_clear_refused(company: str) -> None:
+    known = _wd_accounts()
+    if (known.get(WD_REFUSED) or {}).pop(company, None) is not None:
+        if not known[WD_REFUSED]:
+            del known[WD_REFUSED]
+        _wd_save(known)
 
 
 def _wd_state(page, wait_s: float = 20) -> str:
@@ -2168,15 +2228,26 @@ def wd_sign_in(page, url: str, log=None) -> str:
     in to). One loop: each round the page's state is read and acted on; nothing tried is taken
     for failed until the page says so, and a route that worked is kept for the company, so the
     next job there goes straight to it. Returns "form"; "verify" when the company sent an email
-    to confirm the new account; "refused" when it neither made an account nor let the bot in; or "login" when it needs the operator otherwise (a Google password
+    to confirm the new account; "refused" when it did not take the password (remembered for the
+    company: its next jobs are not tried, see WD_REFUSED); or "login" when it needs the operator otherwise (a Google password
     or code, or no way in within the limit)."""
     from src.autofill.facts import load_facts
 
-    tenant = _wd_tenant(page.url or url)
+    tenant, company = _wd_tenant(page.url or url), _wd_company(page.url or url)
     known = _wd_known(tenant)
     email, password = str((load_facts().values or {}).get("email") or ""), wd_password()
     tries: dict[str, int] = {}
     used = None
+
+    def refused(said: str) -> str:
+        """The password was sent and not taken. A passing fault of the site is not remembered."""
+        if WD_PASSING.search(said) and not WD_WRONG.search(said):
+            return "login"
+        _wd_note_refused(company, password)
+        if log:
+            log.info("atsapply_wd_password_refused", company=company, said=said)
+        return "refused"
+
     end = time.time() + WD_SIGNIN_LIMIT_S
     while time.time() < end:
         state = _wd_state(page)
@@ -2186,6 +2257,8 @@ def wd_sign_in(page, url: str, log=None) -> str:
         if state == "form":
             if used:
                 _wd_remember(tenant, used)
+            if used == "email":
+                _wd_clear_refused(company)
             return "form"
         if state == "verify":
             _wd_remember(tenant, "email")  # made: the next job here signs in, never creates again
@@ -2209,6 +2282,8 @@ def wd_sign_in(page, url: str, log=None) -> str:
             continue
         if not email or not password:
             return "login"
+        if _wd_is_refused(company):
+            return "refused"
         if state == "create":
             if known == "email" or tries.get("signin-sent", 0) == 0 and n >= 1:
                 # The account exists here (known, or creating didn't take): sign in instead.
@@ -2219,7 +2294,8 @@ def wd_sign_in(page, url: str, log=None) -> str:
                     _wd_settled_after(page, state)
                     continue
             if n >= 2:
-                return "login"
+                # Signing in was refused before an account was tried for, and none was made.
+                return refused(_wd_said(page, email)) if tries.get("signin-sent", 0) else "login"
             _wd_fill(page, "email", email)
             _wd_fill(page, "password", password)
             _wd_fill(page, "verifyPassword", password)
@@ -2236,7 +2312,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
                 # Create Account was taken without a word, then the sign-in refused (Citi, 2026-12-24:
                 # most likely an older account here with another password). Once is enough: more
                 # tries could lock it.
-                return "refused"
+                return refused(_wd_said(page, email))
             if sent >= 1 and known != "email" and tries.get("to-create", 0) == 0 \
                     and page.locator("[data-automation-id=createAccountLink]").count():
                 # Signing in was refused and no account is known here: one is made (LSEG).
@@ -2244,8 +2320,8 @@ def wd_sign_in(page, url: str, log=None) -> str:
                 _safe_click(page.locator("[data-automation-id=createAccountLink]").first)
                 _wd_settled_after(page, state)
                 continue
-            if sent >= 2:
-                return "login"
+            if sent >= 2 or (sent and WD_WRONG.search(_wd_said(page, email))):
+                return refused(_wd_said(page, email))  # said so once: not sent again
             tries["signin-sent"] = sent + 1
             _wd_fill(page, "email", email)
             _wd_fill(page, "password", password)
@@ -2253,11 +2329,17 @@ def wd_sign_in(page, url: str, log=None) -> str:
             used = "email"
             _wd_settled_after(page, state)
             continue
-    return "form" if page.locator(WD_FORM).count() else "login"
+    if page.locator(WD_FORM).count():
+        return "form"
+    if tries.get("signin-sent", 0) and WD_WRONG.search(_wd_said(page, email)):
+        return refused(_wd_said(page, email))
+    return "login"
 
 
 def _wd_enter(page, url: str) -> str:
     """The job page in English, Apply, Apply Manually, signed in with Google: the form."""
+    if _wd_is_refused(_wd_company(url)):
+        return "refused"  # the site is not even opened
     try:
         page.set_extra_http_headers({"Accept-Language": "en-US,en;q=0.9"})
     except Exception:  # noqa: BLE001
@@ -2646,8 +2728,11 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
         return Outcome("login", "the account is made: press the link in the company's email to confirm it, then it can apply",
                        _shot(page, job["job_id"], "verify"))
     if state == "refused":
-        return Outcome("login", "the site made no account and refused the sign-in: an older account there may have another "
-                       "password; reset it to the bot's (WORKDAY_PASSWORD)", _shot(page, job_id, "refused"))
+        company = _wd_company(job["apply_url"])
+        return Outcome("login", "the company's Workday refused the bot's password (an older account there may have another): "
+                       f"its jobs are skipped, so the account is not locked. Reset that password to the bot's, then delete "
+                       f"\"{company}\" under \"{WD_REFUSED}\" in data/atsapply/workday_accounts.json; or change WORKDAY_PASSWORD",
+                       _shot(page, job_id, "refused"))
     if state == "login":
         return Outcome("login", "the site wants an account before applying", _shot(page, job_id, "login"))
     if state == "none":

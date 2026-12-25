@@ -26,7 +26,8 @@ window.events = [];
 function wire() {
   const on = (id, f) => { const b = document.querySelector('[data-automation-id=' + id + ']'); if (b) b.onclick = f; };
   on('signInSubmitButton', () => { events.push('signin');
-    if ((mode === 'refused' && !window.made) || mode === 'silent') show(SIGNIN + '<div data-automation-id=errorMessage>Wrong email or password</div>');
+    if ((mode === 'refused' && !window.made) || mode === 'silent' || mode === 'wrong') show(SIGNIN + '<div data-automation-id=errorMessage>Wrong email or password</div>');
+    else if (mode === 'fault') show(SIGNIN + '<div data-automation-id=errorMessage>Something went wrong</div>');
     else show('', 0), show(FORM, 4000); });            // blank while the form loads
   on('createAccountLink', () => { events.push('to-create'); show(CREATE, 500); });
   on('signInLink', () => { events.push('to-signin'); show(SIGNIN, 500); });
@@ -110,10 +111,63 @@ def test_an_account_silently_not_made_is_tried_once(page):
     page.goto("https://acme.wd3.myworkdayjobs.com/en-US/careers/login?mode=silent")
     assert A.wd_sign_in(page, page.url, _Log()) == "refused"
     assert page.evaluate("window.events") == ["create", "signin"]
-    assert not A.WD_ACCOUNTS.exists()
+    assert list(json.loads(A.WD_ACCOUNTS.read_text())) == [A.WD_REFUSED]  # no way in is known
 
 
 def test_a_new_account_waiting_on_its_email_is_remembered(page):
     page.goto("https://acme.wd3.myworkdayjobs.com/en-US/careers/login?mode=verify")
     assert A.wd_sign_in(page, page.url, _Log()) == "verify"
     assert json.loads(A.WD_ACCOUNTS.read_text()) == {"acme.wd3/careers": "email"}
+
+
+URL = "https://acme.wd3.myworkdayjobs.com/en-US/careers/login?mode="
+
+
+def _known_account():
+    A.WD_ACCOUNTS.write_text(json.dumps({"acme.wd3/careers": "email"}))
+
+
+def test_a_refused_password_is_sent_once_and_never_again_at_that_company(page, monkeypatch):
+    """Each further job signed in again: enough of them lock the account."""
+    _known_account()
+    page.goto(URL + "wrong")
+    assert A.wd_sign_in(page, page.url, _Log()) == "refused"
+    assert page.evaluate("window.events") == ["signin"]
+    assert "pw-for-tests" not in A.WD_ACCOUNTS.read_text()
+    page.goto(URL + "wrong")
+    assert A.wd_sign_in(page, page.url, _Log()) == "refused" and page.evaluate("window.events") == []
+    # Another job there, on another of its career sites: the site isn't even opened.
+    page.goto("about:blank")
+    job = {"job_id": "workday-x", "site": "ats:workday", "company": "Acme",
+           "apply_url": "https://acme.wd3.myworkdayjobs.com/interns/job/Pune/Dev_R-2"}
+    monkeypatch.setattr(A, "_shot", lambda *a: "")
+    out = A.apply(page, job, dry_run=False, log=_Log())
+    assert out.status == "login" and "acme.wd3" in out.detail and "refused" in out.detail and page.url == "about:blank"
+    assert not A._wd_is_refused(A._wd_company("https://other.wd3.myworkdayjobs.com/careers/job/x_R-1"))
+
+
+def test_another_password_or_a_reset_tries_again_and_success_forgets(page, monkeypatch):
+    _known_account()
+    A._wd_note_refused("acme.wd3", "pw-for-tests")
+    kept = A.WD_ACCOUNTS.read_text()
+    A._wd_clear_refused("acme.wd3")                       # the operator's reset: the entry deleted
+    assert not A._wd_is_refused("acme.wd3")
+    A.WD_ACCOUNTS.write_text(kept)
+    assert A._wd_is_refused("acme.wd3")
+    monkeypatch.setattr(A, "wd_password", lambda: "another-for-tests")
+    page.goto(URL + "slow")
+    assert A.wd_sign_in(page, page.url, _Log()) == "form"
+    assert json.loads(A.WD_ACCOUNTS.read_text()) == {"acme.wd3/careers": "email"}
+
+
+def test_a_passing_fault_is_not_remembered_as_a_refusal(page):
+    _known_account()
+    page.goto(URL + "fault")
+    assert A.wd_sign_in(page, page.url, _Log()) == "login"
+    assert A.WD_REFUSED not in json.loads(A.WD_ACCOUNTS.read_text())
+
+
+def test_companies_on_workdays_shared_site_are_told_apart():
+    site = "https://wd1.myworkdaysite.com/en-US/recruiting/%s/External/job/Pune/Dev_R-1"
+    assert A._wd_company(site % "acme") == "wd1/acme" != A._wd_company(site % "other")
+    assert A._wd_company("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x_R-1") == "acme.wd3"

@@ -367,6 +367,7 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     elif outcome.status == "login":
         tell(job["job_id"], f"✋ Apply by hand: {label} wants an account first",
              f"🔒 Not applied ({label}): {title}\nThe site wants an account first; apply by hand if you want it.\n"
+             f"Why: {outcome.detail}\n"
              f"{job['url']}", **shot)
     elif outcome.status == "captcha":
         tell(job["job_id"], f"✋ Apply by hand: {label} showed a CAPTCHA",
