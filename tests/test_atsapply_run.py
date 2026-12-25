@@ -352,3 +352,12 @@ def test_the_worker_counts_a_page_that_is_always_down(sent, monkeypatch) -> None
     tried = runner.load_state()["tried"]
     assert tried["workday-b"]["status"] == "applied" and tried["workday-a"]["attempts"] == runner.MAX_ATTEMPTS
     assert seen[:2] == ["a", "b"] and len(seen) < 10
+
+
+def test_a_bot_check_question_is_named_on_the_message(sent) -> None:
+    runner.report({}, JOB, Outcome("captcha", "asks who applies", questions=["Did you use AI for this application?"]), dry=False)
+    assert sent[-1][2] == ("✋ Apply by hand: Job Bot (Greenhouse) was stopped by a bot-check question:\n"
+                           "• Did you use AI for this application?")
+    assert "Stopped by a bot-check question" in sent[-1][1]
+    runner.report({}, JOB, Outcome("captcha", "the site shows a CAPTCHA"), dry=False)
+    assert sent[-1][2] == "✋ Apply by hand: Greenhouse showed a CAPTCHA"

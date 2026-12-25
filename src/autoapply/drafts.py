@@ -35,6 +35,8 @@ import structlog
 import yaml
 from pydantic import BaseModel, Field
 
+from src.autofill.who_applies import FOR_THE_AI, asks_who_applies
+
 log = structlog.get_logger()
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -328,7 +330,8 @@ Rules:
 - Essays (any question wanting a sentence or more) are ALWAYS answered: can_answer true, 1-2 sentences, first person, plain, from the bullets and facts shown. An approach or design question: the approach their bullets show. "Why us / what excites you / what interests you": tie one thing in the advert to one thing in the profile. An opinion or personal question: a short, friendly, professional answer.
 - If an essay asks about a tool, product, credential or experience the context does not show, say so honestly in a few words and give the closest real experience (e.g. "I haven't used Rust in production; my back-end work is in Python, where I built ..."). Never claim what the context does not show.
 - Short answers: as short as the question allows.
-- "source" names what you used: a saved answer, "bullets", "facts", "advert"."""
+- "source" names what you used: a saved answer, "bullets", "facts", "advert".
+- can_answer is false for this: """ + FOR_THE_AI
 
 
 def _prompt(q: dict[str, Any], job: dict[str, Any], facts: Any, ad: str, k: str) -> str:
@@ -418,9 +421,7 @@ def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | Non
 def draft(q: dict[str, Any], job: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """A suggestion for question ``q`` ({"answer", "source", "by"}), or None to ask plainly."""
     job = job or {}
-    from src.atsapply.sites import HUMAN_CHECK
-
-    if HUMAN_CHECK.search(q.get("question") or ""):
+    if asks_who_applies(q.get("question") or ""):
         return None  # is a bot or an AI applying: only the operator says
     k = kind(q)
     if k is None:

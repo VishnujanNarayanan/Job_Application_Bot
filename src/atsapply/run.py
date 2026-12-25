@@ -388,6 +388,11 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
              f"🔒 Not applied ({label}): {title}\nThe site wants an account first; apply by hand if you want it.\n"
              f"Why: {outcome.detail}\n"
              f"{job['url']}", **shot)
+    elif outcome.status == "captcha" and outcome.questions:
+        asked = plain(outcome.questions[0][:200])
+        tell(job["job_id"], f"✋ Apply by hand: Job Bot ({label}) was stopped by a bot-check question:\n• {asked}",
+             f"🤖 Not applied ({label}): {title}\nStopped by a bot-check question:\n• {outcome.questions[0][:200]}\n"
+             f"Apply by hand if you want it.\n{job['url']}", **shot)
     elif outcome.status == "captcha":
         tell(job["job_id"], f"✋ Apply by hand: {label} showed a CAPTCHA",
              f"🧩 Not applied ({label}): {title}\nThe site showed a CAPTCHA; apply by hand if you want it.\n"

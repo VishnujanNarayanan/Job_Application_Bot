@@ -79,15 +79,6 @@ CAPTCHA_FRAMES = ("recaptcha/api2/bframe", "recaptcha/enterprise/bframe", "hcapt
 #: The invisible kind (size=invisible) is not one.
 CAPTCHA_BOXES = ("recaptcha/api2/anchor", "recaptcha/enterprise/anchor", "challenges.cloudflare.com")
 
-#: A question put there to keep bots out: "To help us prevent automated submissions, please select the
-#: word 'human'" (Blue Yonder, 2026-12-24). Like a CAPTCHA, a person's to answer: never filled.
-HUMAN_CHECK = re.compile(r"(prevent|stop|avoid|block|detect)\w* (automated|automatic|bot|robot|spam)\w*( submissions?| applications?)?"
-                         r"|(are|confirm|prove|verify)( that)? you( are|.re)? (a )?(human|not a (ro)?bot)|select the word .{0,3}human"
-                         # Whether a bot or an AI is applying: never answered for the operator, the job is theirs to do by hand.
-                         r"|\bare you (an? )?((ro)?bot\b|ai(?=\s*(\?|$|,|/|or\b))|automated)|\b(real|actual) (person|human)\b.{0,30}\bnot an? ((ro)?bot|ai)\b"
-                         r"|\b(application|form|answers?|responses?)\b.{0,60}\b(submitted|completed|written|generated|filled)\b.{0,30}\b(by|using|with)\b.{0,20}\b((ro)?bot|automat\w*|ai|chatgpt|artificial intelligence)\b"
-                         r"|\b(did|do|have|are|were) you\b.{0,30}\b(use[ds]?|using)\b.{0,30}\b(ai|chatgpt|artificial intelligence|automat\w*|(ro)?bot)\b.{0,50}\b(this|your|the) (job )?(application|form|answers?|responses?|resume|cover letter)\b", re.I)
-
 #: A code sent to the operator's email before the application is accepted (some Greenhouse boards).
 EMAIL_CODE = re.compile(r"(security|verification|confirmation) code|code (was |has been )?sent to (your )?e-?mail"
                         r"|enter the \d+.character code", re.I)

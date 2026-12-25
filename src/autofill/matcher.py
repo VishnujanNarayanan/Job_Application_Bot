@@ -2720,6 +2720,17 @@ def _says_enough(question: str, value: Any, entry: dict[str, Any], score: float)
 def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
                site: str = "", today: date | None = None,
                prefilled: list[str] | None = None, auto: bool = False) -> list[dict[str, Any]]:
+    """:func:`_match_form`, with "is a bot or an AI applying?" left to the operator, whatever rule or saved answer fits."""
+    from src.autofill.who_applies import asks_who_applies
+
+    return [{"ref": d.get("ref"), "action": "unknown", "key": None, "reason": "asks who is applying: only the operator answers"}
+            if d.get("action") == "fill" and asks_who_applies(question_text(f), ask_ai=auto) else d
+            for f, d in zip(fields, _match_form(fields, facts, job, site, today, prefilled, auto))]
+
+
+def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
+               site: str = "", today: date | None = None,
+               prefilled: list[str] | None = None, auto: bool = False) -> list[dict[str, Any]]:
     """One decision per field, in the order sent.
 
     Each decision carries ``source``: where its answer came from ("fact:email",

@@ -19,6 +19,8 @@ from typing import Any
 import structlog
 from pydantic import BaseModel, Field
 
+from src.autofill.who_applies import FOR_THE_AI
+
 log = structlog.get_logger()
 
 #: Numbers of documents, health, family names: only their own rules answer these.
@@ -45,7 +47,7 @@ _ELSEWHERE = re.compile(r"\b(competitors?|clients?|customers?|suppliers?|vendors
 _FOLLOW_UP = re.compile(r"^\W*if (yes|so)\b", re.I)
 
 SYSTEM = ("You match a job application's question to facts the applicant has saved. You never answer from your own knowledge "
-          "and never guess. The question may word a fact quite differently: match the meaning. When no fact answers it, say none.")
+          "and never guess. The question may word a fact quite differently: match the meaning. When no fact answers it, say none. " + FOR_THE_AI)
 
 
 class Which(BaseModel):

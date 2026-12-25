@@ -25,6 +25,8 @@ from src.autoapply import rhythm
 from src.config import settings
 from urllib.parse import quote  # a job id may hold a space ("ashby-par technology-...", 2026-12-23)
 
+from src.autofill.who_applies import asks_who_applies
+
 log = structlog.get_logger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -782,6 +784,8 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                         tomorrow = (local + timedelta(days=1)).replace(hour=int(c.hours[0]), minute=0, second=0, microsecond=0)
                         pause(state, outcome.detail, tomorrow)
                         break
+                    if outcome.status == "waiting" and (bot := next((x for x in outcome.questions if asks_who_applies(x)), None)):
+                        outcome.status, outcome.detail = "bot_check", bot[:200]  # theirs to finish by hand, never asked
                     if outcome.status == "waiting" and (again := questions.answered_before(outcome.asks, job)):
                         # Answered already, asked again: the answer didn't go in; never asked twice.
                         outcome.status = "error"
@@ -844,6 +848,10 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                         break
                     elif outcome.status == "not_easy_apply":
                         tell(job["job_id"], "✋ Apply by hand: no Easy Apply on LinkedIn", None)
+                    elif outcome.status == "bot_check":
+                        tell(job["job_id"], f"✋ Apply by hand: Job Bot (Easy Apply) was stopped by a bot-check question:\n• {why}",
+                             f"🤖 Not applied: {title}\nStopped by a bot-check question:\n• {outcome.detail}\n"
+                             f"Apply by hand if you want it.\n{job['url']}", **shot)
                     elif outcome.status == "closed":
                         tell(job["job_id"], "🚫 Closed: LinkedIn says the job is no longer accepting applications", None)
                     elif outcome.status == "already_applied":
