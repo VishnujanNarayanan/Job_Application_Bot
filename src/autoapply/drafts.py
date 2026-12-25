@@ -47,6 +47,8 @@ _NEVER = re.compile(
     # Where the applicant was born: "City of Birth" (PwC, 2026-12-25) was guessed from the address.
     r"(city|town|place|country|state|region|territory|province|district) of birth|birth ?(place|city|country)|(were you|you were) born|"
     r"date of birth|\bage\b|national id|aadha?a?r|\bpan\b|passport|ssn|social security|nationality|citizenship|"
+    # Another person's name or contact is never made up ("at least one past supervisor", Comcast 2026-12-25).
+    r"(supervisor|manager|referee|reference)s?( s)? (full )?(name|email|contact|number|details)|name\b.{0,80}\b(supervisor|manager|referee|reference)s?|emergency contact|next of kin|"
     r"employee id|uan|username|user name|telegram|chess|email|e mail|phone|mobile|address|pin ?code|zip|"
     r"salary|ctc|cctc|ectc|compensation|bonus|stipend|pay\b|package|lpa|usd|inr|leaves?\b|encash\w*|"
     r"offers?\b|currently (working|employed)|employed (outside|elsewhere)|notice|last work\w* day|lwd|serving|"

@@ -611,6 +611,9 @@
 
   // The two questions above a Workday box. Each box can be sent by itself, and "Please Enter Salary amount"
   // says which salary only by the question before it (NCR, 2026-12-25).
+  // Boxes a saved application fills in by itself and got wrong: the nationality, the phone's kind ("Landline", Dow).
+  const OWN_FACT = /^personalInfo\w*--(nationality|citizenship)|--phoneType$/i;
+  const SOURCE_BOX = /^source--source$/i;
   const seenBoxes = new Set();  // questionnaire boxes this script has looked at on this page
   function questionsBefore(box) {
     if (!box) return [];
@@ -934,15 +937,15 @@
       const redo = /myworkday(jobs|site)?\.com$/.test(location.hostname)
         && el.matches('button[aria-haspopup="listbox"]') && (!!el.closest('fieldset')
           // The nationality too, by the bots: drafts kept "British Indian Ocean Territory" (PwC, M&G, Medline 2026-12-25).
-          || (!!AUTO && /^personalInfo\w*--(nationality|citizenship)/i.test(el.id || '')));
+          || (!!AUTO && OWN_FACT.test(el.id || '')));
       const had = hasValue(el) && !isFile && !redo;
       // So is a box to type in, once, when the page first shows it filled: a draft kept "INR" as the
       // salary from before the rule was right (Bank of America, 2026-12-25). With no answer known it stays.
       // The bots only: by hand, what the box holds may be the operator's own typing. Noted only once it holds
       // something: Workday draws the box empty and puts the draft's text in later (Roche).
-      const again = AUTO && had && !redo && /myworkday(jobs|site)?\.com$/.test(location.hostname) && /Questionnaire--/.test(el.id || '')
+      const again = AUTO && had && !redo && /myworkday(jobs|site)?\.com$/.test(location.hostname) && (/Questionnaire--/.test(el.id || '') || SOURCE_BOX.test(el.id || ''))
         && !/dateSection/i.test((el.id || '') + (el.getAttribute('data-automation-id') || '')) && !seenBoxes.has(el.id);
-      if (had && /Questionnaire--/.test(el.id || '')) seenBoxes.add(el.id);
+      if (had && (/Questionnaire--/.test(el.id || '') || SOURCE_BOX.test(el.id || ''))) seenBoxes.add(el.id);
       if (had && !OVERWRITE && !again) { handled.add(el); prefilled.add(labelOf(el) || contextOf(el, []).slice(0, 300)); keptAsHad.push(el); continue; }
       if (isFile && hasValue(el)) { handled.add(el); continue; }
 
@@ -968,7 +971,10 @@
       if (label.split(' ').length <= 2 && (!context || context === label)) context = textBefore(el, label) || context;
       const fieldBox = el.closest('[data-automation-id^="formField-"]');
       const f = {
-        ref: remember(ftype, [el], Object.assign(widget ? { markEl: widget } : {}, had ? { had: true } : {})), label, context,
+        ref: remember(ftype, [el], Object.assign(widget ? { markEl: widget } : {},
+          // A draft's typed answer to a question no rule answers now is no answer either: asked anew
+          // ("past supervisor" kept the operator's own name, Comcast 2026-12-25).
+          had && !(again && /Questionnaire--/.test(el.id || '')) ? { had: true } : {}, again ? { again: true } : {})), label, context,
         name: el.name || '', id: el.id || '', automation_id: el.getAttribute('data-automation-id') || '',
         autocomplete: phoneCodeBox(el, label) ? 'tel-country-code' : (el.getAttribute('autocomplete') || ''), type: ftype, options,
         placeholder: el.getAttribute('placeholder') || '', group: groupOf(el),
@@ -1417,10 +1423,15 @@
 
   // Each dropdown of this pass with no options read yet: its options (or that it is a typeahead).
   // Within a time budget, so a page of many lists still fills.
+  // Tells the bot the script is still getting somewhere (wait_filled): it once went on to the next
+  // page before the answers were in, and the site's remembered ones were sent (Ecolab, 2026-12-25).
+  const beat = () => { window.__jabBeat = (window.__jabBeat || 0) + 1; };
+
   async function readDropdowns(fields) {
     const until = Date.now() + ((AUTO && AUTO.readBudgetMs) || 15000);  // tests set a small one
     for (const f of fields) {
       if (f.type !== 'combobox' || (f.options && f.options.length)) continue;
+      beat();
       const r = refs.get(f.ref);
       const el = r && r.els[0];
       // Read in an earlier pass: kept on a question's button (a fixed list; never a State that
@@ -1713,6 +1724,20 @@
   }
 
   // The first of ``wants`` the list has: the same name, else a name holding it or held by it.
+  const LOOSE_SOURCE = /^(others?|online|internet|website)$/;
+  // "Other" by a longer name that says nothing more. "Other Event", "Other Advertisement" (Comcast) name a
+  // way of hearing that is not true, and are never taken.
+  const PLAIN_OTHER = /^others?( (source|sources|website|web site|site|not listed|not specified|unspecified|please specify|specify|please explain|please describe|method|methods|channel|channels|means|ways?|reason|option))*$/;
+  // Nothing better in the list or its search: a loose word after all, so the form isn't left standing.
+  const pickLoosely = (tree, wants) => {
+    for (const want of wants.filter((x) => LOOSE_SOURCE.test(n(String(x))))) {
+      const w = n(String(want));
+      const hit = tree.find((t) => (/^others?$/.test(w) ? PLAIN_OTHER.test(n(t.label)) : n(t.label).startsWith(w + ' ')));
+      if (hit) return { want, hit };
+    }
+    return null;
+  };
+
   function pickFromTree(tree, all) {
     // A board by name only after the company's own site, also where that is a category ("JLL Careers").
     const board = (x) => /^linked ?in$/.test(n(String(x)));
@@ -1725,9 +1750,13 @@
     for (const want of wants) {
       const w = n(String(want));
       const hit = tree.find((t) => n(t.label) === w)
-        || (/^(others?|online|internet|website)$/.test(w)  // one loose word, only where the option opens with it
-          // ("Facebook, Twitter or other social network" was taken for "Other", Philips 2026-12-25)
-          ? tree.find((t) => n(t.label).startsWith(w + ' ') && !/^\s*others?\s*[(:-]/i.test(t.label))  // "Other (Conference)" says a conference (RIB)
+        || (LOOSE_SOURCE.test(w)  // one loose word is not the name of a source it sits in: "online" took "Online Career
+          // Center Mexico" (Citi), "internet" "Internet Job Board - CareerBuilder" (Ecolab), both sent 2026-12-25.
+          // "Other ..." only where the rest names no other way of hearing ("Other (Conference)", "Other Advertisement").
+          ? /^others?$/.test(w) && tree.find((t) => PLAIN_OTHER.test(n(t.label)))
+          // "Job board" is no board by another name ("Online Career Center Mexico SAPI Job Board").
+          : /^job (board|site|portal)s?$/.test(w)
+            ? tree.find((t) => /^(other |online |internet )?job (board|site|portal)s?$|\blinked ?in\b.*\bjob |\bother job (board|site|portal)/.test(n(t.label)))
           : w.length >= 4 && tree.find((t) => n(t.label).includes(w) || (n(t.label).length >= 4 && w.includes(n(t.label)))));
       if (hit) return { want, hit };
     }
@@ -1741,7 +1770,7 @@
       // "Job Board" the first is one board among many, never used ("104.com", Syneos 2026-12-25).
       if (hit && /job ?boards?|job sites?|social|online|internet|other/i.test(hit.path.join(' ')) ) {
         const under = tree.filter((t) => t.path.join('|') === hit.path.join('|'));
-        const own = under.find((t) => /linked ?in/i.test(t.label)) || under.find((t) => /^(other|others|not listed|any)\b/i.test(t.label))
+        const own = under.find((t) => /linked ?in/i.test(t.label)) || under.find((t) => /^(other|others|not listed|any)\b/i.test(t.label) && !/^\s*others?\s*[(:-]|\bads?\b|advert/i.test(t.label))
           || under.find((t) => t.path.some((c) => n(c) === n(t.label)));
         if (own) return { want, hit: own };
         continue;
@@ -1773,6 +1802,18 @@
       if (window.__jabTrace) console.log('[jab prompt] ' + m);
     };
     const close = () => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    // Filled in from the last application there: kept when it is one of the answers, else taken out and
+    // chosen again (Citi remembered "Online Career Center Mexico", 2026-12-25).
+    if (chosen()) {
+      const item = box.querySelector('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li');
+      const said = clean((item && item.textContent) || '');
+      if (!AUTO || pickFromTree([{ label: said, path: [] }], wants)) return true;
+      const x = item.querySelector('[data-automation-id="DELETE_charm"], [aria-label*="remove" i], [aria-label*="delete" i], [role="button"], button');
+      if (x) pressOn(x); else { el.focus(); el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', keyCode: 8, bubbles: true })); }
+      for (let t = 0; t < 15 && chosen(); t++) await sleep(100);
+      trace('held ' + JSON.stringify(said) + ', no answer of ours: ' + (chosen() ? 'would not go' : 'taken out'));
+      if (chosen()) return true;
+    }
     el.focus();
     pressOn(el);
     for (let t = 0; t < 25 && !shownItems().length; t++) await sleep(POLL_MS);
@@ -1840,7 +1881,7 @@
     if (tree && tree.length) {
       const until = Date.now() + 14000;
       el.__jabTree = tree;
-      const found = pickFromTree(tree, wants);
+      let found = pickFromTree(tree, wants);
       trace('tree ' + JSON.stringify(tree.slice(0, 60).map((t) => t.path.concat(t.label).join(' > '))));
       trace('tree of ' + tree.length + ' options; pick ' + JSON.stringify(found && [found.want, found.hit.path, found.hit.label]));
       if (!found) {
@@ -1857,7 +1898,16 @@
           for (const t of ['keydown', 'keypress', 'keyup']) {
             el.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
           }
-          for (let t = 0; t < 14 && listNow() === was && !chosen(); t++) await sleep(100);
+          // Results come late, the last word's sometimes after this one was typed: read once they stand still
+          // (Citi's "Citi Jobs Career Site" was pressed as the list changed under it, 2026-12-25).
+          let seen = was, still = 0;
+          for (let t = 0; t < 35 && !chosen() && !(still >= 6 && seen !== was) && !(still >= 20); t++) {
+            await sleep(100);
+            const now = listNow();
+            still = now === seen ? still + 1 : 0;
+            seen = now;
+          }
+          beat();
           if (chosen()) {
             // Workday picks a lone result itself: kept only when it is one of the answers (Philips'
             // "website" picked "Trade Show / Career Fair").
@@ -1886,7 +1936,13 @@
         setNative(el, '');
         fire(el, 'input');
         close();
-        return false;
+        found = pickLoosely(tree, wants);
+        trace('nothing better: ' + JSON.stringify(found && found.hit.label));
+        if (!found) return false;
+        await sleep(200);
+        el.focus();
+        pressOn(el);
+        for (let t = 0; t < 25 && !shownItems().length; t++) await sleep(POLL_MS);
       }
       for (const step of [...found.hit.path, found.hit.label]) {
         let item = null;
@@ -1901,6 +1957,8 @@
       }
       for (let t = 0; t < 20 && !chosen(); t++) await sleep(POLL_MS);
       close();
+      // Picked by its category ("JLL Careers" under "Company Website"): right, though its own words don't say so.
+      if (chosen()) for (const r of refs.values()) if (r.els[0] === el) r.source = clean(found.hit.label);
       return chosen();
     }
     // No list to read (a box that lists only what is typed): each choice searched in turn.
@@ -2456,6 +2514,7 @@
       }
       return mark(decision.ref, 'jab-missing', 'attach your resume (the PDF is in Downloads)');
     }
+    if (a === 'unknown' && el && OWN_FACT.test(el.id || '') && !isEmpty(readValue(r))) return;  // none of the list's is known: left as it was
     if (a === 'unknown' && NEVER_SKIP && !r.had && (decision.required || r.required)) {
       const fb = fallbackValue(decision.question || '', r.kind === 'checkbox' ? 'checkbox' : (r.ftype || r.kind),
         r.options || (r.radios ? r.radios.map((x) => optText(x)) : []), (AUTO && AUTO.years) || 1);
@@ -2465,9 +2524,9 @@
           type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20),
           all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]) });
         totals.missing++;
-        // A draft's dropdown is asked again though it shows a choice: the answer goes over that choice,
-        // else the box stayed marked as unanswered with "No" in it (Thermo Fisher, 2026-12-25).
-        if (r.kind === 'combobox') { const held = readValue(r); if (!isEmpty(held)) r.guessed = held; }
+        // A draft's box is asked again though it shows an answer: the new one goes over it, else the
+        // box stayed marked as unanswered with "No" in it (Thermo Fisher, 2026-12-25).
+        if (r.kind === 'combobox' || r.again) { const held = readValue(r); if (!isEmpty(held)) r.guessed = held; }
         return mark(decision.ref, 'jab-missing', 'asked on Telegram');
       }
       if (fb !== null && fb !== undefined) {
@@ -2625,6 +2684,24 @@
       }
     }
   }
+  // The source box, when it holds something other than our answer: {id, held, want}, else null. The bot
+  // looks before it leaves the page: a false source the site remembered went out (Citi, Ecolab 2026-12-25).
+  window.__jabSourceWrong = () => {
+    const el = [...document.querySelectorAll('[id="source--source"]')].find((x) => x.isConnected);
+    if (window.__jabTrace) console.log('[jab prompt] ' + new Date().toISOString().slice(14, 23) + ' last look: box ' + !!el + ', decisions ' + [...refs.values()].filter((x) => x.decision).length);
+    if (!el) return null;
+    const box = promptBox(el);
+    const item = box && box.querySelector('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li');
+    const held = clean(box ? (item && item.textContent) || '' : shownText(el));
+    const r = [...refs.values()].find((x) => x.els[0] === el && x.decision && x.decision.action === 'fill')
+      || [...refs.values()].reverse().find((x) => x.decision && x.decision.key === 'how_heard' && x.decision.action === 'fill');
+    if (!held || !r || PLACEHOLDER.test(held)) return null;
+    const wants = [String(r.decision.value)].concat(r.decision.alts || []);
+    const ok = box ? !!pickFromTree([{ label: held, path: [] }], wants) || r.source === held : n(held) === n(wants[0]);
+    if (window.__jabTrace) console.log('[jab prompt] source at the end: ' + JSON.stringify([held, wants[0], ok]));
+    return ok ? null : { held, want: wants[0], prompt: !!box };
+  };
+
   // What the boxes of each question show now, for the bot to check an answer went in ([] when the
   // question is on the page no more). A box the site drew again is read by its label.
   window.__jabShows = (asks) => asks.map((a) => {
@@ -2643,6 +2720,8 @@
       await loadRecipe();
       if (AUTO) await window.__jabRetype();
       const fields = scan();
+      const say2 = (m) => { if (window.__jabTrace) console.log('[jab prompt] ' + new Date().toISOString().slice(14, 23) + ' ' + m); };
+      say2('pass: ' + fields.length + ' fields ' + fields.map((f) => f.label).join(' / ').slice(0, 300));
       if (!fields.length) { coverage(); if (totals.unseen) say(summary()); return; }
       // The bots only: they answer unattended, so a list is read before anything is chosen.
       // By hand, the operator sees the list, and filling stays as quick as it was.
@@ -2659,6 +2738,7 @@
         Object.assign(r, { required: f.required, ftype: f.type, options: f.options });
       });
       let res;
+      window.__jabAsking = true;
       try {
         res = await matchFields({
           url: location.href, job_id: current && current.jobId,
@@ -2669,15 +2749,17 @@
         fields.forEach((f) => { const r = refs.get(f.ref); r && r.els.forEach((x) => handled.delete(x)); });
         say('endpoint not reachable (' + e.message + '). Nothing filled.', [['Retry', run]]);
         return;
-      }
+      } finally { window.__jabAsking = false; beat(); }
       if (current && !current.opened) { current.opened = true; saveSession(current); }
       if (res.job && res.job.company) window.__jabCompany = res.job.company;
+      say2('answers: ' + res.decisions.map((d) => d.key + '=' + d.action + ':' + String(d.value).slice(0, 40)).join(' / ').slice(0, 500));
       for (const d of res.decisions) {
         const f = fields.find((x) => x.ref === d.ref);
         // The page's own mark, or the bot's: a box the site refused to leave empty is required
         // though it looks optional (#290).
         d.required = !!(d.required || (f && f.required));
         if (d.required && refs.get(d.ref)) refs.get(d.ref).required = true;
+        beat();
         try { await apply(d, res.resume); } catch (e) { mark(d.ref, 'jab-missing', 'fill failed: ' + e.message); }
         unseen.forEach((x) => { if (handled.has(x)) { unseen.delete(x); x.classList.remove('jab-unseen'); } });
         const r = refs.get(d.ref);
@@ -2686,6 +2768,7 @@
           // What the autofill left in the field: compared at submit to spot a correction.
           const now = (d.action === 'fill' || d.action === 'review') ? readValue(r) : '';
           r.filled = isEmpty(now) ? null : now;
+          if (d.key === 'how_heard') say2('source now: ' + now + ' wanted ' + d.value);
         }
       }
       coverage();

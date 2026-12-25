@@ -21,6 +21,9 @@ TREES = [
     ([("Kinapse, an Acme Company", "Company Website"), ("Acme Site", "Company Website"), ("LinkedIn", "Job Board")], "Acme Site"),
     ([("Kinapse, an Acme Company", "Company Website"), ("Chiltern, an Acme Company", "Company Website"), ("LinkedIn", "Job Board")], "LinkedIn"),
     ([("Other (Conference)", "Other"), ("LinkedIn", "Job Board")], "LinkedIn"),
+    ([("Online Career Center México SAPI Job Board", "Job Board"), ("Internet Job Board - CareerBuilder", "Internet"), ("Other Advertisement", "Other")], None),
+    ([("Other Event", "Event"), ("Other Advertisement", "Other"), ("LinkedIn", "Job Board")], "LinkedIn"),  # Comcast
+    ([("Other Event", "Event"), ("Other Source", "Other")], "Other Source"),
     ([("Referral", "Employee"), ("Not Listed", "Other")], "Not Listed"),
 ]
 
@@ -28,7 +31,7 @@ TREES = [
 @pytest.mark.parametrize("tree,want", TREES)
 def test_the_source_picked_is_a_true_one(browser, tree, want) -> None:  # noqa: F811
     s = SCRIPT.read_text(encoding="utf-8")
-    code = s[s.index("  function pickFromTree("):s.index("  async function choosePrompt(")]
+    code = s[s.index("  const LOOSE_SOURCE"):s.index("  async function choosePrompt(")]
     d = match_form([{"ref": "q", "label": "How Did You Hear About Us?", "type": "prompt", "options": [], "required": True}],
                    Facts(values={"how_heard": "Company website"}, answers=[]), {"company": "Acme"}, site="workday/acme", auto=True)[0]
     page = browser.new_page()

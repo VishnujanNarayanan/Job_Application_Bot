@@ -1152,6 +1152,16 @@ atsapply:
                             # rippling added 2026-12-10 after a live dry run filled every answer and uploaded the resume
                             # (PR #314); smartrecruiters 2026-12-11 (PR #316: both pages filled in live dry runs)
   hold_boards: []   # boards on a live site not applied to yet (Wipro on 2026-12-17: first real application confirmed, #347)
+  # Workday companies whose form was filled in a practice run with every answer read. A real application goes
+  # only to these; a match anywhere else on Workday is for the operator's own hand.
+  workday_tested: [
+    abbott.wd5, accenture.wd103, alcon.wd5, amgen.wd1, arcticwolf.wd1, arrow.wd1, aveva.wd3, barclays.wd3,
+    bristolmyerssquibb.wd5, cai.wd5, cat.wd5, citi.wd5, comcast.wd115, crowe.wd12, dow.wd1, duckcreek.wd1,
+    ecolab.wd1, equifax.wd5, factset.wd108, gehc.wd5, genpact.wd108, gevernova.wd5, ghr.wd1, gsknch.wd3,
+    guidehouse.wd1, hpe.wd5, intel.wd1, lighting.wd3, littelfuse.wd1, medline.wd5, mgpru.wd3, ncr.wd1,
+    nike.wd1, paloaltonetworks.wd5, paypal_site.wd1, philips.wd3, puma.wd502, pwc.wd3, roche.wd3,
+    statestreet.wd1, synechron.wd1, syneoshealth.wd12, thehartford.wd5, thermofisher.wd5, vanguard.wd5,
+    zillow.wd5]
   max_match_age_hours: 48   # only matches built this recently (older ones are taken as closed)
   idle_minutes: 5           # nothing to apply to: look again after this long
   ask_unknown: true         # a question with no saved answer: the job waits; asked on the questions bot

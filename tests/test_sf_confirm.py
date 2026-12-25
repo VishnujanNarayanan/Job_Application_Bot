@@ -38,6 +38,23 @@ def test_held_boards_are_left_out_of_the_queue(monkeypatch):
     assert [j["job_id"] for j in R.queue({}, False)] == ["successfactors-careers.hcltech.com-2"]
 
 
+def test_an_untested_workday_company_gets_no_real_application(monkeypatch):
+    from src.atsapply import run as R
+    jobs = [{"job_id": "workday-acme_wd5_2-1", "site": "ats:workday", "apply_url": "https://acme.wd5.myworkdayjobs.com/2/job/x_1/apply"},
+            {"job_id": "workday-beta_co_wd1_Ext-2", "site": "ats:workday"},
+            {"job_id": "phenom-careers.gamma.com-3", "site": "ats:workday", "apply_url": "https://gamma.wd3.myworkdayjobs.com/g/job/x_3/apply"},
+            {"job_id": "ashby-delta-4", "site": "ats:ashby"}]
+    monkeypatch.setattr(R, "candidates", lambda tried, waiting: jobs)
+    monkeypatch.setattr(R, "retry_failed", lambda *a: [])
+    ids = lambda conf, dry=False: [j["job_id"][:9] for j in (monkeypatch.setattr(R, "cfg", lambda: conf), R.queue({}, dry))[1]]  # noqa: E731
+    assert ids({"workday_tested": ["acme.wd5"]}) == ["workday-a", "ashby-del"]
+    assert ids({"workday_tested": ["beta_co.wd1", "Gamma.wd3"]}) == ["workday-b", "phenom-ca", "ashby-del"]
+    assert ids({"workday_tested": []}) == ["ashby-del"]
+    from src.atsapply import sites
+    assert sites.workday_board("workday-paypal_site.wd1_jobs-R1", "https://wd1.myworkdaysite.com/recruiting/paypal/jobs/job/x_R1") == "paypal_site.wd1"
+    assert len(ids({"workday_tested": ["acme.wd5"]}, dry=True)) == 4 and len(ids({})) == 4
+
+
 def test_getting_started_in_a_job_description_is_not_the_form():
     assert A._SF_FIRST_STEP.search("1. Getting Started")
     assert A._SF_FIRST_STEP.search("Getting Started")

@@ -118,6 +118,23 @@ def workday_key(url: str | None) -> tuple[str, str] | None:
     return m.group(1).lower(), req.lower()
 
 
+def workday_board(job_id: str, *urls: str | None) -> str | None:
+    """The company's Workday ("citi.wd5") behind a job, from its address, else its id ("workday-citi_wd5_2-26983451")."""
+    for url in urls:
+        if m := re.match(r"https?://([\w-]+)\.(wd\d+)\.myworkday(?:jobs|site)\.com/", url or "", re.I):
+            return f"{m.group(1)}.{m.group(2)}".lower()
+    m = re.match(r"workday-(.+?)[_.](wd\d+)_", job_id or "", re.I)
+    return f"{m.group(1)}.{m.group(2)}".lower() if m else None
+
+
+def untested_workday(site: str, tested: list[str] | None, job_id: str, *urls: str | None) -> bool:
+    """A Workday company whose form has not been filled in a practice run with every answer read
+    (``atsapply.workday_tested``): no real application goes there. ``tested`` None: no such list."""
+    if tested is None or kind(site) != "workday":
+        return False
+    return workday_board(job_id, *urls) not in {str(t).lower() for t in tested}
+
+
 def apply_url(site: str, job_id: str, job_url: str, job_url_direct: str | None = None) -> str:
     """Where the application form is.
 

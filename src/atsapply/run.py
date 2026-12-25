@@ -239,6 +239,9 @@ def queue(state: dict, dry: bool) -> list[dict]:
     held = [str(h).lower() for h in (cfg().get("hold_boards") or [])]
     line = [j for j in first + [j for j in candidates(fresh_tried, still) if j["job_id"] not in seen]
             if not any(h in j["job_id"].lower() for h in held)]
+    if not dry:  # a company on Workday is applied to once its form was tested, never before
+        line = [j for j in line if not sites.untested_workday(
+            j.get("site") or "", cfg().get("workday_tested"), j["job_id"], j.get("apply_url"), j.get("url"))]
     down = state.get("down", {})  # a page that read as down lets the others go first
     return sorted(line, key=lambda j: int((down.get(j["job_id"]) or {}).get("n") or 0))
 
@@ -589,7 +592,7 @@ def mark_matches(kinds: list[str]) -> None:
         c = cfg()
         hours = float(c.get("max_match_age_hours", 48))
         held = [str(h).lower() for h in (c.get("hold_boards") or [])]
-        marked = match_status.mark_new(kinds, skip, held=held, hours=hours)
+        marked = match_status.mark_new(kinds, skip, held=held, hours=hours, tested=c.get("workday_tested"))
         expired = match_status.expire_unreached(skip, hours=hours)
         if marked or expired:
             log.info("atsapply_matches_marked", marked=marked, expired=expired)

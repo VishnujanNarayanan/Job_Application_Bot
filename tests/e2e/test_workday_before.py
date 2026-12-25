@@ -6,7 +6,7 @@ pytest.importorskip("playwright.sync_api")
 
 from src.atsapply import apply as A  # noqa: E402
 from tests.e2e.test_atsapply_zoo import _job, board  # noqa: E402,F401
-from tests.e2e.test_form_zoo import browser  # noqa: E402,F401 - the shared browser fixture
+from tests.e2e.test_form_zoo import browser, zoo  # noqa: E402,F401 - the shared browser fixture
 
 
 def test_the_questions_above_a_box_go_with_it(board, monkeypatch) -> None:  # noqa: F811
@@ -76,6 +76,37 @@ def test_a_drafts_choice_the_ai_confirms_is_answered(board, monkeypatch) -> None
     assert page.inner_text("button") == "No" and not A.problems(page)
 
 
+_LISTS = """<script>for (const b of document.querySelectorAll('button')) b.onclick = () => { if (document.querySelector('ul')) return;
+        const u = document.createElement('ul'); u.setAttribute('role', 'listbox');
+        for (const x of b.dataset.opts.split('|')) { const l = document.createElement('li'); l.setAttribute('role', 'option');
+          l.textContent = x; l.onclick = () => { b.textContent = x; u.remove(); }; u.append(l); }
+        document.body.append(u); };
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelector('ul')?.remove(); });</script>"""
+
+
+@pytest.mark.parametrize("opts,want", [("Select One|Landline|Mobile", "Mobile"), ("Select One|Fax|Landline", "Landline")])
+def test_a_drafts_landline_becomes_the_mobile(board, opts, want) -> None:  # noqa: F811
+    """Dow (2026-12-25). A list with no mobile keeps what it had."""
+    board.route("https://acme.wd3.myworkdayjobs.com/**", lambda r, _: r.fulfill(status=200, content_type="text/html", body=f"""
+      <div data-automation-id=formField-phoneType><label for=phoneNumber--phoneType>Phone Device Type*</label>
+      <button type=button aria-haspopup=listbox name=phoneType id=phoneNumber--phoneType aria-required=true data-opts="{opts}">Landline</button></div>""" + _LISTS))
+    page = board.new_page()
+    page.expose_function("__jabRequest", A._forward_ats)
+    page.goto("https://acme.wd3.myworkdayjobs.com/x")
+    A._inject(page, "workday-x", no_files=True)
+    A.wait_filled(page)
+    assert page.inner_text("button") == want and not A.problems(page)
+
+
+@pytest.mark.parametrize("draft,want", [("held", "JLL Careers"), ("true", "Acme Careers")])
+def test_the_source_of_the_last_application_is_checked(zoo, draft, want) -> None:  # noqa: F811
+    zoo.job = {"found": True, "company": "Acme", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+    page = zoo.open(f"https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually?tree=jll&draft={draft}",
+                    "workday_questions.html", auto={"jobId": "job-1", "noFiles": True})
+    zoo.settle(page, 6000)
+    assert page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)") == [want]
+
+
 def test_a_drafts_wrong_nationality_is_put_right(board) -> None:  # noqa: F811
     board.route("https://acme.wd3.myworkdayjobs.com/**", lambda r, _: r.fulfill(status=200, content_type="text/html", body="""
       <div data-automation-id=formField-nationality><label for=personalInfoPerson--nationality>Primary Nationality*</label>
@@ -92,3 +123,89 @@ def test_a_drafts_wrong_nationality_is_put_right(board) -> None:  # noqa: F811
     A._inject(page, "workday-x", no_files=True)
     A.wait_filled(page)
     assert page.inner_text("button") == "India"
+
+
+def test_the_page_is_not_left_before_the_answers_are_in(board) -> None:  # noqa: F811
+    """A slow reply: the bot went on with the source the site remembered (Ecolab, 2026-12-25)."""
+    import time
+
+    board.route("https://acme.wd3.myworkdayjobs.com/**", lambda r, _: r.fulfill(status=200, content_type="text/html", body="""
+      <div data-automation-id=formField-phoneType><label for=phoneNumber--phoneType>Phone Device Type*</label>
+      <button type=button aria-haspopup=listbox name=phoneType id=phoneNumber--phoneType aria-required=true data-opts="Select One|Landline|Mobile">Landline</button></div>""" + _LISTS))
+    page = board.new_page()
+
+    def slowly(request):
+        if (request.get("url") or "").endswith("/autofill/match"):
+            time.sleep(14)
+        return A._forward_ats(request)
+    page.expose_function("__jabRequest", slowly)
+    page.goto("https://acme.wd3.myworkdayjobs.com/x")
+    A._inject(page, "workday-x", no_files=True)
+    A.wait_filled(page)
+    assert page.inner_text("button") == "Mobile"
+
+
+def test_a_drafts_text_no_rule_answers_is_asked_again(board) -> None:  # noqa: F811
+    """Comcast's past supervisor kept a draft's wrong name (2026-12-25)."""
+    board.route("https://acme.wd3.myworkdayjobs.com/**", lambda r, _: r.fulfill(status=200, content_type="text/html", body="""
+      <fieldset><div data-automation-id=formField-q1><label for=primaryQuestionnaire--q1>Name and contact of at least one past supervisor*</label>
+      <textarea id=primaryQuestionnaire--q1 aria-required=true>Asha Rao</textarea></div></fieldset>"""))
+    page = board.new_page()
+    page.expose_function("__jabRequest", A._forward_ats)
+    page.goto("https://acme.wd3.myworkdayjobs.com/x")
+    A._inject(page, "workday-x", no_files=True)
+    A.wait_filled(page)
+    asked = page.evaluate("() => (window.__jabFallbacks || []).map((x) => [x.question, x.answer])")
+    assert len(asked) == 1 and "supervisor" in asked[0][0] and asked[0][1] is None
+
+
+def test_a_false_source_is_put_right_before_the_page_is_left(board) -> None:  # noqa: F811
+    """The userscript's own press did not take (Ecolab, 2026-12-25): the bot clicks, and never leaves a false one."""
+    deaf = "const real = b.onclick; b.onclick = (e) => { if (e.isTrusted) real(e); };"
+    board.route("https://acme.wd3.myworkdayjobs.com/**", lambda r, _: r.fulfill(status=200, content_type="text/html", body="""
+      <div data-automation-id=formField-source><label for=source--source>How Did You Hear About Us?*</label>
+      <button type=button aria-haspopup=listbox name=source id=source--source aria-required=true
+        data-opts="Select One|Internet Job Board - CareerBuilder|Internet Job Board - Other|Referral">Internet Job Board - CareerBuilder</button></div>"""
+                                                                            + _LISTS + "<script>window.jam = () => { const b = document.querySelector('button'); " + deaf + " }</script>"))
+    page = board.new_page()
+    page.expose_function("__jabRequest", A._forward_ats)
+    page.goto("https://acme.wd3.myworkdayjobs.com/x")
+    A._inject(page, "workday-x", no_files=True)
+    A.wait_filled(page)
+    assert page.inner_text("button") == "Internet Job Board - Other"
+    page.evaluate("() => { document.querySelector('button').textContent = 'Internet Job Board - CareerBuilder'; jam(); }")
+    assert A.wd_source(page, "workday-x", structlog.get_logger()) is None
+    assert page.inner_text("button") == "Internet Job Board - Other"
+    page.evaluate("() => { const b = document.querySelector('button'); b.textContent = 'Internet Job Board - CareerBuilder'; b.onclick = null; }")
+    page.set_default_timeout(1000)
+    assert A.wd_source(page, "workday-x", structlog.get_logger()) == "Internet Job Board - CareerBuilder"
+
+
+def test_a_form_drawn_late_is_answered_before_next(board, monkeypatch) -> None:  # noqa: F811
+    """The first look found an empty page and counted as done (Ecolab, 2026-12-25)."""
+    import time
+
+    box = """<div data-automation-id=formField-phoneType><label for=phoneNumber--phoneType>Phone Device Type*</label>
+      <button type=button aria-haspopup=listbox name=phoneType id=phoneNumber--phoneType aria-required=true data-opts="Select One|Landline|Mobile">Landline</button></div>"""
+    board.route("https://acme.wd3.myworkdayjobs.com/**", lambda r, _: r.fulfill(status=200, content_type="text/html", body=(
+        "<main></main>" + _LISTS.replace("<script>", "<script>setTimeout(() => { document.querySelector('main').innerHTML = `" + box + "`; "
+                                         "const b = document.querySelector('button'); b.onclick = () => window.openList(b); }, 5200); window.openList = (b) => {"
+                                         " if (document.querySelector('ul')) return; const u = document.createElement('ul'); u.setAttribute('role', 'listbox');"
+                                         " for (const x of b.dataset.opts.split('|')) { const l = document.createElement('li'); l.setAttribute('role', 'option');"
+                                         " l.textContent = x; l.onclick = () => { b.textContent = x; u.remove(); }; u.append(l); } document.body.append(u); };", 1))))
+    page = board.new_page()
+
+    def slowly(request):
+        if (request.get("url") or "").endswith("/autofill/match"):
+            time.sleep(5)
+        return A._forward_ats(request)
+    page.expose_function("__jabRequest", slowly)
+    page.goto("https://acme.wd3.myworkdayjobs.com/x")
+    A._inject(page, "workday-x", no_files=True)
+    A.wait_filled(page)
+    page.wait_for_selector("button")
+    assert page.inner_text("button") == "Landline"
+    A.answers_in(page)
+    assert page.inner_text("button") == "Mobile"
+    began = time.monotonic()
+    assert A.answers_in(page) is False and time.monotonic() - began < 4

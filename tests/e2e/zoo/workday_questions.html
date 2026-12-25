@@ -78,6 +78,10 @@ zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dat
   const top = () => /tree=citizenstuck/.test(location.search) ? show(Object.entries(tree).slice(0, 2)) : (/tree=citi/.test(location.search) ? showLate : show)(Object.entries(tree));
   // ?draft=1: a saved application shows its old answer, which Workday then drops (JLL 2026-12-18).
   if (/draft=1/.test(location.search)) { pick('Stale Answer'); setTimeout(() => { const ul = box.querySelector('ul'); if (ul) ul.remove(); }, 2500); }
+  // ?draft=held: the source of the last application there, kept until taken out (Citi, 2026-12-25).
+  if (/draft=held/.test(location.search)) pick('Online Career Center México SAPI Job Board');
+  if (/draft=true/.test(location.search)) pick('Acme Careers');
+  input.addEventListener('keydown', (e) => { if (e.key === 'Backspace' && !input.value) box.querySelector('ul')?.remove(); });
   input.addEventListener('click', top);
   input.addEventListener('keydown', (e) => { if (e.key === 'Escape') return close(); if (e.key !== 'Enter') return;
     const q = input.value.trim().toLowerCase(); const leaves = Object.values(tree).flat().concat(hidden).filter((l) => l.toLowerCase().includes(q));

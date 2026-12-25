@@ -465,6 +465,9 @@ def salary_text(lpa: float, label: str, ftype: str, hint: str = "") -> tuple[str
     2026-12-10), in a number box and a text box alike.
     """
     raw = label or ""
+    # "... in your local currency. For example USD, CAD, EUR" (Ecolab): rupees, never the dollars of the example.
+    if re.search(r"\blocal currency\b", raw, re.I):
+        raw = re.sub(r"\b(for example|for instance|e\.? ?g\.?|such as|like|i\.? ?e\.?)\b[^.)?]*", " ", raw, flags=re.I)
     n = norm(raw)
     if _OTHER_CURRENCY.search(raw):
         return foreign_salary(lpa, raw)
@@ -1500,7 +1503,7 @@ _HEARD_DEFAULTS = ["Company website", "Corporate website", "Company careers page
 
 
 _DEGREES = {
-    "btech": ["B.Tech", "BTech", "Bachelor of Technology", "Bachelor of Engineering", "Bachelor's Degree",
+    "btech": ["B.Tech", "BTech", "Bachelor of Technology", "Bachelor of Engineering", "B.Eng", "BEng", "B.E.", "Engineering Graduate", "Bachelor's Degree",
               "Bachelors Degree", "Bachelor's", "Bachelors", "Bachelor", "Undergraduate"],
     "be": ["B.E.", "BE", "Bachelor of Engineering", "Bachelor of Technology", "Bachelor's Degree", "Bachelors",
            "Bachelor"],
@@ -1983,7 +1986,7 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         # The employer's own careers page by name, before the generic "Careers page", which
         # also sits inside other options ("College Careers Page / Event" on MongoDB's form, #290).
         for company in _company_names(str(job.get("company") or "")):
-            prefs += [f"{company} careers page", f"{company} careers website", f"{company} career site",
+            prefs += [f"{company} careers page", f"{company} com careers", f"{company} careers website", f"{company} career site",
                       f"{company} careers", f"{company} website"]
         # The careers-page kinds, then Workday's "Other > Not Listed" (Accenture's tree has no careers
         # page), before the loose words: a bare "Website" matched Accenture's "Ad on Website".
@@ -2284,6 +2287,44 @@ def _closest_words(wanted: list[Any], options: list[str], question: str, facts: 
     return wanted, options
 
 
+_OTHER_SUBJECT = re.compile(r"\b(bachelors?|masters?|associates?|doctor(ate)?)( s)?( degree)? (of|in) (?!.*\b(technology|engineering|computer|computing|information|science)\b)\w+")
+
+
+#: Words too loose to name a source: each sits in the name of a board or event that was never used.
+_LOOSE_SOURCE = re.compile(r"others?|online|internet|website|web|(job|online job|internet job) (board|site|portal)s?|not listed")
+_PLAIN_SOURCE = re.compile(r"(others?|online|internet|web|website|not listed)( (sources?|website|web|site|search|not listed|not specified|unspecified|"
+                           r"please (specify|explain|describe)|specify|methods?|channels?|means|ways?|reason|option|or))*"
+                           r"|(other |online |internet |external )?(job|career) (board|site|portal|search|website)s?( (or )?(other|(job|career) (board|site|portal)s?))*|.*\bother (online )?job (board|site|portal)s?")
+
+
+def _true_source(options: list[str], wanted: list[Any]) -> str | None:
+    """"How did you hear about us?" from a list. A loose word is taken only for an option that says no
+    more than it does: "Internet" had picked "Internet Job Board - CareerBuilder" (Ecolab, sent
+    2026-12-25), as "Other" would pick "Other Advertisement"."""
+    for w in wanted:
+        if _LOOSE_SOURCE.fullmatch(norm(str(w))):
+            exact = [o for o in options if norm(o) == norm(str(w))]
+            head = norm(str(w)).split()[0]
+            hit = (exact or [o for o in options if head in norm(o).split() and _PLAIN_SOURCE.fullmatch(norm(o))] or [None])[0]
+        else:
+            hit = pick_option(options, [w])
+        if hit:
+            return hit
+    return None
+
+
+def _own_degree(wanted: list[Any], options: list[str]) -> tuple[list[Any], list[str]]:
+    """A plain "Bachelor" is never a degree in another subject: a B.Tech was sent as "Bachelor of Music"
+    (Vanguard, 2026-12-25). With no plain one listed, the nearest true kind, then "Other"."""
+    options = [o for o in options if not _OTHER_SUBJECT.search(norm(o))]
+    if any(re.search(r"\bbachelor|\bb ?tech\b", norm(str(w))) for w in wanted):
+        plain = [w for w in wanted if norm(str(w)) in ("bachelor", "bachelors", "bachelor s", "undergraduate")]
+        named = [w for w in wanted if w not in plain]
+        plain_listed = [o for o in options if "bachelor" in norm(o) and not re.search(r"\bbachelors?( s)?( degree)? (of|in)\b", norm(o))]
+        wanted = [*named, *plain_listed[:1], *[o for o in options if re.search(r"\bbachelors?( s)?( degree)? (of|in) (computer |information )?science\b", norm(o))][:1], *plain, *[o for o in options if norm(o) in ("other", "others", "other not listed", "not listed")][:1]]
+    return wanted, options
+
+
 def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str, key: str | None,
            facts: Facts) -> bool:
     """Put ``value`` into ``decision`` as this field takes it. False: it doesn't fit."""
@@ -2320,7 +2361,9 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
                     wanted = [fit] + wanted
                     break
         wanted, options = _closest_words(wanted, options, decision.get("question") or "", facts)
-        pick = pick_option(options, wanted)
+        if key == "degree":
+            wanted, options = _own_degree(wanted, options)
+        pick = _true_source(options, wanted) if key == "how_heard" else pick_option(options, wanted)
         if pick is None and key == "years_experience" and {norm(o) for o in options} <= {"yes", "no"}:
             # "How many years of X?" offered only Yes / No (Graphient): the form means "any
             # experience of X?", and the years rule never answers under 2, so Yes (#290).
@@ -2568,10 +2611,18 @@ _PHONE_BOX = re.compile(r"\b(phone|telephone|whatsapp|(mobile|cell|contact|cellu
 _ANOTHER_DAY = re.compile(r"\b(last|final) (working |work )?(day|date)\b|\blwd\b|^(if .{0,40} )?when\b")
 
 
+#: Somebody else's name, phone or email is asked: "the name and contact information for at least one past
+#: supervisor" got the operator's own (Comcast, 2026-12-25).
+_SOMEBODY_ELSE = re.compile(r"\b(supervisors?|managers?|references?|referees?|referrers?|emergency contact|next of kin|guardians?|spouse)\b")
+_OWN_CONTACT = {"full_name", "first_name", "last_name", "preferred_name", "email", "phone"}
+
+
 def _fact_fits(f: dict[str, Any], key: str) -> bool:
     """Whether a box to type in asks for the fact ``key`` at all. A word of the question had been enough:
     the phone number went to "have you built iOS and Android (mobile) apps?", the employer to "what motivates
     you to choose this company?", the field of study to "have you led major incidents?"."""
+    if key in _OWN_CONTACT and _SOMEBODY_ELSE.search(norm(question_text(f))):
+        return False
     if key not in _BARE_FACTS or f.get("options") or (f.get("type") or "text") not in ("text", "textarea", "search", ""):
         return True
     n = norm(question_text(f))
@@ -2592,8 +2643,9 @@ def _fact_fits(f: dict[str, Any], key: str) -> bool:
 _AMOUNT_WITH_CURRENCY = re.compile(r"\b(in|incl|including|include|with|mention|specify|and)( \w+){0,3} currency\b")
 _WHICH_CURRENCY = re.compile(r"\b(which|what|select|choose|pick)( is)?( the| your)?( \w+)? currency\b")
 #: Able to do the work itself. "... with or without reasonable accommodation" had got the No saved for "do you need one?".
-_CAN_DO_JOB = re.compile(r"\b(able|capable|ability|can you)\b.{0,60}\b(perform|fulfil\w*|carry out)\b.{0,80}\b(functions?|duties|requirements|responsibilities|tasks|job|role)\b")
-_CANNOT_ASK = re.compile(r"\b(unable|not able|prevent\w*|limit\w*|restrict\w*|need|require)\b.{0,60}\b(perform|accommodations?)\b")
+_CAN_DO_JOB = re.compile(r"\b((are|will|would|you) (you )?(be )?(\w+ )?(able|capable)|have the ability|can you)\b.{0,60}\b(perform|fulfil\w*|carry out)\b.{0,80}\b(functions?|duties|requirements|responsibilities|tasks|job|role)\b")
+# "Do you have a disability that would interfere with your ability to perform this job?" got that Yes (Synechron, sent 2026-12-25).
+_CANNOT_ASK = re.compile(r"\b(disabilit\w*|disabled|impair\w*|illness\w*|medical|condition|interfer\w*|hinder\w*|affect\w*|impact\w*|conflict\w*)\b|\b(unable|not able|prevent\w*|limit\w*|restrict\w*|need|require)\b.{0,60}\b(perform|accommodations?)\b")
 #: One of the company's own contract staff now ("Are you a current Vendor Worker?", Bank of America).
 _CONTRACT_STAFF = re.compile(r"^are you (a |an )?(current(ly)? )?(a |an )?(vendor|contingent|agency|contract|temporary|third party) (worker|staff|labou?r|employee)\b")
 #: "Are you currently working, or have you worked, as third party labor ... to PwC?" got "Yes, employed". The company's own
@@ -2602,7 +2654,7 @@ _CONTRACT_FOR_COMPANY = re.compile(r"^(are|have) you\b.{0,60}\bas (a |an )?(thir
                                    r".{0,60}\b(to|for|at|with) (the |this )?(company|us)\b")
 #: "If you require visa to work in the location of this job, please indicate your nationalities and visa status" (RIB) got the city.
 _VISA_IF_NEEDED = re.compile(r"^if you (will )?(require|need) (a |an )?(\w+ )?(visa|work permit|sponsorship)\b")
-_UNDER_AGE = re.compile(r"\b(younger than|under|below|less than)( the)?( age)?( of)? (18|eighteen)\b")
+_UNDER_AGE = re.compile(r"\b(younger than|under|below|less than)( the)?(( age)?( of)? (18|eighteen)| (minimum )?(legal |working )+age| minimum age)\b")
 #: "... do not mention your current salary": not what is asked.
 _DO_NOT_SAY = re.compile(r"[,;(]?\s*(and |but )?(please )?(do not|don['’]?t|never|without) (mention|includ\w*|state|provid\w*|shar\w*|giv\w*|disclos\w*|enter\w*|add\w*)[^.?!)]*", re.I)
 
@@ -2787,7 +2839,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
             # The saved answer isn't one of this field's options ("360000" saved over a Yes/No
             # "ECTC upto 32LPA"): it steps aside and the rules answer (#290).
             asked = None
-        if asked is not None and asked.get("by") == "llm" and key in ("skill_experience", "can_do_job", "contract_staff"):
+        if asked is not None and asked.get("by") == "llm" and key in ("skill_experience", "can_do_job", "contract_staff", "degree"):
             asked = None  # the operator's rule for every such question, before the AI's one-off guess
         if asked is not None and not f.get("options") and not _says_enough(question, asked["answer"], asked, asked_score):
             asked = None

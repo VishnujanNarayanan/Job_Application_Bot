@@ -170,20 +170,50 @@ def wait_filled(page, limit_s: float | None = None, quiet_s: float = 2.5, after:
     waiting for those to stop sat out the whole limit on every page (HCLTech, 2026-12-16)."""
     limit_s = float(limit_s if limit_s is not None else cfg().get("fill_wait_seconds", 45))
     start = time.monotonic()
-    last, since = None, time.monotonic()
-    while time.monotonic() - start < limit_s:
+    last, since, asking = None, time.monotonic(), False
+    # Past the limit only while the userscript is still getting on with the answers (its "beat" moved
+    # in the last seconds, or it waits for the endpoint's reply): a page left early goes out with what
+    # the site remembered (Ecolab, 2026-12-25). Never past three times the limit.
+    while (gone := time.monotonic() - start) < limit_s or (gone < 3 * limit_s and (asking or time.monotonic() - since < 6)):
         try:
-            busy, passes = page.evaluate("() => [!!window.__jabBusy, window.__jabPasses || 0]")
-            sig = page.evaluate(_VALUES_SIG_JS)
+            busy, passes, asking, beat = page.evaluate(
+                "() => [!!window.__jabBusy, window.__jabPasses || 0, !!window.__jabAsking, window.__jabBeat || 0]")
+            sig = (page.evaluate(_VALUES_SIG_JS), beat)
         except Exception:  # noqa: BLE001 - the page is navigating
-            busy, passes, sig = True, 0, None
-        if sig != last:
+            busy, passes, asking, sig = True, 0, False, None
+        if sig != last or asking:
             last, since = sig, time.monotonic()
         # Settled: nothing changed for quiet_s after a pass; a userscript still "busy" (waiting on a
-        # list that never opens) holds it only 6 s more.
-        elif passes >= max(1, after + 1) and time.monotonic() - since >= quiet_s + (6 if busy else 0):
+        # list that never opens) holds it only 10 s more (one box's own time, FIELD_BUDGET_MS, is 8).
+        elif passes >= max(1, after + 1) and time.monotonic() - since >= quiet_s + (10 if busy else 0):
             return
         time.sleep(0.25)
+
+
+def answers_in(page, quiet_s: float = 1.6, limit_s: float = 120.0, stuck_s: float = 12.0) -> bool:
+    """Until the userscript is at rest: no pass under way for ``quiet_s`` (it looks at a page 0.9 s after
+    that last changed). A first look before the form was drawn found nothing to fill and counted as
+    done: Next was pressed 5 s before the answers came, over what the site remembered (Ecolab,
+    2026-12-25). A pass that gets nowhere for ``stuck_s`` (a list that never opens) is not waited for.
+    Returns whether a pass was met."""
+    start = calm = moved = time.monotonic()
+    last, met = None, False
+    while time.monotonic() - start < limit_s:
+        try:
+            busy, asking, beat = page.evaluate("() => [!!window.__jabBusy, !!window.__jabAsking, window.__jabBeat || 0]")
+        except Exception:  # noqa: BLE001 - the page is navigating
+            return met
+        now = time.monotonic()
+        if beat != last or asking:
+            last, moved = beat, now
+        if busy:
+            met, calm = True, now
+            if now - moved >= stuck_s:
+                return met
+        elif now - calm >= quiet_s:
+            return met
+        time.sleep(0.2)
+    return met
 
 
 def problems(page) -> list[str]:
@@ -2705,6 +2735,42 @@ def _same_skill(a: str, b: str) -> bool:
     return x == y or bool(set(x) - _SKILL_EXTRAS) and set(x) - _SKILL_EXTRAS == set(y) - _SKILL_EXTRAS
 
 
+def wd_source(page, job_id: str, log) -> str | None:
+    """The "How Did You Hear About Us?" box read once more before the page is left. When it holds a source
+    that is not the answer (the site's own memory of the last application), it is put right with real clicks.
+    Returns the false source still there, None when all is well."""
+    wrong = None
+    for _ in range(3):
+        try:
+            wrong = page.evaluate("() => window.__jabSourceWrong ? window.__jabSourceWrong() : null")
+        except Exception:  # noqa: BLE001 - the page is navigating
+            return None
+        if not wrong:
+            return None
+        log.info("atsapply_source_wrong", job_id=job_id, held=wrong["held"][:80], want=wrong["want"][:80])
+        try:
+            if wrong["prompt"]:
+                box = page.locator('[data-automation-id="multiselectInputContainer"]:has([id="source--source"])').first
+                box.locator('[data-automation-id="DELETE_charm"]').first.click(timeout=4000)
+                page.wait_for_timeout(600)
+                done = page.evaluate("() => window.__jabPasses || 0")
+                page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
+                wait_filled(page, after=done)
+            else:
+                page.keyboard.press("Escape")
+                page.locator('[id="source--source"]').first.click(timeout=4000)
+                page.get_by_role("option", name=wrong["want"], exact=True).first.click(timeout=5000)
+                page.wait_for_timeout(500)
+        except Exception as exc:  # noqa: BLE001 - looked at again
+            log.info("atsapply_source_click_failed", job_id=job_id, error=str(exc)[:160])
+            page.wait_for_timeout(800)
+    try:
+        wrong = page.evaluate("() => window.__jabSourceWrong ? window.__jabSourceWrong() : null")
+    except Exception:  # noqa: BLE001
+        return None
+    return wrong["held"] if wrong else None
+
+
 def wd_skills(page, job: dict, log) -> list[str]:
     """Workday's Skills box when the company requires one ("Type to Add Skills", Genpact,
     2026-12-24: left empty, the step refused): the advert's skills the operator's bullets name,
@@ -3018,6 +3084,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 return _fail(page, job, "resume", "skipped", "the tailored resume did not upload", [got[1]])
             if got and not (got[0] == "unread" and note.get("resume")):  # a step seen again keeps its first word
                 note["resume"] = " ".join(got) if got[0] == "attached" else got[0]
+        answers_in(page)
         if problems(page) + empty_required(page):
             # A form that redraws itself after the upload (Workable reads the resume, Greenhouse
             # reveals follow-ups) can be caught mid-change: let the userscript's next pass settle
@@ -3132,6 +3199,10 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 if nxt is not None or find_button(page, site.submit) is not None:
                     break
                 time.sleep(0.75)
+        if workday and answers_in(page) and problems(page) + empty_required(page):
+            wait_filled(page, limit_s=20, quiet_s=4)  # the page changed after it was judged
+        if workday and (false := wd_source(page, job_id, log)):
+            return _fail(page, job, "source", "error", f"the source box kept a false answer: {false[:80]}")
         if workday:
             wd_settle(page, limit_s=10)
             lost = page.evaluate("() => window.__jabRetype ? window.__jabRetype() : 0")

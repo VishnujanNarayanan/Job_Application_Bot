@@ -267,6 +267,11 @@ def _wd(n: str) -> dict:
     return dict(JOB, job_id=f"workday-{n}", site="ats:workday")
 
 
+@pytest.fixture(autouse=True)
+def _made_up_companies_are_tested_ones(monkeypatch) -> None:
+    monkeypatch.setattr(runner.sites, "untested_workday", lambda *a: False)
+
+
 def test_a_job_whose_page_reads_as_down_gives_way_to_the_others(sent, monkeypatch) -> None:
     monkeypatch.setattr(runner, "candidates", lambda tried, waiting: [j for j in (_wd("a"), _wd("b")) if j["job_id"] not in tried])
     state: dict = {}
