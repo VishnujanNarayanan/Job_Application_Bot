@@ -183,3 +183,17 @@ def test_this_runs_answer_fills_only_what_has_no_answer(monkeypatch):
     fields = [{"ref": "a", "type": "text"}, {"ref": "b", "type": "text"}, {"ref": "c", "type": "select", "options": ["Goa"]}]
     got = json.loads(apply._forward_ats({"url": "http://x/autofill/match", "data": json.dumps({"fields": fields})})["text"])["decisions"]
     assert [(d["action"], d.get("value")) for d in got] == [("fill", "Pune"), ("fill", "Delhi"), ("unknown", None)]
+
+
+@pytest.mark.parametrize("again, stuck", [([], []), ([{"question": "Notice board size?"}], ["Notice board size?"])])
+def test_a_components_answer_is_checked_by_reading_the_form_again(monkeypatch, again, stuck):
+    """SmartRecruiters and SuccessFactors draw their own fields: filled by the second reading."""
+    class Page:
+        def evaluate(self, js, arg=None):
+            return [] if "__jabShows" in js else 0
+
+    monkeypatch.setattr(apply, "wait_filled", lambda page, after=0: None)
+    asked = {"question": "Notice board size?", "answer": None, "component": True, "ai_answer": "Large"}
+    kept = {"question": "Open to travel?", "answer": "Yes", "doubt": True}
+    out = apply.put_answers(Page(), "j", [asked, kept], lambda: again, Log())
+    assert [d["question"] for d in out] == stuck and all("Large" in d["note"] for d in out)

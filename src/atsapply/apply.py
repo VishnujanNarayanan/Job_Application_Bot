@@ -2756,6 +2756,64 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
     return done
 
 
+def _holds(shown, want) -> bool:
+    """A box shows this answer: the same words, or the site's longer form of it ("Pune" picked as
+    "Pune, Maharashtra, India"); several picks, exactly those."""
+    from src.autofill.matcher import norm
+
+    got = {norm(str(x)) for x in (shown if isinstance(shown, list) else [shown])} - {""}
+    asked = {norm(str(x)) for x in (want if isinstance(want, list) else [want])} - {""}
+    if not got or not asked:
+        # An empty box, or words norm() leaves nothing of (another script): compared as they are.
+        return bool(shown) and str(shown).strip() == str(want).strip()
+    if got == asked:
+        return True
+    if len(got) != 1 or len(asked) != 1:
+        return False
+    g, a = got.pop(), asked.pop()
+    if re.fullmatch(r"\d+( \d+)*", a) or re.fullmatch(r"\d+( \d+)*", g):  # "1" is not "1 5", nor "10"; "15" is "15 days"
+        return bool(re.fullmatch(rf"{re.escape(g)} [a-z ]+", a) or re.fullmatch(rf"{re.escape(a)} [a-z ]+", g))
+    return g.startswith(a + " ")
+
+
+def put_answers(page, job_id: str, answered: list[dict], read_again, log) -> list[dict]:
+    """The AI's answers into their boxes, over the bot's own guess where it had made one (a filled
+    box is otherwise left alone: the answer was saved and the guess was sent). Each box is then
+    read: returns the questions whose box does not hold the answer, to be asked. ``read_again``
+    reads and fills SmartRecruiters' and SuccessFactors' own components, returning what they still
+    ask; their asks carry "component"."""
+    mine = [d for d in answered if "ai_answer" in d]  # a doubt is in its box already
+    given = [{"question": d.get("question") or "", "value": d["ai_answer"], "at": d.get("at") or 0}
+             for d in mine if not d.get("component")]
+    out: list[dict] = []
+    for look in range(2):  # a pick still under way, or lost to a redraw: once more
+        done = page.evaluate("() => window.__jabPasses || 0")
+        page.evaluate("(a) => window.__jabRescan && window.__jabRescan(true, a)", given)
+        wait_filled(page, after=done)
+        shown = page.evaluate("(a) => window.__jabShows ? window.__jabShows(a) : a.map(() => [])", given)
+        out = []
+        for g, d, boxes in zip(given, [d for d in mine if not d.get("component")], shown, strict=True):
+            # On the page no more: nothing to ask, unless a guess went in there.
+            if not all(_holds(b, g["value"]) for b in boxes) or (not boxes and d.get("answer") is not None):
+                out.append(d)
+        if not out:
+            break
+    # Answered and in: a form drawn in one page (Workday) keeps its list from step to step.
+    left = [d.get("question") for d in out]
+    page.evaluate("(qs) => { window.__jabFallbacks = (window.__jabFallbacks || []).filter((x) => !qs.includes(x.question)); }",
+                  [g["question"] for g in given if g["question"] not in left])
+    parts = [d for d in mine if d.get("component")]
+    if parts:
+        still = {_asked_as(d.get("question") or "") for d in read_again()}
+        out += [d for d in parts if _asked_as(d.get("question") or "") in still]
+    for d in out:
+        said = ", ".join(map(str, d["ai_answer"])) if isinstance(d["ai_answer"], list) else str(d["ai_answer"])
+        log.info("atsapply_answer_not_in", job_id=job_id, question=(d.get("question") or "")[:120], answer=said[:80])
+        # With a note it goes to the operator as a box that can't be filled, not to the AI again.
+        d["answer"], d["note"] = d["ai_answer"], f"The answer “{said[:80]}” didn't go into the form's box"
+    return out
+
+
 #: Most pages a form in steps may have before its Submit.
 MAX_STEPS = 5
 NEXT = re.compile(r"^\s*(next|continue|next step|save and continue|save & continue|proceed)\s*$", re.I)
@@ -2878,11 +2936,12 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             time.sleep(3)
             wait_filled(page, limit_s=20, quiet_s=4)
         fallbacks = page.evaluate("() => window.__jabFallbacks || []")
-        if sites.kind(job["site"]) in ("smartrecruiters", "successfactors"):
+        read_parts = {"smartrecruiters": smartrecruiters_questions,
+                      "successfactors": successfactors_questions}.get(sites.kind(job["site"]))
+        if read_parts:
             # Its question components: read and filled here; the userscript saw them without words.
             fallbacks = [d for d in fallbacks if (d.get("question") or "").strip()]
-            extra = (smartrecruiters_questions if sites.kind(job["site"]) == "smartrecruiters"
-                     else successfactors_questions)(page, job_id, log)
+            extra = [dict(d, component=True) for d in read_parts(page, job_id, log)]
             seen = {(d.get("question") or "").strip().lower() for d in extra}
             fallbacks = [d for d in fallbacks if (d.get("question") or "").strip().lower() not in seen]
             fallbacks += [d for d in extra if not d.get("doubt")]
@@ -2918,16 +2977,16 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             answered = ai_answer(asks, job, page.url, log)
             if answered:
                 # The boxes asked about were seen already: looked at again, now with an answer
-                # (JLL 2026-12-18: answered, saved, and left empty).
-                done = page.evaluate("() => window.__jabPasses || 0")
-                page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
-                wait_filled(page, after=done)
+                # (JLL 2026-12-18: answered, saved, and left empty). A question leaves the asks
+                # only once its box holds the answer.
+                stuck = put_answers(page, job_id, answered, lambda: [
+                    d for d in read_parts(page, job_id, log) if not d.get("doubt")] if read_parts else [], log)
                 doubts = [d for d in doubts if not _is_essay(d)]
                 fallbacks = [d for d in page.evaluate("() => window.__jabFallbacks || []")
-                             if (d.get("question") or "").strip()] if sites.kind(job["site"]) not in (
-                                 "smartrecruiters", "successfactors") else [d for d in fallbacks if d not in answered]
+                             if (d.get("question") or "").strip()] if not read_parts \
+                    else [d for d in fallbacks if d not in answered]
                 asks = [d for d in (fallbacks if bool(cfg().get("ask_unknown", True)) else []) + doubts
-                        if (d.get("question") or "").strip().lower() not in {(x.get("question") or "").strip().lower() for x in answered}]
+                        if (d.get("question") or "").strip().lower() not in {(x.get("question") or "").strip().lower() for x in answered}] + stuck
             else:
                 asks = [d for d in asks if not d.get("doubt") or _is_essay(d)]
         if asks:

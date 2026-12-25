@@ -2338,7 +2338,9 @@
         window.__jabFallbacks.push({ question: decision.question || '', answer: String(fb),
           type: r.ftype || r.kind || '', options: (r.options || (r.radios ? r.radios.map((x) => optText(x)) : [])).slice(0, 20),
           all_options: (r.options || []).slice(0, 400), section: sectionOf(r.els[0]), at: fieldNo(r.els[0]) });
-        return apply(Object.assign({}, decision, { action: 'review', value: fb, fallback: true }), resume);
+        await apply(Object.assign({}, decision, { action: 'review', value: fb, fallback: true }), resume);
+        r.guessed = readValue(r);  // what the guess left in the box (putAnswers)
+        return;
       }
     }
     if (a === 'unknown') {
@@ -2455,11 +2457,50 @@
     } catch (e) { /* no recipe: the generic scan alone */ }
   }
 
+  // The bots: boxes this script only guessed at, whose question now has an answer ({question,
+  // value, at}, see __jabRescan). A scan leaves a filled box alone, so the answer is put in here,
+  // and only over the guess itself: a box holding anything else was filled by someone.
+  let answers = [];
+  const sameValue = (a, b) => JSON.stringify([].concat(a)) === JSON.stringify([].concat(b));
+  const boxesOf = (a) => {
+    const here = [...refs.values()].filter((r) => r.els[0] && r.els[0].isConnected
+      && ((r.decision && r.decision.question) || '') === a.question);
+    const own = here.filter((r) => a.at && fieldNos.get(r.els[0]) === a.at);
+    return own.length ? own : here;
+  };
+  async function putAnswers() {
+    const todo = answers;
+    answers = [];
+    for (const a of todo) {
+      for (const r of boxesOf(a)) {
+        const now = readValue(r);
+        if (isEmpty(now) || isEmpty(r.guessed) || !sameValue(now, r.guessed)) continue;
+        const want = new Set([].concat(a.value).map((v) => n(String(v))));
+        if (r.kind === 'checkbox_group') r.els.forEach((x) => { if (x.checked && !want.has(n(optionLabel(x)))) x.click(); });
+        if (r.kind === 'ariachecks') r.chips.forEach((x) => { if (ariaChecked(x) && !want.has(n(optText(x)))) x.click(); });
+        FORMS.delete(r.els[0]);  // the forms of the guess ("15 days", "15") are not the answer's
+        const d = Object.assign({}, r.decision, { action: 'fill', value: a.value, alts: [], source: 'run:llm' });
+        try { await apply(d, null); } catch (e) { /* __jabShows tells what the box holds */ }
+        const then = readValue(r);
+        if (!sameValue(then, now)) { r.decision = d; r.filled = isEmpty(then) ? null : then; r.guessed = ''; }
+      }
+    }
+  }
+  // What the boxes of each question show now, for the bot to check an answer went in ([] when the
+  // question is on the page no more). A box the site drew again is read by its label.
+  window.__jabShows = (asks) => asks.map((a) => {
+    const seen = boxesOf(a).map((r) => { try { return readValue(r); } catch (e) { return ''; } });
+    if (seen.length) return seen;
+    return keptAsHad.filter((x) => x.isConnected && clean(labelOf(x) || '') === a.question)
+      .map((x) => (x.tagName === 'SELECT' ? selectedText(x) : NATIVE.test(x.tagName) && x.tagName !== 'BUTTON' ? clean(x.value) : shownText(x)));
+  });
+
   async function pass() {
     if (busy) { again = true; return; }  // one more pass once this one ends: the page changed under it
     busy = true;
     window.__jabBusy = true;
     try {
+      if (answers.length) await putAnswers();
       await loadRecipe();
       const fields = scan();
       if (!fields.length) { coverage(); if (totals.unseen) say(summary()); return; }
@@ -2542,7 +2583,9 @@
   // The bot asks for a pass over a step drawn in place (Workday's pages).
   // ``empties``: every required field still empty is looked at again, even one taken as done
   // (a draft's How Did You Hear looked answered; Workday refused the step, JLL 2026-12-18).
-  window.__jabRescan = (empties) => {
+  // ``given``: answers for the boxes this script only guessed at (putAnswers).
+  window.__jabRescan = (empties, given) => {
+    if (given && given.length) answers = answers.concat(given);
     if (empties) {
       // Taken as answered when first seen: looked at again if it is empty now.
       for (let i = keptAsHad.length - 1; i >= 0; i--) {
