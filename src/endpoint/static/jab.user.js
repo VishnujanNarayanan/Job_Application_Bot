@@ -746,13 +746,26 @@
     return boxKeys.get(box);
   }
 
-  const HONEYPOT_WORDS = /for robots only|if you.?re (a )?human|leave (this )?(field )?(blank|empty)|do not (fill|enter|complete) (this|if)/i;
+  // A trap's words speak to a robot or a human. "Leave blank if none" / "Do not fill this if you are a
+  // fresher" are instructions to an applicant: the box is filled or asked.
+  const HONEYPOT_WORDS = new RegExp([
+    /\b(ro)?bots? only\b/,
+    /\bif you.?re (an? )?human\b/,
+    /\b(leave|ignore|skip|do not (fill|enter|complete)|don.?t (fill|enter|complete))\b.{0,80}\bif you (are|aren.?t) (not )?(an? )?(real )?(human|person|(ro)?bot)\b/,
+    /\bif you (are|aren.?t) (not )?(an? )?(real )?(human|person|(ro)?bot)\b.{0,30}\b(leave|ignore|skip|do not (fill|enter|complete)|don.?t (fill|enter|complete))\b/,
+    /\b(humans?|real (people|persons?|users?)|human (users?|applicants?|visitors?)) (should|must|please|do not|don.?t|leave|ignore|skip)\b/,
+    /\b(leave|do not (fill|enter|complete)|don.?t (fill|enter|complete))\b.{0,80}\b(trap|catch|stop|prevent|detect|block|deter|fool)\w* .{0,20}\b((ro)?bots?|spam\w*)\b/,
+    /\b(trap|catch|stop|prevent|detect|block|deter|fool)\w* .{0,20}\b((ro)?bots?|spam\w*)\b.{0,80}\b(leave|do not (fill|enter|complete)|don.?t (fill|enter|complete))\b/,
+  ].map((r) => r.source).join('|'), 'i');
+  // The whole label, with no condition: a box that asks for nothing.
+  const HONEYPOT_BARE = /^\W*(please )?(leave|keep) (this )?(field |box |input )?(blank|empty)\W*$/i;
   function honeypot(el) {
     if (/beecatcher|honeypot|hpot/i.test((el.getAttribute('data-automation-id') || '') + ' ' + (el.className || '') + ' ' + (el.id || ''))) return true;
     // Only the field's own small box: a whole form holding the trap's words is not a trap.
     const box = el.closest('[data-automation-id^="formField"]') || el.parentElement;
     const own = box && textOf(box).length <= 250 ? textOf(box) : '';
-    return HONEYPOT_WORDS.test((el.getAttribute('aria-label') || '') + ' ' + (el.labels && el.labels[0] ? textOf(el.labels[0]) : '') + ' ' + own);
+    const said = [el.getAttribute('aria-label') || '', el.labels && el.labels[0] ? textOf(el.labels[0]) : '', own];
+    return HONEYPOT_WORDS.test(said.join(' ')) || said.some((t) => HONEYPOT_BARE.test(t));
   }
 
   function scan() {
