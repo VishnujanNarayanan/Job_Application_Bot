@@ -1138,6 +1138,36 @@
     fire(el, 'blur');
   }
 
+  // A text box that shows its answer while Workday's own copy of the form has none: Philips' School
+  // was on the screen, and refused as "required and must have a value" (2026-12-25). Workday keeps
+  // the box's value attribute the same as its own copy, so an empty one gives it away. The box is
+  // emptied first: the same words put in again are no change, and the page would not hear them.
+  const retyped = new WeakMap();
+  const lostText = (el) => FORMS.has(el) && el.isConnected && !el.disabled && !!(el.value || '').trim()
+    && (el.getAttribute('value') === '' || (el.getAttribute('aria-invalid') === 'true'
+      && (el.getAttribute('aria-describedby') || '').split(/\s+/).some((id) => {
+        const e = id && document.getElementById(id);
+        return e && /required and must have a value/i.test(e.textContent);
+      })));
+  window.__jabRetype = async () => {
+    let count = 0;
+    if (!/(^|\.)myworkday(jobs|site)?\.com$/i.test(location.hostname)) return count;
+    for (const el of deepAll('input')) {
+      const tries = retyped.get(el) || 0;
+      if (tries >= 3 || !lostText(el)) continue;
+      retyped.set(el, tries + 1);
+      const text = el.value;
+      el.focus();
+      setNative(el, '');
+      fire(el, 'input');
+      await sleep(50);
+      typeInto(el, text);
+      await sleep(50);
+      count++;
+    }
+    return count;
+  };
+
   const n = (t) => clean(t).toLowerCase().replace(/[^a-z0-9+]+/g, ' ').trim();
 
   // The slow way, for fields that ignore a value set at once: one key at a time.
@@ -2502,6 +2532,7 @@
     try {
       if (answers.length) await putAnswers();
       await loadRecipe();
+      if (AUTO) await window.__jabRetype();
       const fields = scan();
       if (!fields.length) { coverage(); if (totals.unseen) say(summary()); return; }
       // The bots only: they answer unattended, so a list is read before anything is chosen.
