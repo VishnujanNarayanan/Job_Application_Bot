@@ -52,8 +52,10 @@ _OTHER_CURRENCY = re.compile(r"\b(usd|eur|gbp|aud|cad|sgd|aed|dollars?|euros?|po
 # Normalisation
 # ---------------------------------------------------------------------------
 
+@lru_cache(maxsize=100_000)
 def norm(text: str | None) -> str:
-    """Lower-case words only: "What is your Notice Period?*" -> "what is your notice period"."""
+    """Lower-case words only: "What is your Notice Period?*" -> "what is your notice period".
+    Remembered: one form asks this of the same few thousand saved wordings over and over."""
     # Accents folded first: "Résumé" is "resume", not "r sum" (Rippling's upload, #290).
     t = unicodedata.normalize("NFKD", text or "")
     t = "".join(c for c in t if not unicodedata.combining(c)).lower().replace("&", " and ")
@@ -62,6 +64,7 @@ def norm(text: str | None) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+@lru_cache(maxsize=50_000)
 def _content(text: str) -> frozenset[str]:
     return frozenset(w for w in norm(text).split() if w not in _STOP)
 
@@ -76,15 +79,21 @@ def _in_order(words: list[str], part: list[str]) -> bool:
     return n > 0 and any(words[i:i + n] == part for i in range(len(words) - n + 1))
 
 
-def _has_phrase(label: str, phrase: str) -> bool:
-    """Whole-word phrase in a normalised label; a trailing ``*`` matches a word prefix, a
-    leading ``^`` only the label's start ("^have you": a yes/no question, not "where have you")."""
+@lru_cache(maxsize=20_000)
+def _phrase_pattern(phrase: str) -> re.Pattern[str] | None:
     start = phrase.startswith("^")
     p = norm(phrase.lstrip("^").rstrip("*"))
     if not p:
-        return False
+        return None
     tail = r"\w*" if phrase.endswith("*") else r"\b"
-    return re.search(rf"{'^' if start else ''}\b{re.escape(p)}{tail}", label) is not None
+    return re.compile(rf"{'^' if start else ''}\b{re.escape(p)}{tail}")
+
+
+def _has_phrase(label: str, phrase: str) -> bool:
+    """Whole-word phrase in a normalised label; a trailing ``*`` matches a word prefix, a
+    leading ``^`` only the label's start ("^have you": a yes/no question, not "where have you")."""
+    pattern = _phrase_pattern(phrase)
+    return pattern is not None and pattern.search(label) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -1070,6 +1079,7 @@ def salary_option(options: list[str], lpa: float, side: str) -> str | None:
     return min(above, key=lambda ob: ob[1][0])[0] if above else None
 
 
+@lru_cache(maxsize=50_000)
 def pay_side(text: str) -> str | None:
     """Which salary a question asks for: "expected", "current", "both", or None (no salary).
     Expected and current are never swapped: a question naming one never gets the other."""
@@ -1101,6 +1111,11 @@ def mask_company(text: str, names: Any) -> str:
     and "employed by Envoy Global before?" are one question, answered once for every company.
     A word goes when it is one of a name's words, or (4+ letters) part of a name run together
     ("Envoy" in the slug "envoyglobalinc"); "Inc", "Ltd"... go with it."""
+    return _mask_company(text, tuple(str(n) for n in names or ()))
+
+
+@lru_cache(maxsize=50_000)
+def _mask_company(text: str, names: tuple[str, ...]) -> str:
     text = re.sub(r"\([^)]*\)", " ", text or "") or text  # as question_score reads it
     words = {w for n in names or () for w in norm(str(n)).split() if len(w) >= 3 and w not in _STOP}
     joined = [norm(str(n)).replace(" ", "") for n in names or ()]
@@ -1131,6 +1146,7 @@ def _yes_no_into_box(entry: dict[str, Any], question: str, options: Any) -> bool
     return norm(str(entry.get("answer") or "")) in _YES_NO and bool(_WH_ASK.search(norm(question)))
 
 
+@lru_cache(maxsize=50_000)
 def _unit_of(text: str) -> tuple[str, str]:
     """The currency and pay period a question names ("", "" when none): ("USD", "month")."""
     code = next((c for c, pat in _CURRENCY_OF if re.search(pat, text or "", re.I)), "")
