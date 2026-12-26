@@ -597,24 +597,30 @@ def _known_company(name: str, known: list[str]) -> bool:
     return bool(n) and any(n == k or (len(n) > 3 and (n in k or k in n)) for k in known)
 
 
-#: The form's entries copied from the LinkedIn profile that are open for editing: company, dates empty?
+#: The form's entries copied from the LinkedIn profile that are open for editing: company or school, dates
+#: empty?, and a school whose required Degree is empty while another education entry stays (Class 12 on
+#: the profile beside the B.Tech: Blumetra and TerraTern asked for its degree, 2026-12-26).
 _ENTRIES_JS = """(m) => [...m.querySelectorAll('button')].filter(b => /^\\s*delete (experience|education)\\s*$/i.test(b.innerText || '')).map((b, i) => {
         let box = b.parentElement;
         for (let k = 0; k < 8 && box && !box.querySelector('input'); k++) box = box.parentElement;
-        for (let k = 0; k < 8 && box && ![...box.querySelectorAll('input')].some(x => /company/i.test((x.labels && x.labels[0] && x.labels[0].innerText) || x.getAttribute('aria-label') || '')); k++) box = box.parentElement;
+        for (let k = 0; k < 8 && box && ![...box.querySelectorAll('input')].some(x => /company|school/i.test((x.labels && x.labels[0] && x.labels[0].innerText) || x.getAttribute('aria-label') || '')); k++) box = box.parentElement;
         const ins = box ? [...box.querySelectorAll('input')] : [];
         const lab = (x) => ((x.labels && x.labels[0] && x.labels[0].innerText) || x.getAttribute('aria-label') || '').trim();
-        const company = (ins.find(x => /^company/i.test(lab(x))) || {}).value || '';
+        const company = (ins.find(x => /^(company|school)/i.test(lab(x))) || {}).value || '';
         const sels = box ? [...box.querySelectorAll('select')] : [];
         const datesEmpty = sels.length > 0 && sels.some(s => s.selectedIndex <= 0 || /^(month|year)$/i.test((s.value || '').trim()));
-        return {i, company, datesEmpty};
+        const degree = ins.find(x => /^degree/i.test(lab(x)));
+        const others = [...m.querySelectorAll('button')].some(o => /^edit\\s+\\S/i.test(o.getAttribute('aria-label') || ''))
+            || [...m.querySelectorAll('input')].some(o => o !== degree && /^degree/i.test(lab(o)) && o.value.trim());
+        const noDegree = !!degree && !degree.value.trim() && (degree.required || /\\*/.test(lab(degree))) && others;
+        return {i, company, datesEmpty, noDegree};
     })"""
 
 
 def _dateless_left(modal) -> bool:
-    """Is a copied entry without dates still in the form (it couldn't be deleted)?"""
+    """Is a copied entry without dates, or a school without its degree, still in the form (it couldn't be deleted)?"""
     try:
-        return any(e["datesEmpty"] for e in modal.evaluate(_ENTRIES_JS))
+        return any(e["datesEmpty"] or e["noDegree"] for e in modal.evaluate(_ENTRIES_JS))
     except Exception:  # noqa: BLE001
         return False
 
@@ -650,7 +656,7 @@ def _remove_unknown_jobs(page, job_id: str, log) -> int:
             known = _profile_companies()
         # The operator's rule: a copied job without dates goes, whatever the company (the ones
         # LinkedIn has dates for stay). Filling it from the profile proved unreliable.
-        target = next((e for e in entries if e["datesEmpty"]), None)
+        target = next((e for e in entries if e["datesEmpty"] or e["noDegree"]), None)
         if target is None:
             break
         try:
@@ -856,7 +862,7 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
                 if _dateless_left(modal):
                     # Its empty dates are what LinkedIn wants: nothing to ask the operator ("From"
                     # held 17 jobs, 2026-12-16 to 26). The job is tried again.
-                    return _fail(page, job_id, "dateless", "error", "a profile entry without dates couldn't be deleted", problems, job_url)
+                    return _fail(page, job_id, "dateless", "error", "a profile entry without dates or degree couldn't be deleted", problems, job_url)
                 stuck = page.evaluate("() => window.__jabStuck ? window.__jabStuck() : []")
                 if stuck:
                     # Every form we have was rejected: ask the operator (the job waits).

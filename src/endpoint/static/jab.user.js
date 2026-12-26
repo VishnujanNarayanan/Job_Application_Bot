@@ -591,10 +591,10 @@
   }
 
   // "Work Experience 1", "Education 2": the repeated section a field sits in.
-  const SECTION = /^(work experience|experience|employment|education)\s*\d+/i;
+  const SECTION = /^(work (?:(?:or|and) other )?experience|experience|employment|education)\s*\d+/i;
   // A heading without a number ("Education", "Work experience"): its blocks are
   // numbered in the order they appear (an "Add another" repeats the block).
-  const SECTION_BARE = /^(work experience|professional experience|experience|employment( history)?|work history|education|academic( details| qualifications?)?|qualifications?)\b/i;
+  const SECTION_BARE = /^(work (?:(?:or|and) other )?experience|professional experience|experience|employment( history)?|work history|education|academic( details| qualifications?)?|qualifications?)\b/i;
   // Greenhouse names an entry's boxes by kind and number: employment "company-name-0",
   // "start-date-month-0", "current-role-0"; education "school--0", "degree--0", "end-year--0".
   // No heading says which section dates belong to, so the name does (#290).
@@ -1643,6 +1643,10 @@
   // scrolled through. ``find``: stop at that row, left in view to be pressed.
   const listScroller = () => [...document.querySelectorAll('[data-automation-id="activeListContainer"], [data-automation-id="activeListContainer"] *')]
     .find((e) => e.clientHeight > 20 && e.scrollHeight > e.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+  // Just opened, the list can stand 1 px high with its first rows only: Jabil's was read as "Network,
+  // Other Advertisement" of seven, "Website" among those missed (2026-12-26). Its rows are not all there yet.
+  const squashed = () => [...document.querySelectorAll('[data-automation-id="activeListContainer"]')]
+    .some((l) => l.clientHeight <= 20 && l.scrollHeight > l.clientHeight + 30);
   async function everyItem(find) {
     const seen = new Map();
     const take = () => {
@@ -1658,7 +1662,7 @@
       const n0 = seen.size;
       await sleep(80);
       hit = take();
-      quiet = seen.size === n0 ? quiet + 1 : 0;
+      quiet = seen.size === n0 && !squashed() ? quiet + 1 : 0;
     }
     const box = !hit && listScroller();
     if (box) {
@@ -1703,7 +1707,11 @@
       if (!cat) {
         await topUp();
         cat = st.top.find((t) => t.category && !st.done.has(t.label));
-        if (!cat) break;
+        if (!cat) {
+          // Still squashed: more rows are to come. Closed, and opened again by the next pass, a few times.
+          if (squashed() && (st.squashed = (st.squashed || 0) + 1) <= 6) return { tree: st.tree, whole: false };
+          break;
+        }
       }
       if (Date.now() >= deadline - 600) return { tree: st.tree, whole: false };
       const item = await everyItem(cat.label);
@@ -1865,6 +1873,12 @@
       if (chosen()) { close(); return true; }
       setNative(el, '');
       fire(el, 'input');
+    }
+    // A category shown now that the tree lacks: it was read before the list was all there. Read on.
+    if (el.__jabTree && (el.__jabReread || 0) < 3 && (await everyItem())
+      .some((x) => x.category && !el.__jabTree.some((t) => t.path[0] === x.label))) {
+      el.__jabReread = (el.__jabReread || 0) + 1;
+      el.__jabTree = null;
     }
     // Read whole only a list of categories: a flat one (a Field of Study's hundreds) is searched.
     const read = el.__jabTree ? { tree: el.__jabTree, whole: true }

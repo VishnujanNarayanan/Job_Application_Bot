@@ -899,7 +899,7 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "permit_fact"
     # "Citizenship Status" (Medline), "Please indicate your citizenship (please select "Citizen" under
     # respective country ...)" (Intel, 2026-12-24): Workday's own list, "Citizen (India)" / "Non Citizen (India)".
-    if re.fullmatch(r"(please (indicate|select|confirm) )?(your )?citizenship (status|please select citizen .*)", glab):
+    if re.fullmatch(r"(please (indicate|select|confirm|specify|provide|state|enter) )?(your )?citizenship (status|please select citizen .*)", glab):
         return "citizen_status_fact"
     # "Work Authorization Country" (Wipro): a country, not the yes/no "are you authorised" (2026-12-16).
     if re.fullmatch(r"(work |employment )?authori[sz]ation country|country of (work |employment )?authori[sz]ation", glab):
@@ -1613,10 +1613,17 @@ def _ym_text(ym: tuple[int, int | None] | None, part: str | None, f: dict[str, A
     return f"{month:02d}/{year}" if month else str(year)
 
 
-_SECTION = re.compile(r"^(work experience|experience|employment|education) (\d+)")
+#: "Work or Other Experience 1" is Jabil's (2026-12-26).
+_SECTION = re.compile(r"^(work (?:(?:or|and) other )?experience|experience|employment|education) (\d+)")
 
 
 _DATE_WORDS = {"month", "year", "from", "to", "start", "end", "date", "mm", "yyyy", "dates"}
+
+
+def bare_date_box(label: str) -> bool:
+    """"To month": a date box with nothing said of whose date it is."""
+    words = set(norm(label).split())
+    return bool(words) and words <= _DATE_WORDS
 
 
 def _as_entry_field(f: dict[str, Any], v: dict[str, Any]) -> dict[str, Any]:

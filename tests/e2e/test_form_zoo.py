@@ -11,12 +11,14 @@ A failure here means a change broke a design that used to work.
 from __future__ import annotations
 
 import pytest
+import structlog
 
 pytest.importorskip("playwright.sync_api")
 
 from playwright.sync_api import Error as PlaywrightError  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
+from src.atsapply.apply import wd_source  # noqa: E402
 from tests.e2e.harness import RESUME_NAME, Zoo, chromium_executable  # noqa: E402
 
 
@@ -66,6 +68,15 @@ def test_workday(zoo) -> None:
     assert (v("#gpa"), v("#efy"), v("#ely")) == ("8.1", "2021", "2025")
     assert v("#rf") == RESUME_NAME
     no_errors(page)
+
+
+def test_a_work_section_by_a_longer_name_is_the_job_entry(zoo) -> None:
+    """Jabil's "Work or Other Experience 1" (2026-12-26): its date boxes were read as loose questions, and
+    the AI answered "To month" with the wanted pay."""
+    page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually?section=other", "workday.html")
+    v = lambda sel: zoo.value(page, sel)  # noqa: E731
+    assert (v("#jt"), v("#co"), v("#cw")) == ("Data Engineer", "Acme Analytics", True)
+    assert (v("#sm"), v("#sy"), v("#em"), v("#ey")) == ("06", "2025", "", "")
 
 
 def test_workday_questionnaire_and_one_resume(zoo) -> None:
@@ -437,6 +448,21 @@ def test_a_list_drawn_bit_by_bit_is_read_whole(zoo) -> None:
     zoo.settle(page, 9000)
     chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
     assert chips == ["Citi Careers Site"], page.evaluate("() => window.__jabPromptTrace")
+
+
+def test_a_list_squashed_when_it_opens_is_read_once_it_is_all_there(zoo) -> None:
+    """Jabil (2026-12-26): the first openings stood 1 px high with two rows of seven. That was kept as the
+    whole list, and a search for "career" picked "Amazon Career Choice" again and again."""
+    zoo.job = {"found": True, "company": "Acme", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+    page = zoo.open("https://acme.wd5.myworkdayjobs.com/en-US/2/job/x/apply/applyManually?tree=jabil", "workday_questions.html",
+                    auto={"jobId": "job-1", "noFiles": True})
+    for _ in range(40):  # read over several passes
+        page.wait_for_timeout(500)
+        if page.locator("#srcbox [data-automation-id=selectedItem]").count():
+            break
+    assert wd_source(page, "job-1", structlog.get_logger()) is None, page.evaluate("() => window.__jabPromptTrace")
+    chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
+    assert chips == ["Acme Website"], page.evaluate("() => window.__jabPromptTrace")
 
 
 def test_a_list_showing_few_choices_is_searched_for_more(zoo) -> None:

@@ -2671,7 +2671,7 @@ def wd_open_sections(page, log, job_id: str) -> bool:
     "Education: No Response", 2026-12-18). Each empty one gets one entry opened for the userscript
     to fill. True when one was opened."""
     opened = False
-    for title in ("Work Experience", "Education"):
+    for title in ("Work (?:(?:or|and) Other )?Experience", "Education"):
         group = page.locator("[role=group][aria-labelledby]").filter(
             has=page.locator("h4", has_text=re.compile(rf"^\s*{title}\s*$", re.I)))
         if not group.count():
@@ -2690,7 +2690,7 @@ def wd_open_sections(page, log, job_id: str) -> bool:
             group.locator("input").first.wait_for(timeout=8000)
         except Exception:  # noqa: BLE001
             pass
-        log.info("atsapply_workday_section_opened", job_id=job_id, section=title)
+        log.info("atsapply_workday_section_opened", job_id=job_id, section=(group.locator("h4").first.text_content() or "").strip())
         opened = True
     return opened
 
@@ -2875,6 +2875,7 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
     job named no place, would answer for a job abroad. Returns the asks answered."""
     from src.autoapply import drafts
     from src.autofill.learn import record_submission
+    from src.autofill.matcher import bare_date_box
 
     done, rows = [], []
     for d in asks:
@@ -2890,6 +2891,10 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
         if d.get("doubt") and d.get("answer") not in (None, "", []):
             done.append(d)
             log.info("atsapply_doubt_kept", job_id=job["job_id"], question=question[:120], answer=str(d["answer"])[:80])
+            continue
+        if bare_date_box(question):
+            # Whose date is not said: the AI answered Jabil's "To month" with the wanted pay (2026-12-26).
+            log.info("atsapply_ai_skipped", job_id=job["job_id"], question=question[:120], kind="date", options=[], type=q["type"])
             continue
         got = drafts.draft(q, job)  # k None: only from a saved fact (known_facts)
         answer = got.get("answer") if got else None

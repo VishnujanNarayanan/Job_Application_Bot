@@ -247,3 +247,21 @@ def test_a_dateless_entry_goes_though_the_click_cannot_get_through(browser, monk
     assert linkedin._remove_unknown_jobs(page, "j", structlog.get_logger()) == (1 if confirms else 0)
     assert linkedin._dateless_left(linkedin._modal(page)) is not confirms  # left in: the step fails, nothing is asked
     page.close()
+
+
+@pytest.mark.parametrize("degree,other,goes", [("", "B.Tech", True), ("Class XII", "B.Tech", False), ("", "", False)])
+def test_a_school_without_its_required_degree_goes_when_another_stays(browser, degree, other, goes) -> None:  # noqa: F811
+    """Class 12 on the profile has dates but no degree, and "Degree" was asked of the operator (Blumetra,
+    TerraTern, 2026-12-26). The only education entry is never removed."""
+    page = browser.new_page()
+    edit = '<button type="button" aria-label="Edit Acme University">e</button>' if other else ""
+    page.set_content(f"""<dialog open>{edit}<div id="e"><label for="s">School*</label><input id="s" required value="Acme School">
+      <label for="g">Degree*</label><input id="g" required value="{degree}">
+      <select><option>Month</option><option selected>June</option></select><select><option>Year</option><option selected>2019</option></select>
+      <button type="button" id="d">Delete education</button></div></dialog>
+      <script>d.onclick = () => {{ const b = document.createElement('button'); b.textContent = 'Remove';
+        b.onclick = () => {{ e.remove(); b.remove(); }}; document.body.append(b); }}</script>""")
+    assert linkedin._dateless_left(linkedin._modal(page)) is goes
+    assert linkedin._remove_unknown_jobs(page, "j", structlog.get_logger()) == int(goes)
+    assert page.locator("#s").count() == int(not goes)
+    page.close()
