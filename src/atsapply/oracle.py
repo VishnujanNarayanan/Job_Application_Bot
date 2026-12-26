@@ -198,9 +198,19 @@ def enter_code(page, company: str, asked: datetime) -> bool:
 
 # --- the fields -----------------------------------------------------------------------------------
 
+#: "Please provide a response" is no question: the text above it is (Goldman Sachs, 2026-12-26).
+_WHOLE_JS = """const whole = (row, words) => {
+  if (!/^please (provide|select|choose|enter|give|pick)( an?| your| the| one)?( (response|answer|option|value))?\\W*$/i.test(words)) return words;
+  for (let e = row; e && e !== document.body; e = e.parentElement)
+    for (let p = e.previousElementSibling; p; p = p.previousElementSibling) {
+      const said = (p.textContent || '').replace(/\\s+/g, ' ').trim();
+      if (said) return p.querySelector('input, select, textarea, button') ? words : said.slice(0, 1500) + ' ' + words;
+    }
+  return words; };"""
+
 #: Every list, button choice, multi-select and date on this step, in page order. The phone's country
 #: code is part of its number, and a tile's own small form is filled by the step that opened it.
-_ROWS_JS = """(own) => { const vis = (e) => !!(e.offsetWidth || e.offsetHeight), tx = (e) => ((e && e.textContent) || '').replace(/\\s+/g, ' ').trim();
+_ROWS_JS = """(own) => { """ + _WHOLE_JS + """ const vis = (e) => !!(e.offsetWidth || e.offsetHeight), tx = (e) => ((e && e.textContent) || '').replace(/\\s+/g, ' ').trim();
   const out = [];
   document.querySelectorAll('[data-jab-ora]').forEach((e) => e.removeAttribute('data-jab-ora'));  // an old mark named another row
   (own ? document.querySelector('[data-jab-entry]') : document).querySelectorAll('.input-row').forEach((row) => {
@@ -210,11 +220,12 @@ _ROWS_JS = """(own) => { const vis = (e) => !!(e.offsetWidth || e.offsetHeight),
     const tick = row.querySelector('input[type=checkbox]'), plain = row.querySelector('input:not([type=checkbox]):not([type=file]), textarea');
     if (!date && !pills && !multi && !list && !(own && (tick || plain))) return;
     const label = row.querySelector('.input-row__label'), words = tx(label && (label.querySelector('.input-row__linebreak') || label)) || (row.getAttribute('aria-label') || '') || (row.querySelector('input[type=checkbox]') ? tx(row) : '');
+    const asked = whole(row, words);
     const boxes = [...row.querySelectorAll('input[role=combobox], input.cx-select-input, input.cx-multi-select-input')].filter(vis);
     const kind = date ? 'date' : multi ? 'multiselect' : pills ? (pills.getAttribute('role') === 'list' ? 'button group' : 'buttons') : list ? 'list' : tick ? 'tick' : 'text';
     const block = row.closest('.apply-flow-block'), chosen = [...row.querySelectorAll('.cx-select-pill-section--selected')].map(tx);
     row.setAttribute('data-jab-ora', String(out.length));
-    out.push({i: out.length, kind, label: words, required: !!(label && label.matches('.input-row__label--required')),
+    out.push({i: out.length, kind, label: asked, required: !!(label && label.matches('.input-row__label--required')),
       value: date ? (boxes.length && boxes.every((b) => b.value) ? boxes.map((b) => b.value).join(' ') : '')
         : multi ? [...row.querySelectorAll('.cx-multi-select-pill__value-text, .cx-multi-select-pill__value')].map(tx).filter(Boolean).join('; ')
         : pills ? chosen.join('; ') : list ? (boxes[0] ? boxes[0].value : '') : tick ? (tick.checked ? 'ticked' : '') : plain ? plain.value : '',
@@ -259,16 +270,24 @@ def _pick(page, box, text: str) -> bool:
     return False
 
 
-#: The matcher takes no more in one question (Kotak lists 500 schools, 2026-12-26).
-MOST_OPTIONS = 400
+#: A list this long is a part of what the site holds; the rest shows for what is typed (Kotak's 500 schools).
+LONG_LIST = 400
 
 
 def _match(page, forward, endpoint: str, job_id: str, f: dict) -> dict:
-    if len(f["options"]) > MOST_OPTIONS:  # a list of schools: answered in words, then searched for
-        f = {**f, "options": [], "kind": "text"}
+    searched = {**f, "options": [], "kind": "text"}
+    if len(f["options"]) >= LONG_LIST and _OTHER_LISTED.search(f["label"]):  # its "Others" is not the answer yet
+        return _asked(page, forward, endpoint, job_id, searched)
+    d = _asked(page, forward, endpoint, job_id, f)
+    if len(f["options"]) >= 100 and d.get("value") in (None, "", []):
+        d = _asked(page, forward, endpoint, job_id, searched)
+    return d
+
+
+def _asked(page, forward, endpoint: str, job_id: str, f: dict) -> dict:
     kind = {"date": "date", "text": "text", "tick": "checkbox", "multiselect": "multiselect", "button group": "multiselect"}.get(f["kind"], "combobox")
     body = {"url": page.url, "job_id": job_id, "auto": True,
-            "fields": [{"ref": "o0", "label": f["label"], "type": kind, "options": f["options"],
+            "fields": [{"ref": "o0", "label": f["label"], "type": kind, "options": f["options"][:2000],
                         "required": f["required"], "group": f["group"]}]}
     r = forward({"url": f"{endpoint}/autofill/match", "method": "POST",
                  "headers": {"Content-Type": "application/json", "X-JAB": "1"}, "data": json.dumps(body)})
@@ -428,7 +447,7 @@ _ENTRY_JS = """() => { const vis = (e) => !!(e.offsetWidth || e.offsetHeight);
     if (e.querySelector('.input-row')) { e.setAttribute('data-jab-entry', '1'); return true; }
   return false; }"""
 #: Filled where the site leaves them optional; any other optional box of an entry stays empty.
-_ENTRY_OPTIONAL = re.compile(r"^(major|field of study|school( name)?|(start|end) date|current job|gpa|(employer )?country)$", re.I)
+_ENTRY_OPTIONAL = re.compile(r"^(major|field of study|school( name)?|(start|end) date|current job|gpa|(employer )?country|reading|writing|speaking)( (level|proficiency))?$", re.I)
 
 
 def entries(page, job_id: str, forward, endpoint: str, pick) -> list[str]:
@@ -576,7 +595,7 @@ def identity(page, job_id: str, forward, endpoint: str) -> list[str]:
     return [] if given else (offered or ["National ID"])
 
 
-_ANSWERS_JS = """() => { const vis = (e) => !!(e.offsetWidth || e.offsetHeight), tx = (e) => ((e && e.textContent) || '').replace(/\\s+/g, ' ').trim(), out = [];
+_ANSWERS_JS = """() => { """ + _WHOLE_JS + """ const vis = (e) => !!(e.offsetWidth || e.offsetHeight), tx = (e) => ((e && e.textContent) || '').replace(/\\s+/g, ' ').trim(), out = [];
   document.querySelectorAll('.input-row, [class~="profile-item-tile"], .apply-flow-profile-item-tile, input[type=radio]:checked').forEach((r) => {
     if (!vis(r) && r.type !== 'radio') return;
     if (r.type === 'radio') { if (!r.closest('.input-row')) out.push(tx(r.closest('fieldset') && r.closest('fieldset').querySelector('legend')) + ': ' + tx(r.labels && r.labels[0])); return; }
@@ -586,7 +605,7 @@ _ANSWERS_JS = """() => { const vis = (e) => !!(e.offsetWidth || e.offsetHeight),
     const box = r.querySelector('input[type=checkbox]');
     const said = [...r.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea, select')].map((x) => x.value).filter(Boolean)
       .concat([...r.querySelectorAll('.cx-select-pill-section--selected, .cx-multi-select-pill__value-text')].map(tx), [...r.querySelectorAll('input[type=radio]:checked')].map((x) => tx(x.labels && x.labels[0]))).join(' ');
-    out.push((name || tx(r).slice(0, 160)) + ': ' + (box && !said ? (box.checked ? 'ticked' : 'not ticked') : said || '(empty)')); });
+    out.push((whole(r, name) || tx(r).slice(0, 160)) + ': ' + (box && !said ? (box.checked ? 'ticked' : 'not ticked') : said || '(empty)')); });
   return out; }"""
 
 

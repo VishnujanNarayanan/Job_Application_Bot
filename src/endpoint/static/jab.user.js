@@ -802,7 +802,8 @@
       // The boxes of an emailed code (Oracle): the bot types it; the email had gone in here.
       if (/one-time-code/i.test(el.getAttribute('autocomplete') || '') || /\bpin-code-input/.test(el.className || '')) continue;
       // Oracle's lists: the bot opens and picks them, one at a time, when it applies.
-      if (window.__jabAutoApply && el.matches('input.cx-select-input, input.cx-multi-select-input') && /oraclecloud\.com$/.test(location.hostname)) continue;
+      // Its phone number too, typed without the country code (that has a list of its own).
+      if (window.__jabAutoApply && el.matches('input.cx-select-input, input.cx-multi-select-input, .input-row input[type="tel"]') && /oraclecloud\.com$/.test(location.hostname)) continue;
       const type = (el.getAttribute('type') || el.type || '').toLowerCase();
       // A listbox button (Workday's dropdowns) is a question, though its type is "button".
       if (NATIVE.test(el.tagName) && el.tagName !== 'BUTTON' && SKIP_TYPES.includes(type)) continue;

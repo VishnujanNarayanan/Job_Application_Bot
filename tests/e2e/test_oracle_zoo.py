@@ -180,3 +180,15 @@ def test_the_email_never_goes_into_the_code_boxes(oracle) -> None:
     page, out = oracle("?end=code")
     assert out.status == "email_code"
     assert page.evaluate("() => [...document.querySelectorAll('.pin-code-input__input')].map((b) => b.value).join('')") == ""
+
+
+def test_a_wrong_answer_left_by_the_last_try_is_replaced(oracle) -> None:
+    page, out = oracle("?draft", dry_run=True)
+    assert out.status == "dry_run", out
+    assert page.evaluate("() => window.works") == "No"
+
+
+def test_a_label_that_asks_nothing_takes_the_text_above_it(oracle) -> None:
+    page, out = oracle("?vague", dry_run=True)
+    assert out.status == "dry_run", out
+    assert "Are you legally authorized to work in India? Please provide a response: Yes" in out.review_text

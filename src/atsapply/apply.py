@@ -152,7 +152,9 @@ def _inject(page, job_id: str, no_files: bool = False) -> None:
     script = (SCRIPT.read_text(encoding="utf-8").replace("__JAB_ENDPOINT__", ENDPOINT)
               .replace("__JAB_HOST__", "localhost"))
     page.evaluate("(a) => { window.__jabAutoApply = a; window.__jabPasses = 0; }",
-                  {"jobId": job_id, "scope": None, "overwrite": False, "noFiles": bool(no_files),
+                  # Oracle keeps the last try's answers and its own reading of the resume: a saved answer
+                  # replaces them ("Do you currently work at Cummins?" had stayed Yes, 2026-12-26).
+                  {"jobId": job_id, "scope": None, "overwrite": "oraclecloud.com/" in page.url, "noFiles": bool(no_files),
                    "neverSkip": bool(cfg().get("never_skip", True)),
                    "years": math.ceil(float(settings.operator.get("years_experience") or 1))})
     page.evaluate(GM_SHIM)
@@ -3044,6 +3046,8 @@ def placeholders(page, job_id: str, asks: list[dict], kept: list[dict], log, rea
     put = []
     for d in asks:
         opts = [str(o) for o in d.get("all_options") or d.get("options") or [] if norm(str(o)) not in ("", "select one", "select")]
+        # A personal question's placeholder says nothing: "Bisexual" had gone into Goldman's saved draft (2026-12-26).
+        opts.sort(key=lambda o: not re.search(r"\b(prefer not|do(n.t| not) wish|decline|not to (say|disclose|answer))", o, re.I))
         value = opts[0] if opts else ("1" if (d.get("type") or "") == "number" else "To be confirmed")
         kept.append({k: v for k, v in d.items() if k != "ai_answer"})
         put.append({**d, "ai_answer": value})
