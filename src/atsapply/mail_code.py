@@ -1,8 +1,8 @@
 """The 6-digit code Oracle's career sites email before an application (#408).
 
 The main mailbox forwards only Oracle's code emails to a second one, which this module reads over IMAP
-(ORACLE_MAIL_USER, ORACLE_MAIL_PASSWORD in .env). It searches by Oracle's sender and by the subject of
-these emails, and opens nothing else; the mailbox is opened read-only, so no email is changed, marked as
+(ORACLE_MAIL_USER, ORACLE_MAIL_PASSWORD in .env). It searches by Oracle's sender and by the words
+"confirm your identity", and opens nothing else; the mailbox is opened read-only, so no email is changed, marked as
 read or deleted.
 
 A code is used only when its email is from Oracle or from the company's own address (American Express
@@ -26,7 +26,8 @@ log = structlog.get_logger(__name__)
 
 HOST = "imap.gmail.com"
 SENDER = "oracle.com"  # Goldman Sachs: GSRecruiting@oracle.com, "Your verification code" (#432)
-SUBJECT = "confirm your identity"
+#: In the subject or the text: each company words its subject its own way (#432).
+PHRASE = "confirm your identity"
 #: The clocks of the laptop and the mail server differ a little.
 CLOCK_SLACK = timedelta(seconds=20)
 _FROM = re.compile(r"@(?:[\w-]+\.)*oracle\.com$", re.I)
@@ -54,7 +55,12 @@ def names_company(company: str, said: str) -> bool:
 def _trusted(address: str, company: str) -> bool:
     """Oracle's own sender, or one at the company's domain."""
     domain = re.sub(r"[^a-z0-9]+", "", address.rpartition("@")[2].lower())
-    return bool(_FROM.search(address)) or any(len(w) > 4 and w in domain for w in _words(company))
+    if _FROM.search(address) or any(len(w) > 4 and w in domain for w in _words(company)):
+        return True
+    # A short name ("EXL") only as the start of the domain's own name: exlservice.com, never exl.other.com.
+    labels = address.rpartition("@")[2].lower().split(".")
+    own = labels[-3] if len(labels) > 2 and labels[-2] in ("co", "com", "org", "net") else labels[-2] if len(labels) > 1 else ""
+    return any(own.startswith(w) for w in _words(company))
 
 
 def _text(msg) -> str:
@@ -82,7 +88,7 @@ def code_in(raw: bytes, company: str) -> str | None:
 
 def _look(box, company: str, asked: datetime) -> str | None:
     since = (asked - timedelta(days=1)).strftime("%d-%b-%Y")
-    ok, found = box.search(None, "SINCE", since, "OR", "FROM", f'"{SENDER}"', "SUBJECT", f'"{SUBJECT}"')
+    ok, found = box.search(None, "SINCE", since, "OR", "FROM", f'"{SENDER}"', "TEXT", f'"{PHRASE}"')
     ids = (found[0] or b"").split() if ok == "OK" else []
     for uid in reversed(ids[-10:]):  # the newest first
         ok, got = box.fetch(uid.decode(), "(INTERNALDATE BODY.PEEK[])")

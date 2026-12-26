@@ -61,7 +61,7 @@ def test_the_new_code_is_read_once(box, html):
     assert get() == "333444"
     assert get() is None  # used once; the old one is never taken
     assert ("select", True) in b.calls and all("PEEK" in c[1] for c in b.calls if c[0] == "fetch")
-    assert all("FROM" in c[1] and "SUBJECT" in c[1] for c in b.calls if c[0] == "search")
+    assert all("FROM" in c[1] and "TEXT" in c[1] for c in b.calls if c[0] == "search")
 
 
 def test_a_code_from_the_company_s_own_address(box):
@@ -79,6 +79,15 @@ def test_oracle_s_plain_address_and_a_passcode(box):
     box((NOW + timedelta(seconds=9), raw))
     assert get() == "333444"
     assert mc.code_in(raw.replace(b"This code will", b"It will"), "Acme Bank") == "333444"
+
+
+@pytest.mark.parametrize("address, company, ours", [
+    ("careers@exlservice.com", "EXL", True), ("careers@mail.exlservice.co.in", "EXL", True),
+    ("careers@exl.other.example", "EXL", False), ("careers@textlab.example", "EXL", False), ("x@co.in", "EXL", False),
+])
+def test_a_short_name_is_the_start_of_the_company_s_domain(address, company, ours):
+    """EXL's three codes lay unread: its name is three letters (#432)."""
+    assert mc._trusted(address, company) is ours
 
 
 @pytest.mark.parametrize("raw", [
