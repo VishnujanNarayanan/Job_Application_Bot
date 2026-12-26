@@ -61,11 +61,18 @@ def test_the_new_code_is_read_once(box, html):
     assert get() == "333444"
     assert get() is None  # used once; the old one is never taken
     assert ("select", True) in b.calls and all("PEEK" in c[1] for c in b.calls if c[0] == "fetch")
-    assert all("FROM" in c[1] for c in b.calls if c[0] == "search")
+    assert all("FROM" in c[1] and "SUBJECT" in c[1] for c in b.calls if c[0] == "search")
+
+
+def test_a_code_from_the_company_s_own_address(box):
+    own = mail("333444", name="Amex Careers", sender="careers@recruitment.americanexpress.example", extra="Thank you for your interest in American Express")
+    box((NOW + timedelta(seconds=9), own))
+    assert get("Acme Bank") is None
+    assert get("American Express") == "333444"
 
 
 @pytest.mark.parametrize("raw", [
-    mail(name="Other Corp"),
+    mail(name="Other Corp"), mail(sender="no-reply@somewhere.example"),
     mail(sender="x@cloud.oracle.com.evil.example"), mail(sender="x@evilcloud.oracle.com.co"), mail(sender="x@notcloud.oracle.com"),
     mail(extra="or 654321"),  # two codes: not guessed
 ])

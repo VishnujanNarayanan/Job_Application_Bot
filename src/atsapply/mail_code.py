@@ -1,11 +1,13 @@
 """The 6-digit code Oracle's career sites email before an application (#408).
 
 The main mailbox forwards only Oracle's code emails to a second one, which this module reads over IMAP
-(ORACLE_MAIL_USER, ORACLE_MAIL_PASSWORD in .env). It searches by Oracle's sender and opens nothing else;
-the mailbox is opened read-only, so no email is changed, marked as read or deleted.
+(ORACLE_MAIL_USER, ORACLE_MAIL_PASSWORD in .env). It searches by Oracle's sender and by the subject of
+these emails, and opens nothing else; the mailbox is opened read-only, so no email is changed, marked as
+read or deleted.
 
-A code is used only when its email arrived after it was asked for, names the company applied to, and was
-not used before. None: the job waits, nothing is sent.
+A code is used only when its email is from Oracle or from the company's own address (American Express
+sends its own, 2026-12-26), arrived after it was asked for, names the company applied to, and was not
+used before. None: the job waits, nothing is sent.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ log = structlog.get_logger(__name__)
 
 HOST = "imap.gmail.com"
 SENDER = "cloud.oracle.com"
+SUBJECT = "confirm your identity"
 #: The clocks of the laptop and the mail server differ a little.
 CLOCK_SLACK = timedelta(seconds=20)
 _FROM = re.compile(r"@(?:[\w-]+\.)*cloud\.oracle\.com$", re.I)
@@ -48,6 +51,12 @@ def names_company(company: str, said: str) -> bool:
     return any(len(w) > 4 and w in joined for w in want)
 
 
+def _trusted(address: str, company: str) -> bool:
+    """Oracle's own sender, or one at the company's domain."""
+    domain = re.sub(r"[^a-z0-9]+", "", address.rpartition("@")[2].lower())
+    return bool(_FROM.search(address)) or any(len(w) > 4 and w in domain for w in _words(company))
+
+
 def _text(msg) -> str:
     part = msg.get_body(preferencelist=("plain", "html"))
     text = part.get_content() if part else ""
@@ -61,7 +70,7 @@ def code_in(raw: bytes, company: str) -> str | None:
     """The code in one email, when it is Oracle's, for this company, and holds exactly one."""
     msg = email.message_from_bytes(raw, policy=email.policy.default)
     senders = msg["from"].addresses if msg["from"] else ()
-    if len(senders) != 1 or not _FROM.search(senders[0].addr_spec):
+    if len(senders) != 1 or not _trusted(senders[0].addr_spec, company):
         return None
     text = _text(msg)
     if not names_company(company, f"{senders[0].display_name} {msg['subject'] or ''} {text}"):
@@ -73,7 +82,7 @@ def code_in(raw: bytes, company: str) -> str | None:
 
 def _look(box, company: str, asked: datetime) -> str | None:
     since = (asked - timedelta(days=1)).strftime("%d-%b-%Y")
-    ok, found = box.search(None, "FROM", f'"{SENDER}"', "SINCE", since)
+    ok, found = box.search(None, "SINCE", since, "OR", "FROM", f'"{SENDER}"', "SUBJECT", f'"{SUBJECT}"')
     ids = (found[0] or b"").split() if ok == "OK" else []
     for uid in reversed(ids[-10:]):  # the newest first
         ok, got = box.fetch(uid.decode(), "(INTERNALDATE BODY.PEEK[])")
