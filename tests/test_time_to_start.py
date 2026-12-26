@@ -24,3 +24,16 @@ def test_it_is_the_notice_period(label):
 ])
 def test_another_timeline_is_not(label):
     assert _key(label) != "notice_period"
+
+
+@pytest.mark.parametrize("part", ["month", "day", "year"])
+def test_the_earliest_availability_in_a_date_box_is_the_start_date(part):
+    """General Mills on Workday, 2026-12-26: only the month was left empty, the day and year were guessed."""
+    f = {"label": f"Please indicate your earliest availability to begin employment. {part}", "type": "text", "options": [],
+         "automation_id": f"dateSection{part.title()}-input"}
+    assert _key_for(f, {}) == "start_date"
+
+
+def test_the_earliest_availability_in_words_is_the_notice_period():
+    assert _key("Please indicate your earliest availability to begin employment.") == "notice_period"
+    assert _key("What is your earliest availability for an interview?") not in ("notice_period", "start_date")

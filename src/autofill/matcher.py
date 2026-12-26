@@ -762,6 +762,8 @@ _CURRENT_JOB_START = re.compile(
     r"^(your )?(start|joining|hire) date (with|in|at|of|for) (your |the )?((most recent|current|present|latest|last|or) ?)+ "
     r"?(employer|role|job|position|company|employment|organi[sz]ation)( (month|day|year))?$")
 _WHEN_START = re.compile(r"\bwhen (would|could|can|will|are) you (be )?(able |available |ready |free )?(to )?(start|begin|commence|join)\b")
+#: "Please indicate your earliest availability to begin employment. month" (General Mills, 2026-12-26).
+_EARLIEST_START = re.compile(r"\bearliest (possible )?(availability|date) (you (can|could) |to |for )(begin|start|join|beginning|starting|joining)\b")
 #: Keys whose answer is a date worked out from today or the profile: a figure the bot saved for one of
 #: its boxes is stale, or was another box's.
 _DATED_KEYS = frozenset({"start_date", "today_fact", "current_job_start"})
@@ -866,6 +868,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "current_job_start"
     if _WHEN_START.search(glab) and (_date_part(f) or f.get("type") == "date"):
         return "start_date"
+    if _EARLIEST_START.search(glab):   # a date box: the day; a text box: the notice period, as said in words
+        return "start_date" if _date_part(f) or f.get("type") == "date" else "notice_period"
     if _pay_basis(f):
         return "pay_basis"
     # "In which country/region do you have citizenship?" (Amazon, 2026-12-24) was read as the state.
