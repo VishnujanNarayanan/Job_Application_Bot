@@ -27,6 +27,7 @@ in `config/config.yaml`.
 | Greenhouse, Lever, Ashby, Workable | on: live dry runs filled correctly |
 | Keka | off: every form has a text CAPTCHA |
 | BambooHR | off: every form has an "I'm not a robot" box |
+| Oracle | built (#408): applies only at the companies in `oracle_tested`; the emailed code is read from its own mailbox (`ORACLE_MAIL_USER`, `ORACLE_MAIL_PASSWORD`); add `oracle` to `sites` to switch it on |
 | SmartRecruiters | to do: the form is drawn in web components, and Experience/Education open in dialogs |
 
 - **The resume is always that job's.** Each bot uploads `/resume/<job_id>.pdf` for the job it is applying to,
