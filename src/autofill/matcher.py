@@ -814,6 +814,9 @@ _ISSUED_ID = re.compile(r"(have you (ever |previously )?(been issued|had|held)|w
 _TIME_TO_START = re.compile(r"\b((approximate|estimated|expected|your|the) )?timeline (for|to) (beginning|starting|joining|begin|start|join)\b"
                             r"( (a|the|this|your|our|any))?( new)?( (position|role|job|team|company|employment|work|us|with us))|"
                             r"^how soon (can|could|would|will) you (be able to )?(begin|start|join)\b(?! .*\b(project|training|course)\b)")
+#: A date box after a long notice: "... Enter today's date below to confirm that you have read and understand the above
+#: information" (S&P Global, 2026-12-26: the notice speaks of the resume, and the box stayed empty).
+_ENTER_TODAY = re.compile(r"\b(enter|provide|add|type|write|fill in|select|input) (today s|todays|the current) date\b")
 #: "Are you bonded by your current company/school? If yes, pls state the bond value." (Micron, 2026-12-26): a bond, never
 #: the school's name. The saved answer about bonds is the one for it.
 _BONDED = re.compile(r"\b(are|were|have) you (currently |been |still )?(bonded|under (a |any )?bond)\b|\bbond value\b")
@@ -844,6 +847,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "expected_ctc"
     if _TIME_TO_START.search(norm(f.get("label") or f.get("context") or "")):
         return "notice_period"
+    if (_date_part(f) or f.get("type") == "date") and _ENTER_TODAY.search(norm(f.get("label") or f.get("context") or "")):
+        return "today_fact"
     if _BONDED.search(norm(f.get("label") or f.get("context") or "")):
         return None
     if _EXPECT_TO_EARN.match(norm(f.get("label") or f.get("context") or "")):
