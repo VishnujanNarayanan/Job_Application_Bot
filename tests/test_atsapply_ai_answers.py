@@ -37,6 +37,19 @@ def test_no_answer_from_the_ai_leaves_it_asked(monkeypatch):
     assert done == []
 
 
+@pytest.mark.parametrize("label, asked", [("To month", False), ("From year", False), ("Start date", False),
+                                          ("What is your notice period in months?", True)])
+def test_a_bare_date_box_is_never_the_ais(monkeypatch, label, asked):
+    """Jabil's "To month" was answered with the wanted pay, "50000" (2026-12-26)."""
+    from src.autoapply import drafts
+    from src.autofill import learn
+
+    monkeypatch.setattr(drafts, "draft", lambda q, job=None: {"answer": "50000"})
+    monkeypatch.setattr(learn, "record_submission", lambda *a, **k: None)
+    done = apply.ai_answer([{"question": label, "options": [], "type": "text"}], {"job_id": "j", "company": "X"}, "https://x", Log())
+    assert bool(done) is asked
+
+
 def test_workday_down_is_never_closed() -> None:
     """2026-12-19: Workday's maintenance page ("service interruption") was read as every job closed."""
     from src.autoapply.run import not_the_jobs_fault

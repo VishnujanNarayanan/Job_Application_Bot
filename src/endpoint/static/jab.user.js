@@ -591,10 +591,10 @@
   }
 
   // "Work Experience 1", "Education 2": the repeated section a field sits in.
-  const SECTION = /^(work experience|experience|employment|education)\s*\d+/i;
+  const SECTION = /^(work (?:(?:or|and) other )?experience|experience|employment|education)\s*\d+/i;
   // A heading without a number ("Education", "Work experience"): its blocks are
   // numbered in the order they appear (an "Add another" repeats the block).
-  const SECTION_BARE = /^(work experience|professional experience|experience|employment( history)?|work history|education|academic( details| qualifications?)?|qualifications?)\b/i;
+  const SECTION_BARE = /^(work (?:(?:or|and) other )?experience|professional experience|experience|employment( history)?|work history|education|academic( details| qualifications?)?|qualifications?)\b/i;
   // Greenhouse names an entry's boxes by kind and number: employment "company-name-0",
   // "start-date-month-0", "current-role-0"; education "school--0", "degree--0", "end-year--0".
   // No heading says which section dates belong to, so the name does (#290).

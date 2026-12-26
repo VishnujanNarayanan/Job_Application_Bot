@@ -85,4 +85,6 @@ document.querySelectorAll('[data-automation-id="multiselectInputContainer"][data
     show(leaves.length ? leaves.map((l) => [l, null]) : Object.entries(tree).filter(([c]) => c).map(([c, k]) => [c, k]));
   });
 });
+// ?section=other: Jabil's name for the section (2026-12-26).
+if (/section=other/.test(location.search)) document.getElementById('we1').textContent = 'Work or Other Experience 1';
 </script></body></html>

@@ -70,6 +70,15 @@ def test_workday(zoo) -> None:
     no_errors(page)
 
 
+def test_a_work_section_by_a_longer_name_is_the_job_entry(zoo) -> None:
+    """Jabil's "Work or Other Experience 1" (2026-12-26): its date boxes were read as loose questions, and
+    the AI answered "To month" with the wanted pay."""
+    page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually?section=other", "workday.html")
+    v = lambda sel: zoo.value(page, sel)  # noqa: E731
+    assert (v("#jt"), v("#co"), v("#cw")) == ("Data Engineer", "Acme Analytics", True)
+    assert (v("#sm"), v("#sy"), v("#em"), v("#ey")) == ("06", "2025", "", "")
+
+
 def test_workday_questionnaire_and_one_resume(zoo) -> None:
     """Accenture's Workday (2026-12-18): the question is the fieldset's legend, not the dropdown's
     aria-label " Select One Required"; and one Resume/CV box (drop zone, "Select files", file
