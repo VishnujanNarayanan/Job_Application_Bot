@@ -124,7 +124,8 @@ def _run_cfg(monkeypatch, **over):
 def test_a_run_on_a_break_does_nothing(state_file, monkeypatch) -> None:
     _run_cfg(monkeypatch, enabled=True, dry_run=False)
     monkeypatch.setattr(run, "in_window", lambda at=None: True)
-    now = run.now_local()
+    now = datetime(2026, 12, 7, 14, 0, tzinfo=IST)  # the day's last minute is after its end
+    monkeypatch.setattr(run, "now_local", lambda: now)
     day = now.strftime("%Y-%m-%d")
     m = now.hour * 60 + now.minute
     a, b = max(m - 5, 0), min(m + 30, 23 * 60 + 59)   # a break around now, at any hour the test runs
@@ -137,6 +138,7 @@ def test_a_run_on_a_break_does_nothing(state_file, monkeypatch) -> None:
 def test_the_days_cap_comes_from_the_plan(state_file, monkeypatch) -> None:
     _run_cfg(monkeypatch, enabled=True, dry_run=False, max_per_day=30)
     monkeypatch.setattr(run, "in_window", lambda at=None: True)
+    monkeypatch.setattr(run, "now_local", lambda: datetime(2026, 12, 7, 14, 0, tzinfo=IST))
     day = run.now_local().strftime("%Y-%m-%d")
     run.save_state({"tried": {}, "days": {day: {"applied": 23}},
                     "plans": {day: {"day": day, "kind": "normal", "start": "00:00", "end": "23:59",
