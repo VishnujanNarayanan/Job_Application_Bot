@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<!-- A SuccessFactors career site's job page, the plain-link layout (Swiss Re, 2026-12-23): the
+     label ends in "»". The page's own click handler opens the application; the link's address
+     opened directly goes to the careers home page. -->
+<html><head><title>Data Analyst Job Details | Example Co</title></head><body>
+<h1>Data Analyst</h1>
+<div class="jobDisplay">
+  <a class="btn btn-primary btn-large btn-lg apply dialogApplyBtn " href="/talentcommunity/apply/1001/?locale=en_GB">Apply now »</a>
+  <p>Join a team that prices risk. We apply now-standard methods.</p>
+  <a class="btn btn-primary btn-large btn-lg apply dialogApplyBtn " href="/talentcommunity/apply/1001/?locale=en_GB">Apply now »</a>
+</div>
+<script>
+  document.querySelectorAll('.dialogApplyBtn').forEach(a => a.addEventListener('click', e => {
+    e.preventDefault(); location.href = '/signin'; }));
+</script>
+</body></html>

@@ -31,7 +31,9 @@ is skipped for the run.
 
 Tiers: ``hot`` (a posting sent on in the last 7 days, or the measurement saw
 fitting jobs), ``active`` (anything posted in the last 7 days), ``quiet``
-(nothing). Each tier has its own interval (``ats_poll.tier_hours``).
+(nothing). Each tier has its own interval (``ats_poll.tier_hours``, and
+``tier_hours_by_ats`` for an ATS with its own). Workday's lists are read by
+several machines before the run (:mod:`src.scraper.shared_lists`).
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ import time
 import zlib
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -58,6 +60,11 @@ log = structlog.get_logger(__name__)
 
 UA = "Mozilla/5.0 (job-application-bot; personal use)"
 PAUSES = (120, 600)  # seconds after the 1st and 2nd 429; the 3rd stops the lane
+# A browser lane (ats_poll.browser) is throttled now and then, not blocked (runner probe,
+# 2026-12-21: 3 scattered 429s in 23 requests stopped it after 7 boards under PAUSES). It waits
+# a little and asks again, and stops only when that many 429s come in a row (operator, 2026-12-22).
+BROWSER_PAUSE_S = 30
+BROWSER_STOP_AFTER = 3
 SAFE_DELAY = 1.0  # a lane's delay after any 429
 TIMEOUT = 40
 TIER_HOURS = {"hot": 1.0, "active": 3.0, "quiet": 12.0}
@@ -75,6 +82,9 @@ EMPTY_ONCE = "empty list (held open once)"
 CANARY = "zzqx-no-such-board-7f3k"
 # Oracle's canary is a real site: Oracle's own careers site.
 ORACLE_CANARY = "eeho.fa.us2.oraclecloud.com/CX_45001"
+WORKDAY_CANARY_RETRY_S = 30  # wait before asking the Workday canary a second time after a 429
+# The browser lane's Workday canary: a real, stable board (Workday's own careers site).
+WORKDAY_REAL_CANARY = "workday/wd5/Workday"
 
 
 class LaneStopped(Exception):
@@ -92,7 +102,18 @@ class Lane:
         # Characters of response body read, to show what 304s save (#112).
         self.bytes = 0
         self.throttled = 0
+        self.streak = 0  # 429s in a row; any other answer resets it
+        # The last answer's status (-1: network error), for the canary's log line (#381).
+        self.last_status: int | None = None
         self._last = 0.0
+        # One lane only, never split across hosts (``ats_poll.slow``: Workday, 2026-12-18).
+        self.single = False
+        # Requests made from a real browser page (``ats_poll.browser``, #343/#381).
+        self.browser = False
+        # Workday: each board's India filter from an earlier run, and the ones found in this one
+        # (src/scraper/shared_lists.py). A known filter saves the board its first request.
+        self.filters: dict[str, dict] = {}
+        self.new_filters: dict[str, dict] = {}
         if get is None or post is None:
             session = requests.Session()
             session.headers["User-Agent"] = UA
@@ -128,14 +149,24 @@ class Lane:
                 r = send(url, timeout=TIMEOUT, **extra)
                 status, body = r.status_code, r.text
             except requests.RequestException:
+                self.last_status = -1
                 return -1, "", None
+            self.last_status = status
             self.bytes += len(body)
             if status != 429:
+                self.streak = 0
                 return status, body, (getattr(r, "headers", None) or {}).get("ETag")
             self.throttled += 1
+            self.streak += 1
             self.delay = max(self.delay, SAFE_DELAY)
             if not patient:
                 return status, body, None
+            if self.browser:
+                if self.streak >= BROWSER_STOP_AFTER:
+                    raise LaneStopped(self.name)
+                log.warning("ats_throttled", ats=self.name, pause_s=BROWSER_PAUSE_S, in_a_row=self.streak)
+                self.sleep(BROWSER_PAUSE_S)
+                continue
             if self.throttled > len(PAUSES):
                 raise LaneStopped(self.name)
             log.warning("ats_throttled", ats=self.name, pause_s=PAUSES[self.throttled - 1])
@@ -229,11 +260,18 @@ class BoardResult:
 PRIORITY = {"hot": 0, "new": 1, "active": 2, "quiet": 3}
 
 
-def due_boards(session, now: datetime, atses) -> list[Board]:
-    """Boards to poll now, hot first, then by how long they have been due."""
-    from sqlalchemy import or_, select
+def due_boards(session, now: datetime, atses, *, pending: bool = False) -> list[Board]:
+    """Boards to poll now, hot first, then by how long they have been due.
+    ``pending``: also boards with a posting still waiting to be sent on, which
+    :func:`requeue_pending` makes due only once the run itself starts."""
+    from sqlalchemy import or_, select, tuple_
 
-    from src.state.models import AtsBoard
+    from src.state.models import AtsBoard, AtsPosting
+
+    due = [AtsBoard.next_poll_at.is_(None), AtsBoard.next_poll_at <= now]
+    if pending:
+        due.append(tuple_(AtsBoard.ats, AtsBoard.board_id).in_(
+            select(AtsPosting.ats, AtsPosting.board_id).where(AtsPosting.status == PENDING)))
 
     # Only the columns Board.of reads: whole rows were ~2.5 MB of transfer a
     # run, two thirds of it locations and jobs_url, which polling never uses.
@@ -242,7 +280,7 @@ def due_boards(session, now: datetime, atses) -> list[Board]:
                AtsBoard.polled_at, AtsBoard.fits_7d, AtsBoard.target_posted_7d, AtsBoard.tier,
                AtsBoard.poll_error, AtsBoard.etag, AtsBoard.list_fp)
         .where(AtsBoard.poll.is_(True), AtsBoard.ats.in_(list(atses)))
-        .where(or_(AtsBoard.next_poll_at.is_(None), AtsBoard.next_poll_at <= now))
+        .where(or_(*due))
         .order_by(AtsBoard.next_poll_at.asc().nullsfirst(), AtsBoard.polled_at.asc().nullsfirst())
     )
     boards = [Board.of(r) for r in rows]
@@ -317,17 +355,37 @@ def fetch_board(lane: Lane, board: Board, *, sr_max_pages: int = 30) -> BoardRes
 def _fetch_workday(lane: Lane, board: Board, res: BoardResult, *, max_pages: int) -> BoardResult:
     """Workday (#103): an unfiltered first page for the India facet ids, then
     the India-filtered pages. No India facet = no India postings (a complete,
-    empty list). POSTs carry no ETag, so every poll reads the list."""
+    empty list). POSTs carry no ETag, so every poll reads the list.
+
+    A filter known from an earlier run (``lane.filters``) saves the first
+    page. It is believed only when it lists something: an error or an empty
+    list reads the board from the start, so an old filter closes no job."""
     import json
 
     url = ats.list_url("workday", board.board_id)
+    known = (lane.filters.get(board.board_id) or {}).get("facets")
+    if known:
+        _workday_pages(lane, board, res, url, known, max_pages)
+        if res.postings and not res.error:
+            return res
+        res.postings, res.error, res.complete = [], None, True
     status, body, _ = lane.fetch(url, body=ats.workday_search())
     if status != 200:
         res.error = f"HTTP {status}"
         return res
-    facets = ats.workday_india_facets(json.loads(body))
+    data = json.loads(body)
+    facets = ats.workday_india_facets(data)
     if not facets:
         return res
+    if ats.workday_india_facets(data, country_only=True):
+        lane.new_filters[board.board_id] = {"facets": facets, "at": datetime.now(timezone.utc).isoformat()}
+    return _workday_pages(lane, board, res, url, facets, max_pages)
+
+
+def _workday_pages(lane: Lane, board: Board, res: BoardResult, url: str, facets: dict, max_pages: int) -> BoardResult:
+    """The India-filtered pages of a Workday board, into ``res``."""
+    import json
+
     offset, total = 0, None
     for _page in range(max_pages):
         status, body, _ = lane.fetch(url, body=ats.workday_search(offset, facets))
@@ -448,6 +506,8 @@ def _fetch_successfactors(lane: Lane, board: Board, res: BoardResult, *, max_pag
     oldest = datetime.now(timezone.utc) - timedelta(days=7)
     for page in range(max_pages):
         status, body, _ = lane.fetch(ats.list_url("successfactors", board.board_id), body=ats.sf_search_body(page))
+        if status == 401 and page == 0:   # a classic site: the JSON search is off (#371)
+            return _fetch_sf_classic(lane, board, res, max_pages=max_pages)
         if status != 200:
             res.error = f"HTTP {status}"
             return res
@@ -456,6 +516,34 @@ def _fetch_successfactors(lane: Lane, board: Board, res: BoardResult, *, max_pag
         dated = [p.posted_at for p in rows if p.posted_at]
         # Newest first: once a page reaches postings older than a week, stop.
         if not rows or (dated and min(dated) < oldest) or (page + 1) * ats.SF_PAGE >= ats.sf_total(json.loads(body)):
+            break
+    res.complete = False
+    return res
+
+
+SF_CLASSIC_UNDATED_PAGES = 8   # a site with no dates (EY): its newest 200 India jobs
+
+
+def _fetch_sf_classic(lane: Lane, board: Board, res: BoardResult, *, max_pages: int) -> BoardResult:
+    """A classic SuccessFactors career site (#371): the HTML search for India,
+    newest first, until postings are older than a week, the total, or the page
+    cap (8 pages when the site shows no dates). Never complete, like the JSON one."""
+    oldest = datetime.now(timezone.utc) - timedelta(days=7)
+    start = 0
+    for page in range(max_pages):
+        status, body = lane.get(ats.sf_classic_url(board.board_id, start))
+        if status != 200:
+            res.error = f"HTTP {status}"
+            return res
+        rows = ats.parse_sf_classic(board.board_id, body)
+        if page == 0 and not rows and "jobTitle-link" not in body and "data-row" not in body:
+            res.error = "not a SuccessFactors search page"
+            return res
+        res.postings += [p for p in rows if p.country == "IN" or ats.place(p) != "elsewhere"]
+        dated = [p.posted_at for p in rows if p.posted_at]
+        start += len(rows)
+        if (not rows or (dated and min(dated) < oldest) or start >= ats.sf_classic_total(body)
+                or (not dated and page + 1 >= SF_CLASSIC_UNDATED_PAGES)):
             break
     res.complete = False
     return res
@@ -544,16 +632,19 @@ def fetch_detail(lane: Lane, posting: ats.Posting) -> bool:
     return True
 
 
-def run_lanes(lanes: dict[str, Lane], work: dict[str, list], fn: Callable, budget_s: float | None) -> list:
+def run_lanes(lanes: dict[str, Lane], work: dict[str, list], fn: Callable, budget_s: float | None,
+              budgets: dict[str, float] | None = None) -> list:
     """``fn(lane, item)`` over each ATS's items, one thread per ATS; returns
-    ``(item, result)`` pairs. Items a lane did not reach are left out."""
+    ``(item, result)`` pairs. Items a lane did not reach are left out.
+    ``budgets``: seconds for an ATS of its own ({"workday": 2400}), else ``budget_s``."""
     out: dict[str, list] = {name: [] for name in work}
     started = time.monotonic()
 
     def run(name: str) -> None:
         lane = lanes[name]
+        limit = (budgets or {}).get(name.split("#", 1)[0], budget_s)
         for item in work[name]:
-            if budget_s is not None and time.monotonic() - started > budget_s:
+            if limit is not None and time.monotonic() - started > limit:
                 log.info("ats_lane_budget_reached", ats=name, done=len(out[name]), of=len(work[name]))
                 break
             try:
@@ -598,7 +689,7 @@ def split_by_host(work: dict[str, list], lanes: dict[str, Lane], *, parallel: in
         return work
     out: dict[str, list] = {}
     for name, items in work.items():
-        if name not in PER_HOST:
+        if name not in PER_HOST or (name in lanes and lanes[name].single):
             out[name] = items
             continue
         pace = lanes[name].delay if name in lanes else delay
@@ -616,8 +707,19 @@ def canary_ok(lane: Lane) -> bool:
     Anything else (429, 403, a 200 with jobs, a network error) means the ATS
     is not answering normally."""
     if lane.name == "workday":
-        board = f"{CANARY}/wd5/External"
-        status, _body, _ = lane.fetch(ats.list_url("workday", board), patient=False, body=ats.workday_search())
+        # Through a real browser (ats_poll.browser) a made-up tenant's page is sent to Workday's
+        # maintenance page, the same as a real outage (run 2026-12-21): ask a real, stable board
+        # instead and expect its job list, as Oracle's canary does.
+        real = getattr(lane, "browser", False)
+        board = WORKDAY_REAL_CANARY if real else f"{CANARY}/wd5/External"
+        status, body, _ = lane.fetch(ats.list_url("workday", board), patient=False, body=ats.workday_search())
+        if status == 429:
+            # A fresh runner's very first Workday request is often refused, the next ones
+            # answered (probes, 2026-12-21): ask once more before skipping Workday for the run.
+            lane.sleep(WORKDAY_CANARY_RETRY_S)
+            status, body, _ = lane.fetch(ats.list_url("workday", board), patient=False, body=ats.workday_search())
+        if real:
+            return status == 200 and '"jobPostings"' in body
         return status in (404, 422)
     if lane.name in ("successfactors", "avature", "phenom", "xmlfeed", "goldman"):
         # Employer-hosted sites: no shared "no such board" answer to ask for.
@@ -649,7 +751,8 @@ def canary_ok(lane: Lane) -> bool:
 
 
 def fetch_lists(boards: list[Board], lanes: dict[str, Lane], *, budget_s: float,
-                sr_max_pages: int = 30, delay: float = 1.0, stats=None, parallel: int = 1) -> list[BoardResult]:
+                sr_max_pages: int = 30, delay: float = 1.0, stats=None, parallel: int = 1,
+                budgets: dict[str, float] | None = None) -> list[BoardResult]:
     """Each ATS's boards; an ATS whose canary fails is skipped for the run
     (its boards stay due)."""
     by_ats: dict[str, list] = {}
@@ -658,12 +761,14 @@ def fetch_lists(boards: list[Board], lanes: dict[str, Lane], *, budget_s: float,
     for name in list(by_ats):
         lanes.setdefault(name, Lane(name, delay))
         if not canary_ok(lanes[name]):
-            log.error("ats_canary_failed", ats=name, boards_left_due=len(by_ats[name]))
+            log.error("ats_canary_failed", ats=name, boards_left_due=len(by_ats[name]),
+                      status=getattr(lanes[name], "last_status", None))
             if stats is not None:
                 stats.atses_skipped.append(name)
             del by_ats[name]
     work = split_by_host(by_ats, lanes, parallel=parallel, delay=delay)
-    pairs = run_lanes(lanes, work, lambda lane, b: fetch_board(lane, b, sr_max_pages=sr_max_pages), budget_s)
+    pairs = run_lanes(lanes, work, lambda lane, b: fetch_board(lane, b, sr_max_pages=sr_max_pages), budget_s,
+                      budgets=budgets)
     return [res for _b, res in pairs]
 
 
@@ -785,6 +890,11 @@ class Known:
     status: str | None = None
 
 
+#: A posting a changed list names that is recorded, open and not waiting to be sent: the database
+#: doesn't send such rows, and nothing here needs more of them than that.
+LISTED = Known(datetime.min.replace(tzinfo=timezone.utc), "listed", None)
+
+
 class Ledger:
     """Bookkeeping for one poll, in memory, written in a few bulk statements.
 
@@ -797,15 +907,21 @@ class Ledger:
     boards' schedules in bulk.
     """
 
-    def __init__(self, now: datetime, known: dict | None = None, tier_hours: dict | None = None):
+    def __init__(self, now: datetime, known: dict | None = None, tier_hours: dict | None = None,
+                 by_ats: dict[str, dict] | None = None):
         self.now = now
         self.known: dict[tuple[str, str], dict[str, Known]] = known or {}
         self.hours = {**TIER_HOURS, **(tier_hours or {})}
+        # An ATS with intervals of its own (``ats_poll.tier_hours_by_ats``).
+        self.hours_by_ats = {name: {**self.hours, **own} for name, own in (by_ats or {}).items()}
         # Boards whose list is unchanged: only their PENDING rows are in
         # ``known``; ``summary`` holds (newest unskipped first_seen_at, newest
         # open posted_at) for the tier.
         self.unchanged: set[tuple[str, str]] = set()
         self.summary: dict[tuple[str, str], tuple] = {}
+        # Boards whose list changed and that have postings recorded: the newest unskipped
+        # first_seen_at. ``known`` then holds only what differs, and LISTED for the rest.
+        self.last_sent: dict[tuple[str, str], datetime | None] = {}
         self.inserts: list[dict] = []
         self.seen: list[tuple[str, str, str]] = []
         self.closed: list[tuple[str, str, str]] = []
@@ -813,29 +929,51 @@ class Ledger:
         self._sent: set[tuple[str, str]] = set()
 
     @classmethod
-    def load(cls, session, items: list, now: datetime, tier_hours: dict | None = None) -> "Ledger":
-        """Load what :meth:`record` needs. ``items`` are the fetched
-        :class:`BoardResult` (or plain boards, all loaded in full).
+    def load(cls, session, items: list, now: datetime, tier_hours: dict | None = None,
+             by_ats: dict[str, dict] | None = None) -> "Ledger":
+        """Load what :meth:`record` needs. ``items`` are the fetched :class:`BoardResult`.
 
         A board whose list is unchanged (a 304, or the same fingerprint as its
         last complete list) needs only its PENDING rows and two dates for its
         tier, not every posting it ever listed: re-reading those every poll was
-        most of the database's network transfer (0019)."""
-        from sqlalchemy import func, select, tuple_
+        most of the database's network transfer (0019).
+
+        A board whose list changed sends its listed ids to the database, which
+        answers with the differences only (:data:`_DIFF_SQL`). Reading every
+        posting those boards ever listed was 87 % of a run's transfer, ~11 MB
+        a run whether or not a job was new (24-26 December 2026). The listed ids
+        the answer does not mention are known and open (:data:`LISTED`)."""
+        from sqlalchemy import func, select, text, tuple_
 
         from src.state.models import AtsPosting
 
-        results = [i for i in items if isinstance(i, BoardResult)]
-        boards = [i.board if isinstance(i, BoardResult) else i for i in items]
-        same = {(r.board.ats, r.board.board_id) for r in results if r.unchanged}
-        known: dict[tuple[str, str], dict[str, Known]] = {(b.ats, b.board_id): {} for b in boards}
-        full = [k for k in known if k not in same]
+        same = {(r.board.ats, r.board.board_id) for r in items if r.unchanged}
+        known: dict[tuple[str, str], dict[str, Known]] = {(r.board.ats, r.board.board_id): {} for r in items}
         cols = (AtsPosting.ats, AtsPosting.board_id, AtsPosting.posting_id, AtsPosting.first_seen_at,
                 AtsPosting.skipped, AtsPosting.closed_at, AtsPosting.posted_at, AtsPosting.status)
-        for i in range(0, len(full), 1000):
-            rows = session.execute(select(*cols).where(tuple_(AtsPosting.ats, AtsPosting.board_id).in_(full[i:i + 1000])))
-            for a, b, pid, first, skipped, closed, posted, status in rows:
-                known[(a, b)][pid] = Known(first, skipped, closed, posted, status)
+        # A failed board is only rescheduled: nothing of it is recorded.
+        changed = {(r.board.ats, r.board.board_id): {p.posting_id for p in r.postings}
+                   for r in items if not r.unchanged and not r.error}
+        seen_before: dict[tuple[str, str], datetime | None] = {}
+        full = sorted(changed)
+        for i in range(0, len(full), 500):
+            chunk = full[i:i + 500]
+            boards = {"ba": [k[0] for k in chunk], "bb": [k[1] for k in chunk]}
+            for a, b, last_sent in session.execute(text(_SEEN_BEFORE_SQL), boards):
+                seen_before[(a, b)] = last_sent
+            # A board with nothing recorded has no differences to ask for.
+            listed = [(a, b, pid) for a, b in chunk if (a, b) in seen_before for pid in sorted(changed[(a, b)])]
+            unknown: set[tuple[str, str, str]] = set()
+            rows = session.execute(text(_DIFF_SQL), {
+                **boards, "a": [x[0] for x in listed], "b": [x[1] for x in listed], "c": [x[2] for x in listed]})
+            for a, b, pid, new, first, skipped, closed, posted, status in rows:
+                if new:
+                    unknown.add((a, b, pid))
+                else:
+                    known[(a, b)][pid] = Known(first, skipped, closed, posted, status)
+            for a, b, pid in listed:
+                if (a, b, pid) not in unknown:
+                    known[(a, b)].setdefault(pid, LISTED)
         keys = sorted(same)
         summary = {}
         for i in range(0, len(keys), 1000):
@@ -850,8 +988,9 @@ class Ledger:
                            func.max(AtsPosting.posted_at).filter(AtsPosting.closed_at.is_(None)))
                     .where(where).group_by(AtsPosting.ats, AtsPosting.board_id)):
                 summary[(a, b)] = (sent, posted)
-        ledger = cls(now, known, tier_hours)
+        ledger = cls(now, known, tier_hours, by_ats)
         ledger.unchanged, ledger.summary = same, summary
+        ledger.last_sent = seen_before
         return ledger
 
     def record(self, res: BoardResult, classify: Callable, *, baseline_hours: float,
@@ -879,7 +1018,7 @@ class Ledger:
             log.warning("ats_board_empty_held", ats=board.ats, board=board.board_id,
                         open=sum(k.closed_at is None for k in known.values()))
             return []
-        first_poll = board.polled_at is None or not known
+        first_poll = board.polled_at is None or not (known or (board.ats, board.board_id) in self.last_sent)
         if (not first_poll and stale_hours and board.polled_at is not None
                 and now - board.polled_at > timedelta(hours=stale_hours)):
             first_poll = True
@@ -926,7 +1065,7 @@ class Ledger:
             for pid, row in known.items():
                 if pid not in kept and row.closed_at is None:
                     self.closed.append((board.ats, board.board_id, pid))
-                    row.closed_at = now
+                    known[pid] = replace(row, closed_at=now)
                     stats.closed += 1
         return send
 
@@ -963,7 +1102,8 @@ class Ledger:
                 return "hot"
             posted = [last_open] if res.not_modified else [p.posted_at for p in res.postings]
             return "active" if any(t and t >= week for t in posted) else "quiet"
-        sent = (board.ats, board.board_id) in self._sent or any(
+        last = self.last_sent.get(key)
+        sent = key in self._sent or bool(last and last >= week) or any(
             k.skipped is None and k.first_seen_at >= week for k in known.values())
         if sent or (board.polled_at is None and ((board.fits_7d or 0) > 0 or (board.target_posted_7d or 0) > 0)):
             return "hot"
@@ -997,7 +1137,8 @@ class Ledger:
             tier = self.tier(res)
             # A few minutes early, so a board due hourly is not pushed past
             # the next run by the minutes this one took.
-            due = self.now + timedelta(hours=float(self.hours[tier])) - timedelta(minutes=10)
+            hours = self.hours_by_ats.get(res.board.ats, self.hours)[tier]
+            due = self.now + timedelta(hours=float(hours)) - timedelta(minutes=10)
         # A new ETag only from a list read in full; otherwise the old one.
         # An empty list held open keeps the old one, so the next poll reads
         # the list again rather than getting a 304 for the empty one.
@@ -1034,6 +1175,27 @@ class Ledger:
         self.inserts, self.seen, self.closed, self.boards = [], [], [], []
         return statements
 
+
+#: Of these boards, the ones with postings recorded, and when one was last sent on.
+_SEEN_BEFORE_SQL = (
+    "SELECT p.ats, p.board_id, max(p.first_seen_at) FILTER (WHERE p.skipped IS NULL) "
+    "FROM unnest(CAST(:ba AS text[]), CAST(:bb AS text[])) AS k(ats, board_id) "
+    "JOIN ats_postings p ON p.ats = k.ats AND p.board_id = k.board_id GROUP BY p.ats, p.board_id")
+#: What differs between the boards' lists (a, b, c) and the postings recorded: listed ones not
+#: recorded (``new``); recorded ones that are waiting to be sent, open but no longer listed, or
+#: closed but listed again. Every other listed posting is recorded and open.
+_DIFF_SQL = (
+    "WITH l AS (SELECT * FROM unnest(CAST(:a AS text[]), CAST(:b AS text[]), CAST(:c AS text[])) "
+    "AS l(ats, board_id, posting_id)) "
+    "SELECT l.ats, l.board_id, l.posting_id, true AS new, NULL::timestamptz AS first_seen_at, NULL AS skipped, "
+    "NULL::timestamptz AS closed_at, NULL::timestamptz AS posted_at, NULL AS status "
+    "FROM l LEFT JOIN ats_postings p USING (ats, board_id, posting_id) WHERE p.ats IS NULL "
+    "UNION ALL "
+    "SELECT p.ats, p.board_id, p.posting_id, false, p.first_seen_at, p.skipped, p.closed_at, p.posted_at, p.status "
+    "FROM unnest(CAST(:ba AS text[]), CAST(:bb AS text[])) AS k(ats, board_id) "
+    "JOIN ats_postings p ON p.ats = k.ats AND p.board_id = k.board_id "
+    "LEFT JOIN l ON l.ats = p.ats AND l.board_id = p.board_id AND l.posting_id = p.posting_id "
+    "WHERE p.status = 'pending' OR (p.closed_at IS NULL) <> (l.ats IS NOT NULL)")
 
 _KEYS = ("FROM unnest(CAST(:a AS text[]), CAST(:b AS text[]), CAST(:c AS text[])) AS u(ats, board_id, posting_id) "
          "WHERE p.ats = u.ats AND p.board_id = u.board_id AND p.posting_id = u.posting_id")

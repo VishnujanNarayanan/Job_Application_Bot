@@ -1,0 +1,26 @@
+<!doctype html><body><div data-automation-id="applyFlowMyExpPage">
+<div role="group" aria-labelledby="edu1"><h4 id="edu1">Education 1</h4>
+ <div data-automation-id="formField-deg"><label for="deg">Degree*</label>
+  <button id="deg" type="button" aria-haspopup="listbox" aria-required="true" aria-label="Degree Select One Required">Select One</button></div></div>
+<div><h3>Languages</h3>
+ <div data-automation-id="formField-lvl"><label for="lvl">Dialect strength*</label>
+  <button id="lvl" type="button" aria-haspopup="listbox" aria-required="true" aria-label="Dialect strength Select One Required">Select One</button></div></div>
+ <div data-automation-id="formField-elig"><fieldset><legend><div data-automation-id="richText">Are you legally eligible to work in the country to which you are applying?<abbr title="required">*</abbr></div></legend>
+  <fieldset data-automation-id="elig-CheckboxGroup" aria-required="true"><div><div role="grid" aria-label="grid"><div role="row">
+   <div role="row"><input type="checkbox" id="e1" aria-required="true"><span></span><label for="e1">National of the country for which I am submitting the application</label></div>
+   <div role="row"><input type="checkbox" id="e2" aria-required="true"><span></span><label for="e2">I hold a work visa</label></div></div></div></div></fieldset></fieldset></div>
+</div><script>
+// Dow: Degree's list holds only "Select One" for the first looks, then its choices.
+let looks = 0;
+let lost = 0;
+const lists = { deg: () => (++looks < 2 ? ['Select One'] : ['Select One', "Bachelor's Degree", "Master's Degree"]), lvl: () => ['Select One', 'Foo', 'Bar'] };
+const close = () => document.querySelectorAll('[role=listbox]').forEach((l) => l.remove());
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+for (const id of ['deg', 'lvl']) { const b = document.getElementById(id); b.onclick = () => {
+  if (document.querySelector('[role=listbox]')) { close(); return; }
+  const l = document.createElement('ul'); l.setAttribute('role', 'listbox');
+  for (const t of lists[id]()) { const o = document.createElement('li'); o.setAttribute('role', 'option'); o.textContent = t;
+    o.onclick = () => { if (id === 'deg' && !lost++) { close(); return; }   // Intel: the first press is lost
+      b.textContent = t; b.setAttribute('aria-label', t); close(); }; l.append(o); }
+  document.body.append(l); }; }
+</script></body>

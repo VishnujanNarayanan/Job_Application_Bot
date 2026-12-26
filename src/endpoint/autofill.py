@@ -45,6 +45,7 @@ from src.autofill.facts import load_facts
 from src.autofill.learn import record_submission
 from src.autofill.matcher import ats_of, match_form
 from src.config import resolve_endpoint_base_url, settings
+from urllib.parse import quote  # a job id may hold a space ("ashby-par technology-...", 2026-12-23)
 
 log = structlog.get_logger(__name__)
 
@@ -56,8 +57,9 @@ _MAX_FIELDS = 400
 
 class FormField(BaseModel):
     ref: str = Field(..., max_length=64)
-    label: str = Field("", max_length=2000)
-    context: str = Field("", max_length=2000)
+    # One question over the limit refused the whole page's answers (State Street's 2,310 letters, 2026-12-25).
+    label: str = Field("", max_length=20000)
+    context: str = Field("", max_length=20000)
     name: str = Field("", max_length=300)
     id: str = Field("", max_length=300)
     automation_id: str = Field("", max_length=300)
@@ -69,6 +71,8 @@ class FormField(BaseModel):
     type: str = Field("", max_length=40)
     options: list[str] = Field(default_factory=list, max_length=400)
     required: bool = False
+    #: The questions just above it on the page.
+    before: list[str] = Field(default_factory=list, max_length=5)
     #: The job block a box sits in (its Company / Title boxes' values): its dates are that job's.
     entry_company: str = Field("", max_length=300)
     entry_title: str = Field("", max_length=300)
@@ -90,7 +94,7 @@ Value = str | list[str] | bool | None
 
 
 class SubmittedField(BaseModel):
-    question: str = Field("", max_length=2000)
+    question: str = Field("", max_length=20000)
     type: str = Field("", max_length=40)
     options: list[str] = Field(default_factory=list, max_length=400)
     #: What the field holds at submit, and what the autofill put there (None: nothing).
@@ -131,6 +135,16 @@ _JOB_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _JOB_TTL = 600.0
 
 
+#: A certification, licence or clearance an advert asks for; "certificate management" is work, not one.
+_CERTIFICATES = re.compile(r"\bcertifi(ed|cations?)\b|\bcertificates?\b(?! (management|rotation|authorit))|\bclearances?\b"
+                           r"|\b(professional|valid|active) licen[sc]e", re.I)
+
+
+def asks_certificates(advert: str | None) -> bool | None:
+    """Whether the advert names a certification or clearance; None when there is no advert to read."""
+    return bool(_CERTIFICATES.search(advert)) if (advert or "").strip() else None
+
+
 def _job_facts(job_id: str | None) -> dict[str, Any]:
     """The advert's company, site, location and salary range, from the database when reachable."""
     if not job_id:
@@ -149,12 +163,13 @@ def _job_facts(job_id: str | None) -> dict[str, Any]:
             # The facts' columns only (#201), not the whole row.
             job = session.execute(
                 select(AllJobs.company, AllJobs.role, AllJobs.site, AllJobs.location,
-                       AllJobs.salary_min_lpa, AllJobs.salary_max_lpa)
+                       AllJobs.salary_min_lpa, AllJobs.salary_max_lpa, AllJobs.jd_text)
                 .where(AllJobs.job_id == job_id)).first()
             if job is not None:
                 facts = {"found": True, "company": job.company, "role": job.role, "site": job.site,
                          "location": job.location,
-                         "salary_min_lpa": job.salary_min_lpa, "salary_max_lpa": job.salary_max_lpa}
+                         "salary_min_lpa": job.salary_min_lpa, "salary_max_lpa": job.salary_max_lpa,
+                         "asks_certificates": asks_certificates(job.jd_text)}
             else:
                 facts = {"found": False}
     except Exception as exc:  # noqa: BLE001 - the form still fills without it
@@ -346,7 +361,7 @@ def match(req: MatchRequest, request: Request,
     resume = None
     if any(d["action"] == "resume" for d in decisions):
         if req.job_id:
-            resume = {"url": f"{_base_url(request)}/resume/{req.job_id}.pdf",
+            resume = {"url": f"{_base_url(request)}/resume/{quote(req.job_id, safe='')}.pdf",
                       "filename": settings.resume_filename}
         elif DEFAULT_RESUME.is_file():
             # No job tag (a form opened by hand): the operator's general resume (#215 A2).

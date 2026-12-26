@@ -491,6 +491,11 @@ class SelectedEntryOut(BaseModel):
     cap: int = Field(
         0, description="The tenure cap that applied — makes a 3-vs-8 entry auditable."
     )
+    employment_type: str = Field(
+        "employment",
+        description="'employment' (Work Experience) or 'freelance' (Projects, #375); "
+        "'employment' for a project, which has none.",
+    )
 
 
 class StoredSelection(BaseModel):
@@ -524,6 +529,11 @@ class StoredSelection(BaseModel):
     )
     built_at: str = Field(..., description="ISO-8601 timestamp.")
     cover_letter_text: str = ""
+    summary: list[str] = Field(
+        default_factory=list,
+        description="The professional summary (#376): the opening line, then its "
+        "bullet lines. Empty: no summary section (selections built before #376).",
+    )
 
     def work_entries(self) -> list[SelectedEntryOut]:
         return [e for e in self.entries if e.kind == "work"]

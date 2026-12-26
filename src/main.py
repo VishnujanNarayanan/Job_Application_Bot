@@ -320,6 +320,9 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None, hours_old: i
         # hits and misses to the search term that produced them.
         term_of: dict[str, str] = {}
         remote_cfg = cfg.scraper.get("remote") or {}
+        # The search takes minutes and Neon ends a connection left idle inside a transaction
+        # that long (2026-12-25: 206 jobs found, none saved). Give it back; the next query takes a fresh one.
+        session.commit()
         for term in run_terms:
             term_stats: dict = {}
             try:

@@ -115,9 +115,11 @@ def test_expected_ctc(lo, hi, want) -> None:
     ("Expected salary per month (INR)", "number", "58333"),
     ("Expected CTC (INR)", "number", "700000"),
     ("Expected CTC", "number", "700000"),
-    ("Expected CTC", "text", "7 LPA"),
-    ("Desired salary (USD)", "text", None),
-    ("Desired salary in $", "text", None),
+    ("Expected CTC", "text", "700000"),
+    ("Desired salary (USD)", "text", "7955"),        # 7 LPA at the config's 88 rupees a dollar
+    ("Desired salary in $", "text", "7955"),
+    ("Desired salary per month (USD)", "text", "663"),
+    ("Desired salary (ZAR)", "text", None),          # no rate: asked
     ("Current CTC in L.P.A", "text", "7"),
     ("Expected CTC (exact amount)", "text", "700000"),
     ("Expected CTC in numbers", "text", "700000"),
@@ -131,7 +133,7 @@ def test_salary_units_follow_the_label(label, ftype, want) -> None:
     ("e.g. 6 LPA", "text", "7"),
     ("e.g. 1500000", "text", "700000"),
     ("e.g. 15,00,000", "number", "700000"),
-    ("", "text", "7 LPA"),
+    ("", "text", "700000"),
 ])
 def test_with_no_unit_the_boxs_example_says_which(hint, ftype, want) -> None:
     """ "Expected CTC" with no unit: the box's placeholder shows LPA or rupees (#290)."""
@@ -149,14 +151,15 @@ def test_a_numbers_only_location_box_gets_the_pin_code(files) -> None:
     assert _one(facts, "Current Location?")["value"] == "Pune, Maharashtra, India"
 
 
-def test_salary_fields_are_filled_for_review(facts: Facts) -> None:
+def test_salary_fields_are_filled_never_doubted(facts: Facts) -> None:
+    # The salary is the same for every company (operator, 2026-12-10): filled, never asked.
     d = _one(facts, "What is your desired Salary?*", job={"salary_min_lpa": 10, "salary_max_lpa": 14})
-    assert (d["key"], d["action"], d["value"]) == ("expected_ctc", "review", "12 LPA")
+    assert (d["key"], d["action"], d["value"]) == ("expected_ctc", "fill", "1200000")
     d = _one(facts, "What is your Current CTC and Expected CTC? Please provide variable details as well.")
-    assert d["key"] == "ctc_both" and d["action"] == "review"
+    assert d["key"] == "ctc_both" and d["action"] == "fill"
     assert d["value"] == "Current CTC: 4 LPA; Expected CTC: 7 LPA"
     assert _one(facts, "Current CTC (in LPA)")["value"] == "4"
-    assert _one(facts, "Desired salary (USD)")["action"] == "unknown"
+    assert _one(facts, "Desired salary (USD)")["action"] == "fill"   # converted (operator, 2026-12-11)
 
 
 # ---------------------------------------------------------------------------
@@ -425,7 +428,7 @@ def test_match_route(client, tmp_path: Path) -> None:
     out = r.json()
     by = {d["ref"]: d for d in out["decisions"]}
     assert by["a"]["value"] == "Asha Rao"
-    assert by["b"]["value"] == "12 LPA"
+    assert by["b"]["value"] == "1200000"
     assert by["c"]["action"] == "resume"
     assert by["d"]["action"] == "unknown"
     assert out["resume"]["url"].endswith("/resume/lever-acme-1.pdf")
@@ -494,7 +497,8 @@ def test_a_saved_question_with_brackets_matches_itself() -> None:
 
 
 def test_the_newest_of_equal_answers_wins(facts: Facts) -> None:
-    ask = "Are you currently based out of Bengaluru? (Interview needs one round in person)"
+    # (A location filter is answered from the job's place, not saved answers: another question.)
+    ask = "Are you comfortable working night shifts? (Interview needs one round in person)"
     old = {"key": None, "asks": [ask], "answer": "Yes", "choose": [], "source": "learned:l1", "asked": True}
     new = {**old, "answer": "No", "source": "learned:l2"}
     facts.answers.extend([old, new])
@@ -583,6 +587,21 @@ def test_a_saved_salary_answer_never_fills_the_other_side(facts: Facts) -> None:
     assert _one(facts, "Salary").get("value") != "Yes"
 
 
+@pytest.mark.parametrize("label, ftype, key", [
+    ("What is your salary?", "textarea", "current_ctc"),  # Mindera, Workable, 2026-12-14
+    ("What is your salary?", "text", "current_ctc"),
+    ("What's your annual salary?", "number", "current_ctc"),
+    ("Salary", "textarea", "expected_ctc"),
+    ("What is your expected salary?", "textarea", "expected_ctc"),
+])
+def test_a_salary_naming_no_side(facts: Facts, label: str, ftype: str, key: str) -> None:
+    d = _one(facts, label, ftype)
+    assert d["key"] == key
+    assert d.get("value")
+    want = _one(facts, "Current CTC" if key == "current_ctc" else "Expected CTC", ftype)["value"]
+    assert d["value"] == want
+
+
 def test_both_salaries_in_one_digits_box_are_asked(facts: Facts) -> None:
     d = match_form([_field("What is your current CTC and expected CTC?", "number")], facts)[0]
     assert d["action"] == "unknown"
@@ -665,8 +684,25 @@ def test_a_rule_the_operator_confirmed_fills_without_a_doubt(files, monkeypatch,
     assert (d["action"], d["value"]) == ("fill", "Yes")
 
 
-@pytest.mark.parametrize("label", ["What is your expected annual gross salary for this position ? (in RMB)",
-                                   "Expected salary (in yuan)", "Expected salary in JPY", "Expected salary (¥)"])
+@pytest.mark.parametrize("label", ["Expected salary in JPY", "Expected salary (¥)"])
 def test_a_salary_in_another_currency_is_asked_not_given_in_lpa(facts: Facts, label: str) -> None:
-    """#290: Remote People asked "in RMB" and was given "6 LPA"."""
+    """#290: Remote People asked "in RMB" and was given "6 LPA". A currency with no rate is asked."""
     assert _one(facts, label)["action"] == "unknown"
+
+
+@pytest.mark.parametrize("label", ["What is your expected annual gross salary for this position ? (in RMB)",
+                                   "Expected salary (in yuan)"])
+def test_a_salary_in_rmb_is_given_in_yuan_never_in_lpa(facts: Facts, label: str) -> None:
+    """A rate for CNY (2026-12-23): Remote People's RMB question gets a yuan figure, never "6 LPA"."""
+    d = _one(facts, label)
+    assert d["action"] in ("fill", "review") and "lpa" not in str(d["value"]).lower(), d
+
+
+def test_years_asked_with_only_yes_no_is_yes(facts) -> None:
+    """"How many years of X?" with only Yes / No (Graphient's Gen AI question): Yes, never asked."""
+    d = _one(facts, "How many years of experience do you have building Gen AI applications?", "radio",
+             options=["Yes", "No"])
+    assert (d["action"], d.get("value")) == ("fill", "Yes")
+    d = _one(facts, "How many years of experience do you have with Python?", "radio",
+             options=["0-1 years", "1-3 years", "3+ years"])
+    assert d.get("value") != "Yes"

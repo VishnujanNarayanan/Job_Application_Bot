@@ -301,6 +301,61 @@ class Certification(BaseModel):
     bullets: list[str] = Field(default_factory=list)
 
 
+class CertificationLine(BaseModel):
+    """One line of the Certifications section (#375): ``issuer`` renders bold,
+    then ``text`` ("IIT Madras (NPTEL):" + " DSA using Python, ... (Mar 2026)")."""
+
+    issuer: str
+    text: str
+
+
+class SummarySlot(BaseModel):
+    """A tool-slot line of the professional summary (#376).
+
+    ``text`` holds ``{tools}``, filled per job from ``tools`` (preferred order):
+    the asked ones first, then the rest, up to ``SummarySpec.slot_tools``.
+    ``side`` (data | devops | ...) is a label for reading the pool, nothing more.
+    """
+
+    id: str
+    side: str = ""
+    text: str
+    tools: list[str] = Field(..., min_length=1)
+
+    @model_validator(mode="after")
+    def _has_tools_slot(self) -> SummarySlot:
+        if "{tools}" not in self.text:
+            raise ValueError(f"summary slot {self.id!r}: text has no {{tools}}")
+        return self
+
+
+class SummarySpec(BaseModel):
+    """The professional summary (#376): an opening line, fixed main lines, and
+    a pool of tool-slot lines the advert's keywords choose from.
+
+    ``opening`` holds ``{title}``, one of ``titles`` -- the one the salaried
+    entry's chosen title alias names, else the first. A main line may hold a
+    ``{name}`` placeholder for each key of ``choices``: the first option the
+    advert asks for, else the first option.
+    """
+
+    opening: str
+    titles: list[str] = Field(..., min_length=1)
+    main: list[str] = Field(default_factory=list)
+    choices: dict[str, list[str]] = Field(default_factory=dict)
+    slots: list[SummarySlot] = Field(default_factory=list)
+    slot_count: int = 3
+    slot_tools: int = 3
+
+    @model_validator(mode="after")
+    def _check(self) -> SummarySpec:
+        _require_unique([s.id for s in self.slots], "summary slot id")
+        for k, v in self.choices.items():
+            if not v:
+                raise ValueError(f"summary choice {k!r} has no options")
+        return self
+
+
 class CommonBullet(BaseModel):
     """A claim true of the operator regardless of any one repo (#30).
 
@@ -355,6 +410,10 @@ class MasterProfile(BaseModel):
     gap_skills: list[dict[str, Any]] = Field(default_factory=list)
     education: list[Education] = Field(default_factory=list)
     certifications: list[Certification] = Field(default_factory=list)
+    #: What the Certifications section prints (#375), in order. Empty: no section.
+    certification_lines: list[CertificationLine] = Field(default_factory=list)
+    #: The professional summary (#376). None: no summary section.
+    summary: SummarySpec | None = None
     common_families: dict[str, list[str]] = Field(default_factory=dict)
     common_bullets: list[CommonBullet] = Field(default_factory=list)
 
@@ -452,7 +511,12 @@ def _check_keyword_lines(entry: "_Entry") -> None:
 
     A phrase may only say what its source bullet of THIS entry already proves,
     and must name its keyword; a frame may only hold this entry's phrases. The
-    wording itself is the operator's to approve, not this check's."""
+    wording itself is the operator's to approve, not this check's.
+
+    The words alone decide (``sense=False``): with the sense rule the check passed
+    on the first load and failed on every later one in the same process, once the
+    profile's lines were registered ("source 'lf_b3' does not say 'cloud'": every
+    rebuilt resume failed in the endpoint, 2026-12-23)."""
     from src.scorer.keywords import matches, norm
 
     kl = entry.keyword_lines
@@ -470,9 +534,9 @@ def _check_keyword_lines(entry: "_Entry") -> None:
             pass  # proved outside the profile: the evidence names where
         elif ph.source not in texts:
             raise ValueError(f"{where}: phrase '{ph.id}' source '{ph.source}' is not a bullet of this entry")
-        elif not matches(ph.kw, norm(texts[ph.source])):
+        elif not matches(ph.kw, norm(texts[ph.source]), sense=False):
             raise ValueError(f"{where}: phrase '{ph.id}': source '{ph.source}' does not say '{ph.kw}'")
-        if not matches(ph.kw, norm(ph.text)):
+        if not matches(ph.kw, norm(ph.text), sense=False):
             raise ValueError(f"{where}: phrase '{ph.id}' does not say its keyword '{ph.kw}'")
         if ph.text.rstrip().endswith((".", ",", ";")):
             raise ValueError(f"{where}: phrase '{ph.id}' is a clause; no closing punctuation")
@@ -936,4 +1000,5 @@ def load_profile(session: Session, *, json_path: Path | None = None) -> Profile:
         )
         for c in profile.common_bullets
     ]
-    return Profile(work=work, projects=projects, skills=skills, common=common)
+    return Profile(work=work, projects=projects, skills=skills, common=common,
+                   summary=profile.summary)

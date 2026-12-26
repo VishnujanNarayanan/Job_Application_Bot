@@ -122,7 +122,11 @@ def _assemble(profile, selection, tmp_path):
     return Document(str(out))
 
 
-def test_assemble_docx_renders_one_merged_section(minimal_profile, minimal_selection, tmp_path):
+def test_assemble_docx_renders_one_merged_section(minimal_profile, minimal_selection, tmp_path, monkeypatch):
+    # The "single" layout; the "sections" layout (#375) has its own tests.
+    from src.endpoint import assembler
+
+    monkeypatch.setattr(assembler, "SECTIONS_LAYOUT", False)
     doc = _assemble(minimal_profile, minimal_selection, tmp_path)
     text = [p.text for p in doc.paragraphs]
 

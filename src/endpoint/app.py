@@ -23,6 +23,7 @@ supervisor) on port 8000 with a reverse proxy or direct access.
 from __future__ import annotations
 
 import re
+import os
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -59,6 +60,12 @@ async def _lifespan(_app: FastAPI):
 
     every = float(settings.notifications.get("tap_poll_seconds", 0) or 0)
     stop = threading.Event()
+    if os.environ.get("JAB_NO_LISTEN"):
+        # A second endpoint (a staging copy beside the live one): Telegram's updates go to one
+        # listener only, the live endpoint's.
+        log.info("endpoint_listeners_off")
+        yield
+        return
     if every > 0:
         threading.Thread(
             target=_poll_taps, args=(stop, every), name="telegram-taps", daemon=True

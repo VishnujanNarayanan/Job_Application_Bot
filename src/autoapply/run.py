@@ -23,6 +23,9 @@ import structlog
 
 from src.autoapply import rhythm
 from src.config import settings
+from urllib.parse import quote  # a job id may hold a space ("ashby-par technology-...", 2026-12-23)
+
+from src.autofill.who_applies import asks_who_applies
 
 log = structlog.get_logger(__name__)
 
@@ -203,6 +206,70 @@ def notify_photo(text: str, path: str | None) -> None:
     threading.Thread(target=send, daemon=True).start()
 
 
+def plain(text: object) -> str:
+    from src.match_status import plain as _plain
+
+    return _plain(text)
+
+
+def when():
+    from src.match_status import when as _when
+
+    return _when()
+
+
+def tell(job_id: str, status: str, fallback: str | None, *, title: str = "", shots: list[str] | None = None,
+         review_text: str = "", photo: str | None = None) -> None:
+    """An outcome, shown on the job's own match message (#323): ``status`` replaces its status
+    line. What was sent (``shots``, ``review_text``) or the failure's screenshot (``photo``) goes
+    to the review channel, linked from the line. Only when the match message can't be edited is
+    ``fallback`` sent as a new message, as before (None: nothing to send). Never raises."""
+    import threading
+
+    from src import match_status
+
+    def send() -> None:
+        link = None
+        sent = bool(shots or review_text)
+        try:
+            pics = list(shots or []) or ([photo] if photo else [])
+            if pics or review_text:
+                link = post_review(title, pics, review_text)
+            word = "What was sent" if sent else "Screenshot"
+            if match_status.set_status(job_id, status + (f"\n🔎 [{word}]({link})" if link else "")):
+                return
+        except Exception as exc:  # noqa: BLE001
+            from src.autoapply.questions import _redact
+
+            log.warning("match_status_failed", job_id=job_id, error=_redact(str(exc))[:200])
+        if fallback is None:
+            return
+        if link:
+            notify(fallback + f"\n\n🔎 {'See what was sent' if sent else 'Screenshot'} → {link}")
+        elif photo or shots:
+            _photo_now(fallback, photo or (shots or [None])[0])
+        else:
+            notify(fallback)
+
+    threading.Thread(target=send, daemon=True).start()
+
+
+def _photo_now(text: str, path: str | None) -> None:
+    """``notify_photo`` without its own thread."""
+    import os
+    from pathlib import Path as _P
+
+    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    try:
+        if token and chat and path and _P(path).exists():
+            body = _main_bot("sendPhoto", timeout=30, photo=path, data={"chat_id": chat, "caption": text[:1024]})
+            if body.get("ok"):
+                return
+    except Exception:  # noqa: BLE001
+        pass
+    notify(text)
+
+
 def done_ids(done: list[dict]) -> set[str]:
     return {d["job_id"] for d in done}
 
@@ -371,7 +438,8 @@ RETRY_STATUSES = ("skipped", "error")
 
 #: Errors that say nothing about the job: the laptop is offline, or Edge has closed.
 _NOT_THE_JOB = re.compile(r"net::ERR_(NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|NETWORK_CHANGED|NETWORK_IO_SUSPENDED|"
-                          r"ADDRESS_UNREACHABLE|CONNECTION_\w+|TIMED_OUT|PROXY_\w+)|has been closed|Connection closed")
+                          r"ADDRESS_UNREACHABLE|CONNECTION_\w+|TIMED_OUT|PROXY_\w+)|has been closed|Connection closed|"
+                          r"the site is down")
 
 
 def not_the_jobs_fault(detail: str | None) -> bool:
@@ -412,7 +480,7 @@ def prefetch_resumes(job_ids: list[str]) -> dict:
         for j in job_ids:
             try:
                 started = datetime.now()
-                r = _forward({"url": f"{ENDPOINT}/resume/{j}.pdf", "blob": True})
+                r = _forward({"url": f"{ENDPOINT}/resume/{quote(j, safe='')}.pdf", "blob": True})
                 log.info("autoapply_resume_ready", job_id=j, status=r.get("status"),
                          seconds=round((datetime.now() - started).total_seconds(), 1))
             except Exception as exc:  # noqa: BLE001
@@ -422,6 +490,46 @@ def prefetch_resumes(job_ids: list[str]) -> dict:
 
     threading.Thread(target=work, daemon=True).start()
     return ready
+
+
+def posted_time(posted_at: datetime | None, scraped_at: datetime | None, built_at: datetime | None) -> datetime | None:
+    """When a match was posted, as near as known. LinkedIn gives a date only (stored as midnight,
+    2026-12-18: every one "9-11 h old" when found): then when the bot first saw it, which a fresh
+    search does within its window of the posting."""
+    if posted_at is not None and (posted_at.hour, posted_at.minute, posted_at.second) != (0, 0, 0):
+        return posted_at
+    return scraped_at or built_at or posted_at
+
+
+def fresh_queue_hours() -> float:
+    """``autoapply.fresh_queue_hours``: fresh matches wait in one queue, newest posting first, until
+    applied or this old (operator, 2026-12-18: 30 fresh applications a day, the newest first). 0: off,
+    each fresh run applies only its own matches."""
+    return float(cfg().get("fresh_queue_hours") or 0)
+
+
+def merge_fresh_queue(queue: list[dict], new: list[dict], skip: set[str], now: datetime,
+                      hours: float) -> list[dict]:
+    """The fresh queue with this search's matches added: none tried or waiting, none posted more than
+    ``hours`` ago, newest posting first (score breaks a tie)."""
+    seen: dict[str, dict] = {}
+    for j in [*queue, *new]:
+        if j["job_id"] in skip:
+            continue
+        seen[j["job_id"]] = {**seen.get(j["job_id"], {}), **j}
+    keep = []
+    for j in seen.values():
+        try:
+            posted = datetime.fromisoformat(j.get("posted") or "")
+        except ValueError:
+            posted = None
+        if posted is not None and posted.tzinfo is None:
+            posted = posted.replace(tzinfo=timezone.utc)
+        if posted is not None and now - posted > timedelta(hours=hours):
+            continue  # too old now: newer postings are the better chance
+        keep.append((posted or now, float(j.get("score") or 0), j))
+    keep.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    return [j for *_k, j in keep]
 
 
 def candidates(tried: dict, since: datetime | None = None, ids: set[str] | None = None) -> list[dict]:
@@ -438,7 +546,7 @@ def candidates(tried: dict, since: datetime | None = None, ids: set[str] | None 
     with session_scope() as s:
         rows = s.execute(
             select(Applied.job_id, Applied.final_score, Applied.built_at, AllJobs.role, AllJobs.company,
-                   AllJobs.job_url, AllJobs.site)
+                   AllJobs.job_url, AllJobs.site, AllJobs.location, AllJobs.posted_at, AllJobs.scraped_at)
             .join(AllJobs, AllJobs.job_id == Applied.job_id)
             .where(AllJobs.site == "linkedin", Applied.user_status == "pending",
                    Applied.job_id.in_(sorted(ids)) if ids is not None else Applied.built_at >= since)
@@ -450,8 +558,13 @@ def candidates(tried: dict, since: datetime | None = None, ids: set[str] | None 
             continue
         if musts and not any(m in (r.role or "").lower() for m in musts):
             continue
+        from src.atsapply.sites import in_china
+
+        if in_china(getattr(r, "location", None)):
+            continue  # jobs in mainland China are skipped (operator, 2026-12-10)
+        posted = posted_time(r.posted_at, r.scraped_at, r.built_at)
         out.append({"job_id": r.job_id, "role": r.role, "company": r.company, "url": r.job_url,
-                    "score": r.final_score})
+                    "score": r.final_score, "posted": posted.isoformat() if posted else None})
     return out
 
 
@@ -522,6 +635,8 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
     if mode == "backlog" and state.get("backlog_queue"):
         mode = "resume"
     deadline = None
+    queued = mode == "fresh" and fresh_queue_hours() > 0
+    yielded = False
     if mode in ("backlog", "resume"):
         deadline = rhythm.next_fresh_at(state, c) if rhythm.enabled(c) else next_fresh_start()
 
@@ -585,6 +700,15 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     jobs = candidates(tried, since=since, ids=found_ids)
                 # Jobs that waited for answers come first once every question of theirs is answered.
                 waiting = state.setdefault("waiting", {})
+                if queued:
+                    # One queue across fresh searches, newest posting first: a search's matches not
+                    # reached before the next search wait, instead of being dropped (2026-12-18).
+                    jobs = merge_fresh_queue(state.get("fresh_queue", []), jobs, set(tried) | set(waiting),
+                                             datetime.now(timezone.utc), fresh_queue_hours())
+                    state["fresh_queue"] = jobs
+                    save_state(state)
+                    if rhythm.enabled(c):
+                        deadline = rhythm.next_fresh_at(state, c)
                 ready_again = [w["job"] for j, w in waiting.items()
                                if not questions.unanswered(w["questions"]) and j not in tried]
                 # Jobs a bot failure stopped (since fixed, often) are tried again: 3 tries, within a day.
@@ -592,7 +716,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                 first = ready_again + retry
                 jobs = first + [j for j in jobs if j["job_id"] not in {r["job_id"] for r in first}
                                 and j["job_id"] not in waiting]
-                if rhythm.enabled(c) and mode != "resume":
+                if rhythm.enabled(c) and mode != "resume" and not queued:
                     # Best first, but close scores in random order: not the same order every time.
                     jobs = first + rhythm.shuffle_close_scores(jobs[len(first):], c)
                 log.info("autoapply_candidates", matched=len(jobs), answered_waiting=len(ready_again),
@@ -600,6 +724,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                 if not jobs:
                     return {"ran": True, "applied": 0, "why": "no LinkedIn match in this run's scrape"}
                 ready = prefetch_resumes([j["job_id"] for j in jobs])
+                answered_now: set[str] = set()  # jobs whose questions were answered on the spot: tried again this run
                 for n, job in enumerate(jobs):
                     if n and rhythm.enabled(c) and not dry:
                         # A pause between applications, not back to back; cut short when the
@@ -610,8 +735,16 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                         time.sleep(wait)
                     if deadline and datetime.now().timestamp() >= deadline:
                         # The hourly (fresh) run is due: the backlog yields between applications,
-                        # never inside one, and keeps the rest for right after it.
-                        state["backlog_queue"] = [j for j in jobs[n:] if j["job_id"] not in done_ids(done)]
+                        # never inside one, and keeps the rest for right after it. A queued fresh
+                        # run yields too: the next search's newer postings go ahead of the rest.
+                        left = [j for j in jobs[n:] if j["job_id"] not in done_ids(done)]
+                        if queued:
+                            state["fresh_queue"] = left
+                            yielded = True
+                            save_state(state)
+                            log.info("autoapply_fresh_yields", left=len(left))
+                            break
+                        state["backlog_queue"] = left
                         save_state(state)
                         log.info("autoapply_backlog_yields", left=len(state["backlog_queue"]))
                         break
@@ -651,57 +784,95 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                         tomorrow = (local + timedelta(days=1)).replace(hour=int(c.hours[0]), minute=0, second=0, microsecond=0)
                         pause(state, outcome.detail, tomorrow)
                         break
+                    if outcome.status == "waiting" and (bot := next((x for x in outcome.questions if asks_who_applies(x)), None)):
+                        outcome.status, outcome.detail = "bot_check", bot[:200]  # theirs to finish by hand, never asked
+                    if outcome.status == "waiting" and (again := questions.answered_before(outcome.asks, job)):
+                        # Answered already, asked again: the answer didn't go in; never asked twice.
+                        outcome.status = "error"
+                        outcome.detail = "a known answer didn't go in: " + "; ".join(q[:80] for q in again[:3])
                     if outcome.status == "waiting":
                         # Unapplied until answered: not "tried", so a later run applies it.
                         qids = questions.ask(outcome.asks, job)
-                        notify_photo(f"⏳ Not applied yet: {job['company']} — {job['role']}\nWaiting for your answer on the questions bot:\n"
-                                     + "\n".join("• " + q[:120] for q in outcome.questions[:5]) + f"\n{job['url']}",
-                                     outcome.screenshot)
+                        if questions.unanswered(qids):  # nothing could answer these: the operator is asked
+                            tell(job["job_id"], "❓ Job Bot (Easy Apply) is waiting on your answer on the questions bot:\n"
+                                 + "\n".join("• " + plain(q[:120]) for q in outcome.questions[:5]),
+                                 f"⚠️ Not applied yet: {job['company']} — {job['role']}\nNo answer found for:\n"
+                                 + "\n".join("• " + q[:120] for q in outcome.questions[:5])
+                                 + f"\nAnswer it on the questions bot.\n{job['url']}", photo=outcome.screenshot)
                         state.setdefault("waiting", {})[job["job_id"]] = {"job": job, "questions": qids,
                                                                          "since": local.isoformat()}
                         done.append({**job, "status": "waiting", "detail": outcome.detail})
                         save_state(state)
+                        if not questions.unanswered(qids) and job["job_id"] not in answered_now:
+                            # Every question answered on the spot: applied again before this run ends,
+                            # not left for the next run (once; a repeat ask is an error above).
+                            answered_now.add(job["job_id"])
+                            jobs.append(job)
                         continue
                     state.get("waiting", {}).pop(job["job_id"], None)
                     before = state.get("dry_tried" if dry else "tried", {}).get(job["job_id"], {})
                     record = {"status": outcome.status, "detail": outcome.detail, "at": before.get("at") or local.isoformat(),
                               "attempts": int(before.get("attempts") or 0) + 1, "last": local.isoformat(),
                               "role": job["role"], "company": job["company"], "screenshot": outcome.screenshot,
-                              "questions": outcome.questions}
+                              "questions": outcome.questions, "resume": getattr(outcome, "resume", "")}
                     state.setdefault("dry_tried" if dry else "tried", {})[job["job_id"]] = record
                     done.append({**job, **record})
                     title = f"{job['company']} — {job['role']}"
+                    why = plain(outcome.detail)
+                    again = outcome.status in RETRY_STATUSES and record["attempts"] < MAX_ATTEMPTS
+                    shot = dict(title=f"Easy Apply: {title}", photo=outcome.screenshot)
                     if outcome.status == "applied":
                         mark_applied(job["job_id"])
                         today = state.setdefault("days", {}).setdefault(day, {"applied": 0})
                         today["applied"] = int(today.get("applied", 0)) + 1
+                        defaults = _defaults_text(outcome.defaults)
                         text = (f"✅ Applied (Easy Apply): {title}\n{job['url']}"
                                 + (f"\nPosted {outcome.posted}" if outcome.posted else "")
                                 + f"\nApplied today: {today['applied']}"
                                 + (f"/{cap}" if cap else "")
-                                + _defaults_text(outcome.defaults))
-                        if outcome.review or outcome.review_text:
-                            notify_review(text, outcome.review, outcome.review_text, job["job_id"])
-                        else:
-                            notify(text)
+                                + defaults)
+                        wrong = "\n⚠️ The résumé LinkedIn holds for it is not this job's tailored one" \
+                            if (outcome.resume or "").startswith("wrong") else ""
+                        text += wrong
+                        tell(job["job_id"], f"✅ Applied by Job Bot (Easy Apply), {when()}" + wrong
+                             + (f"\n{plain(defaults)}" if defaults else ""),
+                             text, title=f"Applied (Easy Apply): {title}", shots=outcome.review,
+                             review_text=outcome.review_text,
+                             photo=None if (outcome.review or outcome.review_text) else outcome.screenshot)
                     elif outcome.status == "dry_run":
                         notify(f"🧪 Dry run, ready to submit: {title}\n{job['url']}\nScreenshot: {outcome.screenshot}"
                                + _defaults_text(outcome.defaults))
-                    elif outcome.status == "skipped":
-                        qs = "\n".join("• " + q for q in outcome.questions[:6])
-                        notify_photo(f"⏭ Not applied: {title}\nWhy: {outcome.detail}\n{qs}\n{job['url']}"
-                                     + _retry_note(record), outcome.screenshot)
                     elif outcome.status == "login":
                         notify("🔒 LinkedIn wants you to log in again in the Job Bot Edge:\n"
                                "python -m src.cli.autoapply login")
                         break
-                    elif outcome.status == "error":
-                        notify_photo(f"⚠ Not applied: {title}\nWhy: {outcome.detail}\n{job['url']}"
-                                     + _retry_note(record), outcome.screenshot)
+                    elif outcome.status == "not_easy_apply":
+                        tell(job["job_id"], "✋ Apply by hand: no Easy Apply on LinkedIn", None)
+                    elif outcome.status == "bot_check":
+                        tell(job["job_id"], f"✋ Apply by hand: Job Bot (Easy Apply) was stopped by a bot-check question:\n• {why}",
+                             f"🤖 Not applied: {title}\nStopped by a bot-check question:\n• {outcome.detail}\n"
+                             f"Apply by hand if you want it.\n{job['url']}", **shot)
+                    elif outcome.status == "closed":
+                        tell(job["job_id"], "🚫 Closed: LinkedIn says the job is no longer accepting applications", None)
+                    elif outcome.status == "already_applied":
+                        tell(job["job_id"], "✅ Already applied on LinkedIn", None)
+                    elif outcome.status in RETRY_STATUSES:
+                        qs = "\n".join("• " + q for q in outcome.questions[:6]) if outcome.status == "skipped" else ""
+                        status = (f"⏳ Job Bot (Easy Apply) will try again (tried {record['attempts']} of {MAX_ATTEMPTS}): {why}"
+                                  if again else f"✋ Apply by hand: Job Bot (Easy Apply) couldn't: {why}")
+                        head = "⏭" if outcome.status == "skipped" else "⚠"
+                        tell(job["job_id"], status + ("\n" + plain(qs) if qs else ""),
+                             f"{head} Not applied: {title}\nWhy: {outcome.detail}\n" + (f"{qs}\n" if qs else "")
+                             + f"{job['url']}" + _retry_note(record), **shot)
                     save_state(state)
             finally:
                 edge.release(page)
-        return {"ran": True, "mode": mode, "dry_run": dry,
+                if queued:
+                    # Whatever this run reached leaves the queue (an offline stop keeps its job).
+                    gone = {d["job_id"] for d in done if d.get("status") != "offline"}
+                    state["fresh_queue"] = [j for j in state.get("fresh_queue", []) if j["job_id"] not in gone]
+                    save_state(state)
+        return {"ran": True, "mode": mode, "dry_run": dry, "yielded": yielded,
                 "results": [{k: d[k] for k in ("job_id", "status", "detail")} for d in done]}
     finally:
         if bool(c.get("close_edge_after_run", False)):

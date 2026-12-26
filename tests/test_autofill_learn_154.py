@@ -104,8 +104,8 @@ def test_notice_period_in_any_shape(facts) -> None:
     assert _fill(_one(facts, "Notice period")) == ("fill", "10 days")
     assert _fill(_one(facts, "Notice period (in days)", "number")) == ("fill", "10")
     opts = ["Immediate", "0-15 days", "16-30 days", "More than 30 days"]
-    # The operator's call: "Immediate" whenever a list offers it.
-    assert _fill(_one(facts, "What is your notice period?", "radio", options=opts)) == ("fill", "Immediate")
+    # The option that fits the notice, not "Immediate" (operator, 2026-12-10).
+    assert _fill(_one(facts, "What is your notice period?", "radio", options=opts)) == ("fill", "0-15 days")
 
 
 def test_start_date_is_notice_days_from_today(facts) -> None:
@@ -394,3 +394,162 @@ def test_a_long_answer_given_on_the_questions_bot_is_kept() -> None:
     long = "Data engineer building Python and SQL pipelines on AWS, with Spark, Airflow and dbt, " * 3
     assert not worth_keeping({"question": "Summary", "value": long, "type": "textarea"})
     assert worth_keeping({"question": "Summary", "value": long, "type": "textarea", "asked": True})
+
+
+def test_an_asked_answer_is_kept_for_its_own_wording(files) -> None:
+    """Answered on the questions bot: saved under the wording asked, so the next form fills it.
+    A placeholder only probably the same ("Valid Indian Passport", 0.70) is not where it goes:
+    the matcher fills only at SAME, and the operator was asked again (#290)."""
+    profile, answers = files
+    answers.write_text(ANSWERS + "  - ask: Do you have a Valid Indian Passport ?\n    type: select\n"
+                       "    options: ['Yes', 'No']\n    answer: null\n")
+    indian = dict(_sub("Do you have a Valid Indian Passport ?", "Yes", ftype="select", options=["Yes", "No"]),
+                  asked=True)
+    assert _learn(files, [indian])["added"] == 1  # the row that answer sits on
+    q = "Do you have a valid passport?"
+    field = dict(_sub(q, "Yes", ftype="radio", options=["Yes", "No"]), asked=True)
+    assert _learn(files, [field])["added"] == 1  # its own row, not a correction of the other
+    d = _one(load_facts(*files), q, "radio", options=["Yes", "No"])
+    assert _fill(d) == ("fill", "Yes")
+
+
+# ---------------------------------------------------------------------------
+# Workday (Accenture), 2026-12-18: the walk-through's real labels
+# ---------------------------------------------------------------------------
+
+def test_address_line_3_is_left_empty(facts) -> None:
+    """Workday's Address Line 3 got the whole address (it matched "address")."""
+    assert _fill(_one(facts, "Address Line 1")) == ("fill", "1 Example Road")
+    for label in ("Address Line 3", "Address Line 4", "Address 3"):
+        assert _one(facts, label)["action"] != "fill" or _one(facts, label)["value"] != "1 Example Road, Pune, Maharashtra, India, 411001"
+
+
+ACCENTURE = {"company": "Accenture", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+
+
+@pytest.mark.parametrize("question,expected", [
+    ("All individuals employed by Accenture must possess valid and current authorization to work in the country "
+     "of employment. As such, are you currently legally authorized to work in the country where this job is located?", "Yes"),
+    ("Accenture is committed to not hiring employees who are not of the minimum legal age to work. For individuals "
+     "under the age of 18 we have to confirm that they are legally entitled to work. Are you at least 18 years of age?", "Yes"),
+])
+def test_accenture_workday_questions(facts, question, expected) -> None:
+    d = _one(facts, question, "select", job=ACCENTURE, options=["Select One", "Yes", "No"])
+    assert _fill(d) == ("fill", expected)
+
+
+@pytest.mark.parametrize("question", [
+    "At your current employer, are you currently working on a project with Accenture or have you worked on a "
+    "project with Accenture in the past 24 months?",
+    "Is your current employer a client of ours?",
+])
+def test_a_yes_no_question_naming_the_employer_is_not_its_name(facts, question) -> None:
+    """Accenture's Workday (2026-12-18): this was answered "Citesert" off the current-employer rule."""
+    for kind, opts in (("select", ["Select One", "Yes", "No"]), ("text", [])):
+        d = _one(facts, question, kind, job=ACCENTURE, options=opts)
+        assert d.get("key") != "current_company", d
+
+
+@pytest.mark.parametrize("label", ["Current Employer", "Current company name", "Your current employer"])
+def test_the_employer_box_still_gets_its_name(facts, label) -> None:
+    assert _one(facts, label)["key"] == "current_company"
+
+
+PUMA_POOL = ("I agree that PUMA may transfer my candidate profile to a candidate pool (pipeline) where the P&O "
+             "department can access my candidate information. I am aware that I can request to withdraw my consent "
+             "to be placed in a candidate pool at any time by emailing careers@example.com.")
+
+
+@pytest.mark.parametrize("opts", [["Select One", "Yes", "No"], []])
+def test_a_consent_asked_as_yes_no_is_agreed(facts, opts) -> None:
+    """Workday (PUMA, 2026-12-18): a required consent as a Yes/No dropdown was asked on Telegram."""
+    d = match_form([{"ref": "f1", "label": PUMA_POOL, "type": "select", "options": opts, "required": True}],
+                   facts, None, auto=True, today=TODAY)[0]
+    assert d["action"] == "fill" and str(d["value"]) == "Yes"
+
+
+def test_a_fact_to_confirm_is_not_a_consent(facts) -> None:
+    d = match_form([{"ref": "f1", "label": "I confirm that I have 10 years of experience in SAP", "type": "select",
+                     "options": ["Yes", "No"], "required": True}], facts, None, auto=True, today=TODAY)[0]
+    assert d.get("key") != "consent_box"
+
+
+@pytest.mark.parametrize("question", ["Are you authorized to lawfully work in India?",
+                                      "Are you legally entitled to work in India?",
+                                      "Are you legally allowed to work in the country of this role?"])
+def test_work_authorisation_with_a_word_between(facts, question) -> None:
+    """Crowe's Workday (2026-12-18): "authorized to lawfully work" was asked on Telegram."""
+    d = _one(facts, question, "select", job=ACCENTURE, options=["Select One", "Yes", "No"])
+    assert _fill(d) == ("fill", "Yes")
+
+
+@pytest.mark.parametrize("question", ["Did you work here before?", "Have you ever worked for us?",
+                                      "Are you a former employee of this company?"])
+def test_worked_here_before_without_the_name_is_no(facts, question) -> None:
+    """Littelfuse's Workday (2026-12-18): "Did you work here before?" was asked on Telegram."""
+    d = _one(facts, question, "radio", job={"company": "Littelfuse"}, options=["Yes", "No"])
+    assert _fill(d) == ("fill", "No")
+
+
+@pytest.mark.parametrize("question", [
+    "Have you read the Littelfuse Privacy Policy? https://www.littelfuse.com/about-us/privacy-policy.aspx",
+    "Do you agree to the terms in our Privacy Policy?"])
+def test_a_policy_asked_as_a_question_is_agreed(facts, question) -> None:
+    """Littelfuse's Workday (2026-12-18): both were asked on Telegram."""
+    d = match_form([{"ref": "f1", "label": question, "type": "radio", "options": ["Yes", "No"], "required": True}],
+                   facts, None, auto=True, today=TODAY)[0]
+    assert d["action"] == "fill" and str(d["value"]) == "Yes"
+
+
+def test_a_question_about_a_fact_is_not_a_policy(facts) -> None:
+    d = match_form([{"ref": "f1", "label": "Do you agree to relocate to Pune?", "type": "radio", "options": ["Yes", "No"],
+                     "required": True}], facts, None, auto=True, today=TODAY)[0]
+    assert d.get("key") != "consent_box"
+
+
+MICRON_START = ["Immediately after offer acceptance", "Within 1 month after offer acceptance",
+                "Within 2 months after offer acceptance", "More than 2 months after offer acceptance"]
+
+
+@pytest.mark.parametrize("question", ["When would you be available if an offer was accepted?", "How soon can you join?"])
+def test_notice_against_ranges_goes_by_days(facts, question) -> None:
+    """Micron's Workday (2026-12-18): a learned "15" took "More than 2 months"; 15 days is within 1 month."""
+    facts.values["notice_days"] = 15
+    d = _one(facts, question, "select", options=MICRON_START)
+    assert _fill(d) == ("fill", "Within 1 month after offer acceptance")
+
+
+def test_a_placeholder_option_does_not_make_two_questions_one() -> None:
+    """JLL (2026-12-18): both lists "Select One / Yes / No"; the relatives question got the background
+    check's Yes (and Accenture's non-compete a Yes the same way)."""
+    from src.autofill.matcher import question_score, SAME
+
+    o = ["Select One", "Yes", "No"]
+    assert question_score("Are you related to a current company employee?",
+                          "Are you willing to submit background checks required by company or our clients?", o, o) < SAME
+
+
+WIPRO_NOTICE = ["0", "15", "30", "45", "60", "90"]
+
+
+@pytest.mark.parametrize("answer", ["0-15 days", "0 - 15 days", "15 days", "15"])
+def test_notice_range_answer_against_bare_numbers_goes_by_days(facts, answer) -> None:
+    """Wipro's SuccessFactors "Notice Period (in days)" lists bare numbers (2026-12-21): a saved
+    "0-15 days" took "0" by its first digit, 16 applications told 0 days. A range is read by its
+    upper end, and bare numbers are days: 15."""
+    facts.values["notice_days"] = 15
+    facts.values["notice_period"] = answer
+    d = _one(facts, "Notice Period (in days)", "combobox", options=WIPRO_NOTICE)
+    assert _fill(d) == ("fill", "15")
+
+
+def test_notice_between_bare_numbers_takes_the_next_one_up(facts) -> None:
+    facts.values["notice_days"] = 20
+    d = _one(facts, "Notice Period (in days)", "select", options=WIPRO_NOTICE)
+    assert _fill(d) == ("fill", "30")
+
+
+def test_bare_number_notice_list_with_a_placeholder(facts) -> None:
+    facts.values["notice_days"] = 15
+    d = _one(facts, "Notice Period (in days)", "select", options=["Select One"] + WIPRO_NOTICE)
+    assert _fill(d) == ("fill", "15")

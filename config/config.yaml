@@ -92,8 +92,8 @@ scraper:
   # JobSpy `hours_old`: how far back each run looks. Whole hours; 0 disables
   # the age filter entirely, so 1 is the minimum.
   hours_old:
-    peak: 1
-    off_peak: 1
+    peak: 24        # the terms take turns through the day, so each looks back a whole day (2026-12-26)
+    off_peak: 24
   # Stop after this many jobs reach a verdict in one run. 0 = off;
   # time_budget_minutes is the guard instead.
   short_circuit_count: 0
@@ -135,10 +135,11 @@ scraper:
     # Optional rotating proxies (empty = direct connection).
     proxies: []
   sites:
-    # Indeed and Glassdoor are off while apis.indeed.com times out from this
-    # network. Re-add "indeed" and "glassdoor" once it doesn't.
-    - "linkedin"
+    # Checked from GitHub's servers and the laptop on 2026-12-25: Naukri and Indeed answer both.
+    # Glassdoor refuses GitHub (403) and answers the laptop. LinkedIn limits both (429) after a search or two, so it is last.
     - "naukri"
+    - "indeed"
+    - "linkedin"
   # Search-term rotation. Each run takes `terms_per_run` terms from the stored
   # index (search_rotation_state table) and advances past them. New terms go
   # at the end so the stored index keeps pointing at the same term.
@@ -148,91 +149,43 @@ scraper:
   #
   # Each scraped job costs 1 LLM call to parse, so more terms per run sweeps
   # the list faster but costs more per run; 1 is the cheapest.
-  terms_per_run: 1
+  terms_per_run: 4
   # Each role is searched as-is and with "junior" in front, since junior
   # postings are often titled that way and a plain search ranks them below
   # senior ones. The two are interleaved.
   search_terms:
-    - "backend engineer"
-    - "junior backend engineer"
-    - "backend developer"
-    - "junior backend developer"
-    - "software engineer python"
-    - "junior software engineer python"
-    - "platform engineer"
-    - "junior platform engineer"
-    - "API developer"
-    - "junior API developer"
+    # Focused on data, DevOps and cloud roles (operator, 2026-12-22, #373):
+    # backend, fullstack, data science/analyst, ML/AI/LLM, quant and business
+    # operations terms were dropped.
     - "data engineer"
     - "junior data engineer"
     - "analytics engineer"
     - "junior analytics engineer"
     - "data pipeline engineer"
     - "junior data pipeline engineer"
-    - "data scientist"
-    - "junior data scientist"
-    - "data analyst"
-    - "junior data analyst"
-    - "machine learning engineer"
-    - "junior machine learning engineer"
-    - "ML engineer"
-    - "junior ML engineer"
-    - "AI engineer"
-    - "junior AI engineer"
-    - "fullstack engineer"
-    - "junior fullstack engineer"
-    - "full stack developer"
-    - "junior full stack developer"
-    - "software engineer"
-    - "junior software engineer"
+    - "data platform engineer"
+    - "junior data platform engineer"
     - "devops engineer"
     - "junior devops engineer"
+    - "cloud engineer"
+    - "junior cloud engineer"
     - "SRE"
     - "junior SRE"
-    - "quant developer"
-    - "junior quant developer"
-    - "trading systems developer"
-    - "junior trading systems developer"
-    - "financial software engineer"
-    - "junior financial software engineer"
+    - "platform engineer"
+    - "junior platform engineer"
+    - "AWS engineer"
     - "market data engineer"
     - "junior market data engineer"
-    - "quantitative researcher"
-    - "junior quantitative researcher"
-    - "quantitative analyst"
-    - "junior quantitative analyst"
-    # AI-assisted development and LLM roles. No junior variant where nobody
-    # posts one: Claude Code specialist, AI prompt engineer, AI agent
-    # developer, agentic AI engineer.
-    - "Claude Code specialist"
-    - "prompt engineer"
-    - "junior prompt engineer"
-    - "AI prompt engineer"
-    - "LLM engineer"
-    - "junior LLM engineer"
-    - "generative AI engineer"
-    - "junior generative AI engineer"
-    - "GenAI developer"
-    - "junior GenAI developer"
-    - "AI agent developer"
-    - "agentic AI engineer"
-    - "AI automation engineer"
-    - "junior AI automation engineer"
-    # Infrastructure roles ("platform engineer" is already near the top).
     - "infrastructure engineer"
     - "junior infrastructure engineer"
     - "data infrastructure engineer"
     - "junior data infrastructure engineer"
     # Operations, data-ops and migration roles (operator, 2026-11-29). No
     # junior variants: these titles are rarely posted as junior.
-    - "technical operations engineer"
-    - "technical operator"
-    - "data operations engineer"
     - "DataOps engineer"
+    - "data operations engineer"
     - "data platform support engineer"
     - "data migration engineer"
-    - "business operations engineer"
-    - "BizOps engineer"
   # Every scraped job is re-parsed and re-scored each run unless already
   # notified, so jobs left without a verdict by an aborted run aren't later
   # dismissed as duplicates. true re-examines notified jobs too, so the same
@@ -245,13 +198,39 @@ scraper:
 # (tools/ats_discover.py --upload). Separate from the JobSpy run.
 # ---------------------------------------------------------------------------
 ats_poll:
-  # workday is left out (2026-12-07): since 2026-12-03 Workday answers 429 to
-  # our poller, even to a single request from the laptop, and its canary failed
-  # 22 of 25 runs. The block is not about volume, so it is respected rather than
-  # worked around; those employers' jobs still arrive via LinkedIn/Naukri.
-  # Re-check once a month with one request (`python -m src.ats_pipeline --dry-run
-  # --ats workday`) and put it back here only if the canary passes.
-  atses: [greenhouse, lever, ashby, smartrecruiters, recruitee, rippling, workable, bamboohr, eightfold, oracle, amazon, keka, successfactors, avature, phenom, xmlfeed, goldman]
+  # workday is back (2026-12-18, #343): left out 2026-12-07 after 429s from 2026-12-03 (#313);
+  # on 2026-12-16 a GitHub runner got 200 for both a plain request and a real Edge, and the
+  # operator has Workday's written OK. It runs slow (``slow`` below): one lane, one request
+  # every few seconds; its canary skips it for the run on any refusal and a lane stops on 429s.
+  # A posting goes to the parser only if its title names one of these
+  # (case-insensitive regexes; any one is enough): the search is focused on
+  # data, DevOps and cloud roles (operator, 2026-12-22, #373). Other titles are
+  # recorded as skipped "role:off-focus". Empty list = no focus, any tech title.
+  focus_titles:
+    - '\bdata (engineer|engineering|platform|pipeline|infrastructure|integration|migration|operations|ops|warehous\w*|lake\w*)\b'
+    - '\b(etl|elt)\b'
+    - '\banalytics engineer'
+    - '\bbig data\b'
+    - '\bdataops\b'
+    - '\bmarket data\b'
+    - '\b(databricks|snowflake|py)?spark\b|\bdatabricks\b|\bsnowflake\b|\bkafka\b|\bairflow\b|\bdbt\b'
+    - '\bdev ?(sec)?ops\b'
+    - '\bsre\b|site reliability'
+    - '\bplatform engineer'
+    - '\binfrastructure\b'
+    - '\bcloud\b'
+    - '\b(aws|gcp|azure|google cloud)\b'
+    - '\b(kubernetes|terraform)\b'
+  atses: [greenhouse, lever, ashby, smartrecruiters, recruitee, rippling, workable, bamboohr, eightfold, oracle, amazon, keka, successfactors, avature, phenom, xmlfeed, goldman, workday]
+  # ATSes read through one lane at their own pace, seconds between requests (not split
+  # across parallel_hosts): Workday throttled 8 lanes at 0.5 s (2026-12-03).
+  slow: {workday: 3}
+  # ATSes whose requests are made from inside a real Edge page (src/scraper/browser_http.py):
+  # Workday throttles plain HTTP from GitHub's runners (the canary failed 16 of 18 runs from
+  # 2026-12-18) but answered real Edge on the same runner for 23 of 25 boards, against 11 of 25
+  # for plain HTTP (probe, 2026-12-21; #343, #381). Needs Edge + Playwright + a display
+  # (xvfb-run) where the poll runs: the ats-poll workflow has them.
+  browser: [workday]
   # One request per ATS this far apart; ATSes run in parallel. 0.5 s = two
   # a second (#111: no 429 in 50,000+ requests at 1 s). A 429 slows that
   # ATS back to 1 s for the rest of the run.
@@ -260,9 +239,21 @@ ats_poll:
   # due and go first next run. Hot boards are polled first, so they are
   # always reached (#110).
   time_budget_minutes: 10
+  # ATSes with a window of their own. Workday through real Edge reads about one board per 10 s
+  # (page load + 3 s pacing), so 10 minutes reach ~60 of its ~960 boards; most are due every
+  # 12 h (operator, 2026-12-22: miss as few boards as possible). The job allows 115 minutes.
+  time_budget_minutes_by_ats: {workday: 40}
   # Re-poll interval by board tier: hot = sent a job in the last 7 days,
   # active = posted anything in 7 days, quiet = nothing.
   tier_hours: {hot: 1, active: 3, quiet: 12}
+  # Workday's own (operator, 2026-12-26): busy boards hourly, others every 4 hours, and once a
+  # day where nothing was posted in 7 days.
+  tier_hours_by_ats: {workday: {hot: 1, active: 4, quiet: 24}}
+  # In the ats-poll workflow Workday's lists are read by 4 machines at once, each its own share
+  # of the companies for this long, before the run (Workday agreed, operator 2026-12-26;
+  # src/scraper/shared_lists.py). Same pace and stop rules on each. Run by hand without --lists,
+  # the poll reads Workday itself, as before.
+  share_budget_minutes: 30
   # Recorded in ats_postings but not processed (remote tied to another
   # region). Remove to stop recording them.
   record_places: [remote_locked]
@@ -271,6 +262,16 @@ ats_poll:
   # Manager and a Process Trainer through on domain words ("E-commerce",
   # "fintech") in the first live run (2026-10-16).
   min_pool_skills: 3
+  # The advert decides, never the title (#412). 0 = off: the title filters above and min_pool_skills
+  # decide, as before. 2 = on: focus_titles and the role checks (non-tech, manager, executive) no
+  # longer drop a job; every advert is read, and one that names at least this many DIFFERENT core
+  # skills (config/core_skills.yaml) goes on to the scorer. Titles only set the reading order.
+  min_core_skills: 0
+  # Count Python and SQL as core skills too.
+  core_general: false
+  # Contract, part-time and internship jobs are dropped unless remote (operator, 2026-12-26).
+  # false = dropped always, as before.
+  remote_any_job_type: false
   # An unclear title whose description is shorter than this goes to the
   # parser unchecked: too short to name the skills, so the LLM reads it
   # rather than the job being dropped unread.
@@ -374,7 +375,10 @@ selection:
   # Off until the benchmark shows it is better; extras stay as the fallback.
   grouped_lines:
     enabled: true
-    max_lines: 4
+    # One frame/phrase line per entry at most (operator, 2026-12-22): the
+    # hand-written bullets (#385) carry the page; the one built line catches
+    # asked keywords they missed. The summary gets one such slot too (#376).
+    max_lines: 1
     # Target prose characters per line: two rendered lines (#142/#143). A
     # target, not a ceiling: an asked keyword may run a line up to
     # `overflow_chars` past it; fillers never do; nothing pads a line to it.
@@ -388,7 +392,8 @@ selection:
     phrase_min_groups: 3
     # The entries leading the page may hold this many bullets for lines that
     # carry a missing required skill (projects otherwise stop at project_cap).
-    lead_entries: 2
+    # Off: bullets per entry are set by position (bullets.position_caps).
+    lead_entries: 0
     lead_entry_cap: 8
     # A line is never left short: it is completed with the entry's other
     # phrases (the frame's other members; for a phrase line the best-matching
@@ -396,12 +401,27 @@ selection:
     # cannot reach it is not built, and its keywords keep their extras.
     min_phrases: 3
 
+  # --- Professional summary (#376) --------------------------------------------
+  # The text lives in master_profile.yaml `summary:` (opening, main lines, the
+  # tool-slot pool); this decides how it is used. A tool word appears at most
+  # max_tool_repeats times on the page, an entry's first bullet not counted
+  # (operator, 2026-12-22); 0 = no limit. count_in_fit: the summary's keywords
+  # count toward keyword coverage (operator, 2026-12-21).
+  summary:
+    enabled: true
+    max_tool_repeats: 2
+    count_in_fit: true
+
   # --- Bullets per entry -----------------------------------------------------
   # Method: 3 to 8 (1 summary + 2-7), scaled to time in the role.
   bullets:
     min_per_entry: 3
     # One cap for jobs, freelance and projects alike.
     max_cap: 8
+    # Bullets per entry by page position, the salaried job first (#375,
+    # operator 2026-12-22): 6, then 4, then 3. A hard limit after selection;
+    # the bullet that costs the page least goes first. Empty = off.
+    position_caps: [6, 4, 3]
     # Projects stop sooner: with a flat 8 every project filled all 8 slots,
     # the last ones with restatement.
     project_cap: 5
@@ -561,7 +581,9 @@ selection:
   # max_entries is unset. The salaried job is always included.
   top_n: 5
   min_entries: 3
-  max_entries: 6
+  # At most 3 entries: the salaried job and the best 2 of freelance work and
+  # projects (operator, 2026-12-21, #375).
+  max_entries: 3
   # A candidate joins only if its score is at least this share of the best
   # entry's. 0.0 = off: 0.5 and 0.7 only lowered coverage and apply count
   # over 1,220 stored jobs.
@@ -633,13 +655,18 @@ scoring:
   # 1,433 jobs (2026-10-17): the floor skips as many jobs as 0.40 did under
   # `share`; 0.51 / 0.88 save as many LLM calls as 0.44 / 0.75 did, losing 9
   # LLM matches instead of 17. Bump `version` when a cut-off moves.
+  #
+  # #327 (operator, 2026-12-15): the dictionary + registry decides EVERY job; no JD-parse LLM
+  # calls, so the free tokens go to answering the questions bot's questions (#330). skip_below =
+  # trust_above leaves the LLM band empty: below 0.88 is BELOW_SKIP, at/above is ABOVE_TRUST.
+  # To bring the LLM band back, set skip_below to 0.51 again.
   parse_routing:
     floor: 0.437
     enabled: true
-    skip_below: 0.51
+    skip_below: 0.88
     trust_above: 0.88
     daily_llm_budget: null
-    version: "2026-10-17"
+    version: "2026-12-15-dictionary-only"
 
   # Jobs below this are not applied to (LOW_SCORE). The one number to turn if
   # match volume is wrong: lower for more, raise for fewer. At 0.65 a
@@ -754,7 +781,7 @@ scoring:
 # Resume builder — Layer 5
 # ---------------------------------------------------------------------------
 builder:
-  template_path: "resumes/templates/headless_v1.docx"
+  template_path: "resumes/templates/headless_v2.docx"  # v2: the 2026-12-22 look (#375), made from v1 by tools/restyle_template.py
   output_dir: "resumes/applied"
   # Reject any build that changes content outside permitted regions. The
   # header (before the first WORK EXPERIENCE Heading1) is never touched.
@@ -1048,6 +1075,11 @@ tailor:
 # submits. Field phrasings: config/ats_fields.yaml.
 # ---------------------------------------------------------------------------
 autofill:
+  # A salary asked in another currency ("current gross salary per month in USD"): the rupee
+  # figures converted at these rough rates (rupees per unit), rounded. Not live rates: a form
+  # asking in a currency missing here is asked on Telegram. Update now and then.
+  exchange_rates: {USD: 88, EUR: 103, GBP: 118, AED: 24, SGD: 68, AUD: 58, CAD: 63, CHF: 110,
+                   SAR: 23.5, QAR: 24, HKD: 11.3, NZD: 52, MYR: 20, CNY: 12.2}
   # Add the #jab tag to Telegram Apply links. Harmless with the laptop off: the
   # fragment never reaches the ATS and the posting opens as before.
   tag_apply_links: true
@@ -1077,14 +1109,19 @@ autoapply:
   find_jobs_in: edge        # edge: search LinkedIn in the Job Bot Edge (no 429s); pipeline: JobSpy scrape
   max_found_per_run: 40     # job pages read per run at most
   ignore_applicants: true   # the bot's runs: applicant count neither skips nor marks down a job
-  schedule: [fresh, backlog] # in turn every every_minutes: fresh = posted in the last hour (so every hour),
-                            # backlog = any age, same search and filters, in the half-hours between
-  backlog_terms: [data engineer, backend developer, python developer, machine learning engineer, AI engineer, data scientist, data analyst]
+  question_drafts: true     # the questions bot comes with a suggested answer to take or edit (#330); false: plain questions
+  schedule: [fresh]         # fresh only (operator, 2026-12-18): the newest postings, never older ones.
+                            # [fresh, backlog] also runs the any-age backlog between fresh searches
+  fresh_queue_hours: 6      # fresh matches wait in one queue, newest posting first, until applied or posted
+                            # this many hours ago (2026-12-18: none dropped when a search finds more than
+                            # one run gets through); 0: each fresh run applies only its own matches
+  backlog_terms: [data engineer, devops engineer, cloud engineer, platform engineer, analytics engineer]  # focused, #373 (2026-12-22)
                             # the backlog's main terms, in turn: one that runs out rests until tomorrow
   backlog_new_per_run: 20   # new (never seen) jobs a backlog run looks for, paging deeper and on to the next term
   backlog_max_pages: 30     # list pages (10 jobs each) per term per run at most
-  close_edge_after_run: false # false: Edge stays open between runs, one tab on the LinkedIn home page
+  close_edge_after_run: false # false: Edge stays open between runs on a blank page (starting it again takes the focus)
   start_minimized: true     # Edge opens minimised
+  offscreen: false          # on-screen (minimised): the operator can bring it up from the taskbar (2026-12-16)
   ask_unknown: true         # a question with no saved answer: job waits; asked on the questions bot (TELEGRAM_QUESTIONS_BOT_TOKEN)
   easy_apply_only: true     # the bot's scrape asks LinkedIn for Easy Apply postings only (normal runs don't)
   per_run: 0               # 0: every Easy Apply match of the run, up to max_per_day
@@ -1094,23 +1131,23 @@ autoapply:
   rhythm:                   # #252: no two days alike (src/autoapply/rhythm.py); a plan drawn each morning
     enabled: true
     start: ["09:00", "10:30"]        # the day's first run, somewhere in this span
-    end: ["16:30", "18:00"]          # and its last
+    end: ["22:00", "23:00"]          # and its last: late, so the day's 30 are reached (2026-12-18; was 16:30-18:00)
     lunch: ["12:30", "14:00"]        # a lunch break starts in this span ...
     lunch_minutes: [40, 75]          # ... and lasts this long
     extra_breaks: [1, 2]             # short breaks besides lunch
     extra_break_minutes: [25, 45]
-    daily_cap: [22, 30]              # the day's cap, drawn each morning; never above max_per_day
-    light_day_chance: 0.1            # now and then a light day: 40-60% of the cap
+    daily_cap: [30, 30]              # the operator: 30 every day (2026-12-14); never above max_per_day
+    light_day_chance: 0              # no light days (operator, 2026-12-14; was 0.1: 40-60% of the cap)
     day_off_chance: 0.0              # a day with no runs (0: never; the operator applies every day)
     gap_minutes: [20, 45]            # between runs (no half-hour grid)
     fresh_every_minutes: [50, 70]    # the newest-postings search, about hourly
     fresh_margin_minutes: 10         # it looks back to the last one plus this, so a break misses nothing
     first_fresh_window_minutes: 240  # the day's first looks back this far
     max_fresh_window_minutes: 240
-    pause_between_seconds: [60, 300] # between two applications in a run
+    pause_between_seconds: [30, 90]  # between two applications in a run (2026-12-18; was 60-300: too few a day)
     score_band: 0.05                 # matches this close in score are taken in random order
   days: [mon, tue, wed, thu, fri, sat, sun]   # every day the laptop is on (the operator's call)
-  hours: [9, 18]            # from 09:00 to before 18:00
+  hours: [9, 23]            # from 09:00 to before 23:00 (2026-12-18; was 18:00)
   timezone: Asia/Kolkata
   max_match_age_hours: 1    # with run --no-pipeline: matches built this recently
   edge_exe: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
@@ -1128,18 +1165,33 @@ autoapply:
 # ---------------------------------------------------------------------------
 atsapply:
   enabled: true            # the loop applies only when true
-  dry_run: true             # true: fill everything, stop before Submit, screenshot it
-  sites: [greenhouse, lever, ashby, workable]   # ATS kinds (all_jobs.site without "ats:") it applies on; each added once
+  dry_run: false            # live since 2026-12-10 (operator: apply to the last day's ATS jobs); true: stop before Submit
+  sites: [greenhouse, lever, ashby, workable, rippling, smartrecruiters]   # ATS kinds (all_jobs.site without "ats:") it applies on; each added once
                             # its zoo page and live dry runs pass. Not: keka (text CAPTCHA), bamboohr ("I'm not a robot"),
-                            # smartrecruiters (form in web components, entry dialogs: to do)
+                            # rippling added 2026-12-10 after a live dry run filled every answer and uploaded the resume
+                            # (PR #314); smartrecruiters 2026-12-11 (PR #316: both pages filled in live dry runs)
+  hold_boards: []   # boards on a live site not applied to yet (Wipro on 2026-12-17: first real application confirmed, #347)
+  # Workday companies whose form was filled in a practice run with every answer read. A real application goes
+  # only to these; a match anywhere else on Workday is for the operator's own hand.
+  workday_tested: [
+    abbott.wd5, accenture.wd103, alcon.wd5, amgen.wd1, arcticwolf.wd1, arrow.wd1, aveva.wd3, barclays.wd3,
+    bristolmyerssquibb.wd5, cai.wd5, cat.wd5, citi.wd5, comcast.wd115, crowe.wd12, dow.wd1, duckcreek.wd1,
+    ecolab.wd1, equifax.wd5, factset.wd108, gehc.wd5, genpact.wd108, gevernova.wd5, ghr.wd1, gsknch.wd3,
+    guidehouse.wd1, hpe.wd5, intel.wd1, lighting.wd3, littelfuse.wd1, medline.wd5, mgpru.wd3, ncr.wd1,
+    nike.wd1, paloaltonetworks.wd5, paypal_site.wd1, philips.wd3, puma.wd502, pwc.wd3, roche.wd3,
+    statestreet.wd1, synechron.wd1, syneoshealth.wd12, thehartford.wd5, thermofisher.wd5, vanguard.wd5,
+    zillow.wd5,
+    amat.wd1, automationanywhere.wd5, chevron.wd5, cloudera.wd5, dxctechnology.wd1, ebay.wd5, procore.wd12, relx.wd3,
+    athenahealth.wd1, lnw.wd5, rakuten.wd1, ttc.wd1]
   max_match_age_hours: 48   # only matches built this recently (older ones are taken as closed)
   idle_minutes: 5           # nothing to apply to: look again after this long
   ask_unknown: true         # a question with no saved answer: the job waits; asked on the questions bot
   ask_doubts: true          # an answer it is unsure of (yellow): asked once ("keep" or yours), then remembered
+  ai_answers: true          # every question but an essay: answered by the AI itself, kept, never asked (operator, 2026-12-18)
   never_skip: true          # the userscript records each unknown question instead of leaving it
   fill_wait_seconds: 45     # longest wait for the userscript to fill a page (uploads included)
   start_minimized: true
-  offscreen: true          # and off-screen: a window that comes back up never covers the operator's work
+  offscreen: false         # on-screen (minimised): the operator can bring it up from the taskbar (2026-12-16)
   edge_exe: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
   edge_profile: "C:\\Users\\ASUS\\AppData\\Local\\JobBot\\AtsProfile"
   cdp_port: 9225
@@ -1172,7 +1224,7 @@ endpoint:
   # notification.
   base_url: "https://asus-tuf-f16-vishnu.tail106cde.ts.net"
   port: 8000
-  template_path: "resumes/templates/headless_v1.docx"
+  template_path: "resumes/templates/headless_v2.docx"  # v2: the 2026-12-22 look (#375), made from v1 by tools/restyle_template.py
   # Days a cached render stays valid. Keep in step with the S3 lifecycle rule
   # on `pdf_cache/` and `docx_cache/`, or cache "hits" silently re-render.
   render_cache_ttl_days: 90
@@ -1180,7 +1232,15 @@ endpoint:
   # Headless template structure. The *_num_id values are numbering.xml ids;
   # the assembler detects structure, never text.
   render:
-    # One section for work, freelance and projects, ordered by match.
+    # "sections" (#375): Professional Summary, Certifications, Work Experience
+    # (the salaried job only) and Projects (freelance work and projects).
+    # "single": every entry under section_heading, ordered by match.
+    layout: sections
+    summary_heading: "Professional Summary"
+    certifications_heading: "Certifications"
+    work_heading: "Work Experience"
+    projects_heading: "Projects"
+    summary_intro_after: 140   # twips after the summary's opening line
     section_heading: "Work & Projects"
     # Right-slot link label, chosen by whether the URL is a code host. The
     # gaps are U+00A0 so Word doesn't wrap the arrow onto its own line.
@@ -1197,7 +1257,9 @@ endpoint:
     keep_with_first_bullets: 1
     # Bold each JD keyword at its first appearance in the rendered bullets
     # (never title lines). Whole-word matches, longest wins.
-    bold_jd_keywords: true
+    # Off for the 2026-12-22 look (#375): no bold inside bullets, only the
+    # certification issuers.
+    bold_jd_keywords: false
   dashboard:
     # Only the top of the skipped table is ever scanned.
     skipped_limit: 200

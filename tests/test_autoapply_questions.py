@@ -9,16 +9,32 @@ from src.autoapply import questions
 def bot(monkeypatch, tmp_path):
     sent, learned, updates = [], [], []
     monkeypatch.setattr(questions, "STORE", tmp_path / "questions.json")
+    monkeypatch.setattr(questions, "auto_answer_on", lambda: False)  # these test asking; auto-answer has its own tests
     monkeypatch.setenv("TELEGRAM_QUESTIONS_BOT_TOKEN", "t")
+    monkeypatch.delenv("QUESTIONS_RELAY_URL", raising=False)  # the laptop's relay: never in tests
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+
+    shown: dict = {}  # message id -> its current buttons and text, as Telegram holds them
 
     def call(method, **payload):
         sent.append((method, payload))
+        mid = payload.get("message_id")
         if method == "sendMessage":
-            return {"message_id": 100 + len(sent)}
+            mid = 100 + len(sent)
+            shown[mid] = {"reply_markup": payload.get("reply_markup"), "text": payload.get("text")}
+            return {"message_id": mid}
+        if method.startswith("edit") and "reply_markup" in payload:
+            shown.setdefault(mid, {})["reply_markup"] = payload["reply_markup"]
         if method == "getUpdates":
             out = list(updates)
             updates.clear()
+            for u in out:  # a real tap carries its message's buttons; a reply, the replied-to text
+                m = (u.get("callback_query") or {}).get("message")
+                if m is not None and "reply_markup" not in m and (shown.get(m["message_id"]) or {}).get("reply_markup"):
+                    m["reply_markup"] = shown[m["message_id"]]["reply_markup"]
+                r = (u.get("message") or {}).get("reply_to_message")
+                if r is not None and "text" not in r and (shown.get(r["message_id"]) or {}).get("text"):
+                    r["text"] = shown[r["message_id"]]["text"]
             return out
         if method.startswith("edit"):  # Telegram returns the edited message
             return {"message_id": payload.get("message_id")}
@@ -27,6 +43,7 @@ def bot(monkeypatch, tmp_path):
     monkeypatch.setattr(questions, "_call", call)
     import src.autofill.learn as learn
     monkeypatch.setattr(learn, "record_submission", lambda fields, url, **kw: learned.extend(fields))
+    monkeypatch.setattr(questions, "not_reusable", lambda q, answer: None)  # saving is stubbed above
     return sent, learned, updates
 
 
@@ -40,7 +57,8 @@ def test_asked_once_answered_by_button_and_kept(bot) -> None:
     again = questions.ask([ask], {**JOB, "job_id": "linkedin-li-2"})   # the same question, another job
     assert ids == again and [m for m, _ in sent].count("sendMessage") == 1
     buttons = sent[0][1]["reply_markup"]["inline_keyboard"]
-    assert [b[0]["text"] for b in buttons] == ["Yes", "No"]          # no placeholder button
+    assert [b[0]["text"] for b in buttons] == ["1. Yes", "2. No"]    # numbered, no placeholder button
+    assert "Options:\n1. Yes\n2. No" in sent[0][1]["text"]        # every option in full in the message
     assert questions.unanswered(ids) == ids
 
     updates.append({"update_id": 7, "callback_query": {"id": "c", "data": buttons[1][0]["callback_data"],
@@ -113,7 +131,7 @@ def test_waiting_questions_a_rule_now_answers_are_closed(bot, monkeypatch) -> No
                          {"question": "Your favourite colour?"},
                          {"question": "Your Email ID?", "note": "LinkedIn said “Invalid input” to: a@b.c"}], JOB)
     monkeypatch.setattr(facts_mod, "load_facts", lambda: None)
-    monkeypatch.setattr(matcher, "match_form", lambda fields, facts, site="": [
+    monkeypatch.setattr(matcher, "match_form", lambda fields, facts, job=None, site="", auto=False: [
         {"action": "fill", "value": "Yes", "source": "fact:skill_experience"} if "Azure" in fields[0]["label"]
         else {"action": "fill", "value": "a@b.c"} if "Email" in fields[0]["label"] else {"action": "unknown"}])
     assert questions.resolve_known() == 1
@@ -161,7 +179,7 @@ def test_a_typed_answer_to_a_question_with_its_picture_edits_the_caption(bot) ->
     updates.append({"update_id": 3, "message": {"message_id": 9, "chat": {"id": 42}, "text": "15",
                                                 "reply_to_message": {"message_id": msg_id, "photo": [{}]}}})
     assert questions.poll() == 1 and questions.unanswered(ids) == []
-    calls = [(m, p) for m, p in sent if m != "getUpdates"]
+    calls = [(m, p) for m, p in sent if m not in ("getUpdates", "setMessageReaction")]
     assert [m for m, _ in calls] == ["editMessageCaption"] and calls[0][1]["caption"].startswith("✅ What is your NP?")
 
 
@@ -179,7 +197,8 @@ def test_type_my_own_answer_opens_the_reply_box_and_the_answer_lands_on_the_ques
     assert toast and not toast[0].get("show_alert")                       # no dialog box
     prompt = next(p for m, p in sent if m == "sendMessage")
     assert prompt["reply_markup"]["force_reply"] is True and prompt["reply_to_message_id"] == msg_id
-    prompt_id = questions.load()["questions"][0]["prompt_id"]
+    prompt_id = next(100 + i + 1 for i, (m, p) in enumerate(sent) if m == "sendMessage")
+    assert "[#q1]" in prompt["text"]
     sent.clear()
     updates.append({"update_id": 5, "message": {"message_id": 9, "chat": {"id": 42}, "text": "Your data platform",
                                                 "reply_to_message": {"message_id": prompt_id}}})
@@ -281,9 +300,153 @@ def test_a_doubt_without_a_rule_kept_is_saved_as_the_operators_answer(bot, monke
     ids = questions.ask([{"question": "Gender pronouns", "answer": "He/Him", "doubt": True,
                           "options": ["He/Him", "She/Her", "They/Them"]}], JOB)
     markup = sent[0][1]["reply_markup"]["inline_keyboard"]
-    assert [r[0]["text"] for r in markup] == ["✅ Keep: He/Him", "She/Her", "They/Them"]  # or pick another
+    assert [r[0]["text"] for r in markup] == ["✅ Keep: He/Him", "1. She/Her", "2. They/Them"]  # or pick another
     updates.append({"update_id": 3, "callback_query": {"id": "c", "data": "qk:q1",
                                                        "message": {"message_id": 101, "chat": {"id": 42}}}})
     assert questions.poll() == 1 and questions.unanswered(ids) == []
     assert learned[0]["value"] == "He/Him" and learned[0]["asked"] is True
     assert facts.confirmed_rules() == set()
+
+
+def _tap(updates, uid, data, mid=101):
+    updates.append({"update_id": uid, "callback_query": {"id": "c", "data": data,
+                                                         "message": {"message_id": mid, "chat": {"id": 42}}}})
+
+
+def test_a_wrong_tap_is_changed_with_the_change_button(bot) -> None:
+    """Operator, 2026-12-11: a wrong click is fixed on Telegram; the choices come back."""
+    sent, learned, updates = bot
+    ids = questions.ask([{"question": "Are you willing to relocate?", "options": ["Yes", "No"]}], JOB)
+    _tap(updates, 1, "qa:q1:1")                                    # "No", by mistake
+    assert questions.poll() == 1 and learned[-1]["value"] == "No"
+    done = sent[-1][1]
+    assert done["reply_markup"]["inline_keyboard"][0][0] == {"text": "✏️ Change answer", "callback_data": "qc:q1"}
+
+    _tap(updates, 2, "qc:q1")
+    assert questions.poll() == 0 and questions.unanswered(ids) == ids  # open again
+    shown = sent[-1][1]
+    assert "was: No" in shown["text"] and [r[0]["text"] for r in shown["reply_markup"]["inline_keyboard"]] == ["1. Yes", "2. No"]
+    assert questions.resolve_known() == 0                           # never settled by the old answer
+
+    _tap(updates, 3, "qa:q1:0")
+    assert questions.poll() == 1 and learned[-1]["value"] == "Yes" and questions.unanswered(ids) == []
+    assert "changing" not in questions.load()["questions"][0]
+
+
+def test_changing_a_kept_doubt_offers_its_guess_again(bot, monkeypatch, tmp_path) -> None:
+    import src.autofill.facts as facts
+    monkeypatch.setattr(facts, "CONFIRMED_PATH", tmp_path / "confirmed.yaml")
+    sent, learned, updates = bot
+    questions.ask([{"question": "Gender pronouns", "answer": "He/Him", "doubt": True,
+                    "options": ["He/Him", "She/Her", "They/Them"]}], JOB)
+    _tap(updates, 1, "qk:q1")
+    _tap(updates, 2, "qc:q1")
+    questions.poll()
+    assert [r[0]["text"] for r in sent[-1][1]["reply_markup"]["inline_keyboard"]] == ["1. He/Him", "2. She/Her", "3. They/Them"]
+
+
+def test_a_typed_answer_can_be_changed_too(bot) -> None:
+    sent, learned, updates = bot
+    questions.ask([{"question": "Why do you want to join us?"}], JOB)
+    mid = questions.load()["questions"][0]["message_id"]
+    updates.append({"update_id": 1, "message": {"message_id": 6, "chat": {"id": 42}, "text": "typo",
+                                                "reply_to_message": {"message_id": mid}}})
+    questions.poll()
+    _tap(updates, 2, "qc:q1", mid)
+    questions.poll()
+    assert sent[-1][1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "qr:q1"
+    updates.append({"update_id": 3, "message": {"message_id": 7, "chat": {"id": 42}, "text": "The data work",
+                                                "reply_to_message": {"message_id": mid}}})
+    assert questions.poll() == 1 and learned[-1]["value"] == "The data work"
+
+
+LANGS = ["Go", "Python", "Node.js / TypeScript", "Java", "Rust", "Other (please specify in open text)"]
+
+
+def test_select_all_that_apply_takes_several_answers(bot) -> None:
+    """Jeeves (Lever), 2026-12-11: a tick-all question stopped at one tap."""
+    sent, learned, updates = bot
+    ids = questions.ask([{"question": "Which server-side languages have you used professionally? (Select all that apply)",
+                          "options": LANGS, "type": "checkbox_group"}], JOB)
+    rows = sent[0][1]["reply_markup"]["inline_keyboard"]
+    assert rows[0][0] == {"text": "⬜ 1. Go", "callback_data": "qm:q1:0"} and rows[-2][0]["callback_data"] == "qd:q1"
+    assert rows[-1][0] == {"text": "🚫 None of these apply", "callback_data": "qe:q1"}
+    _tap(updates, 1, "qd:q1")                     # Done with nothing ticked: ignored
+    _tap(updates, 2, "qm:q1:2")
+    _tap(updates, 3, "qm:q1:1")
+    _tap(updates, 4, "qm:q1:3")
+    _tap(updates, 5, "qm:q1:3")                   # untick Java
+    assert questions.poll() == 0 and questions.unanswered(ids) == ids
+    marks = sent[-1][1]["reply_markup"]["inline_keyboard"]
+    assert sent[-1][0] == "editMessageReplyMarkup" and [r[0]["text"].split()[0] for r in marks[:4]] == ["⬜", "☑️", "☑️", "⬜"]
+    assert marks[-2][0]["text"] == "✅ Done (2 picked)"
+    _tap(updates, 6, "qd:q1")
+    assert questions.poll() == 1 and questions.unanswered(ids) == []
+    assert learned[-1]["value"] == ["Python", "Node.js / TypeScript"]     # in the form's order
+    assert "Python, Node.js / TypeScript" in sent[-1][1]["text"]
+
+
+def test_a_tick_all_answer_reopens_with_its_ticks(bot) -> None:
+    sent, learned, updates = bot
+    questions.ask([{"question": "Cloud platforms used? (Select all that apply)", "options": ["AWS", "GCP", "Azure"]}], JOB)
+    _tap(updates, 1, "qm:q1:0")
+    _tap(updates, 2, "qd:q1")
+    _tap(updates, 3, "qc:q1")
+    questions.poll()
+    assert [r[0]["text"] for r in sent[-1][1]["reply_markup"]["inline_keyboard"][:3]] == ["☑️ 1. AWS", "⬜ 2. GCP", "⬜ 3. Azure"]
+
+
+def test_a_tick_all_doubt_comes_with_the_bots_picks_ticked(bot) -> None:
+    sent, learned, updates = bot
+    questions.ask([{"question": "Languages used (select all that apply)", "options": LANGS, "type": "checkbox_group",
+                    "answer": ["Python", "Go"], "doubt": True}], JOB)
+    rows = sent[0][1]["reply_markup"]["inline_keyboard"]
+    assert [r[0]["text"].split()[0] for r in rows[:3]] == ["☑️", "☑️", "⬜"] and rows[-2][0]["text"] == "✅ Done (2 picked)"
+
+
+def test_a_question_answered_for_this_job_and_asked_again_is_flagged(bot) -> None:
+    """LinkedIn on SmartRecruiters, 2026-12-11: answered, yet the same box asked every 4 minutes."""
+    sent, learned, updates = bot
+    ask = {"question": "Gender", "options": ["Male", "Female"]}
+    questions.ask([ask], JOB)
+    _tap(updates, 1, "qa:q1:0")
+    questions.poll()
+    assert questions.answered_before([ask], JOB) == ["Gender"]
+    assert questions.answered_before([ask], {**JOB, "job_id": "linkedin-li-9"}) == []   # another job: fine
+    assert questions.answered_before([{"question": "Pronouns"}], JOB) == []
+
+
+def test_relayed_taps_are_saved_without_drawing_them_again_and_acknowledged(bot, monkeypatch) -> None:
+    """The tap receiver (Cloudflare Worker) already showed the tap; the laptop only saves it."""
+    sent, learned, updates = bot
+    ids = questions.ask([{"question": "Are you willing to relocate?", "options": ["Yes", "No"]}], JOB)
+    mid = questions.load()["questions"][0]["message_id"]
+    sent.clear()
+    calls = []
+    held = [{"update_id": 900, "callback_query": {"id": "c", "data": "qa:q1:0",
+                                                  "message": {"message_id": mid, "chat": {"id": 42}}}}]
+
+    def relay(method, path, cfg, body=None):
+        calls.append((method, path, body))
+        return list(held) if path == "/updates" else {"deleted": 1}
+
+    monkeypatch.setenv("QUESTIONS_RELAY_URL", "https://relay.example")
+    monkeypatch.setenv("QUESTIONS_RELAY_KEY", "k")
+    monkeypatch.setattr(questions, "_relay", relay)
+    assert questions.poll() == 1 and questions.unanswered(ids) == []
+    assert not [m for m, _ in sent if m in ("getUpdates", "answerCallbackQuery", "editMessageReplyMarkup")]
+    assert ("POST", "/ack", {"offset": 901}) in calls
+    # collected again (an ack lost): handled once only
+    assert questions.poll() == 0 and len(learned) == 1
+
+
+def test_a_tapped_answer_shows_at_once_before_it_is_saved() -> None:
+    u = {"update_id": 1, "callback_query": {"id": "c", "data": "qa:q7:1", "message": {
+        "message_id": 5, "chat": {"id": 42},
+        "reply_markup": {"inline_keyboard": [[{"text": "1. Yes", "callback_data": "qa:q7:0"}],
+                                             [{"text": "2. No", "callback_data": "qa:q7:1"}]]}}}}
+    acts = questions.instant_actions(u, "42")
+    assert acts[0] == ("answerCallbackQuery", {"callback_query_id": "c", "text": "Saved: 2. No"})
+    assert acts[1][1]["reply_markup"]["inline_keyboard"][0][0]["text"].startswith("⏳ 2. No")
+    assert questions.instant_actions({**u, "callback_query": {**u["callback_query"],
+                                     "message": {**u["callback_query"]["message"], "chat": {"id": 1}}}}, "42") == []

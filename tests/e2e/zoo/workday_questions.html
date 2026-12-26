@@ -1,0 +1,109 @@
+<!doctype html><html><head><title>Careers at Acme</title></head><body>
+<!-- Workday as Accenture draws it (inspected 2026-12-18): a questionnaire dropdown whose own
+     aria-label is only " Select One Required", the question in the fieldset's legend (230
+     characters); and the Resume/CV box: a drop zone, a "Select files" button and a hidden file
+     input, each upload adding a row to the list (Workday keeps every copy). -->
+<h2>My Information</h2>
+<!-- Accenture's How Did You Hear (2026-12-18): a click shows the categories; a search with no match
+     shows them again (no "No Items"); a search with one match picks it on Enter, as a chip. -->
+<div data-automation-id="formField-source"><label for="source--source"><span>How Did You Hear About Us?<abbr>*</abbr></span></label>
+  <div data-automation-id="multiSelectContainer"><div data-automation-id="multiselectInputContainer" id="srcbox">
+    <div><input id="source--source" placeholder="Search" autocomplete="off" aria-required="true"></div></div></div></div>
+<div data-automation-id="formField-country"><label for="ctry">Country / Territory<abbr>*</abbr></label>
+  <button aria-haspopup="listbox" type="button" value="" aria-label="Country / Territory Select One Required" id="ctry" data-sticky="1" data-opts="Select One|India|Germany">Select One</button></div>
+<h2>Application Questions</h2>
+<div data-automation-id="formField-96dcdb45855401212037d8e3d000bab9"><fieldset><legend><div id="rich-label1"><div data-automation-id="richText"><p><b>All individuals employed by Acme must possess valid and current authorization to work in the country of employment. As such, are you currently legally authorized to work in the country where this job is located?</b><abbr title="required">*</abbr></p></div></div></legend>
+  <div><button aria-haspopup="listbox" type="button" value="" aria-label=" Select One Required" name="q1" id="q1" data-opts="Select One|Yes|No">Select One</button><input type="text" value="" style="display:none"></div></fieldset></div>
+<div data-automation-id="formField-96dcdb4585540110922bdee3d000c0b9"><fieldset><legend><div id="rich-label2"><div data-automation-id="richText"><p><b>Acme is committed to not hiring employees who are not of the minimum legal age to work. For individuals under the age of 18 we have to confirm that they are legally entitled to work. Are you at least 18 years of age?</b><abbr title="required">*</abbr></p></div></div></legend>
+  <div><button aria-haspopup="listbox" type="button" value="" aria-label="No Required" name="q2" id="q2" data-opts="Select One|Yes|No">No</button><input type="text" value="" style="display:none"></div></fieldset></div>
+<div data-automation-id="formField-q3"><fieldset><legend><div data-automation-id="richText"><p><b>Will you now or in the future require visa sponsorship to work in the country where this job is located?</b></p></div></legend>
+  <div><button aria-haspopup="listbox" type="button" value="" aria-label=" Select One Required" name="q3" id="q3" data-opts="Select One|Yes|No">Select One</button><input type="text" value="" style="display:none"></div></fieldset></div>
+<div data-automation-id="formField-sal"><fieldset><legend><div data-automation-id="richText"><p><span>What are your salary expectations for this position? </span> <span><span>Please add the annual value in the currency of the country applying.<abbr title="required">*</abbr></span></span></p></div></legend>
+  <div><div><input type="text" id="sal" aria-required="true" value=""></div><div></div></div></fieldset></div>
+<div data-automation-id="formField-ai"><fieldset><legend><div data-automation-id="richText"><p><b>At Acme, we use artificial intelligence (AI) to analyze your application for relevant skills and experience. Please acknowledge.</b><abbr title="required">*</abbr></p></div></legend>
+  <div><button aria-haspopup="listbox" type="button" value="" aria-label=" Select One Required" name="ai" id="ai" data-opts="Select One|I Acknowledge">Select One</button><input type="text" value="" style="display:none"></div></fieldset></div>
+<div data-automation-id="formField-ack"><fieldset><legend><div data-automation-id="richText"><p>I understand that a positive declaration does not mean that I would automatically be disqualified from being considered for employment but a false declaration may render me ineligible to be considered for employment with Acme and/or its group of companies. I understand that a false declaration may constitute a conflicts of interests which has consequences should I be hired. Please enter today's date on your acknowledgement.<abbr title="required">*</abbr></p></div></legend>
+  <div><input id="ackm" data-automation-id="dateSectionMonth-input" aria-label="Month" placeholder="MM"><input id="ackd" data-automation-id="dateSectionDay-input" aria-label="Day" placeholder="DD"><input id="acky" data-automation-id="dateSectionYear-input" aria-label="Year" placeholder="YYYY"></div></fieldset></div>
+<div role="group" aria-labelledby="Resume/CV-section"><h4 id="Resume/CV-section">Resume/CV</h4>
+  <div data-automation-id="formField-"><label id="label48"><span>Upload a file (5MB max)<abbr aria-hidden="true">*</abbr></span></label>
+    <div data-automation-id="attachments-FileUpload" aria-labelledby="label48"><div>
+      <div data-automation-id="file-upload-drop-zone"><div>Drop files here</div><div><div>or</div>
+        <button type="button" data-automation-id="select-files" id="resumeAttachments--attachments"><span>Select files</span></button></div></div>
+      <input data-automation-id="file-upload-input-ref" type="file" multiple="" style="display:none"></div>
+      <div id="list"></div></div></div></div>
+<script>
+window.__uploads = 0;
+const list = document.getElementById('list');
+const add = (name) => { window.__uploads++; const d = document.createElement('div'); d.setAttribute('data-automation-id', 'file-upload-item');
+  d.innerHTML = '<div>' + name + '</div><div>80.53 KB</div><div>Successfully Uploaded!</div><button aria-label="Delete">x</button>'; list.appendChild(d); };
+const input = document.querySelector('[data-automation-id=file-upload-input-ref]');
+// Workday empties its input once it has read the file: the list keeps it.
+input.addEventListener('change', () => { for (const f of input.files) add(f.name); setTimeout(() => { input.value = ''; }, 50); });
+const zone = document.querySelector('[data-automation-id=file-upload-drop-zone]');
+zone.addEventListener('dragover', (e) => e.preventDefault());
+zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dataTransfer.files) add(f.name); });
+(() => {
+  // ?tree=jll: JLL's (2026-12-18), its careers page under a "Company Website" category.
+  const tree = /tree=jll/.test(location.search)
+    ? {"Company Website": ["JLL Careers"], "Job Boards": ["LinkedIn", "Naukri"], "Referral": ["Employee Referral"]}
+    // ?tree=citi: two rows at first, the rest after a moment and only those in view (2026-12-24).
+    // ?tree=citizen: a category per country, India far down (Caterpillar's Citizenship Status, 2026-12-24).
+    : /tree=citizen/.test(location.search) ? Object.fromEntries([...Array(98).keys()].map((i) => 'Country ' + i).toSpliced(70, 0, 'India')
+      .map((c) => [c, ['Non-citizen (' + c + ')', 'Citizen (' + c + ')']]))
+    : /tree=few/.test(location.search) ? {"Advertising": ["Newspaper", "Outdoor"], "Agency": ["Agency Network"]}
+    : /tree=citi(&|$)/.test(location.search) ? {"Advertising": ["Billboard"], "Agency": ["Agency One", "Agency Two"], "Campus": ["Fair"],
+       "Employee": ["Referral"], "Event": ["Meetup"], "Social Media": ["Facebook"], "Website": ["Citi Careers Site", "Indeed"]}
+    : {"Advertising & Marketing": ["Ad on Website", "Email"], "Job Boards": ["51job", "LinkedIn", "Naukri"],
+       "Other": ["Acquisition or Accenture Affiliate", "Not Listed"], "Social Media": ["Facebook", "Twitter"]};
+  const input = document.getElementById('source--source'), box = document.getElementById('srcbox');
+  const hidden = /tree=few/.test(location.search) ? ["Citi Careers Site", "Careers Fair"] : [];  // only its search finds these
+  const pick = (t) => { let ul = box.querySelector('ul'); if (!ul) { ul = document.createElement('ul'); ul.setAttribute('data-automation-id', 'selectedItemList'); box.appendChild(ul); }
+    const li = document.createElement('li'); li.innerHTML = '<div role="option" data-automation-id="selectedItem"><p data-automation-id="promptOption">' + t + '</p></div>'; ul.appendChild(li); close(); input.value = ''; };
+  const close = () => document.querySelectorAll('[data-automation-id="activeListContainer"]').forEach((l) => l.remove());
+  // As Accenture's (2026-12-18): a menuItem per row; a category has a chevron, an option a radio.
+  const show = (items) => { close(); const list = document.createElement('div'); list.setAttribute('data-automation-id', 'activeListContainer'); list.setAttribute('role', 'listbox');
+    for (const [t, kids] of items) { const row = document.createElement('div'); row.setAttribute('data-automation-id', 'menuItem'); row.setAttribute('role', 'option');
+      row.innerHTML = '<div data-automation-id="promptLeafNode">' + (kids ? '' : '<input type="radio" data-automation-id="radioBtn">')
+        + '<div data-automation-id="promptOption" data-automation-label="' + t + '">' + t + '</div>' + (kids ? '<span><svg width="8" height="8"></svg></span>' : '') + '</div>';
+      row.addEventListener('click', () => setTimeout(() => kids ? show(kids.map((k) => [k, null])) : pick(t), 120)); list.appendChild(row); }
+    document.body.appendChild(list); };
+  const showLate = (items) => { show(items.slice(0, 2)); const list = document.querySelector('[data-automation-id="activeListContainer"]');
+    const rows = () => { const at = list.scrollTop; show(items); const now = document.querySelector('[data-automation-id="activeListContainer"]'); return now; };
+    setTimeout(() => { if (!list.isConnected) return; const full = rows(); full.style.cssText = 'height:90px;overflow-y:auto;position:relative';
+      const all = [...full.children]; const pad = document.createElement('div'); pad.style.height = all.length * 40 + 'px'; full.replaceChildren(pad);
+      const draw = () => { pad.replaceChildren(...all.filter((r, i) => { r.style.cssText = 'position:absolute;height:40px;top:' + i * 40 + 'px';
+        return i * 40 < full.scrollTop + 90 && i * 40 + 40 > full.scrollTop; })); }; full.addEventListener('scroll', draw); draw(); }, 200); };
+  if (/tree=citizen/.test(location.search)) document.querySelector('label[for="source--source"]').textContent = 'Citizenship Status*';
+  // ?tree=citizenstuck: only its first two rows ever show (Medline, 2026-12-24); its search finds the rest.
+  const top = () => /tree=citizenstuck/.test(location.search) ? show(Object.entries(tree).slice(0, 2)) : (/tree=citi/.test(location.search) ? showLate : show)(Object.entries(tree));
+  // ?draft=1: a saved application shows its old answer, which Workday then drops (JLL 2026-12-18).
+  if (/draft=1/.test(location.search)) { pick('Stale Answer'); setTimeout(() => { const ul = box.querySelector('ul'); if (ul) ul.remove(); }, 2500); }
+  // ?draft=held: the source of the last application there, kept until taken out (Citi, 2026-12-25).
+  if (/draft=held/.test(location.search)) pick('Online Career Center México SAPI Job Board');
+  if (/draft=true/.test(location.search)) pick('Acme Careers');
+  input.addEventListener('keydown', (e) => { if (e.key === 'Backspace' && !input.value) box.querySelector('ul')?.remove(); });
+  input.addEventListener('click', top);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Escape') return close(); if (e.key !== 'Enter') return;
+    const q = input.value.trim().toLowerCase(); const leaves = Object.values(tree).flat().concat(hidden).filter((l) => l.toLowerCase().includes(q));
+    if (q && leaves.length === 1) return pick(leaves[0]);
+    if (q && leaves.length > 1) return show(leaves.map((l) => [l, null]));
+    top(); });
+})();
+document.querySelectorAll('button[aria-haspopup=listbox]').forEach((b) => b.addEventListener('click', () => {
+  // GE Vernova's Country (2026-12-18): its list ignores Escape, stays after a pick, and shuts only
+  // when its own button is pressed again.
+  if (b.dataset.sticky && b.getAttribute('aria-expanded') === 'true') {
+    document.getElementById(b.getAttribute('aria-controls')).remove(); b.setAttribute('aria-expanded', 'false'); return;
+  }
+  // As Workday's: the last list is still on screen a moment after its pick (2026-12-18).
+  const ul = document.createElement('ul'); ul.setAttribute('role', 'listbox');
+  if (b.dataset.sticky) { ul.id = 'sticky-' + b.id; ul.dataset.sticky = '1'; b.setAttribute('aria-controls', ul.id); b.setAttribute('aria-expanded', 'true'); }
+  for (const t of b.dataset.opts.split('|')) {
+    const li = document.createElement('li'); li.setAttribute('role', 'option'); li.textContent = t;
+    li.addEventListener('click', () => { b.textContent = t; b.setAttribute('aria-label', t + ' Required'); if (!b.dataset.sticky) setTimeout(() => ul.remove(), 1500); });
+    ul.appendChild(li);
+  }
+  document.body.appendChild(ul);
+}));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('ul[role=listbox]:not([data-sticky])').forEach((u) => u.remove()); });
+</script></body></html>

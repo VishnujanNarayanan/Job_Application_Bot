@@ -24,7 +24,11 @@ from contextlib import contextmanager
 from pathlib import PureWindowsPath
 from typing import Iterator
 
+import structlog
+
 from src.config import settings
+
+log = structlog.get_logger(__name__)
 
 
 _OVERRIDE = None
@@ -50,14 +54,18 @@ def wsl_path(windows_path: str) -> str:
 
 
 RELAY_PS1 = r"""# Job Bot: lets WSL reach the Job Bot Edge's DevTools port (see src/autoapply/edge.py).
+# A second copy on a port already taken exits at once: it used to spin on the failed listener for
+# good, a CPU core each (2026-12-16: seven such copies, ~3.5 cores). Finished connections are closed.
 param([int]$Listen, [int]$Target)
 $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Listen)
-$l.Start()
+try { $l.Start() } catch { exit 1 }
+$open = [System.Collections.ArrayList]::new()
 while ($true) {
-  $c = $l.AcceptTcpClient()
+  try { $c = $l.AcceptTcpClient() } catch { exit 1 }
+  foreach ($p in @($open)) { if ($p[2].IsCompleted -or $p[3].IsCompleted) { $p[0].Close(); $p[1].Close(); $open.Remove($p) } }
   try { $u = [System.Net.Sockets.TcpClient]::new('127.0.0.1', $Target) } catch { $c.Close(); continue }
   $a = $c.GetStream(); $b = $u.GetStream()
-  $null = $a.CopyToAsync($b); $null = $b.CopyToAsync($a)
+  $null = $open.Add(@($c, $u, $a.CopyToAsync($b), $b.CopyToAsync($a)))
 }
 """
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -176,15 +184,56 @@ def ensure_edge(start_url: str | None = None, wait_s: float = 25.0) -> None:
 HOME = "https://www.linkedin.com/feed/"
 
 
+#: Where a window found off-screen is put back (top-left of the main screen).
+ONSCREEN_AT = (40, 40)
+
+
+def offscreen(bounds: dict, screen: tuple | None = None) -> bool:
+    """A window placed where no screen is: the old --window-position=-32000,-32000 launches left
+    every bot profile remembering -26214,-26214 (2026-12-16), so Edge kept reopening there.
+    Given the screen it is on (``window.screen``: left, top, width, height), also one mostly off
+    its edge: under 60 % of its width on the screen, or its title bar off it (a window at -1037 on
+    a 1536-wide screen, 2026-12-18)."""
+    left, top = bounds.get("left", 0), bounds.get("top", 0)
+    if left < -2000 or top < -2000 or left > 20000 or top > 20000:
+        return True
+    if not screen:
+        return False
+    x, y, w, h = screen
+    width = int(bounds.get("width") or 1000)
+    shown = min(left + width, x + w) - max(left, x)
+    return shown < 0.6 * min(width, w) or top < y - 20 or top > y + h - 80
+
+
+def _bring_onscreen(cdp, wid: int, bounds: dict, screen: tuple | None = None) -> None:
+    """Move an off-screen window into the visible area. A minimised or maximised window can't be
+    moved, so it is made normal first; Edge saves the new place in the profile, so it stays fixed."""
+    if bounds.get("windowState") != "normal":
+        cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "normal"}})
+    x, y, w, h = screen or (0, 0, 1400 + ONSCREEN_AT[0], 900 + ONSCREEN_AT[1])
+    cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {
+        "left": x + ONSCREEN_AT[0], "top": y + ONSCREEN_AT[1],
+        "width": min(int(bounds.get("width") or 1200), 1400, w - ONSCREEN_AT[0]),
+        "height": min(int(bounds.get("height") or 850), 900, h - ONSCREEN_AT[1])}})
+
+
 def minimize(page) -> None:
     """Minimise the Job Bot Edge window (it stays open; pages keep working, see the launch
-    flags), so a run never pops up in front of what the operator is doing."""
-    if not bool(_cfg().get("start_minimized", True)):
-        return
+    flags), so a run never pops up in front of what the operator is doing. A window found
+    off-screen is first moved into the visible area (operator, 2026-12-16), so bringing it up
+    from the taskbar always shows it."""
     try:
         cdp = page.context.new_cdp_session(page)
         wid = cdp.send("Browser.getWindowForTarget")["windowId"]
-        if cdp.send("Browser.getWindowBounds", {"windowId": wid})["bounds"].get("windowState") != "minimized":
+        bounds = cdp.send("Browser.getWindowBounds", {"windowId": wid})["bounds"]
+        try:
+            screen = tuple(page.evaluate("[screen.availLeft || 0, screen.availTop || 0, screen.availWidth, screen.availHeight]"))
+        except Exception:  # noqa: BLE001 - no page to ask: the far-away test alone
+            screen = None
+        if offscreen(bounds, screen):
+            _bring_onscreen(cdp, wid, bounds, screen)
+            bounds = dict(bounds, windowState="normal")
+        if bool(_cfg().get("start_minimized", True)) and bounds.get("windowState") != "minimized":
             cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "minimized"}})
         cdp.detach()
     except Exception:  # noqa: BLE001 - a nicety; the run goes on either way
@@ -210,7 +259,9 @@ def release(page) -> None:
 
 
 def rest() -> None:
-    """Leave the Job Bot Edge between runs as a person would: one tab, on the LinkedIn home page."""
+    """Leave the Job Bot Edge between runs: one tab, on a blank page. The LinkedIn feed it rested
+    on kept ~30% of a CPU busy all day and heated the laptop (operator, 2026-12-16); a blank page
+    costs nothing. Edge itself stays open: starting it again takes the keyboard focus for a moment."""
     if not is_running():
         return
     try:
@@ -220,8 +271,8 @@ def rest() -> None:
             minimize(keep)
             for p in pages[1:]:
                 p.close()
-            if not keep.url.startswith(HOME):
-                keep.goto(HOME, wait_until="domcontentloaded", timeout=40000)
+            if keep.url != "about:blank":
+                keep.goto("about:blank", wait_until="commit", timeout=40000)
     except Exception:  # noqa: BLE001 - a nicety; the next run copes either way
         pass
 
@@ -270,6 +321,51 @@ def healthy(context, timeout_ms: int = 20000) -> bool:
         return False
 
 
+def clear_tabs(port: int | None = None) -> int:
+    """Close every tab of the Job Bot Edge but one blank one, over its plain DevTools address (no
+    Playwright). A tab left paused (a page waiting for a debugger that went away) makes Playwright's
+    connect hang for good: 2026-12-16 a stray tab held the SuccessFactors bot off its Edge. The
+    bot's own tabs are parked on about:blank between runs, so nothing of a run is lost."""
+    base = devtools_url(port)
+    try:
+        with urllib.request.urlopen(base + "/json/list", timeout=5) as r:
+            pages = [t for t in json.loads(r.read()) if t.get("type") == "page"]
+    except Exception:  # noqa: BLE001 - not up
+        return 0
+    keep = next((t for t in pages if t.get("url") == "about:blank"), None)
+    if keep is None:
+        try:
+            req = urllib.request.Request(base + "/json/new?about:blank", method="PUT")
+            urllib.request.urlopen(req, timeout=5).read()
+        except Exception:  # noqa: BLE001
+            pass
+    closed = 0
+    for t in pages:
+        if t is keep:
+            continue
+        try:
+            urllib.request.urlopen(f"{base}/json/close/{t['id']}", timeout=5).read()
+            closed += 1
+        except Exception:  # noqa: BLE001
+            pass
+    return closed
+
+
+def _connect(p, timeout_ms: float = 30000):
+    """Attach Playwright to the Job Bot Edge; when that hangs, its stray tabs are closed and it is
+    tried again, and then Edge is restarted: a stuck tab never keeps a bot off its browser."""
+    try:
+        return p.chromium.connect_over_cdp(devtools_url(), timeout=timeout_ms)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("edge_connect_stuck", closed=clear_tabs(), error=str(exc)[:120])
+    try:
+        return p.chromium.connect_over_cdp(devtools_url(), timeout=timeout_ms)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("edge_connect_restart", error=str(exc)[:120])
+    restart()
+    return p.chromium.connect_over_cdp(devtools_url(), timeout=timeout_ms)
+
+
 @contextmanager
 def attached() -> Iterator[object]:
     """Playwright attached to the running Job Bot Edge: yields its browser context.
@@ -280,7 +376,7 @@ def attached() -> Iterator[object]:
 
     ensure_edge()
     with sync_playwright() as p:
-        browser = p.chromium.connect_over_cdp(devtools_url())
+        browser = _connect(p)
         try:
             yield browser.contexts[0] if browser.contexts else browser.new_context()
         finally:

@@ -33,7 +33,7 @@ fields:
     attrs: ["last name", "lastname", "family name", "lname", "legalname lastname", "legal name section last name"]
   email:
     asks: ["email", "e mail", "email address", "email id"]
-    not: ["confirm", "re enter", "retype", "referrer", "manager", "reference", "alternate", "alternative", "secondary"]
+    not: ["confirm", "re enter", "retype", "referrer", "manager", "reference", "alternate", "alternative", "secondary", "if applicable"]
     attrs: ["email"]
   email_confirm:
     asks: ["confirm email", "confirm your email", "re enter email", "retype email", "verify email"]
@@ -60,8 +60,8 @@ fields:
   address:
     asks: ["address", "current address", "residential address", "full address", "postal address", "mailing address",
            "permanent address", "home address", "correspondence address", "communication address"]
-    not: ["email", "e mail", "web", "ip", "url", "line 1", "line 2", "street", "city", "zip", "postal code",
-          "pin", "website", "wallet"]
+    not: ["email", "e mail", "web", "ip", "url", "line 1", "line 2", "line 3", "line 4", "address 3", "address3",
+          "street", "city", "zip", "postal code", "pin", "website", "wallet"]
     attrs: ["address", "full address"]
   address_line1:
     asks: ["address line 1", "address line one", "address 1", "street address", "street", "address1",
@@ -91,11 +91,20 @@ fields:
   work_authorization:
     asks: ["authorized to work", "authorised to work", "legally authorized", "legally authorised", "eligible to work",
            "right to work", "work authorization", "work authorisation", "legally eligible", "legal right to work",
-           "permitted to work", "work permit", "authorization to work", "authorisation to work"]
+           "permitted to work", "work permit", "authorization to work", "authorisation to work",
+           # A word between ("authorized to lawfully work in India", Crowe's Workday, 2026-12-18)
+           "authorized to lawfully work", "authorised to lawfully work", "authorized to legally work",
+           "authorised to legally work", "lawfully authorized", "lawfully authorised", "eligible to lawfully work",
+           "eligible to legally work", "legally able to work", "lawfully work", "legally entitled to work",
+           "entitled to work", "allowed to work", "legally allowed to work",
+           # "... authorized for employment in the country where this position is based?"
+           "authorized for employment", "authorised for employment", "eligible for employment",
+           "authorization for employment", "authorisation for employment", "authorized to be employed",
+           "authorised to be employed", "be legally employed", "legally be employed"]
     not: ["relocat*"]
   sponsorship:
     asks: ["sponsorship", "visa sponsorship", "require sponsorship", "need sponsorship", "sponsor", "require a visa",
-           "need a visa", "work visa", "employment visa", "visa support", "h 1b", "h1b"]
+           "need a visa", "work visa", "employment visa", "visa support", "h 1b", "h1b", "file visa", "file a visa", "help with a visa", "visa assistance"]
     not: ["relocation", "sponsored by", "sponsor a", "event"]
   willing_to_relocate:
     asks: ["willing to relocate", "open to relocation", "open to relocating", "relocate", "relocation",
@@ -119,17 +128,23 @@ fields:
     attrs: ["dob", "date of birth", "birth date", "birthdate"]
   age:
     asks: ["age", "your age", "current age", "age range", "age group", "age bracket", "how old are you"]
-    not: ["minimum age", "legal age"]
+    not: ["minimum age", "legal age", "age of 18", "age of eighteen", "age of 21"]
   adult:
     asks: ["at least 18", "18 years of age", "over 18", "18 years or older", "above 18", "18 or older",
-           "legal working age", "of legal age", "minimum age"]
+           "legal working age", "of legal age", "minimum age", "minimum legal age", "legal age requirement",
+           # "Are you over the age of 18?" read as "age" (a number) and left empty: Supabase refused the form (2026-12-23)
+           "age of 18", "age of eighteen", "18 years old", "18+", "younger than 18", "under 18", "below 18"]
 
   # --- links ----------------------------------------------------------------
   linkedin:
     asks: ["linkedin", "linkedin url", "linkedin profile", "linked in"]
+    not: ["email", "e mail", "worked at", "previously", "employee", "learning", "premium", "hear about", "heard about", "find out"]
     attrs: ["linkedin"]
   github:
     asks: ["github", "github url", "github profile", "git hub"]
+    # "Are you a daily user of AI tools (Cursor, GitHub Copilot, ...)?" (Yes/No) is no profile link:
+    # it got the GitHub URL, never fitted, and GridUnity refused the form 3 times (2026-12-23).
+    not: ["copilot", "github actions", "are you", "do you", "have you", "were you", "experience with", "familiar"]
     attrs: ["github"]
   portfolio:
     asks: ["portfolio", "portfolio url", "website", "personal website", "personal site", "web site", "blog",
@@ -151,7 +166,9 @@ fields:
            "most recently worked", "current workplace"]
     not: ["why", "previous companies", "would you", "our company", "this company", "join", "referr*", "how did",
           "worked at", "worked for", "ever been employed", "^have you", "related to", "relative*", "website",
-          "school", "university", "size", "type of"]
+          "school", "university", "size", "type of", "notice", "salary", "ctc", "compensation",
+          # "Let the company know about your interest working there" (SmartRecruiters message box)
+          "interest*", "know about", "message", "hiring team"]
     attrs: ["org", "company", "current company", "employer"]
   current_title:
     asks: ["current title", "current job title", "current role", "current designation", "job title", "title",
@@ -172,7 +189,7 @@ fields:
            "any professional experience", "do you have experience"]
     not: ["years", "how many", "describe", "with", "in "]
   years_experience:
-    asks: ["years of experience", "total experience", "total years of experience", "years experience",
+    asks: ["what is your work experience", "years of experience", "total experience", "total years of experience", "years experience",
            "how many years of experience", "work experience years", "overall experience", "relevant experience",
            "experience in years", "years of relevant experience", "total work experience",
            "years of work experience", "how many years of work experience", "years of professional experience",
@@ -183,7 +200,8 @@ fields:
     not: ["describe", "tell us", "explain", "managing", "management", "leading", "people"]
   degree:
     asks: ["degree", "highest degree", "highest qualification", "qualification", "highest level of education",
-           "education level", "level of education", "highest education"]
+           "education level", "level of education", "highest education", "highest level of completed education",
+           "highest completed education", "highest level of schooling"]
     not: ["institution", "university", "college", "school", "year", "major", "field", "gpa", "grade", "percentage",
           # "first degree/blood relatives working at NICE?" is about family, not education (#290)
           "first degree", "second degree", "relative", "relatives", "related to", "family", "blood"]
@@ -205,8 +223,12 @@ fields:
            "how many days you can join", "in how many days you can join", "within how many days",
            "days to join", "join us in how many days", "how many days will you take to join",
            # Keka: "Available To Join (in days)" (#290)
-           "available to join in days", "availability to join in days", "joining in days"]
-    not: ["are you serving", "currently serving", "buyout", "buy out", "negotiable", "last working", "privacy notice", "notice of",
+           "available to join in days", "availability to join in days", "joining in days",
+           # Micron's Workday (2026-12-18)
+           "when would you be available if an offer was accepted", "when would you be available to start",
+           "when can you start", "earliest start", "earliest you can join", "available to start",
+           "when would you be able to start", "when will you be able to start"]
+    not: ["are you serving", "currently serving", "buyout", "buy out", "negotiable", "last working", "last work day", "last workday", "relieving date", "date of relieving", "privacy notice", "notice of",
           "notice at collection", "read the", "acknowledge", "agree"]
   start_date:
     asks: ["start date", "earliest start date", "earliest date", "when can you start", "available to start",
@@ -240,11 +262,14 @@ fields:
   expected_ctc:
     asks: ["expected ctc", "expected salary", "expected compensation", "desired salary", "salary expectation",
            "salary expectations", "expected package", "compensation expectation", "compensation expectations",
-           "desired compensation", "expected annual ctc", "expected annual salary", "salary requirement",
+           "desired compensation", "desired annual base salary", "desired base salary", "desired annual salary", "expected annual ctc", "expected annual salary", "salary requirement",
            "salary requirements", "desired pay", "expected pay", "ctc expected", "what are your salary",
            "expected gross pay", "expected gross salary", "expected gross", "expected gross ctc", "gross pay expected", "ctc expectation", "ctc expectations",
            "ectc", "expected yearly", "expected yearly compensation", "expected total compensation",
-           "expected annual compensation"]
+           "expected annual compensation", "salary are you targeting", "target salary", "targeted salary",
+           "salary target", "target compensation", "compensation are you targeting", "ctc are you targeting",
+           # Miratech (SmartRecruiters currency box): "What are your financial expectations (monthly gross)?"
+           "financial expectations", "pay expectations", "remuneration expectations", "remuneration expected"]
     not: ["current and", "and current", "negotiable", "flexible"]
 
   salary_currency:

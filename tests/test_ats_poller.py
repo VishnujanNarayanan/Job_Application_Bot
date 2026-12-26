@@ -488,6 +488,22 @@ def test_split_by_host_spreads_per_host_atses_and_keeps_shared_ones():
     assert all(lanes[k].name == "workday" and lanes[k].delay == 0.5 for k in wd)
 
 
+def test_a_slow_ats_keeps_one_lane_at_its_own_pace():
+    """Workday back in the poll (2026-12-18): one lane, one request every 3 s, never split."""
+    from src.ats_pipeline import slow_lanes
+
+    from src.config import Section
+
+    lanes = {}
+    slow_lanes(lanes, Section({"workday": 3}))                      # as config.yaml gives it (not a dict)
+    boards = [poller.Board("workday", f"t{i}/wd5/Ext") for i in range(40)] + \
+             [poller.Board("oracle", f"o{i}/x") for i in range(20)]
+    work = poller.split_by_host({"workday": boards[:40], "oracle": boards[40:]}, lanes, parallel=8, delay=0.5)
+    assert work["workday"] == boards[:40] and not any(k.startswith("workday#") for k in work)
+    assert lanes["workday"].delay == 3 and lanes["workday"].single
+    assert any(k.startswith("oracle#") for k in work)                # the others still spread out
+
+
 def test_split_by_host_with_one_lane_changes_nothing():
     work = {"workday": [poller.Board("workday", "a/wd1/x")]}
     assert poller.split_by_host(work, {}, parallel=1, delay=0.5) is work

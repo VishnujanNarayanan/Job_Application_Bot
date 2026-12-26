@@ -96,6 +96,17 @@ _LINK_TEXT_WORK = str(
 #: unnumbered, while every entry bullet carries numPr.
 BOLD_JD_KEYWORDS = bool(getattr(settings.endpoint.render, "bold_jd_keywords", False))
 
+#: The page's sections (#375). "sections": Professional Summary, Certifications,
+#: Work Experience (the salaried job) and Projects (freelance work and
+#: projects). "single": one heading over every entry, as before.
+SECTIONS_LAYOUT = str(getattr(settings.endpoint.render, "layout", "single")) == "sections"
+_SUMMARY_HEADING = str(getattr(settings.endpoint.render, "summary_heading", "Professional Summary"))
+_CERTS_HEADING = str(getattr(settings.endpoint.render, "certifications_heading", "Certifications"))
+_WORK_HEADING = str(getattr(settings.endpoint.render, "work_heading", "Work Experience"))
+_PROJECTS_HEADING = str(getattr(settings.endpoint.render, "projects_heading", "Projects"))
+#: Space after the summary's opening line, setting it apart from its bullets (twips).
+_SUMMARY_INTRO_AFTER = int(getattr(settings.endpoint.render, "summary_intro_after", 140))
+
 #: Hosts that serve source, not a running thing.
 _CODE_HOSTS = tuple(
     getattr(settings.endpoint.render, "code_hosts", None)
@@ -275,12 +286,16 @@ def _set_header_location(body, text: str) -> None:
     """
     paras = [c for c in body if c.tag == qn("w:p")]
     first_heading = next((i for i, p in enumerate(paras) if _is_section_heading(p)), None)
-    if first_heading is None or first_heading <= 2 or not _direct_runs(paras[2]):
+    # The location is the header's last line: after the name and one or two
+    # contact lines (the 2026-12-22 template splits the contact line in two).
+    filled = [i for i in range(first_heading or 0)
+              if _direct_runs(paras[i]) and _text_of(paras[i]).strip()]
+    if first_heading is None or not filled or filled[-1] < 2:
         raise AssemblerError(
             "Template has no location line above Education & Certificates; "
             "the header relocation line has nowhere to go."
         )
-    _set_text(paras[2], text)
+    _set_text(paras[filled[-1]], text)
 
 
 def _frozen_canonical(body, start: int) -> bytes:
@@ -660,6 +675,77 @@ def _index_profile(profile_json_path: Path) -> dict[str, str]:
     return bullet_text
 
 
+def _index_certifications(profile_json_path: Path) -> list[tuple[str, str]]:
+    """(issuer, text) per Certifications line (#375), in order."""
+    data = json.loads(Path(profile_json_path).read_text())
+    return [(c["issuer"], c["text"]) for c in data.get("certification_lines") or []]
+
+
+def _is_salaried(entry) -> bool:
+    """Work Experience holds the salaried job only; freelance goes under
+    Projects (operator, 2026-12-22). A selection stored before #375 has no
+    employment_type, so a freelance line is also known by its link or header."""
+    return (
+        entry.kind == "work"
+        and getattr(entry, "employment_type", "employment") == "employment"
+        and not (getattr(entry, "left_link", "") or "")
+        and "freelance" not in (entry.header_left or "").lower()
+    )
+
+
+def _plain_paragraph(bullet_proto, text: str, after: int):
+    """A bullet prototype without its bullet: same font and line spacing."""
+    p = copy.deepcopy(bullet_proto)
+    pPr = p.find(qn("w:pPr"))
+    if pPr is not None:
+        for tag in ("w:numPr", "w:ind"):
+            for el in pPr.findall(qn(tag)):
+                pPr.remove(el)
+        sp = pPr.find(qn("w:spacing"))
+        if sp is None:
+            sp = OxmlElement("w:spacing")
+            pPr.append(sp)
+        sp.set(qn("w:after"), str(after))
+    _set_text(p, text)
+    _set_keep(p, keep_next=True)
+    return p
+
+
+def _lead_sections(protos: dict, summary: list[str], certs: list[tuple[str, str]]) -> list:
+    """Professional Summary and Certifications (#375/#376), before the entries."""
+    out: list = []
+
+    def heading(text: str):
+        h = copy.deepcopy(protos["section_heading"])
+        _set_text(h, text)
+        _set_keep(h, keep_next=True)
+        return h
+
+    def spacer():
+        if protos["spacer"] is not None:
+            out.append(copy.deepcopy(protos["spacer"]))
+
+    if summary:
+        out.append(heading(_SUMMARY_HEADING))
+        out.append(_plain_paragraph(protos["entry_bullet"], summary[0], _SUMMARY_INTRO_AFTER))
+        for line in summary[1:]:
+            bp = copy.deepcopy(protos["entry_bullet"])
+            _set_text(bp, line)
+            _set_keep(bp, keep_next=False)
+            out.append(bp)
+        spacer()
+    if certs:
+        out.append(heading(_CERTS_HEADING))
+        for issuer, text in certs:
+            bp = copy.deepcopy(protos["entry_bullet"])
+            line = f"{issuer} {text.strip()}"
+            _set_text_with_bold(bp, line, [(0, len(issuer))])
+            _set_keep(bp, keep_next=False)
+            out.append(bp)
+        spacer()
+    return out
+
+
 def _index_lines(profile_json_path: Path) -> dict:
     """entry_id -> ``KeywordLines``, for re-composing grouped lines (#138)."""
     from src.state.master_profile import KeywordLines
@@ -713,6 +799,18 @@ def assemble_docx(
     # every job regardless of fit — which buried the strongest evidence on exactly
     # the JDs where a project was the strongest evidence.
     sections = ((_SECTION_HEADING, list(selection.entries)),)
+    if SECTIONS_LAYOUT:
+        # #375: the salaried job under Work Experience, then freelance work and
+        # projects under Projects, each in ranked order.
+        entries_all = list(selection.entries)
+        sections = (
+            (_WORK_HEADING, [e for e in entries_all if _is_salaried(e)]),
+            (_PROJECTS_HEADING, [e for e in entries_all if not _is_salaried(e)]),
+        )
+        new_elems.extend(_lead_sections(
+            protos, list(getattr(selection, "summary", []) or []),
+            _index_certifications(profile_json_path),
+        ))
     for heading, entries in sections:
         if not entries:
             continue

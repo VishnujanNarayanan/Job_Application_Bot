@@ -12,7 +12,7 @@
 # it ran one slot of six on time that day, and one 4.5 hours late. Each ATS
 # gets at most one request a second
 # (src/scraper/ats_poller.py). Boards are polled by tier (hot hourly, active every
-# 3 h, quiet every 12 h); the list phase stops after
+# 3 h, quiet every 12 h; Workday hourly / 4 h / 24 h); the list phase stops after
 # ats_poll.time_budget_minutes and the next run carries on.
 
 name: ats-poll
@@ -32,7 +32,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Workday's lists, read by 4 machines at once, each its own share of the companies through
+  # real Edge (src/scraper/shared_lists.py). One machine reads about 100 of its ~970 boards in
+  # 40 minutes, so most were never reached; Workday agreed to several machines (operator,
+  # 2026-12-26). These only read: the run below records what they found.
+  workday:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45  # ats_poll.share_budget_minutes (30) + setup
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+      TZ: Asia/Kolkata
+      LOG_LEVEL: INFO
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up runtime
+        uses: ./.github/actions/setup-runtime
+      # Each board's India filter from earlier runs. Restored only: the run below saves it.
+      - name: Restore the run cache
+        uses: actions/cache/restore@v4
+        with:
+          path: data/cache
+          key: run-cache-none
+          restore-keys: run-cache-
+      - name: Playwright for the browser lanes
+        run: python -m pip install --quiet -r requirements-e2e.txt && which microsoft-edge
+      - name: Read this machine's Workday boards
+        run: xvfb-run -a python -m src.ats_pipeline --read-share "${{ matrix.part }}/4" --lists data/lists
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workday-lists-${{ matrix.part }}
+          path: data/lists/
+          if-no-files-found: ignore
+          retention-days: 3
+
   run:
+    needs: workday
+    # A machine that failed leaves its boards due for the next run; everything else goes on.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # Runs every 2 hours; ats_poll.run_deadline_minutes (105) stops new jobs
     # in time to save and report before this.
@@ -100,12 +142,25 @@ jobs:
             run-cache-${{ hashFiles('master_profile.yaml') }}-
             run-cache-
 
+      # Workday is read through real Edge (ats_poll.browser, #343/#381): GitHub's runners
+      # come with Microsoft Edge installed; Playwright drives it, under a virtual display.
+      - name: Playwright for the browser lanes
+        run: python -m pip install --quiet -r requirements-e2e.txt && which microsoft-edge
+
+      - name: Workday lists the machines read
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: workday-lists-*
+          path: data/lists
+
       - name: Poll ATS boards
         run: |
+          mkdir -p data/lists
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            python -m src.ats_pipeline --dry-run
+            xvfb-run -a python -m src.ats_pipeline --lists data/lists --dry-run
           else
-            python -m src.ats_pipeline
+            xvfb-run -a python -m src.ats_pipeline --lists data/lists
           fi
 
       # The CSV index is deliberately NOT written here — this filesystem is

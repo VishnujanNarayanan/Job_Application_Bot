@@ -4,6 +4,7 @@
     python -m src.cli.autoapply run [--live] [--force] [--no-pipeline]   # one run now
     python -m src.cli.autoapply loop             # on a daily rhythm in working hours (#252), while the laptop is on
     python -m src.cli.autoapply status           # today's count and the last outcomes
+    python -m src.cli.autoapply suggest          # suggested answers for questions already waiting (#330)
 
 ``run`` is a dry run unless --live (or autoapply.dry_run: false): it fills the
 Easy Apply form, stops before Submit, saves a screenshot and messages Telegram.
@@ -67,6 +68,11 @@ def _loop() -> int:
         try:
             result = runner.run_once()
             print(time.strftime("%H:%M"), json.dumps(result)[:300], flush=True)
+            # A queued fresh run that stopped for the next search: that search at once, no gap,
+            # its newer postings put ahead of the rest of the queue (2026-12-18).
+            while result.get("yielded"):
+                result = runner.run_once()
+                print(time.strftime("%H:%M"), "(next fresh search)", json.dumps(result)[:300], flush=True)
             # The hourly run is done: the backlog it interrupted carries on at once.
             if result.get("mode") == "fresh" and runner.load_state().get("backlog_queue"):
                 result = runner.run_once(mode="resume")
@@ -85,7 +91,7 @@ def _loop() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="src.cli.autoapply", description=__doc__.splitlines()[0])
-    ap.add_argument("command", choices=("login", "run", "loop", "status"))
+    ap.add_argument("command", choices=("login", "run", "loop", "status", "suggest"))
     ap.add_argument("--live", action="store_true", help="really submit (default: dry run, per config)")
     ap.add_argument("--force", action="store_true", help="ignore working hours and the enabled switch")
     ap.add_argument("--no-pipeline", action="store_true", help="skip the search; use matches already built")
@@ -96,6 +102,11 @@ def main(argv: list[str] | None = None) -> int:
         return _status()
     if args.command == "loop":
         return _loop()
+    if args.command == "suggest":
+        from src.autoapply import questions
+
+        print(f"{questions.suggest_open()} waiting questions got a suggestion")
+        return 0
     result = runner.run_once(dry_run=False if args.live else None, force=args.force,
                              pipeline=False if args.no_pipeline else None)
     print(json.dumps(result, indent=1))

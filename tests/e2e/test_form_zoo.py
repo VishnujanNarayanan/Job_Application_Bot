@@ -68,6 +68,53 @@ def test_workday(zoo) -> None:
     no_errors(page)
 
 
+def test_workday_questionnaire_and_one_resume(zoo) -> None:
+    """Accenture's Workday (2026-12-18): the question is the fieldset's legend, not the dropdown's
+    aria-label " Select One Required"; and one Resume/CV box (drop zone, "Select files", file
+    input) gets one copy, even as the script scans the page again."""
+    zoo.job = {"found": True, "company": "Acme", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+    page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_questions.html")
+    # A draft's wrong "No" is answered again; and a "No" right after a "Yes" goes into its own
+    # question, not the one above whose list is still on screen (Accenture, 2026-12-18).
+    # GE Vernova: a Country list that won't close on Escape doesn't stop the dropdowns after it.
+    assert zoo.value(page, "#ctry") == "India"
+    assert (zoo.value(page, "#q1"), zoo.value(page, "#q2"), zoo.value(page, "#q3")) == ("Yes", "Yes", "No")
+    # PayPal's statement over a date box: its last sentence asks for today's date (2026-12-24).
+    import datetime
+    day = datetime.date.today()
+    assert [zoo.value(page, x) for x in ("#ackm", "#ackd", "#acky")] == [f"{day.month:02d}", f"{day.day:02d}", str(day.year)]
+    # PUMA's salary box: the whole legend is its question, so the amount, never the currency "INR".
+    assert zoo.value(page, "#sal").isdigit(), zoo.value(page, "#sal")
+    # No "Company website" in this tree: a search for it shows the categories again, so the
+    # choices go on down to "Not Listed", which Workday picks on Enter (Accenture).
+    chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
+    assert chips == ["Not Listed"]
+    page.wait_for_timeout(4000)                                   # later scans of the same page
+    page.evaluate(zoo.script)                                     # and a second run of the script
+    zoo.settle(page, 3000)
+    assert page.evaluate("window.__uploads") == 1
+    no_errors(page)
+
+
+def test_a_box_for_robots_is_never_filled(zoo) -> None:
+    """Workday's "beecatcher" (PUMA's Create Account): filling it marks the applicant a robot.
+    The email beside it, in the same form, is still filled."""
+    page = zoo.open("https://puma.wd502.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_honeypot.html")
+    assert zoo.value(page, "#em") == "test@example.com"
+    assert (zoo.value(page, "#web"), zoo.value(page, "#site2")) == ("", "")
+    assert (zoo.value(page, "#blank"), zoo.value(page, "#hum")) == ("", "")
+    no_errors(page)
+
+
+def test_leave_blank_if_none_is_not_a_trap(zoo) -> None:
+    """An instruction to the applicant: the box is filled when the answer is known, else asked."""
+    page = zoo.open("https://job-boards.greenhouse.io/acme/jobs/1", "leave_blank_if_none.html")
+    assert (zoo.value(page, "#ln"), zoo.value(page, "#ct")) == ("Person", "Pune")
+    sent = [f["label"] for name, body in zoo.calls if name == "/autofill/match" for f in body.get("fields", [])]
+    assert any("Robot Framework" in q for q in sent), sent
+    no_errors(page)
+
+
 # ---------------------------------------------------------------------------
 # SuccessFactors (HSBC, Yash)
 # ---------------------------------------------------------------------------
@@ -81,6 +128,20 @@ def test_successfactors(zoo) -> None:
     assert (v("#c1"), v("#c2")) == ("India", "Maharashtra")
     assert (v("#c3"), v("#c4")) == ("2", "0")    # whole years, rounded up: 2 years, 0 months
     assert (v("#c5"), v("#c6"), v("#c7")) == ("15 Days", "INR", "")
+    no_errors(page)
+
+
+def test_hcltech_ui5_checkbox_with_a_late_aria_checked(zoo) -> None:
+    """HCLTech's declaration box: ticked once (not pressed, then clicked back off while its
+    aria-checked still lags) and read as ticked at once, so the job is not skipped as unanswered."""
+    page = zoo.open("https://careers.hcltech.com/job/x/1-en_US/apply", "hcltech_ui5_checkbox.html",
+                    auto={"jobId": "job-1", "noFiles": True})
+    state = page.evaluate("""() => { const h = document.getElementById('aadhar');
+        const f = window.__jabFieldsNow().find(x => /aadhar/i.test(x.question));
+        return [h.checked, window.__clicks, h.shadowRoot.querySelector('[role=checkbox]').getAttribute('aria-checked'), f && f.value, f && f.required]; }""")
+    assert state[:2] == [True, 1], state  # ticked once, and left ticked
+    assert state[3] == "Yes", state       # read from the box's own "checked", aria-checked or not
+    assert state[4] is True, state
     no_errors(page)
 
 
@@ -262,3 +323,126 @@ def test_a_past_job_at_this_company_is_known_by_its_name(browser, company, quest
                         [fn, company, question])
     page.close()
     assert got is past_job_here
+
+
+def test_ashby_autofill_helper_is_no_question_and_group_titles_say_required(zoo) -> None:
+    """#328: Ashby's "Autofill from resume" box was read as a question named after the job's
+    "Location" heading (10 jobs waited on it); a group's "required" lives in its title's class."""
+    page = zoo.open("https://jobs.ashbyhq.com/exampleco/1111-2222/application", "ashby.html")
+    no_errors(page)
+    fields = zoo.sent("/autofill/match")[0]["fields"]
+    files = [f for f in fields if f["type"] == "file"]
+    assert len(files) == 1 and "Resume" in (files[0]["label"] + files[0]["context"])   # the real Resume field only
+    assert not any(f["label"] == "Location" for f in fields)
+    office = next(f for f in fields if f["label"].startswith("Which office is commutable"))
+    teams = next(f for f in fields if f["label"].startswith("Which teams interest you"))
+    assert office["required"] is True and teams["required"] is False
+    assert zoo.value(page, "#_systemfield_resume") == RESUME_NAME
+    assert zoo.value(page, "#autofill") == ""                                            # the helper stays empty
+    heard = next(f for f in fields if f["label"].startswith("Where did you hear"))
+    assert heard["type"] == "checkbox_group" and heard["required"] is True                # one question, not 5 lone boxes
+    assert heard["options"] == ["Recruiter", "Referral", "Website", "Linkedin", "Job alerts email"]
+    assert zoo.value(page, "#h3") is True                                                 # "Company website" -> Website
+
+
+
+def test_workday_dropdown_options_are_read_by_the_bot(zoo) -> None:
+    """JLL's Workday (2026-12-18): a question's dropdown went to the rules (and to Telegram) with no
+    options, so an acknowledgement-only list ("I Acknowledge") was asked instead of ticked. The bot
+    opens each one first and reads its options."""
+    page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_questions.html",
+                    auto={"jobId": "job-1", "noFiles": True})
+    sent = [f for name, body in zoo.calls if name == "/autofill/match" for f in body.get("fields", [])
+            if "artificial intelligence" in (f.get("label") or "")]
+    assert sent and "I Acknowledge" in sent[-1].get("options", []), sent
+    page.wait_for_timeout(3000)
+    assert zoo.value(page, "#ai") == "I Acknowledge"
+    assert (zoo.value(page, "#q1"), zoo.value(page, "#q3")) == ("Yes", "No")
+
+
+def test_dropdowns_not_read_in_one_pass_are_read_in_the_next(zoo) -> None:
+    """JLL's Workday (2026-12-18): a page of many dropdowns ran out of the 15 s for reading them, and
+    the last two went to Telegram with no options. Those left are read, and answered, in a pass of
+    their own (here with a budget so small that each pass reads only one or two)."""
+    page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_questions.html",
+                    auto={"jobId": "job-1", "noFiles": True, "readBudgetMs": 1})
+    page.wait_for_timeout(6000)
+    sent = [f for name, body in zoo.calls if name == "/autofill/match" for f in body.get("fields", [])
+            if f.get("type") == "combobox" and f.get("label")]
+    assert sent and all(f.get("options") or f.get("typeahead") for f in sent), [
+        (f["label"][:40], f.get("options")) for f in sent if not f.get("options")]
+    assert zoo.value(page, "#ai") == "I Acknowledge"
+    assert (zoo.value(page, "#q1"), zoo.value(page, "#q3")) == ("Yes", "No")
+
+
+def test_how_did_you_hear_picks_inside_a_named_category(zoo) -> None:
+    """JLL (2026-12-18): "Company website" is a category there, its one option "JLL Careers"; the
+    picker matched options only, chose nothing, and Next was refused."""
+    zoo.job = {"found": True, "company": "Acme", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+    page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually?tree=jll",
+                    "workday_questions.html")
+    chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
+    assert chips == ["JLL Careers"]
+    # What the list offered is kept, for a failure's record (Citi, 2026-12-24).
+    assert any('"Company Website >"' in t for t in page.evaluate("() => window.__jabPromptTrace"))
+
+
+def test_a_draft_answer_that_goes_empty_is_filled_on_a_retry(zoo) -> None:
+    """JLL (2026-12-18): a saved application showed How Did You Hear answered, so it was left; Workday
+    then held it empty and refused the step. The bot's retry looks at every required field that is
+    empty now, even one first taken as answered."""
+    zoo.job = {"found": True, "company": "Acme", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+    page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually?tree=jll&draft=1",
+                    "workday_questions.html")
+    chips = lambda: page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
+    page.wait_for_timeout(3500)
+    assert chips() == []                                           # dropped, and left as it was
+    page.evaluate("() => window.__jabRescan(true)")
+    zoo.settle(page, 6000)
+    assert chips() == ["JLL Careers"]
+
+
+def test_a_list_that_fills_late_is_read_again_and_no_longer_asked(zoo) -> None:
+    """Dow (2026-12-24): Degree held only "Select One" when read, was filled in a later pass, and was
+    still sent to Telegram. A question nothing answers is asked with the section it sits in."""
+    zoo.job = {"found": True, "company": "Dow", "role": "Data Engineer", "location": "Navi Mumbai, India"}
+    page = zoo.open("https://dow.wd1.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_late_list.html",
+                    auto={"jobId": "job-1", "noFiles": True, "neverSkip": True})
+    page.wait_for_timeout(5000)
+    assert "Bachelor" in page.inner_text("#deg")
+    sent = [f for name, body in zoo.calls if name == "/autofill/match" for f in body.get("fields", []) if f.get("type") == "checkbox_group"]
+    assert sent and sent[-1]["label"].startswith("Are you legally eligible") and sent[-1]["required"], sent
+    assert (page.is_checked("#e1"), page.is_checked("#e2")) == (True, False)
+    asked = page.evaluate("() => window.__jabFallbacks")
+    assert [d["question"].rstrip("*").strip() for d in asked] == ["Dialect strength"], asked
+    assert asked[0]["section"].startswith("Languages") and asked[0]["all_options"] == ["Select One", "Foo", "Bar"], asked
+
+
+@pytest.mark.parametrize("tree", ["citizen", "citizenstuck"])
+def test_citizenship_goes_straight_to_the_home_country(zoo, tree) -> None:
+    """Medline: the list never scrolls past its first rows, so the answer is searched. Caterpillar (2026-12-24): a list of every country, drawn a few rows at a time, each holding
+    "Citizen (X)" and "Non-citizen (X)". Read as its first two rows, and left empty."""
+    zoo.job = {"found": True, "company": "Caterpillar", "role": "Data Engineer", "location": "Chennai, India"}
+    page = zoo.open("https://cat.wd5.myworkdayjobs.com/en-US/c/job/x/apply/applyManually?tree=" + tree, "workday_questions.html")
+    zoo.settle(page, 9000)
+    chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
+    assert chips == ["Citizen (India)"], page.evaluate("() => window.__jabPromptTrace")
+
+
+def test_a_list_drawn_bit_by_bit_is_read_whole(zoo) -> None:
+    """Citi (2026-12-24): How Did You Hear was read as its first two rows ("Advertising", "Agency"),
+    none fit, and the job stopped. The rows still to come and those out of view are read too."""
+    zoo.job = {"found": True, "company": "Citi", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+    page = zoo.open("https://citi.wd5.myworkdayjobs.com/en-US/2/job/x/apply/applyManually?tree=citi", "workday_questions.html")
+    zoo.settle(page, 9000)
+    chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
+    assert chips == ["Citi Careers Site"], page.evaluate("() => window.__jabPromptTrace")
+
+
+def test_a_list_showing_few_choices_is_searched_for_more(zoo) -> None:
+    """Citi (2026-12-24): the list shows two adverts and an agency, none true. Its search finds more."""
+    zoo.job = {"found": True, "company": "Citi", "role": "Data Engineer", "location": "Pune, Maharashtra, India"}
+    page = zoo.open("https://citi.wd5.myworkdayjobs.com/en-US/2/job/x/apply/applyManually?tree=few", "workday_questions.html")
+    zoo.settle(page, 9000)
+    chips = page.evaluate("() => [...document.querySelectorAll('#srcbox [data-automation-id=selectedItem]')].map(x => x.textContent)")
+    assert chips == ["Citi Careers Site"], page.evaluate("() => window.__jabPromptTrace")

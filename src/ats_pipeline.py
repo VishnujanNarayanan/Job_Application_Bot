@@ -20,12 +20,15 @@ Front, in order (each skip is recorded in ``ats_postings.skipped``):
   B structured    employment type, title blocklist, seniority label
   C location      excluded regions only when every location is excluded
   D role          clearly non-tech or executive titles are recorded, not sent
+                  (not with ``min_core_skills``: the advert decides, G)
   E dedupe        already found on LinkedIn/Naukri: that job gets the ATS link
   F description   fetched for Greenhouse/SmartRecruiters
   G decide        unknown place -> India named in the description?
                   unclear title -> enough of the operator's skills named
                   (in the title or description)? a description too short
-                  to name them goes to the parser unchecked
+                  to name them goes to the parser unchecked.
+                  With ``min_core_skills`` (#412): any title -> that many
+                  different core skills (src/core_skills.py) named
 """
 
 from __future__ import annotations
@@ -42,7 +45,7 @@ from pathlib import Path
 import structlog
 
 from src import ats_dedupe
-from src.scraper import ats, ats_poller
+from src.scraper import ats, ats_poller, shared_lists
 
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -143,19 +146,61 @@ def classify(p: ats.Posting, rules: dict) -> str | None:
         return "place:remote_locked" if "remote_locked" in rules["record_places"] else ats_poller.DROP
     if too_old(p.posted_at, rules.get("oldest")):
         return "age"
-    kind = ats.employment_type(p.employment_type)
-    if kind and filters.job_type_disallowed(kind, rules["job_type"]):
-        return f"type:{kind}"
-    if filters.title_disallowed(p.title, rules["title_patterns"]):
-        return "title"
+    if not (rules.get("remote_any_job_type") and is_remote(p)):
+        kind = ats.employment_type(p.employment_type)
+        if kind and filters.job_type_disallowed(kind, rules["job_type"]):
+            return f"type:{kind}"
+        if filters.title_disallowed(p.title, rules["title_patterns"]):
+            return "title"
     if filters.job_level_disallowed(p.level, rules["level_blocklist"]):
         return "level"
     if ats.location_disallowed(p, rules["disallowed_regions"]):
         return "location"
+    if rules.get("min_core_skills"):
+        return None  # the advert decides (#412), never the title
     family = role_family(p.title)
     if family in ("nontech", "exec", "manager"):
         return f"role:{family}"
+    if not in_focus(p.title, rules.get("focus_titles")):
+        return "role:off-focus"
     return None
+
+
+_REMOTE = re.compile(r"\bremote\b", re.I)
+
+
+def is_remote(p: ats.Posting) -> bool:
+    """The ATS says remote, or its location does. A location that also says hybrid is not."""
+    return bool(p.remote) or bool(_REMOTE.search(p.location or "")) and "hybrid" not in (p.location or "").lower()
+
+
+def job_type_wanted(job, wanted: str | None, *, remote_any: bool) -> str | None:
+    """The job type a stored job must have: any, for a remote one (operator, 2026-12-26: contract,
+    part-time and internships are dropped unless they are remote). ``ats.to_job`` writes "(Remote)"
+    into the location."""
+    return None if remote_any and _REMOTE.search(job.location or "") else wanted
+
+
+def likely_first(items: list, rules: dict) -> list:
+    """(posting, board) pairs in the order to fetch their descriptions: titles in the search's focus
+    first, clearly other work last, the newest first within each. A title only sets the order (#412):
+    what the time budget doesn't reach is fetched next run."""
+    def rank(item):
+        p = item[0]
+        family = role_family(p.title)
+        focus = bool(rules.get("focus_titles")) and in_focus(p.title, rules["focus_titles"])
+        return (0 if focus else 1 if family in ("tech", "unclear") else 2,
+                p.posted_at is None, -(p.posted_at.timestamp() if p.posted_at else 0.0))
+    return sorted(items, key=rank)
+
+
+def in_focus(title: str, patterns) -> bool:
+    """``ats_poll.focus_titles``: the title names at least one of them (#373,
+    2026-12-22: data, DevOps and cloud roles only). No patterns = no focus."""
+    if not patterns:
+        return True
+    title = (title or "").replace("_", " ")  # "..._Databricks Senior Data Engineer_GCC" (PwC): "_" counts as a letter in a pattern
+    return any(re.search(pat, title, re.I) for pat in patterns)
 
 
 def too_old(posted_at: datetime | None, oldest: datetime | None) -> bool:
@@ -192,8 +237,15 @@ def decide(p: ats.Posting, rules: dict) -> str | None:
 
     if ats.place(p) == "unknown" and not ats.mentions_india(p.description):
         return "place:unknown"
+    description = (p.description or "").strip()
+    if rules.get("min_core_skills"):
+        if len(description) < rules.get("short_description_chars", 500):
+            return None  # too short to name its skills: the parser reads it
+        from src import core_skills
+
+        named = len(core_skills.named(p.title, description, general=bool(rules.get("core_general"))))
+        return f"relevance:core={named}" if named < rules["min_core_skills"] else None
     if role_family(p.title) == "unclear":
-        description = (p.description or "").strip()
         # Too short to name the skills it wants: the parser reads it instead
         # of the job being dropped unread (title audit, 2026-11-01).
         if len(description) < rules.get("short_description_chars", 500):
@@ -218,20 +270,107 @@ def rules_from(cfg, *, now: datetime | None = None) -> dict:
         "level_blocklist": list(cfg.filters.get("job_level_blocklist") or []),
         "disallowed_regions": list(cfg.filters.get("disallowed_regions") or []),
         "min_pool_skills": int(a.get("min_pool_skills", 3)),
+        "min_core_skills": int(a.get("min_core_skills") or 0),
+        "core_general": bool(a.get("core_general", False)),
+        "remote_any_job_type": bool(a.get("remote_any_job_type", False)),
         "short_description_chars": int(a.get("short_description_chars", 500)),
+        "focus_titles": list(a.get("focus_titles") or []),
     }
 
 
 # --- Collect: poll + front stages ------------------------------------------------------
 
-def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=None) -> list:
-    """Poll due boards and run stages A-G; return the new jobs as AllJobs."""
+#: The ATS whose lists several machines read (operator, 2026-12-26: Workday agreed to it).
+SHARED = "workday"
+
+
+def slow_lanes(lanes: dict, slow) -> None:
+    """``ats_poll.slow``: ATSes read through one lane at their own pace ({ats: seconds between
+    requests}), whatever ``delay_seconds`` and ``parallel_hosts`` say. Workday throttled eight lanes at
+    two requests a second (2026-12-03) and is back at one lane, one request every few seconds."""
+    # The config section is a wrapper, not a dict (iterating it fails: KeyError 0, which stopped
+    # every poll on 2026-12-18): its plain dict.
+    slow = slow.as_dict() if hasattr(slow, "as_dict") else dict(slow or {})
+    for name, pace in slow.items():
+        lane = lanes.get(name) or ats_poller.Lane(name, float(pace))
+        lane.delay = float(pace)
+        lane.single = True
+        lanes[name] = lane
+
+
+def list_budgets(by_ats) -> dict[str, float]:
+    """``ats_poll.time_budget_minutes_by_ats`` in seconds: an ATS with a window of its own."""
+    by_ats = by_ats.as_dict() if hasattr(by_ats, "as_dict") else dict(by_ats or {})
+    return {name: 60 * float(m) for name, m in by_ats.items()}
+
+
+def tiers_by_ats(section) -> dict[str, dict]:
+    """``ats_poll.tier_hours_by_ats`` as plain dicts: {ats: {tier: hours}}."""
+    plain = section.as_dict() if hasattr(section, "as_dict") else dict(section or {})
+    return {name: {t: float(h) for t, h in own.items()} for name, own in plain.items()}
+
+
+def browser_lanes(lanes: dict, names, *, make=None) -> None:
+    """``ats_poll.browser``: ATSes whose requests are made from inside a real Edge page
+    (#343, #381). Workday throttles plain HTTP from GitHub's runners but answers real Edge
+    there (23 of 25 boards against 11 of 25, 2026-12-21). Pacing and 429 rules are the lane's own."""
+    import atexit
+
+    from src.scraper.browser_http import BrowserHttp
+
+    names = list(names or [])
+    for name in names:
+        http = (make or BrowserHttp)()
+        atexit.register(http.close)
+        lane = lanes.get(name) or ats_poller.Lane(name, 1.0)
+        lane._get, lane._post = http.get, http.post
+        lane.browser = True
+        lanes[name] = lane
+
+
+def read_share(session, cfg, *, name: str, part: int, parts: int, out: Path, lanes=None, now=None, log=None) -> int:
+    """One machine's share of ATS ``name``'s due lists, read and written to ``out``
+    (src/scraper/shared_lists.py). Reads the database, never writes to it."""
+    log = log or structlog.get_logger()
+    a = cfg.get("ats_poll") or {}
+    now = now or datetime.now(timezone.utc)
+    own_lanes = lanes is None
+    lanes = lanes if lanes is not None else {}
+    delay = float(a.get("delay_seconds", 0.5))
+    slow_lanes(lanes, a.get("slow") or {})
+    if own_lanes and name in list(a.get("browser") or []):
+        browser_lanes(lanes, [name])
+    lane = lanes.setdefault(name, ats_poller.Lane(name, delay))
+    lane.filters = shared_lists.load_filters(now=now) if name == "workday" else {}
+    boards = ats_poller.due_boards(session, now, [name], pending=True)
+    session.commit()  # no transaction open while fetching
+    share = shared_lists.fair_order(shared_lists.mine(boards, part, parts))
+    log.info("ats_share_started", ats=name, part=part, parts=parts, due=len(boards), share=len(share),
+             filters_known=len(lane.filters))
+    stats = ats_poller.PollStats()
+    results = ats_poller.fetch_lists(share, lanes, budget_s=60 * float(a.get("share_budget_minutes", 30)),
+                                     sr_max_pages=int(a.get("sr_max_pages", 30)), delay=delay, stats=stats)
+    shared_lists.save(out, name, results, skipped=name in stats.atses_skipped, filters=lane.new_filters,
+                      requests=lane.requests, chars=lane.bytes)
+    log.info("ats_share_done", ats=name, part=part, read=len(results), share=len(share),
+             failed=sum(1 for r in results if r.error), requests=lane.requests, throttled=lane.throttled,
+             by_tier={t: sum(1 for r in results if r.board.priority == t) for t in ats_poller.PRIORITY})
+    return 0
+
+
+def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=None, lists: Path | None = None) -> list:
+    """Poll due boards and run stages A-G; return the new jobs as AllJobs.
+    ``lists``: the folder where other machines left Workday's lists; Workday is then not read here."""
     log = log or structlog.get_logger()
     a = cfg.get("ats_poll") or {}
     now = now or datetime.now(timezone.utc)
     stats = stats if stats is not None else ats_poller.PollStats()
+    own_lanes = lanes is None  # lanes passed in (tests, replays) keep their own transport
     lanes = lanes if lanes is not None else {}
     delay = float(a.get("delay_seconds", 0.5))
+    slow_lanes(lanes, a.get("slow") or {})
+    if own_lanes:
+        browser_lanes(lanes, a.get("browser") or [])
     rules = rules_from(cfg, now=now)
     # The config section is a wrapper, not a dict: read the keys it has.
     tiers = a.get("tier_hours") or {}
@@ -247,17 +386,25 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
     session.commit()
     if stranded:
         log.warning("ats_requeue_pending", postings=stranded)
-    boards = ats_poller.due_boards(session, now, atses or a.get("atses") or ats.ATSES)
+    names = list(atses or a.get("atses") or ats.ATSES)
+    shared = SHARED if lists is not None and SHARED in names else None
+    boards = ats_poller.due_boards(session, now, names)
     # No transaction open while fetching: Neon ends a session left idle in
     # one for 5 minutes.
     session.commit()
     log.info("ats_poll_started", due=len(boards))
-    results = ats_poller.fetch_lists(boards, lanes, budget_s=60 * float(a.get("time_budget_minutes", 10)),
+    here = [b for b in boards if b.ats != shared]
+    results = ats_poller.fetch_lists(here, lanes, budget_s=60 * float(a.get("time_budget_minutes", 10)),
                                      sr_max_pages=int(a.get("sr_max_pages", 30)), delay=delay, stats=stats,
-                                     parallel=int(a.get("parallel_hosts", 1)))
+                                     parallel=int(a.get("parallel_hosts", 1)),
+                                     budgets=list_budgets(a.get("time_budget_minutes_by_ats") or {}))
+    if shared:
+        read, filters = shared_lists.load(lists, shared, boards, stats)
+        results += read
+        shared_lists.keep_filters(filters)
 
     candidates: list[tuple[ats.Posting, ats_poller.Board]] = []
-    ledger = ats_poller.Ledger.load(session, results, now, tier_hours)
+    ledger = ats_poller.Ledger.load(session, results, now, tier_hours, tiers_by_ats(a.get("tier_hours_by_ats")))
     for res in results:
         stats.boards += 1
         if res.error:
@@ -314,6 +461,8 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
             continue
         fresh.append((p, board))
     session.commit()
+    if rules["min_core_skills"]:
+        fresh = likely_first(fresh, rules)
 
     # F: descriptions, for the lists that leave them out.
     fetched = ats_poller.fetch_details([p for p, _b in fresh], lanes, delay=delay,
@@ -369,8 +518,8 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
     session.commit()
     log_db_size(session, log, warn_mb=float(a.get("db_size_warn_mb", 300)))
     stats.new = len(jobs)
-    stats.requests = sum(lane.requests for lane in lanes.values())
-    stats.bytes = sum(lane.bytes for lane in lanes.values())
+    stats.requests += sum(lane.requests for lane in lanes.values())
+    stats.bytes += sum(lane.bytes for lane in lanes.values())
     log.info("ats_poll_done", pruned=pruned, **vars(stats))
     return jobs
 
@@ -645,7 +794,7 @@ def _safe_commit(session, log) -> bool:
         return False
 
 
-def run(dry_run: bool, log, *, atses=None) -> int:
+def run(dry_run: bool, log, *, atses=None, lists: Path | None = None) -> int:
     from src.config import resolve_endpoint_base_url, settings
     from src.endpoint.cache import for_notification
     from src.llm.client import LLMBudgetError, LLMError, only_providers
@@ -687,7 +836,7 @@ def run(dry_run: bool, log, *, atses=None) -> int:
         profile = master_profile.load_profile(session)
 
         run_started = time.monotonic()
-        jobs = collect(session, cfg, atses=atses, now=now, stats=stats, log=log)
+        jobs = collect(session, cfg, atses=atses, now=now, stats=stats, log=log, lists=lists)
         backlog = _backlog(session, now, int(a.get("backlog_days", 2)), {j.job_id for j in jobs})
         closed = ats_poller.closed_job_ids(session, [j.job_id for j in backlog])
         # One row per job: a job can come back both from the backlog and as a
@@ -859,7 +1008,9 @@ def run(dry_run: bool, log, *, atses=None) -> int:
                 continue
             parsed = routed.parsed
             apply_to_row(job, parsed)
-            if filters.job_type_disallowed(parsed.job_type, cfg.filters.get("job_type")):
+            if filters.job_type_disallowed(parsed.job_type, job_type_wanted(
+                    job, cfg.filters.get("job_type"),
+                    remote_any=bool((cfg.get("ats_poll") or {}).get("remote_any_job_type", False)))):
                 queue.append((job, JOB_TYPE_DISALLOWED, str(parsed.job_type), None))
                 queue.extend(_share(job, siblings_of, SIBLING))
                 skipped += 1
@@ -946,7 +1097,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="src.ats_pipeline")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--ats", nargs="+", choices=ats.ATSES, help="poll only these ATSes")
+    parser.add_argument("--read-share", metavar="PART/PARTS",
+                        help="only read this machine's share of Workday's lists (1/4 .. 4/4) and write it to --lists")
+    parser.add_argument("--lists", type=Path, help="folder of the Workday lists the machines read")
     args = parser.parse_args(argv)
+    share = None
+    if args.read_share:
+        share = tuple(int(n) for n in args.read_share.split("/"))
+        if len(share) != 2 or not 1 <= share[0] <= share[1] or args.lists is None:
+            parser.error("--read-share takes PART/PARTS, like 1/4, and needs --lists")
     _configure_logging()
     log = structlog.get_logger()
     log.info("run_started", source="ats", dry_run=args.dry_run)
@@ -980,7 +1139,13 @@ def main(argv: list[str] | None = None) -> int:
             log.info("run_skipped", reason="db_unreachable")
             return 0
         try:
-            return run(args.dry_run, log, atses=args.ats)
+            if share:
+                from src.state.db import session_scope
+
+                with session_scope() as session:
+                    return read_share(session, settings, name=SHARED, part=share[0] - 1, parts=share[1],
+                                      out=args.lists / f"{SHARED}-{share[0]}.json", log=log)
+            return run(args.dry_run, log, atses=args.ats, lists=args.lists)
         finally:
             from src.state import egress
 

@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<!-- Made-up Ashby-shaped form (#328), modelled on jobs.ashbyhq.com pages saved by the bot on
+     2026-12-12 / 2026-12-15: the job's details pane opens with a "Location" heading, then the
+     "Autofill from resume" helper (a clipped file input) sits above the real Resume field, and a
+     group's "required" is only a class on its title (the "*" is drawn by CSS). -->
+<html><head><meta charset="utf-8"><title>Data Engineer @ Example Co</title>
+<style>
+  .clip { border: 0; clip: rect(0 0 0 0); clip-path: inset(50%); height: 1px; margin: 0 -1px -1px 0;
+          overflow: hidden; padding: 0; position: absolute; width: 1px; white-space: nowrap; }
+  ._required_f7cvd_91::after { content: " *"; color: red; }
+  .pane { display: flex; gap: 40px; }
+</style></head>
+<body>
+<div class="pane">
+  <div class="ashby-job-posting-left-pane">
+    <div><h2>Location</h2><p>Remote</p></div>
+    <div><h2>Employment Type</h2><p>Full time</p></div>
+  </div>
+  <div class="ashby-job-posting-right-pane"><div id="form">
+    <div class="ashby-application-form-autofill-pane">
+      <div role="presentation" class="ashby-application-form-autofill-input-root">
+        <input id="autofill" type="file" class="clip" tabindex="-1" accept=".pdf,.doc,.docx">
+        <div><h3>Autofill from resume</h3>
+          <p>Upload your resume here to autofill key application fields.</p>
+          <button type="button" onclick="document.getElementById('autofill').click()">Upload file</button></div>
+      </div>
+    </div>
+    <form id="app" onsubmit="event.preventDefault(); window.__submitted = true;">
+      <div class="ashby-application-form-field-entry">
+        <label class="_required_f7cvd_91 ashby-application-form-question-title" for="_systemfield_name">Name</label>
+        <input id="_systemfield_name" name="_systemfield_name" type="text" required placeholder="Type here...">
+      </div>
+      <div class="ashby-application-form-field-entry">
+        <label class="_required_f7cvd_91 ashby-application-form-question-title" for="_systemfield_email">Email</label>
+        <input id="_systemfield_email" name="_systemfield_email" type="email" required placeholder="hello@example.com...">
+      </div>
+      <div class="ashby-application-form-field-entry">
+        <label class="_required_f7cvd_91 ashby-application-form-question-title" for="_systemfield_resume">Resume</label>
+        <div role="presentation" class="ashby-application-form-input-file">
+          <input id="_systemfield_resume" type="file" class="clip" tabindex="-1" required accept=".pdf,.doc,.docx">
+          <div class="ashby-application-form-input-file-dropzone">
+            <button type="button" onclick="document.getElementById('_systemfield_resume').click()">Upload File</button>
+            <p>or drag and drop here</p></div>
+        </div>
+      </div>
+      <div>
+        <fieldset class="ashby-application-form-input-radio-group">
+          <label class="_heading_f7cvd_52 _required_f7cvd_91 ashby-application-form-question-title">Which office is commutable for you on a regular basis?</label>
+          <div><input type="radio" id="o1" name="office" value="sf"><label for="o1">San Francisco, CA</label></div>
+          <div><input type="radio" id="o2" name="office" value="none"><label for="o2">I am not located in a commutable distance to any of the above locations</label></div>
+        </fieldset>
+      </div>
+      <div>
+        <fieldset class="ashby-application-form-input-checkbox-group">
+          <label class="_heading_f7cvd_52 ashby-application-form-question-title">Which teams interest you?</label>
+          <div><input type="checkbox" id="t1" name="Data"><label for="t1">Data</label></div>
+          <div><input type="checkbox" id="t2" name="Platform"><label for="t2">Platform</label></div>
+        </fieldset>
+      </div>
+      <div>
+        <fieldset class="ashby-application-form-input-checkbox-group">
+          <label class="_heading_f7cvd_52 _required_f7cvd_91 ashby-application-form-question-title">Where did you hear about this job?</label>
+          <div><input type="checkbox" id="h1" name="Recruiter"><label for="h1">Recruiter</label></div>
+          <div><input type="checkbox" id="h2" name="Referral"><label for="h2">Referral</label></div>
+          <div><input type="checkbox" id="h3" name="Website"><label for="h3">Website</label></div>
+          <div><input type="checkbox" id="h4" name="Linkedin"><label for="h4">Linkedin</label></div>
+          <div><input type="checkbox" id="h5" name="Job alerts email"><label for="h5">Job alerts email</label></div>
+        </fieldset>
+      </div>
+      <button type="submit" class="ashby-application-form-submit-button"><span>Submit Application</span></button>
+    </form>
+  </div></div>
+</div>
+</body></html>

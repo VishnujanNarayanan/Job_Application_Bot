@@ -41,19 +41,20 @@ STATE = ROOT / "data" / "atsapply" / "state.json"
 LOCK = ROOT / "data" / "atsapply" / "loop.lock"
 HOME = "about:blank"
 MAX_ATTEMPTS = 3
+MAX_REFUSALS = 6  # refusals naming a newly required field, not counted as tries (see report)
 #: Tried again (3 tries within a day). Every other outcome is final: closed, needs an
 #: account, a CAPTCHA or an emailed code (a person must step in), applied, and
 #: "unconfirmed" (Submit was pressed: never sent twice).
 RETRY_STATUSES = ("skipped", "error")
 LABELS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "workable": "Workable",
           "smartrecruiters": "SmartRecruiters", "keka": "Keka", "bamboohr": "BambooHR", "recruitee": "Recruitee",
-          "rippling": "Rippling"}
+          "rippling": "Rippling", "successfactors": "SuccessFactors", "workday": "Workday"}
 
 
 #: Each site's port pair is cdp_port / cdp_relay_port + 2 x its place here (fixed: a site
 #: keeps its ports and profile whatever ``sites`` lists). New sites go at the end.
 SITE_ORDER = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters", "keka", "bamboohr", "recruitee",
-              "rippling")
+              "rippling", "successfactors", "workday")
 
 
 #: Every page in the ATS Edges: window.open does nothing; a target="_blank" link does nothing,
@@ -140,19 +141,50 @@ def candidates(tried: dict, waiting: dict, *, now: datetime | None = None) -> li
     kinds = [f"ats:{s}" for s in cfg().get("sites") or []]
     if not kinds:
         return []
+    fronts = ["ats:phenom"] if "ats:workday" in kinds and "ats:phenom" not in kinds else []
     with session_scope() as s:
         rows = s.execute(
             select(Applied.job_id, Applied.final_score, Applied.built_at, AllJobs.role, AllJobs.company,
-                   AllJobs.job_url, AllJobs.job_url_direct, AllJobs.site)
+                   AllJobs.job_url, AllJobs.job_url_direct, AllJobs.site, AllJobs.location)
             .join(AllJobs, AllJobs.job_id == Applied.job_id)
-            .where(AllJobs.site.in_(kinds), Applied.user_status == "pending", Applied.built_at >= since)
+            .where(AllJobs.site.in_(kinds + fronts), Applied.user_status == "pending", Applied.built_at >= since)
             .order_by(Applied.built_at.desc(), Applied.final_score.desc().nullslast())
         ).all()
-    return [job_of(r) for r in rows if r.job_id not in tried and r.job_id not in waiting and r.job_url]
+        rows = [r for r in rows if sites.routed(r.site, r.job_url_direct) in kinds]
+        known = [] if not any(sites.routed(r.site, r.job_url_direct) == "ats:workday" for r in rows) else s.execute(
+            select(Applied.job_id, Applied.user_status, AllJobs.job_url, AllJobs.job_url_direct, AllJobs.site)
+            .join(AllJobs, AllJobs.job_id == Applied.job_id)
+            .where(AllJobs.site.in_(["ats:workday", "ats:phenom"]))).all()
+    rows = _one_each(rows, known, {**tried, **waiting})
+    # Jobs in mainland China are skipped (operator, 2026-12-10).
+    return [job_of(r) for r in rows if r.job_id not in tried and r.job_id not in waiting and r.job_url
+            and not sites.in_china(getattr(r, "location", None))]
+
+
+def _one_each(rows: list, known: list, handled: dict) -> list:
+    """One Workday job matched twice (Abbott's own board and its Phenom front, 2026-12-22) is applied
+    to once: Workday's own match is kept, unless the other was already handled."""
+    twins: dict = {}
+    for k in known:
+        if key := sites.workday_key(k.job_url_direct) or sites.workday_key(k.job_url):
+            twins.setdefault(key, []).append(k)
+    out, taken = [], set()
+    for r in rows:
+        key = sites.workday_key(r.job_url_direct) or sites.workday_key(r.job_url)
+        others = [t for t in twins.get(key, []) if t.job_id != r.job_id] if key else []
+        if key and (key in taken or any(
+                t.user_status != "pending" or t.job_id in handled
+                or (sites.kind(r.site) == "phenom" and sites.kind(t.site) == "workday") for t in others)):
+            continue
+        if key:
+            taken.add(key)
+        out.append(r)
+    return out
 
 
 def job_of(r) -> dict:
-    return {"job_id": r.job_id, "role": r.role or "", "company": r.company or "", "site": r.site,
+    return {"job_id": r.job_id, "role": r.role or "", "company": r.company or "",
+            "site": sites.routed(r.site, r.job_url_direct),
             "url": r.job_url, "apply_url": sites.apply_url(r.site, r.job_id, r.job_url, r.job_url_direct),
             "score": r.final_score}
 
@@ -195,12 +227,63 @@ def queue(state: dict, dry: bool) -> list[dict]:
     tried = {**state.get("tried", {}), **(state.get("dry_tried", {}) if dry else {})}
     waiting = state.setdefault("waiting", {})
     ready = [w["job"] for j, w in waiting.items() if not questions.unanswered(w["questions"]) and j not in tried]
-    retry = [] if dry else [j for j in (one_job(i) for i in retry_failed(state.get("tried", {}), datetime.now().astimezone())) if j]
+    # A failed job now waiting on the operator's answer is not retried until it is answered: it
+    # was reopened every ~40 s all night (ashby-silver, 78 times) and held its site's queue (#290).
+    retry_ids = [i for i in retry_failed(state.get("tried", {}), datetime.now().astimezone())
+                 if i not in waiting or not questions.unanswered(waiting[i]["questions"])]
+    retry = [] if dry else [j for j in (one_job(i) for i in retry_ids) if j]
     first = ready + retry
     seen = {j["job_id"] for j in first}
     still = {j: w for j, w in waiting.items() if j not in seen}
     fresh_tried = {j: r for j, r in tried.items() if j not in seen}
-    return first + [j for j in candidates(fresh_tried, still) if j["job_id"] not in seen]
+    held = [str(h).lower() for h in (cfg().get("hold_boards") or [])]
+    line = [j for j in first + [j for j in candidates(fresh_tried, still) if j["job_id"] not in seen]
+            if not any(h in j["job_id"].lower() for h in held)]
+    if not dry:  # a company on Workday is applied to once its form was tested, never before
+        line = [j for j in line if not sites.untested_workday(
+            j.get("site") or "", cfg().get("workday_tested"), j["job_id"], j.get("apply_url"), j.get("url"))]
+    down = state.get("down", {})  # a page that read as down lets the others go first
+    return sorted(line, key=lambda j: int((down.get(j["job_id"]) or {}).get("n") or 0))
+
+
+#: A page that says the site is down this many times, while another job's page opened or for this
+#: long, is the job's own fault after all: a used try.
+MAX_DOWN = 3
+DOWN_HOURS = 12
+
+
+def note_down(state: dict, job: dict, *, now: datetime | None = None) -> bool:
+    """Count one "the site is down" for this job. True when it is to be a used try: read as down
+    MAX_DOWN times though the site worked for another job since, or for DOWN_HOURS. A real outage
+    uses no job's tries before that."""
+    now = now or datetime.now().astimezone()
+    rec = state.setdefault("down", {}).setdefault(job["job_id"], {"n": 0, "since": now.isoformat()})
+    rec["n"] = int(rec["n"]) + 1
+    since = datetime.fromisoformat(rec["since"])
+    up = state.get("up", {}).get(sites.kind(job["site"]))
+    return rec["n"] >= MAX_DOWN and (now - since >= timedelta(hours=DOWN_HOURS)
+                                     or bool(up) and datetime.fromisoformat(up) >= since)
+
+
+def note_up(state: dict, job: dict) -> None:
+    """This job's page opened: the site is up."""
+    state.get("down", {}).pop(job["job_id"], None)
+    state.setdefault("up", {})[sites.kind(job["site"])] = datetime.now().astimezone().isoformat()
+
+
+def _count_down(job: dict) -> bool:
+    with _state_locked():
+        state = load_state()
+        spent = note_down(state, job)
+        save_state(state)
+    return spent
+
+
+def _count_up(job: dict) -> None:
+    with _state_locked():
+        state = load_state()
+        note_up(state, job)
+        save_state(state)
 
 
 def _title(job: dict) -> str:
@@ -215,64 +298,126 @@ def _label(job: dict) -> str:
 def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     """Keep the outcome in the state and tell the operator on Telegram (the LinkedIn bots for now)."""
     from src.autoapply import questions
-    from src.autoapply.run import _defaults_text, mark_applied, notify, notify_photo, notify_review
+    from src.autoapply.run import _defaults_text, mark_applied, notify_photo, tell
+    from src.match_status import plain, when
 
     now = datetime.now().astimezone()
+    if dry and outcome.status not in ("dry_run", "applied"):
+        # A practice run keeps to itself: its questions and failures went to the operator as if a real
+        # application had stopped (half of all questions asked on 2026-12-24 and 25).
+        state.setdefault("dry_tried", {})[job["job_id"]] = {
+            "status": outcome.status, "detail": outcome.detail, "at": now.isoformat(), "last": now.isoformat(), "attempts": 1,
+            "site": job["site"], "role": job["role"], "company": job["company"], "screenshot": outcome.screenshot,
+            "questions": outcome.questions,
+            "asks": [{k: a.get(k) for k in ("question", "options", "type", "answer")} for a in outcome.asks or []]}
+        log.info("atsapply_practice_stopped", job_id=job["job_id"], status=outcome.status, questions=outcome.questions[:12])
+        save_state(state)
+        return
+    if outcome.status == "waiting" and (again := questions.answered_before(outcome.asks, job)):
+        # Answered already, yet asked again: the answer didn't go in. Never asked twice; the job is
+        # an error (retried a few times, then left), and the operator hears which box.
+        outcome.status, outcome.detail = "error", "a known answer didn't go in: " + "; ".join(q[:80] for q in again[:3])
     if outcome.status == "waiting":
         # Unapplied until answered: not "tried", so it is applied once every answer is in.
         qids = questions.ask(outcome.asks, job)
-        notify_photo(f"⏳ Not applied yet ({_label(job)}): {_title(job)}\nWaiting for your answer on the questions bot:\n"
-                     + "\n".join("• " + q[:120] for q in outcome.questions[:5]) + f"\n{job['url']}", outcome.screenshot)
+        if questions.unanswered(qids):  # nothing could answer these: the operator is asked
+            tell(job["job_id"], f"❓ Job Bot ({_label(job)}) is waiting on your answer on the questions bot:\n"
+                 + "\n".join("• " + plain(q[:120]) for q in outcome.questions[:5]),
+                 f"⚠️ Not applied yet ({_label(job)}): {_title(job)}\nNo answer found for:\n"
+                 + "\n".join("• " + q[:120] for q in outcome.questions[:5])
+                 + f"\nAnswer it on the questions bot.\n{job['url']}", photo=outcome.screenshot)
         state.setdefault("waiting", {})[job["job_id"]] = {"job": job, "questions": qids, "since": now.isoformat()}
         save_state(state)
         return
     state.get("waiting", {}).pop(job["job_id"], None)
     key = "dry_tried" if dry else "tried"
     before = state.get(key, {}).get(job["job_id"], {})
+    attempts = int(before.get("attempts") or 0) + 1
+    # A refusal that names a field the bot hadn't been told was required (Ashby shows some required
+    # questions as optional) is progress, not a failed try: the field is now known as required and is
+    # answered next time. GridUnity used its 3 tries on three such fields (2026-12-23). At most
+    # MAX_REFUSALS of these, so a form that keeps refusing still stops.
+    refusals = int(before.get("refusals") or 0)
+    named = {q for q in outcome.questions or [] if q.startswith("Now required: ")}
+    if outcome.status == "skipped" and named and not named <= set(before.get("questions") or []) \
+            and refusals < MAX_REFUSALS:
+        attempts, refusals = attempts - 1, refusals + 1
     record = {"status": outcome.status, "detail": outcome.detail, "at": before.get("at") or now.isoformat(),
-              "attempts": int(before.get("attempts") or 0) + 1, "last": now.isoformat(), "site": job["site"],
+              "attempts": attempts, "refusals": refusals, "last": now.isoformat(), "site": job["site"],
               "role": job["role"], "company": job["company"], "screenshot": outcome.screenshot,
-              "questions": outcome.questions}
+              "questions": outcome.questions, "resume": getattr(outcome, "resume", "")}
     state.setdefault(key, {})[job["job_id"]] = record
     title, label = _title(job), _label(job)
     retry = ""
+    again = outcome.status in RETRY_STATUSES and record["attempts"] < MAX_ATTEMPTS
     if outcome.status in RETRY_STATUSES:
         n = record["attempts"]
-        retry = f"\nTried {n} of {MAX_ATTEMPTS}; " + ("it will try again." if n < MAX_ATTEMPTS else "it won't try again.")
+        if record["refusals"] > int(before.get("refusals") or 0):
+            again = True
+            retry = "\nThe site named a required field it hadn't shown as required; it will try again with it."
+        else:
+            retry = f"\nTried {n} of {MAX_ATTEMPTS}; " + ("it will try again." if n < MAX_ATTEMPTS else "it won't try again.")
+    why = plain(outcome.detail)
+    shot = dict(title=f"{label}: {title}", photo=outcome.screenshot)
     if outcome.status == "applied":
         mark_applied(job["job_id"])
         day = now.strftime("%Y-%m-%d")
         today = state.setdefault("days", {}).setdefault(day, {"applied": 0})
         today["applied"] = int(today.get("applied", 0)) + 1
-        text = (f"✅ Applied ({label}): {title}\n{job['url']}\nApplied on company sites today: {today['applied']}"
-                + _defaults_text(outcome.defaults))
-        if outcome.review or outcome.review_text:
-            notify_review(text, outcome.review, outcome.review_text, job["job_id"])
-        else:
-            notify(text)
+        defaults = _defaults_text(outcome.defaults)
+        # Both counts on the match message too: they were only on the message sent when it can't be edited
+        # (operator, 2026-12-25). The second one is this job's own site only.
+        here = sum(1 for r in state.get("tried", {}).values() if r.get("status") == "applied"
+                   and r.get("site") == job["site"] and str(r.get("last") or "").startswith(day))
+        counts = f"Applied today: {today['applied']} on all ATSs, {here} on {label}"
+        text = (f"✅ Applied ({label}): {title}\n{job['url']}\n{counts}"
+                + defaults)
+        tell(job["job_id"], f"✅ Applied by Job Bot ({label}), {when(now)}\n{counts}" + (f"\n{plain(defaults)}" if defaults else ""),
+             text, title=f"Applied ({label}): {title}", shots=outcome.review, review_text=outcome.review_text,
+             photo=None if (outcome.review or outcome.review_text) else outcome.screenshot)
     elif outcome.status == "dry_run":
         notify_photo(f"🧪 Dry run ({label}), ready to submit: {title}\n{job['url']}", outcome.screenshot)
     elif outcome.status == "ineligible":
-        notify_photo(f"🚫 Not applied ({label}): {title}\nWhy: {outcome.detail}.\n{job['url']}", outcome.screenshot)
+        tell(job["job_id"], f"🚫 Job Bot didn't apply ({label}): {why}",
+             f"🚫 Not applied ({label}): {title}\nWhy: {outcome.detail}.\n{job['url']}", **shot)
     elif outcome.status == "closed":
-        log.info("atsapply_closed", job_id=job["job_id"])  # nothing to tell: the job is gone
+        log.info("atsapply_closed", job_id=job["job_id"])  # no message: the job is gone
+        tell(job["job_id"], f"🚫 Closed: {label} says the job is no longer open", None)
     elif outcome.status == "login":
-        notify_photo(f"🔒 Not applied ({label}): {title}\nThe site wants an account first; apply by hand if you want it.\n"
-                     f"{job['url']}", outcome.screenshot)
+        tell(job["job_id"], f"✋ Apply by hand: {label} wants an account first",
+             f"🔒 Not applied ({label}): {title}\nThe site wants an account first; apply by hand if you want it.\n"
+             f"Why: {outcome.detail}\n"
+             f"{job['url']}", **shot)
+    elif outcome.status == "captcha" and outcome.questions:
+        asked = plain(outcome.questions[0][:200])
+        tell(job["job_id"], f"✋ Apply by hand: Job Bot ({label}) was stopped by a bot-check question:\n• {asked}",
+             f"🤖 Not applied ({label}): {title}\nStopped by a bot-check question:\n• {outcome.questions[0][:200]}\n"
+             f"Apply by hand if you want it.\n{job['url']}", **shot)
     elif outcome.status == "captcha":
-        notify_photo(f"🧩 Not applied ({label}): {title}\nThe site showed a CAPTCHA; apply by hand if you want it.\n"
-                     f"{job['url']}", outcome.screenshot)
+        tell(job["job_id"], f"✋ Apply by hand: {label} showed a CAPTCHA",
+             f"🧩 Not applied ({label}): {title}\nThe site showed a CAPTCHA; apply by hand if you want it.\n"
+             f"{job['url']}", **shot)
     elif outcome.status == "email_code":
-        notify_photo(f"✉️ Not finished ({label}): {title}\nThe site emailed a code to confirm the application; "
-                     f"apply by hand if you want it.\n{job['url']}", outcome.screenshot)
+        tell(job["job_id"], f"✋ Apply by hand: {label} emailed a code to confirm the application",
+             f"✉️ Not finished ({label}): {title}\nThe site emailed a code to confirm the application; "
+             f"apply by hand if you want it.\n{job['url']}", **shot)
     elif outcome.status == "unconfirmed":
-        notify_photo(f"❓ Submitted? ({label}): {title}\nIt pressed Submit but saw no confirmation, so it won't try again. "
-                     f"Check your email for the company's confirmation.\n{job['url']}", outcome.screenshot)
-    elif outcome.status == "skipped":
-        qs = "\n".join("• " + q for q in outcome.questions[:6])
-        notify_photo(f"⏭ Not applied ({label}): {title}\nWhy: {outcome.detail}\n{qs}\n{job['url']}{retry}", outcome.screenshot)
+        tell(job["job_id"], f"❓ Submitted? Job Bot ({label}) pressed Submit but saw no confirmation; "
+             "check your email for the company's",
+             f"❓ Submitted? ({label}): {title}\nIt pressed Submit but saw no confirmation, so it won't try again. "
+             f"Check your email for the company's confirmation.\n{job['url']}", **shot)
     else:
-        notify_photo(f"⚠ Not applied ({label}): {title}\nWhy: {outcome.detail}\n{job['url']}{retry}", outcome.screenshot)
+        qs = "\n".join("• " + q for q in outcome.questions[:6]) if outcome.status == "skipped" else ""
+        head = "⏭" if outcome.status == "skipped" else "⚠"
+        if record["refusals"] > int(before.get("refusals") or 0):
+            status = f"⏳ Job Bot ({label}) will try again: the site named a required field it hadn't shown as required"
+        elif again:
+            status = f"⏳ Job Bot ({label}) will try again (tried {record['attempts']} of {MAX_ATTEMPTS}): {why}"
+        else:
+            status = f"✋ Apply by hand: Job Bot ({label}) couldn't: {why}"
+        tell(job["job_id"], status + ("\n" + plain(qs) if qs else ""),
+             f"{head} Not applied ({label}): {title}\nWhy: {outcome.detail}\n" + (f"{qs}\n" if qs else "")
+             + f"{job['url']}{retry}", **shot)
     save_state(state)
 
 
@@ -319,6 +464,11 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
 
     done: list[dict] = []
     ready: dict = {}
+    # Nothing to do: no Edge at all (operator, 2026-12-16: eight idle Edges heated the laptop).
+    first = jobs_next()
+    if not first:
+        return done
+    pending_first = [first]
     with edge.attached() as context:
         if not edge.healthy(context):
             log.warning("atsapply_edge_restart", worker=who, why="the tab did not navigate")
@@ -337,7 +487,7 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
         # operator: minimised at once, closed after the job.
         context.on("page", edge.minimize)
         while not limit or len(done) < limit:
-            jobs = jobs_next()
+            jobs = pending_first.pop() if pending_first else jobs_next()
             if not jobs:
                 break
             for j in jobs[:2]:  # this one's PDF, and the next's while this form is filled
@@ -349,7 +499,11 @@ def _work(jobs_next, *, dry: bool, limit: int = 0, who: str = "") -> list[dict]:
             outcome = _apply_one(page, job, dry=dry)
             _close_others(context, page)  # a pop-up the job opened (the bot works in Edge's one tab)
             log.info("atsapply_outcome", worker=who, job_id=job["job_id"], status=outcome.status, detail=outcome.detail)
-            if outcome.status == "error" and not_the_jobs_fault(outcome.detail):
+            fault = outcome.status == "error" and not_the_jobs_fault(outcome.detail)
+            is_down = fault and "the site is down" in outcome.detail
+            if not fault and outcome.status != "login":  # a refused account is skipped without opening the site
+                _count_up(job)
+            if fault and not (is_down and _count_down(job)):
                 # Offline, or Edge gone: every next job would fail the same way. Stop without using a try.
                 log.warning("atsapply_stopped_offline", worker=who, job_id=job["job_id"], detail=outcome.detail[:120])
                 done.append({**job, "status": "offline", "detail": outcome.detail})
@@ -447,6 +601,26 @@ def site_loop(kind: str) -> None:
         time.sleep(idle)
 
 
+def mark_matches(kinds: list[str]) -> None:
+    """Each new match message says whether Job Bot will apply or it needs a hand application,
+    and one that aged out of the queue untried says so (#323). Never raises."""
+    from src import match_status
+
+    try:
+        with _state_locked():
+            state = load_state()
+        skip = set(state.get("tried", {})) | set(state.get("waiting", {}))
+        c = cfg()
+        hours = float(c.get("max_match_age_hours", 48))
+        held = [str(h).lower() for h in (c.get("hold_boards") or [])]
+        marked = match_status.mark_new(kinds, skip, held=held, hours=hours, tested=c.get("workday_tested"))
+        expired = match_status.expire_unreached(skip, hours=hours)
+        if marked or expired:
+            log.info("atsapply_matches_marked", marked=marked, expired=expired)
+    except Exception as exc:  # noqa: BLE001 - a status line never stops the bots
+        log.warning("atsapply_mark_failed", error=str(exc)[:300])
+
+
 def loop() -> None:
     """Non-stop while the laptop is on: one process (and Edge) per ATS in ``sites``, each
     started again if it stops. A site with many matches never holds up another. One copy at
@@ -479,6 +653,7 @@ def loop() -> None:
                     if pr is not None:
                         log.warning("atsapply_site_restart", site=k, code=pr.returncode)
                     procs[k] = subprocess.Popen(_cli("loop", "--site", k), env={**os.environ, "PYTHONUNBUFFERED": "1"})
+            mark_matches(kinds)
             time.sleep(30)
     finally:
         for pr in procs.values():

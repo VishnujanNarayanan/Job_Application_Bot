@@ -1734,6 +1734,8 @@ def test_the_score_floor_keeps_a_weak_entry_off(monkeypatch) -> None:
     rare token. Without the floor it joins, because Kafka is new to the page."""
     def page(floor):
         monkeypatch.setitem(settings.selection._data, "entry_score_floor", floor)
+        # Room for every candidate, so only the floor decides (max_entries is 3, #375).
+        monkeypatch.setitem(settings.selection._data, "max_entries", 6)
         strong = [_simple_project(f"s{i}", "Built the service in Python and SQL.") for i in range(2)]
         weak = _simple_project("weak", "Mentioned Kafka once.")
         for b in weak.blocks[0].bullets:

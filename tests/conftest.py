@@ -7,6 +7,7 @@ manually outside CI.
 
 import logging
 import os
+import sys
 from pathlib import Path
 
 # Tests never reach the operator's real services (2026-12-03: a test that ran
@@ -84,6 +85,23 @@ def _isolated_status_queue(tmp_path, monkeypatch):
     monkeypatch.setattr(status_queue, "_FLUSH_LOCK_PATH", tmp_path / "status_queue.flush.lock")
 
 
+@pytest.fixture(autouse=True)
+def _no_question_drafts(monkeypatch):
+    """No test asks an LLM for a suggested answer (#330) unless it switches drafts back on."""
+    from src.autoapply import questions
+
+    monkeypatch.setattr(questions, "drafts_on", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_llm_client():
+    """A provider one test marks dead (no key, out of budget) is not dead for the next test."""
+    yield
+    client = sys.modules.get("src.llm.client")
+    if client is not None:
+        client.reset_clients()
+
+
 def pytest_collection_modifyitems(config, items) -> None:
     """CI runs the suite in parallel parts: TEST_SHARD of TEST_SHARDS (1-based), each on its own
     machine at once. A whole file stays in one part (its fixtures are shared); files go, biggest
@@ -110,3 +128,14 @@ def pytest_collection_modifyitems(config, items) -> None:
     if drop:
         config.hook.pytest_deselected(items=drop)
     items[:] = keep
+
+
+@pytest.fixture(autouse=True)
+def _who_applies_offline(monkeypatch, tmp_path):
+    """No test asks an AI who is applying, or keeps its decision among the live ones."""
+    from src.autofill import who_applies
+
+    def offline(text):
+        raise RuntimeError("no AI in tests")
+    monkeypatch.setattr(who_applies, "_ask", offline)
+    monkeypatch.setattr(who_applies, "KEPT", tmp_path / "who_applies.json")

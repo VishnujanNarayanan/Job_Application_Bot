@@ -368,10 +368,10 @@ def test_referral_questions_and_the_questions_own_na(facts) -> None:
     assert _one(facts, "Any certifications? If none, please write NA", "text")["value"] == "NA"
 
 
-def test_notice_buckets_take_immediate_if_offered_else_the_nearest_up(facts) -> None:
-    facts.values["notice_days"] = 15
+def test_notice_buckets_take_the_one_that_fits_else_the_nearest_up(facts) -> None:
+    facts.values["notice_days"] = 15  # the option that fits, not "Immediate" (operator, 2026-12-10)
     q = "What is your current notice period (or earliest available joining date)?"
-    assert _one(facts, q, "select", options=["Select an option", "Immediate", "30 Days", "60 Days"])["value"] == "Immediate"
+    assert _one(facts, q, "select", options=["Select an option", "Immediate", "30 Days", "60 Days"])["value"] == "30 Days"
     assert _one(facts, q, "select", options=["Select an option", "30 Days", "60 Days", "90 Days"])["value"] == "30 Days"
     assert _one(facts, q, "select", options=["Select", "15 days", "30 days"])["value"] == "15 days"
 
@@ -408,3 +408,40 @@ def test_a_ctc_ceiling_question_compares_with_the_expected_ctc(facts) -> None:
     ask = lambda q: _one(facts, q, "radio", options=["Yes", "No"])["value"]  # noqa: E731
     assert ask("ECTC upto 32LPA") == "Yes"
     assert ask("Our budget is 5 LPA for this role, is that okay?") == "No"
+
+
+def test_compliance_is_agreed_to_and_marketing_opt_ins_left_alone(facts) -> None:
+    """#328: compliance acknowledgements are never asked (operator, 2026-12-15).
+
+    "Point of data transfer" (one option, "I acknowledge this") and Greenhouse's "Acknowledgment
+    of Data Transfer" ("Acknowledge / Confirm") reached the questions bot; an optional SMS opt-in
+    is not compliance, and a list that offers a refusal is still a real question.
+    """
+    def one(label, ftype, options=(), required=True, auto=True):
+        f = {"ref": "a", "label": label, "context": label, "type": ftype, "options": list(options), "required": required}
+        return match_form([f], facts, {}, auto=auto)[0]
+
+    d = one("Point of data transfer", "combobox", ["I acknowledge this"])
+    assert (d["key"], d["action"], d["value"]) == ("consent_box", "fill", "I acknowledge this")
+    d = one("Acknowledgment of Data Transfer", "combobox", ["Select...", "Acknowledge / Confirm"])
+    assert (d["action"], d["value"]) == ("fill", "Acknowledge / Confirm")
+    d = one("You declare that you have read and understand the privacy notice of NielsenIQ.", "checkbox")
+    assert (d["action"], d["value"]) == ("fill", True)
+    assert one("Point of data transfer", "combobox", ["I acknowledge this"], auto=False)["action"] != "fill"
+    # Not compliance: an optional SMS / newsletter opt-in, a lone "Yes" to a real question, a refusal on offer.
+    assert one("I consent to receive SMS updates about my application", "checkbox", required=False)["key"] != "consent_box"
+    assert one("Are you willing to relocate?", "radio", ["Yes"])["key"] != "consent_box"
+    assert one("I agree to the background check", "select", ["I agree", "I do not agree"])["key"] != "consent_box"
+
+
+def test_a_texting_opt_in_choice_is_declined(facts) -> None:
+    """#328: Rippling greys "Apply" until its SMS opt-in has an answer, though it is not marked
+    required; every Rippling job stopped there. The refusal is picked, never the consent."""
+    opts = ["Yes - I consent to receiving text messages", "No - I do not consent to receiving text messages"]
+    ctx = ("Check Yes or No to indicate your agreement to receive text message updates from Forbes Advisor "
+           "regarding your job application. Frequency may vary.")
+    f = {"ref": "s", "label": ctx, "context": ctx, "type": "radio", "options": opts, "required": False}
+    d = match_form([f], facts, {}, auto=True)[0]
+    assert (d["key"], d["action"], d["value"]) == ("marketing_opt_out", "fill", opts[1])
+    d = match_form([dict(f, type="select", options=["Select...", "Yes", "No"])], facts, {}, auto=True)[0]
+    assert d["value"] == "No"
