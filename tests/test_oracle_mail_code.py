@@ -112,3 +112,13 @@ def test_the_company_is_known_by_its_name(company, said, same):
 def test_no_mailbox_no_code(monkeypatch):
     monkeypatch.delenv("ORACLE_MAIL_USER", raising=False)
     assert get() is None
+
+
+def test_the_pin_code_s_area_is_the_home_city_or_one_the_address_names():
+    from src.atsapply.oracle import _area
+
+    kotak = ["682011, Kanayannur, Kerala", "682011, Kochi, Kerala"]
+    goldman = ["682011, Maradu, Kerala", "682011, Ernakulam, Kerala"]
+    home = ["Kochi", "12, Example Road", "Example Nagar, Ernakulam"]
+    assert (_area(kotak, "682011", home), _area(goldman, "682011", home)) == (1, 1)
+    assert _area(goldman, "682011", None) == 0 and _area(goldman, "400001", home) is None

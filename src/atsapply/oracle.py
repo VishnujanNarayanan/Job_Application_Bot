@@ -322,10 +322,16 @@ def _fill_date(page, row, value) -> bool:
 _OTHER_LISTED = re.compile(r"school|college|university|institut|major|field of study", re.I)
 
 
-def _area(rows: list[str], code: str, city: str | None) -> int | None:
-    """The row of a PIN code: "682011, Kochi, Kerala" before the code's other areas."""
+def _area(rows: list[str], code: str, home: list[str] | None) -> int | None:
+    """The row of a PIN code: "682011, Kochi, Kerala" before the code's other areas; where the site has
+    no such row, an area the saved address names (Goldman Sachs files it under Ernakulam)."""
     of = [i for i, o in enumerate(rows) if re.match(rf"{re.escape(code)}\b", o)]
-    return next((i for i in of if city and re.search(rf"\b{re.escape(city)}\b", rows[i], re.I)), of[0] if of else None)
+    for said in home or []:
+        for i in of:
+            area = re.split(r"\s*,\s*", rows[i])[1:2]
+            if area and area[0] and re.search(rf"\b{re.escape(area[0])}\b", said, re.I):
+                return i
+    return of[0] if of else None
 
 
 def _fill(page, f: dict, value, pick, own: bool = False) -> bool:
@@ -346,7 +352,7 @@ def _fill(page, f: dict, value, pick, own: bool = False) -> bool:
     box = row.locator("input[role=combobox], input.cx-select-input, input.cx-multi-select-input").first
     for w in wanted if f["kind"] == "multiselect" else wanted[:1]:
         rows = _options(page, box)
-        k = _area(rows, w, f.get("city")) if _CODES.search(f["label"]) else pick(rows, w)
+        k = _area(rows, w, f.get("home")) if _CODES.search(f["label"]) else pick(rows, w)
         if k is None:  # a long list shows its rows for what is typed
             box.fill("")
             box.press_sequentially(w[:40], delay=45)
@@ -354,7 +360,7 @@ def _fill(page, f: dict, value, pick, own: bool = False) -> bool:
             while k is None and time.monotonic() < end:
                 time.sleep(0.6)
                 rows = _options(page, box, 1)
-                k = _area(rows, w, f.get("city")) if re.fullmatch(r"\d{4,}", w) else pick(rows, w)
+                k = _area(rows, w, f.get("home")) if re.fullmatch(r"\d{4,}", w) else pick(rows, w)
         if k is None and own and _OTHER_LISTED.search(f["label"]):  # a school or subject it does not know
             box.fill("")
             box.press_sequentially("Other", delay=45)
@@ -408,6 +414,21 @@ _STATE = re.compile(r"\W*(state|province|region)( ?/ ?\w+)?\W*", re.I)
 _CITY = re.compile(r"\W*(city|town)( ?(/|or) ?\w+)?\W*", re.I)
 
 
+def _empty_place(page) -> None:
+    """The state emptied: the site empties the city and the PIN code with it."""
+    state = next((g for g in page.evaluate(_ROWS_JS, False)
+                  if g["kind"] == "list" and not g["disabled"] and _STATE.fullmatch(g["label"]) and g["value"]), None)
+    if state is None:
+        return
+    box = page.locator(f"[data-jab-ora='{state['i']}'] input[role=combobox]").first
+    box.click()
+    box.press("Control+a")
+    box.press("Delete")
+    time.sleep(0.5)
+    box.press("Tab")
+    time.sleep(1)
+
+
 def _leave_other_place(page, job_id: str, forward, endpoint: str) -> None:
     """A draft can hold another state, and the site then lists only that state's PIN codes and cities; or
     the right PIN code with another of its areas (Kotak, 2026-12-26). The state emptied empties all
@@ -428,13 +449,7 @@ def _leave_other_place(page, job_id: str, forward, endpoint: str) -> None:
         return
     if page.evaluate("() => { const was = document.body.dataset.jabPlace; document.body.dataset.jabPlace = '1'; return !!was; }"):
         return
-    box = page.locator(f"[data-jab-ora='{state['i']}'] input[role=combobox]").first
-    box.click()
-    box.press("Control+a")
-    box.press("Delete")
-    time.sleep(0.5)
-    box.press("Tab")
-    time.sleep(1)
+    _empty_place(page)
     log.info("oracle_other_place_cleared", state=state["value"], city=city["value"] if city else None)
 
 
@@ -468,18 +483,23 @@ def questions(page, job_id: str, forward, endpoint: str, pick, logger=None) -> l
             d = _match(page, forward, endpoint, job_id, f)
             action, value = d.get("action"), d.get("value")
             if _CODES.search(f["label"]) and value:
-                f["city"] = _saved(page, forward, endpoint, job_id, "City").split(",")[0].strip()
+                f["home"] = [_saved(page, forward, endpoint, job_id, q) for q in ("City", "Address Line 1", "Address Line 2")]
             if held := f["value"]:  # the site's or an earlier try's answer: only a saved one replaces it
                 if action != "fill" or value in (None, "", []) or _same(held, value):
                     continue
                 log.info("oracle_replaced", question=f["label"][:80])
             if action in ("fill", "review") and value not in (None, "", []):
                 ok = _fill(page, f, value, pick)
-                if held and not ok:
+                if not ok and f.get("home"):  # the city chosen hides the code: all three anew
+                    _empty_place(page)
+                    f = next(({**g, "options": f["options"], "home": f["home"]} for g in page.evaluate(_ROWS_JS, False)
+                              if (g["group"], g["label"], g["kind"]) == (f["group"], f["label"], f["kind"])), f)
+                    ok = _fill(page, f, value, pick)
+                elif held and not ok:
                     ok = _fill(page, f, held, pick)
                 if not ok:  # a choice lost to a redraw: once more, by the row's new place
                     time.sleep(0.8)
-                    f = next(({**g, "options": g["options"] or f["options"], "city": f.get("city")} for g in page.evaluate(_ROWS_JS, False)
+                    f = next(({**g, "options": g["options"] or f["options"], "home": f.get("home")} for g in page.evaluate(_ROWS_JS, False)
                               if (g["group"], g["label"], g["kind"]) == (f["group"], f["label"], f["kind"])), f)
                     ok = _fill(page, f, value, pick)
         except Exception as exc:  # noqa: BLE001 - one field never ends the job: it is asked
