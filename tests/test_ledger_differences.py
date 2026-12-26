@@ -17,9 +17,15 @@ class Db:
     def __init__(self, rows):
         self.rows = rows  # {(ats, board, posting): Known}
         self.sent_back = []
+        self.new = []  # sent back as places in the list only
 
     def execute(self, stmt, params):
-        sql, boards = str(stmt), set(zip(params["ba"], params["bb"]))
+        sql = str(stmt)
+        if sql == poller._NEW_SQL:
+            places = [str(i) for i, k in enumerate(zip(params["a"], params["b"], params["c"]), 1) if k not in self.rows]
+            self.new += [params["c"][int(i) - 1] for i in places]
+            return [(",".join(places) or None,)]
+        boards = set(zip(params["ba"], params["bb"]))
         mine = {k: v for k, v in self.rows.items() if k[:2] in boards}
         if sql == poller._SEEN_BEFORE_SQL:
             out = {}
@@ -28,8 +34,7 @@ class Db:
             return [(*b, max((t for t in ts if t), default=None)) for b, ts in out.items()]
         assert sql == poller._DIFF_SQL
         listed = set(zip(params["a"], params["b"], params["c"]))
-        out = [(*k, True, None, None, None, None, None) for k in listed if k not in self.rows]
-        out += [(*k, False, v.first_seen_at, v.skipped, v.closed_at, v.posted_at, v.status) for k, v in mine.items()
+        out = [(*k, v.first_seen_at, v.skipped, v.closed_at, v.posted_at, v.status) for k, v in mine.items()
                 if v.status == poller.PENDING or (v.closed_at is None) != (k in listed)]
         self.sent_back += out
         return out
@@ -56,7 +61,7 @@ def test_only_the_differences_come_back_and_all_is_recorded():
     rows["lever", "acme", "waiting"] = poller.Known(OLD, None, None, OLD, poller.PENDING)
     listed = [f"same{i}" for i in range(50)] + ["back", "waiting", "new"]
     db, ledger, sent, stats = _run(rows, listed)
-    assert sorted(r[2] for r in db.sent_back) == ["back", "left", "new", "waiting"]
+    assert sorted(r[2] for r in db.sent_back) == ["back", "left", "waiting"] and db.new == ["new"]
     assert sent == ["waiting", "new"]
     assert [r["posting_id"] for r in ledger.inserts] == ["new"]
     assert {k[2] for k in ledger.seen} == set(listed) - {"new"}
@@ -86,7 +91,7 @@ def test_a_board_whose_postings_all_closed_is_not_a_first_poll():
 def test_a_board_that_sent_a_job_this_week_stays_hot():
     rows = {("lever", "acme", "x"): poller.Known(NOW - timedelta(days=3), None, NOW, OLD, poller.DONE)}
     db, ledger, _sent, _stats = _run(rows, ["y"], classify=lambda _p: "role:off-focus")
-    assert ledger.boards[0]["tier"] == "hot" and [r[2] for r in db.sent_back] == ["y"]
+    assert ledger.boards[0]["tier"] == "hot" and db.sent_back == [] and db.new == ["y"]
 
 
 def test_an_emptied_list_is_held_and_a_failed_board_asks_for_nothing():
