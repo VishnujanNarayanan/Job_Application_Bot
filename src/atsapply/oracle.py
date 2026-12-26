@@ -442,8 +442,12 @@ def _leave_other_place(page, job_id: str, forward, endpoint: str) -> None:
     def other(g: dict | None, label: str) -> bool:
         if g is None:
             return False
-        home, held = _saved(page, forward, endpoint, job_id, label).split(",")[0].strip().lower(), g["value"].lower()
-        return bool(home) and home not in held and held not in home
+        home, held = _saved(page, forward, endpoint, job_id, label).split(",")[0].strip().lower(), g["value"].strip().lower()
+        if not home or home in held or held in home:
+            return False
+        # Goldman Sachs files the PIN code under Ernakulam: right too, when the address names it
+        return label == "State" or not any(re.search(rf"\b{re.escape(held)}\b", _saved(page, forward, endpoint, job_id, q), re.I)
+                                           for q in ("Address Line 1", "Address Line 2"))
 
     if not (other(state, "State") or other(city, "City")):
         return
@@ -463,7 +467,8 @@ def questions(page, job_id: str, forward, endpoint: str, pick, logger=None) -> l
         rows = page.evaluate(_ROWS_JS, False)
         seen: dict[tuple, int] = {}
         f = None
-        for g in rows:  # two rows can carry the same words
+        # The PIN code first: it fills the city and state, and a city chosen before it can hide it.
+        for g in sorted(rows, key=lambda g: not (g["kind"] == "list" and _CODES.search(g["label"]))):  # two rows can carry the same words
             base = (g["group"], g["label"], g["kind"])
             seen[base] = seen.get(base, 0) + 1
             key = (*base, seen[base])
