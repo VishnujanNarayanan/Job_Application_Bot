@@ -282,3 +282,18 @@ def test_a_date_only_posting_counts_from_when_it_was_first_seen() -> None:
     assert run.posted_time(day, seen, seen + timedelta(minutes=2)) == seen     # LinkedIn: a date only
     exact = datetime(2026, 12, 18, 6, 50, tzinfo=timezone.utc)
     assert run.posted_time(exact, seen, seen) == exact                         # a real time is kept
+
+
+def test_a_job_that_waits_for_an_answer_is_not_retried_until_it_has_one(monkeypatch) -> None:
+    """2026-12-26: two jobs that failed first and then waited were tried on every run, 5-6 times a day."""
+    from src.autoapply import questions
+
+    monkeypatch.setattr(questions, "unanswered", lambda ids: [i for i in ids if i == "open"])
+    waiting = {"held": {"job": {"job_id": "held"}, "questions": ["open"]},
+               "failed-then-answered": {"job": {"job_id": "failed-then-answered"}, "questions": ["done"]},
+               "answered": {"job": {"job_id": "answered"}, "questions": ["done"]},
+               "sent": {"job": {"job_id": "sent"}, "questions": ["done"]}}
+    tried = {"held": {"status": "skipped"}, "failed-then-answered": {"status": "error"}, "sent": {"status": "applied"}}
+    ready, leave = run.answered_waiting(waiting, tried)
+    assert [j["job_id"] for j in ready] == ["failed-then-answered", "answered"]
+    assert leave == {"held", "failed-then-answered", "answered"}  # never twice in one run
