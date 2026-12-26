@@ -298,12 +298,16 @@ def mode_now(at: float | None = None) -> str:
     return order[slot % len(order)]
 
 
-def find_jobs(context, mode: str = "fresh", seconds: int | None = None) -> Path | None:
+def find_jobs(context, mode: str = "fresh", seconds: int | None = None,
+              also: tuple[str, int] | None = None, known: set[str] | None = None) -> Path | None:
     """The search term's Easy Apply postings, read in the Job Bot Edge: the last hour for a
     fresh run, any age for a backlog run.
 
     LinkedIn throttles the pipeline's plain-Python scrape (429) but not a real
     browser, so the bot finds its jobs here and hands them to the pipeline.
+
+    ``also``: a second term of this fresh run and how far back it looks (``rhythm.next_term``); jobs in
+    ``known`` or already found are not opened again for it.
     """
     from src.autoapply import edge
     from src.autoapply.discover import discover, write
@@ -316,6 +320,12 @@ def find_jobs(context, mode: str = "fresh", seconds: int | None = None) -> Path 
         rows = discover(page, str(c.search_term), c.get("location"),
                         seconds or int(c.get("posted_within_minutes", 60)) * 60,
                         max_jobs=int(c.get("max_found_per_run", 40)), log=log.info)
+        if also:
+            seen = {linkedin_id(str(r["id"])) for r in rows} | (known or set())
+            more = discover(page, also[0], c.get("location"), also[1],
+                            max_jobs=int(c.get("max_found_per_run", 40)), log=log.info, skip=seen)
+            log.info("autoapply_found_also", term=also[0], hours=round(also[1] / 3600, 1), jobs=len(more))
+            rows += more
     finally:
         edge.release(page)
     log.info("autoapply_found", jobs=len(rows))
@@ -580,6 +590,47 @@ def candidates(tried: dict, since: datetime | None = None, ids: set[str] | None 
     return out
 
 
+def advert_prints(job_ids: list[str]) -> dict[str, tuple[str, str]]:
+    """job_id -> (company, fingerprint of the advert's words). The database makes the fingerprints, so no
+    advert is sent here."""
+    from sqlalchemy import func, select
+
+    from src.state.db import session_scope
+    from src.state.models import AllJobs
+
+    if not job_ids:
+        return {}
+    words = func.md5(func.lower(func.regexp_replace(AllJobs.jd_text, r"\W+", "", "g")))
+    with session_scope() as s:
+        rows = s.execute(select(AllJobs.job_id, AllJobs.company, words)
+                         .where(AllJobs.job_id.in_(job_ids), func.length(AllJobs.jd_text) > 300)).all()
+    return {j: ((c or "").strip().lower(), p) for j, c, p in rows if p}
+
+
+def without_repeats(jobs: list[dict], tried: dict, days: int = 30) -> list[dict]:
+    """One application per advert: a company posts the same text again under other ids and titles, and
+    eight of them were applied to (#434). The first in line is kept, or none when one was sent within
+    ``days``."""
+    since = (now_local() - timedelta(days=days)).isoformat()
+    sent = [j for j, r in tried.items() if r.get("status") == "applied" and (r.get("at") or "") >= since]
+    try:
+        prints = advert_prints([j["job_id"] for j in jobs] + sent if jobs else [])
+    except Exception as exc:  # noqa: BLE001 - a check that fails holds no job back
+        log.warning("autoapply_repeats_unchecked", error=type(exc).__name__)
+        return jobs
+    seen = {prints[j] for j in sent if j in prints}
+    keep = []
+    for j in jobs:
+        mark = prints.get(j["job_id"])
+        if mark is not None and mark in seen:
+            log.info("autoapply_same_advert", job_id=j["job_id"], company=j.get("company"), role=j.get("role"))
+            continue
+        if mark is not None:
+            seen.add(mark)
+        keep.append(j)
+    return keep
+
+
 def linkedin_id(job_id: str, url: str | None = "") -> str:
     import re
 
@@ -672,9 +723,13 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                         if mode == "fresh" and rhythm.enabled(c):
                             # Back to the last fresh search: a break or a long gap misses no posting.
                             window = rhythm.fresh_window_seconds(state, local, c)
-                        found = find_jobs(context, mode, window)
+                        also = rhythm.next_term(state, local, c) if mode == "fresh" and rhythm.enabled(c) else None
+                        found = find_jobs(context, mode, window, also,
+                                          {linkedin_id(j) for j in [*state.get("tried", {}), *state.get("waiting", {})]})
                         if mode == "fresh" and rhythm.enabled(c):
                             rhythm.fresh_started(state, local, c)
+                            if also:
+                                rhythm.term_searched(state, also[0], local)
                             save_state(state)
                     except Exception as exc:  # noqa: BLE001
                         from src.autoapply.discover import RateLimited
@@ -730,6 +785,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                 if rhythm.enabled(c) and mode != "resume" and not queued:
                     # Best first, but close scores in random order: not the same order every time.
                     jobs = first + rhythm.shuffle_close_scores(jobs[len(first):], c)
+                jobs = first + without_repeats(jobs[len(first):], state.get("tried", {}))
                 log.info("autoapply_candidates", matched=len(jobs), answered_waiting=len(ready_again),
                          retrying=len(retry))
                 if not jobs:

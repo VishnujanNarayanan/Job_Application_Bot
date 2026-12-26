@@ -297,3 +297,21 @@ def test_a_job_that_waits_for_an_answer_is_not_retried_until_it_has_one(monkeypa
     ready, leave = run.answered_waiting(waiting, tried)
     assert [j["job_id"] for j in ready] == ["failed-then-answered", "answered"]
     assert leave == {"held", "failed-then-answered", "answered"}  # never twice in one run
+
+
+def test_one_application_per_advert(monkeypatch) -> None:
+    """One company's advert under new ids and titles was applied to eight times (#434)."""
+    prints = {"a": ("acme", "1"), "b": ("acme", "1"), "c": ("beta", "1"), "d": ("acme", "2"), "e": ("acme", "3"), "old": ("acme", "2")}
+    monkeypatch.setattr(run, "advert_prints", lambda ids: {i: prints[i] for i in ids if i in prints})
+    jobs = [{"job_id": j} for j in ("a", "b", "c", "d", "e", "no-text")]
+    now = run.now_local()
+    tried = {"old": {"status": "applied", "at": (now - timedelta(days=3)).isoformat()},
+             "e2": {"status": "applied"}}  # one record holds no time
+    assert [j["job_id"] for j in run.without_repeats(jobs, tried)] == ["a", "c", "e", "no-text"]
+    tried["old"]["at"] = (now - timedelta(days=40)).isoformat()
+    assert "d" in [j["job_id"] for j in run.without_repeats(jobs, tried)]
+
+    def broken(ids):
+        raise OSError("no database")
+    monkeypatch.setattr(run, "advert_prints", broken)
+    assert run.without_repeats(jobs, tried) == jobs

@@ -166,6 +166,26 @@ def fresh_started(state: dict, now: datetime, c: Any, rng: random.Random | None 
     state["fresh_every"] = round(_between(rng or random.Random(), _get(c, "fresh_every_minutes", [50, 70])), 1)
 
 
+def next_term(state: dict, now: datetime, c: Any) -> tuple[str, int] | None:
+    """The other target role this fresh run searches too (``autoapply.fresh_terms``), and how far back:
+    the one searched longest ago, back to its own last search, so its turn misses no posting. "data
+    engineer" alone does not hold a day's worth of relevant jobs (#434)."""
+    terms = [str(t) for t in (c.get("fresh_terms") or [])]
+    if not terms:
+        return None
+    last = state.get("term_searches") or {}
+    term = min(terms, key=lambda t: last.get(t) or "")
+    most = float(_get(c, "fresh_terms_max_window_minutes", 960)) * 60
+    if not last.get(term):
+        return term, int(min(most, float(_get(c, "first_fresh_window_minutes", 240)) * 60))
+    since = (now - datetime.fromisoformat(last[term])).total_seconds() + float(_get(c, "fresh_margin_minutes", 10)) * 60
+    return term, int(min(max(int(c.get("posted_within_minutes", 60)) * 60, since), most))
+
+
+def term_searched(state: dict, term: str, now: datetime) -> None:
+    state.setdefault("term_searches", {})[term] = now.isoformat()
+
+
 def shuffle_close_scores(jobs: list[dict], c: Any, rng: random.Random | None = None) -> list[dict]:
     """Best first, but matches whose scores are close (within ``score_band``) in random order."""
     rng = rng or random.Random()
@@ -188,5 +208,5 @@ def describe(plan: dict) -> str:
 
 
 __all__ = ["make_plan", "todays_plan", "allowed", "seconds_until_allowed", "next_gap_seconds", "fresh_due", "next_fresh_at",
-           "fresh_window_seconds", "fresh_started", "shuffle_close_scores", "pause_between_seconds",
+           "fresh_window_seconds", "fresh_started", "next_term", "term_searched", "shuffle_close_scores", "pause_between_seconds",
            "describe", "enabled"]

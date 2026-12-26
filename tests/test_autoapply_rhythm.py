@@ -194,3 +194,16 @@ def test_status_survives_old_records_without_a_time(monkeypatch, capsys):
     assert cli._status() == 0
     out = capsys.readouterr().out
     assert "Y" in out and "X" in out
+
+
+def test_the_other_target_roles_take_turns_and_each_looks_back_to_its_own_last_search() -> None:
+    """Only "data engineer" was searched, and other kinds of job filled the day (#434)."""
+    c = {"fresh_terms": ["devops engineer", "cloud engineer"], "fresh_terms_max_window_minutes": 960, "fresh_margin_minutes": 10}
+    now, state = datetime(2026, 12, 1, 10, 0, tzinfo=IST), {}
+    assert rhythm.next_term(state, now, c) == ("devops engineer", 240 * 60)
+    rhythm.term_searched(state, "devops engineer", now)
+    assert rhythm.next_term(state, now + timedelta(hours=1), c)[0] == "cloud engineer"
+    rhythm.term_searched(state, "cloud engineer", now + timedelta(hours=1))
+    assert rhythm.next_term(state, now + timedelta(hours=2), c) == ("devops engineer", (120 + 10) * 60)
+    assert rhythm.next_term(state, now + timedelta(days=3), c) == ("devops engineer", 960 * 60)
+    assert rhythm.next_term(state, now, {}) is None
