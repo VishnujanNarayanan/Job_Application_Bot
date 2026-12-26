@@ -775,7 +775,7 @@
   // The whole label, with no condition: a box that asks for nothing.
   const HONEYPOT_BARE = /^\W*(please )?(leave|keep) (this )?(field |box |input )?(blank|empty)\W*$/i;
   function honeypot(el) {
-    if (/beecatcher|honeypot|hpot/i.test((el.getAttribute('data-automation-id') || '') + ' ' + (el.className || '') + ' ' + (el.id || ''))) return true;
+    if (/beecatcher|honey-?pot|hpot/i.test((el.getAttribute('data-automation-id') || '') + ' ' + (el.className || '') + ' ' + (el.id || ''))) return true;
     // Only the field's own small box: a whole form holding the trap's words is not a trap.
     const box = el.closest('[data-automation-id^="formField"]') || el.parentElement;
     const own = box && textOf(box).length <= 250 ? textOf(box) : '';
@@ -799,6 +799,10 @@
       // SuccessFactors' own picklist (Wipro): the bot drives it, one at a time; typed into here and
       // left, it took its first suggestion ("British Indian Ocean Territory" for India, 2026-12-16).
       if (el.classList && el.classList.contains('rcmpaginatedselectinput')) continue;
+      // The boxes of an emailed code (Oracle): the bot types it; the email had gone in here.
+      if (/one-time-code/i.test(el.getAttribute('autocomplete') || '') || /\bpin-code-input/.test(el.className || '')) continue;
+      // Oracle's lists: the bot opens and picks them, one at a time, when it applies.
+      if (window.__jabAutoApply && el.matches('input.cx-select-input, input.cx-multi-select-input') && /oraclecloud\.com$/.test(location.hostname)) continue;
       const type = (el.getAttribute('type') || el.type || '').toLowerCase();
       // A listbox button (Workday's dropdowns) is a question, though its type is "button".
       if (NATIVE.test(el.tagName) && el.tagName !== 'BUTTON' && SKIP_TYPES.includes(type)) continue;
@@ -1036,6 +1040,10 @@
       const owner = !question && box && box.closest('[data-automation-id^="formField-"]');
       const ownLegend = owner && owner.querySelector('legend');
       if (ownLegend && [...owner.querySelectorAll('input:not([type="hidden"]), select, textarea')].every((e) => g.els.includes(e))) question = textOf(ownLegend);
+      // Oracle names the group on the row around the boxes; the nearest text was its error, "This info is
+      // required.", and "Do you currently work at Cummins?" was answered Yes from that (2026-12-26).
+      const named = !question && box && box.closest('[role="radiogroup"][aria-labelledby], [role="group"][aria-labelledby]');
+      if (named && [...named.querySelectorAll('input:not([type="hidden"]), select, textarea')].every((e) => g.els.includes(e))) question = byIds(named.getAttribute('aria-labelledby'), rootOf(named)) || '';
       if (!question && box) question = contextOf(g.els[0], opts);
       const ftype = g.type === 'radio' ? 'radio' : 'checkbox_group';
       fields.push({
