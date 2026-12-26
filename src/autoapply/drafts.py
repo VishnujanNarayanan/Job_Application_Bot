@@ -330,8 +330,63 @@ Rules:
 - Essays (any question wanting a sentence or more) are ALWAYS answered: can_answer true, 1-2 sentences, first person, plain, from the bullets and facts shown. An approach or design question: the approach their bullets show. "Why us / what excites you / what interests you": tie one thing in the advert to one thing in the profile. An opinion or personal question: a short, friendly, professional answer.
 - If an essay asks about a tool, product, credential or experience the context does not show, say so honestly in a few words and give the closest real experience (e.g. "I haven't used Rust in production; my back-end work is in Python, where I built ..."). Never claim what the context does not show.
 - Short answers: as short as the question allows.
+- Write as the candidate would type it: everyday words, short sentences, one concrete detail, commas and full stops only (no dashes joining clauses, no list of three). Never restate the question, praise the company in general, or use "excited", "passionate", "leverage", "robust", "seamless", "aligns with", "proven track record", "I believe that", "furthermore" or "in conclusion".
 - "source" names what you used: a saved answer, "bullets", "facts", "advert".
 - can_answer is false for this: """ + FOR_THE_AI
+
+
+#: What an AI writes and the candidate wouldn't (#397), each with the plain words that replace it when a second draft
+#: still says it. "leverage" is the verb only: "operating leverage" is a term, and a question may be about it.
+_AI_WORDS: tuple[tuple[str, str], ...] = (
+    (r"\b(?:I am|I['’]m) (?:very |really |most |especially |so |particularly |truly )?(?:excited|thrilled|eager|delighted) to\b", "I want to"),
+    (r"\b(?:I am|I['’]m) (?:very |really |most |especially |so |particularly |truly |deeply )?(?:excited|thrilled|passionate|enthusiastic) (?:about|by)\b", "I like"),
+    (r"\bWhat (?:excites|thrills) me(?: the)?(?: most)?\b", "What I like"),
+    (r"\bpassionate about\b", "interested in"),
+    (r"\b(?:I|to|and|by|can|while) (leverag(?:e|ed|ing))\b", ""),
+    (r"\b(?:utili[sz])(e|ed|ing)\b", r"us\1"),
+    (r"\b(?:robust|seamless|cutting[- ]edge|holistic|world[- ]class) ", ""),
+    (r"\bI (?:strongly |firmly |truly )?believe (?:that )?", ""),
+    (r"\b(?:Furthermore|Moreover|Additionally|In conclusion|In summary|Overall), ?", ""),
+    (r"\b(?:a|my) proven track record (?:of|in)\b", "experience"),
+    (r"\b(?:aligns|align) (?:perfectly |closely |directly |well |strongly )*with\b", "fits"),
+)
+_AI_FORMS = tuple((re.compile(p, re.I), plain) for p, plain in _AI_WORDS)
+_LEVERAGE = {"leverage": "use", "leveraged": "used", "leveraging": "using"}
+
+
+def ai_words(text: str, question: str = "") -> list[str]:
+    """The phrases in ``text`` that read as written by an AI; not those the question itself uses."""
+    asked = question.lower()
+    return [m.group(0).strip() for rx, _ in _AI_FORMS for m in rx.finditer(text) if m.group(0).strip().lower() not in asked]
+
+
+def typed(text: str) -> str:
+    """``text`` with the marks a keyboard has: no long dashes, curly quotes or special hyphens."""
+    text = re.sub(r"[\u2010\u2011]", "-", text)
+    text = re.sub(r"(?<=\d)\s?[\u2012\u2013\u2014]\s?(?=\d)", "-", text)   # "2021–2025"
+    text = re.sub(r"\s*[\u2013\u2014]\s*", ", ", text)
+    text = re.sub(r"[\u2018\u2019]", "'", re.sub(r"[\u201c\u201d]", '"', text))
+    return re.sub(r"[\u00a0\u202f\u2009]", " ", text)
+
+
+def plain_words(text: str, question: str = "") -> str:
+    """``text`` with each AI phrase put plainly, for a second draft that still has one."""
+    asked = question.lower()
+
+    def swap(m: re.Match[str], plain: str) -> str:
+        said = m.group(0)
+        if said.strip().lower() in asked:
+            return said
+        if m.lastindex and m.group(1).lower() in _LEVERAGE:
+            return said[: m.start(1) - m.start(0)] + _LEVERAGE[m.group(1).lower()]
+        return m.expand(plain)
+
+    # The article follows the word that is left: "a robust ETL job" -> "an ETL job".
+    text = re.sub(r"\ba (?=(?:robust|seamless|cutting[- ]edge|holistic|world[- ]class) (?!one\b|eu)[aeio])", "an ", text, flags=re.I)
+    for rx, plain in _AI_FORMS:
+        text = rx.sub(lambda m, plain=plain: swap(m, plain), text)
+    text = re.sub(r" {2,}", " ", text).strip()
+    return re.sub(r"(^|[.!?] )([a-z])", lambda m: m.group(1) + m.group(2).upper(), text)
 
 
 def _prompt(q: dict[str, Any], job: dict[str, Any], facts: Any, ad: str, k: str) -> str:
@@ -413,6 +468,20 @@ def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | Non
     text = (got.answer or "").strip()
     if not text:
         return None
+    text = typed(text)
+    found = ai_words(text, q["question"])
+    if found:   # #397: said again once in plain words; what is left is put plainly by rule
+        try:
+            with only_providers(FREE):
+                again = complete(Draft, f"{prompt}\n\nYour last answer was: {text}\nIt sounds written by an AI: "
+                                 f"{', '.join(repr(w) for w in found[:6])}. Say the same thing in plain everyday words, "
+                                 "without those phrases and without adding anything.", system=SYSTEM)
+            if again.can_answer and (again.answer or "").strip():
+                text = typed(again.answer.strip())
+        except LLMError as exc:
+            log.warning("drafts_reword_failed", id=q.get("id"), error=str(exc)[:200])
+        if ai_words(text, q["question"]):
+            text = plain_words(text, q["question"])
     if k == "essay":
         text = " ".join(re.split(r"(?<=[.!?])\s+", text)[:2])  # the operator's 1-2 sentences
     return {"answer": text, "source": got.source or "llm", "by": "llm"}
