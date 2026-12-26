@@ -597,12 +597,8 @@ def _known_company(name: str, known: list[str]) -> bool:
     return bool(n) and any(n == k or (len(n) > 3 and (n in k or k in n)) for k in known)
 
 
-def _remove_unknown_jobs(page, job_id: str, log) -> int:
-    """LinkedIn copies jobs and schools from the operator's LinkedIn profile into the form. One the bot's
-    profile doesn't know, with its dates left empty, can't be filled honestly: it is removed
-    (Delete experience, then Remove), as the operator does by hand. LinkedIn: "This will not
-    affect your LinkedIn profile or future applications". Returns how many were removed."""
-    find = """(m) => [...m.querySelectorAll('button')].filter(b => /^\\s*delete (experience|education)\\s*$/i.test(b.innerText || '')).map((b, i) => {
+#: The form's entries copied from the LinkedIn profile that are open for editing: company, dates empty?
+_ENTRIES_JS = """(m) => [...m.querySelectorAll('button')].filter(b => /^\\s*delete (experience|education)\\s*$/i.test(b.innerText || '')).map((b, i) => {
         let box = b.parentElement;
         for (let k = 0; k < 8 && box && !box.querySelector('input'); k++) box = box.parentElement;
         for (let k = 0; k < 8 && box && ![...box.querySelectorAll('input')].some(x => /company/i.test((x.labels && x.labels[0] && x.labels[0].innerText) || x.getAttribute('aria-label') || '')); k++) box = box.parentElement;
@@ -613,6 +609,34 @@ def _remove_unknown_jobs(page, job_id: str, log) -> int:
         const datesEmpty = sels.length > 0 && sels.some(s => s.selectedIndex <= 0 || /^(month|year)$/i.test((s.value || '').trim()));
         return {i, company, datesEmpty};
     })"""
+
+
+def _dateless_left(modal) -> bool:
+    """Is a copied entry without dates still in the form (it couldn't be deleted)?"""
+    try:
+        return any(e["datesEmpty"] for e in modal.evaluate(_ENTRIES_JS))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+CLICK_MS = 15000
+
+
+def _press(button) -> None:
+    """Click, and when the click can't get through in time, click it in the page itself: a minimised
+    Edge draws slowly, and one deletion took 12-28 s where a click was given 5 (2026-12-26)."""
+    try:
+        button.click(timeout=CLICK_MS)
+    except Exception:  # noqa: BLE001
+        button.evaluate("e => e.click()", timeout=10000)
+
+
+def _remove_unknown_jobs(page, job_id: str, log) -> int:
+    """LinkedIn copies jobs and schools from the operator's LinkedIn profile into the form. One the bot's
+    profile doesn't know, with its dates left empty, can't be filled honestly: it is removed
+    (Delete experience, then Remove), as the operator does by hand. LinkedIn: "This will not
+    affect your LinkedIn profile or future applications". Returns how many were removed."""
+    find = _ENTRIES_JS
     modal = _modal(page)
     if modal is None:
         return 0
@@ -630,9 +654,10 @@ def _remove_unknown_jobs(page, job_id: str, log) -> int:
         if target is None:
             break
         try:
-            page.locator(MODAL).first.get_by_role("button", name=re.compile(r"^\s*delete (experience|education)\s*$", re.I)).nth(target["i"]).click(timeout=5000)
-            page.get_by_role("button", name=re.compile(r"^\s*remove\s*$", re.I)).last.click(timeout=5000)
-        except Exception as exc:  # noqa: BLE001 - leave it; the question path takes over
+            _press(page.locator(MODAL).first.get_by_role(
+                "button", name=re.compile(r"^\s*delete (experience|education)\s*$", re.I)).nth(target["i"]))
+            _press(page.get_by_role("button", name=re.compile(r"^\s*remove\s*$", re.I)).last)
+        except Exception as exc:  # noqa: BLE001 - leave it; the step fails and is tried again
             log.warning("autoapply_remove_job_failed", job_id=job_id, company=target["company"], error=str(exc)[:200])
             break
         removed += 1
@@ -828,6 +853,10 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
                 time.sleep(0.6)
                 continue
             else:
+                if _dateless_left(modal):
+                    # Its empty dates are what LinkedIn wants: nothing to ask the operator ("From"
+                    # held 17 jobs, 2026-12-16 to 26). The job is tried again.
+                    return _fail(page, job_id, "dateless", "error", "a profile entry without dates couldn't be deleted", problems, job_url)
                 stuck = page.evaluate("() => window.__jabStuck ? window.__jabStuck() : []")
                 if stuck:
                     # Every form we have was rejected: ask the operator (the job waits).
