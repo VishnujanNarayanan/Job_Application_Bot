@@ -989,14 +989,11 @@ class Ledger:
                 seen_before[(a, b)] = last_sent
             # A board with nothing recorded has no differences to ask for.
             listed = [(a, b, pid) for a, b in chunk if (a, b) in seen_before for pid in sorted(changed[(a, b)])]
-            unknown: set[tuple[str, str, str]] = set()
-            rows = session.execute(text(_DIFF_SQL), {
-                **boards, "a": [x[0] for x in listed], "b": [x[1] for x in listed], "c": [x[2] for x in listed]})
-            for a, b, pid, new, first, skipped, closed, posted, status in rows:
-                if new:
-                    unknown.add((a, b, pid))
-                else:
-                    known[(a, b)][pid] = Known(first, skipped, closed, posted, status)
+            ids = {"a": [x[0] for x in listed], "b": [x[1] for x in listed], "c": [x[2] for x in listed]}
+            unknown = {listed[int(n) - 1] for (n,) in session.execute(text(_NEW_SQL), ids)
+                       for n in (n or "").split(",") if n}
+            for a, b, pid, first, skipped, closed, posted, status in session.execute(text(_DIFF_SQL), {**boards, **ids}):
+                known[(a, b)][pid] = Known(first, skipped, closed, posted, status)
             for a, b, pid in listed:
                 if (a, b, pid) not in unknown:
                     known[(a, b)].setdefault(pid, LISTED)
@@ -1207,17 +1204,19 @@ _SEEN_BEFORE_SQL = (
     "SELECT p.ats, p.board_id, max(p.first_seen_at) FILTER (WHERE p.skipped IS NULL) "
     "FROM unnest(CAST(:ba AS text[]), CAST(:bb AS text[])) AS k(ats, board_id) "
     "JOIN ats_postings p ON p.ats = k.ats AND p.board_id = k.board_id GROUP BY p.ats, p.board_id")
-#: What differs between the boards' lists (a, b, c) and the postings recorded: listed ones not
-#: recorded (``new``); recorded ones that are waiting to be sent, open but no longer listed, or
-#: closed but listed again. Every other listed posting is recorded and open.
+#: The listed postings (a, b, c) that are not recorded, as their places in the lists, in one line of
+#: text: jobs outside India are never recorded, so a run has some 40,000, and their ids were 6 of its
+#: 7.4 MB (2026-12-26).
+_NEW_SQL = (
+    "SELECT string_agg(l.n::text, ',') FROM unnest(CAST(:a AS text[]), CAST(:b AS text[]), CAST(:c AS text[])) "
+    "WITH ORDINALITY AS l(ats, board_id, posting_id, n) "
+    "LEFT JOIN ats_postings p USING (ats, board_id, posting_id) WHERE p.ats IS NULL")
+#: The recorded postings of these boards that differ from the lists: waiting to be sent, open but no
+#: longer listed, or closed but listed again. Every other listed posting is recorded and open, or new.
 _DIFF_SQL = (
     "WITH l AS (SELECT * FROM unnest(CAST(:a AS text[]), CAST(:b AS text[]), CAST(:c AS text[])) "
     "AS l(ats, board_id, posting_id)) "
-    "SELECT l.ats, l.board_id, l.posting_id, true AS new, NULL::timestamptz AS first_seen_at, NULL AS skipped, "
-    "NULL::timestamptz AS closed_at, NULL::timestamptz AS posted_at, NULL AS status "
-    "FROM l LEFT JOIN ats_postings p USING (ats, board_id, posting_id) WHERE p.ats IS NULL "
-    "UNION ALL "
-    "SELECT p.ats, p.board_id, p.posting_id, false, p.first_seen_at, p.skipped, p.closed_at, p.posted_at, p.status "
+    "SELECT p.ats, p.board_id, p.posting_id, p.first_seen_at, p.skipped, p.closed_at, p.posted_at, p.status "
     "FROM unnest(CAST(:ba AS text[]), CAST(:bb AS text[])) AS k(ats, board_id) "
     "JOIN ats_postings p ON p.ats = k.ats AND p.board_id = k.board_id "
     "LEFT JOIN l ON l.ats = p.ats AND l.board_id = p.board_id AND l.posting_id = p.posting_id "
