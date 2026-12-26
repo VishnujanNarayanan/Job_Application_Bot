@@ -302,6 +302,8 @@ def fetch_board(lane: Lane, board: Board, *, sr_max_pages: int = 30) -> BoardRes
             return _fetch_amazon(lane, board, res, max_pages=sr_max_pages)
         if board.ats == "goldman":
             return _fetch_goldman(lane, board, res, max_pages=sr_max_pages)
+        if board.ats == "apple":
+            return _fetch_apple(lane, board, res, max_pages=sr_max_pages)
         if board.ats == "phenom":
             return _fetch_phenom(lane, board, res, max_pages=sr_max_pages)
         if board.ats == "avature":
@@ -453,6 +455,30 @@ def _fetch_goldman(lane: Lane, board: Board, res: BoardResult, *, max_pages: int
             break
     else:
         res.complete = False
+    return res
+
+
+def _fetch_apple(lane: Lane, board: Board, res: BoardResult, *, max_pages: int) -> BoardResult:
+    """Apple (#361): every India page. A role in two cities is two rows: one posting, both places."""
+    by_id: dict[str, ats.Posting] = {}
+    read, total = 0, None
+    for page in range(max_pages):
+        status, body = lane.get(ats.list_url("apple", board.board_id, offset=page * ats.APPLE_PAGE))
+        if status != 200:
+            res.error = f"HTTP {status}"
+            return res
+        total = total if total is not None else ats.apple_total(body)
+        rows = ats.parse_list("apple", board.board_id, body)
+        read += len(rows)
+        for p in rows:
+            seen = by_id.setdefault(p.posting_id, p)
+            if seen is not p and p.location not in seen.location.split(" / "):
+                seen.location += f" / {p.location}"
+        if not rows or read >= total:
+            break
+    else:
+        res.complete = False
+    res.postings = list(by_id.values())
     return res
 
 
@@ -721,7 +747,7 @@ def canary_ok(lane: Lane) -> bool:
         if real:
             return status == 200 and '"jobPostings"' in body
         return status in (404, 422)
-    if lane.name in ("successfactors", "avature", "phenom", "xmlfeed", "goldman"):
+    if lane.name in ("successfactors", "avature", "phenom", "xmlfeed", "goldman", "apple"):
         # Employer-hosted sites: no shared "no such board" answer to ask for.
         return True
     if lane.name == "keka":

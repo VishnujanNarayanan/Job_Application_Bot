@@ -221,7 +221,7 @@ ats_poll:
     - '\bcloud\b'
     - '\b(aws|gcp|azure|google cloud)\b'
     - '\b(kubernetes|terraform)\b'
-  atses: [greenhouse, lever, ashby, smartrecruiters, recruitee, rippling, workable, bamboohr, eightfold, oracle, amazon, keka, successfactors, avature, phenom, xmlfeed, goldman, workday]
+  atses: [greenhouse, lever, ashby, smartrecruiters, recruitee, rippling, workable, bamboohr, eightfold, oracle, amazon, keka, successfactors, avature, phenom, xmlfeed, goldman, apple, workday]
   # ATSes read through one lane at their own pace, seconds between requests (not split
   # across parallel_hosts): Workday throttled 8 lanes at 0.5 s (2026-12-03).
   slow: {workday: 3}
