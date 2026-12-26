@@ -631,6 +631,18 @@ def without_repeats(jobs: list[dict], tried: dict, days: int = 30) -> list[dict]
     return keep
 
 
+def matched_before(tried: dict, found: Path, have: set[str]) -> list[dict]:
+    """Jobs a fresh search showed that another run (the cloud's, usually) had already matched: the
+    pipeline calls them duplicates and builds nothing, so they were never applied to (#434). They count
+    as posted now, as any job this search finds with a date only."""
+    ids = {f"linkedin-{r['id']}" for r in json.loads(found.read_text())} - have
+    now = datetime.now(timezone.utc).isoformat()
+    jobs = [{**j, "posted": now} for j in candidates(tried, ids=ids)] if ids else []
+    if jobs:
+        log.info("autoapply_matched_before", jobs=len(jobs))
+    return jobs
+
+
 def linkedin_id(job_id: str, url: str | None = "") -> str:
     import re
 
@@ -765,6 +777,8 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     save_state(state)
                 else:
                     jobs = candidates(tried, since=since, ids=found_ids)
+                    if mode == "fresh" and found is not None:
+                        jobs += matched_before(tried, found, {j["job_id"] for j in jobs})
                 # Jobs that waited for answers come first once every question of theirs is answered.
                 waiting = state.setdefault("waiting", {})
                 if queued:

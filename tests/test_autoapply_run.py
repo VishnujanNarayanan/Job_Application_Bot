@@ -315,3 +315,21 @@ def test_one_application_per_advert(monkeypatch) -> None:
         raise OSError("no database")
     monkeypatch.setattr(run, "advert_prints", broken)
     assert run.without_repeats(jobs, tried) == jobs
+
+
+def test_a_job_another_run_matched_is_taken_when_a_fresh_search_shows_it(monkeypatch, tmp_path) -> None:
+    import json
+
+    asked = {}
+
+    def fake(tried, since=None, ids=None):
+        asked["ids"] = ids
+        return [{"job_id": "linkedin-li-2", "posted": "2026-01-01T00:00:00+00:00"}]
+    monkeypatch.setattr(run, "candidates", fake)
+    found = tmp_path / "found.json"
+    found.write_text(json.dumps([{"id": "li-1"}, {"id": "li-2"}]))
+    jobs = run.matched_before({}, found, {"linkedin-li-1"})
+    assert asked["ids"] == {"linkedin-li-2"} and [j["job_id"] for j in jobs] == ["linkedin-li-2"]
+    assert jobs[0]["posted"] > "2026-12"  # not dropped from the queue for its first date
+    asked.clear()
+    assert run.matched_before({}, found, {"linkedin-li-1", "linkedin-li-2"}) == [] and not asked
