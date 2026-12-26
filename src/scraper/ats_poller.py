@@ -47,7 +47,7 @@ import time
 import zlib
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -890,6 +890,11 @@ class Known:
     status: str | None = None
 
 
+#: A posting a changed list names that is recorded, open and not waiting to be sent: the database
+#: doesn't send such rows, and nothing here needs more of them than that.
+LISTED = Known(datetime.min.replace(tzinfo=timezone.utc), "listed", None)
+
+
 class Ledger:
     """Bookkeeping for one poll, in memory, written in a few bulk statements.
 
@@ -914,6 +919,9 @@ class Ledger:
         # open posted_at) for the tier.
         self.unchanged: set[tuple[str, str]] = set()
         self.summary: dict[tuple[str, str], tuple] = {}
+        # Boards whose list changed and that have postings recorded: the newest unskipped
+        # first_seen_at. ``known`` then holds only what differs, and LISTED for the rest.
+        self.last_sent: dict[tuple[str, str], datetime | None] = {}
         self.inserts: list[dict] = []
         self.seen: list[tuple[str, str, str]] = []
         self.closed: list[tuple[str, str, str]] = []
@@ -923,28 +931,49 @@ class Ledger:
     @classmethod
     def load(cls, session, items: list, now: datetime, tier_hours: dict | None = None,
              by_ats: dict[str, dict] | None = None) -> "Ledger":
-        """Load what :meth:`record` needs. ``items`` are the fetched
-        :class:`BoardResult` (or plain boards, all loaded in full).
+        """Load what :meth:`record` needs. ``items`` are the fetched :class:`BoardResult`.
 
         A board whose list is unchanged (a 304, or the same fingerprint as its
         last complete list) needs only its PENDING rows and two dates for its
         tier, not every posting it ever listed: re-reading those every poll was
-        most of the database's network transfer (0019)."""
-        from sqlalchemy import func, select, tuple_
+        most of the database's network transfer (0019).
+
+        A board whose list changed sends its listed ids to the database, which
+        answers with the differences only (:data:`_DIFF_SQL`). Reading every
+        posting those boards ever listed was 87 % of a run's transfer, ~11 MB
+        a run whether or not a job was new (24-26 December 2026). The listed ids
+        the answer does not mention are known and open (:data:`LISTED`)."""
+        from sqlalchemy import func, select, text, tuple_
 
         from src.state.models import AtsPosting
 
-        results = [i for i in items if isinstance(i, BoardResult)]
-        boards = [i.board if isinstance(i, BoardResult) else i for i in items]
-        same = {(r.board.ats, r.board.board_id) for r in results if r.unchanged}
-        known: dict[tuple[str, str], dict[str, Known]] = {(b.ats, b.board_id): {} for b in boards}
-        full = [k for k in known if k not in same]
+        same = {(r.board.ats, r.board.board_id) for r in items if r.unchanged}
+        known: dict[tuple[str, str], dict[str, Known]] = {(r.board.ats, r.board.board_id): {} for r in items}
         cols = (AtsPosting.ats, AtsPosting.board_id, AtsPosting.posting_id, AtsPosting.first_seen_at,
                 AtsPosting.skipped, AtsPosting.closed_at, AtsPosting.posted_at, AtsPosting.status)
-        for i in range(0, len(full), 1000):
-            rows = session.execute(select(*cols).where(tuple_(AtsPosting.ats, AtsPosting.board_id).in_(full[i:i + 1000])))
-            for a, b, pid, first, skipped, closed, posted, status in rows:
-                known[(a, b)][pid] = Known(first, skipped, closed, posted, status)
+        # A failed board is only rescheduled: nothing of it is recorded.
+        changed = {(r.board.ats, r.board.board_id): {p.posting_id for p in r.postings}
+                   for r in items if not r.unchanged and not r.error}
+        seen_before: dict[tuple[str, str], datetime | None] = {}
+        full = sorted(changed)
+        for i in range(0, len(full), 500):
+            chunk = full[i:i + 500]
+            boards = {"ba": [k[0] for k in chunk], "bb": [k[1] for k in chunk]}
+            for a, b, last_sent in session.execute(text(_SEEN_BEFORE_SQL), boards):
+                seen_before[(a, b)] = last_sent
+            # A board with nothing recorded has no differences to ask for.
+            listed = [(a, b, pid) for a, b in chunk if (a, b) in seen_before for pid in sorted(changed[(a, b)])]
+            unknown: set[tuple[str, str, str]] = set()
+            rows = session.execute(text(_DIFF_SQL), {
+                **boards, "a": [x[0] for x in listed], "b": [x[1] for x in listed], "c": [x[2] for x in listed]})
+            for a, b, pid, new, first, skipped, closed, posted, status in rows:
+                if new:
+                    unknown.add((a, b, pid))
+                else:
+                    known[(a, b)][pid] = Known(first, skipped, closed, posted, status)
+            for a, b, pid in listed:
+                if (a, b, pid) not in unknown:
+                    known[(a, b)].setdefault(pid, LISTED)
         keys = sorted(same)
         summary = {}
         for i in range(0, len(keys), 1000):
@@ -961,6 +990,7 @@ class Ledger:
                 summary[(a, b)] = (sent, posted)
         ledger = cls(now, known, tier_hours, by_ats)
         ledger.unchanged, ledger.summary = same, summary
+        ledger.last_sent = seen_before
         return ledger
 
     def record(self, res: BoardResult, classify: Callable, *, baseline_hours: float,
@@ -988,7 +1018,7 @@ class Ledger:
             log.warning("ats_board_empty_held", ats=board.ats, board=board.board_id,
                         open=sum(k.closed_at is None for k in known.values()))
             return []
-        first_poll = board.polled_at is None or not known
+        first_poll = board.polled_at is None or not (known or (board.ats, board.board_id) in self.last_sent)
         if (not first_poll and stale_hours and board.polled_at is not None
                 and now - board.polled_at > timedelta(hours=stale_hours)):
             first_poll = True
@@ -1035,7 +1065,7 @@ class Ledger:
             for pid, row in known.items():
                 if pid not in kept and row.closed_at is None:
                     self.closed.append((board.ats, board.board_id, pid))
-                    row.closed_at = now
+                    known[pid] = replace(row, closed_at=now)
                     stats.closed += 1
         return send
 
@@ -1072,7 +1102,8 @@ class Ledger:
                 return "hot"
             posted = [last_open] if res.not_modified else [p.posted_at for p in res.postings]
             return "active" if any(t and t >= week for t in posted) else "quiet"
-        sent = (board.ats, board.board_id) in self._sent or any(
+        last = self.last_sent.get(key)
+        sent = key in self._sent or bool(last and last >= week) or any(
             k.skipped is None and k.first_seen_at >= week for k in known.values())
         if sent or (board.polled_at is None and ((board.fits_7d or 0) > 0 or (board.target_posted_7d or 0) > 0)):
             return "hot"
@@ -1144,6 +1175,27 @@ class Ledger:
         self.inserts, self.seen, self.closed, self.boards = [], [], [], []
         return statements
 
+
+#: Of these boards, the ones with postings recorded, and when one was last sent on.
+_SEEN_BEFORE_SQL = (
+    "SELECT p.ats, p.board_id, max(p.first_seen_at) FILTER (WHERE p.skipped IS NULL) "
+    "FROM unnest(CAST(:ba AS text[]), CAST(:bb AS text[])) AS k(ats, board_id) "
+    "JOIN ats_postings p ON p.ats = k.ats AND p.board_id = k.board_id GROUP BY p.ats, p.board_id")
+#: What differs between the boards' lists (a, b, c) and the postings recorded: listed ones not
+#: recorded (``new``); recorded ones that are waiting to be sent, open but no longer listed, or
+#: closed but listed again. Every other listed posting is recorded and open.
+_DIFF_SQL = (
+    "WITH l AS (SELECT * FROM unnest(CAST(:a AS text[]), CAST(:b AS text[]), CAST(:c AS text[])) "
+    "AS l(ats, board_id, posting_id)) "
+    "SELECT l.ats, l.board_id, l.posting_id, true AS new, NULL::timestamptz AS first_seen_at, NULL AS skipped, "
+    "NULL::timestamptz AS closed_at, NULL::timestamptz AS posted_at, NULL AS status "
+    "FROM l LEFT JOIN ats_postings p USING (ats, board_id, posting_id) WHERE p.ats IS NULL "
+    "UNION ALL "
+    "SELECT p.ats, p.board_id, p.posting_id, false, p.first_seen_at, p.skipped, p.closed_at, p.posted_at, p.status "
+    "FROM unnest(CAST(:ba AS text[]), CAST(:bb AS text[])) AS k(ats, board_id) "
+    "JOIN ats_postings p ON p.ats = k.ats AND p.board_id = k.board_id "
+    "LEFT JOIN l ON l.ats = p.ats AND l.board_id = p.board_id AND l.posting_id = p.posting_id "
+    "WHERE p.status = 'pending' OR (p.closed_at IS NULL) <> (l.ats IS NOT NULL)")
 
 _KEYS = ("FROM unnest(CAST(:a AS text[]), CAST(:b AS text[]), CAST(:c AS text[])) AS u(ats, board_id, posting_id) "
          "WHERE p.ats = u.ats AND p.board_id = u.board_id AND p.posting_id = u.posting_id")
