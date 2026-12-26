@@ -810,6 +810,10 @@ _NAME_ON_CARD = re.compile(r"\bname\b.*\b(match\w*|exactly as|same as|as per)\b.
 _WORK_LOCATION = re.compile(r"(please )?((enter|confirm|provide|specify|state|select|mention) )?(what is )?(your )?(current|present) work location( city)?")
 #: "Have you ever been issued a Cisco Employee ID or Cisco email address?" (2026-12-25): worked there before.
 _ISSUED_ID = re.compile(r"(have you (ever |previously )?(been issued|had|held)|were you (ever )?issued) (an? )?(\w+ ){0,4}(employee (id|number)|email address|badge)\b")
+#: "What is the approximate timeline for beginning a new position with us?" (Walmart, 2026-12-26): the notice period.
+_TIME_TO_START = re.compile(r"\b((approximate|estimated|expected|your|the) )?timeline (for|to) (beginning|starting|joining|begin|start|join)\b"
+                            r"( (a|the|this|your|our|any))?( new)?( (position|role|job|team|company|employment|work|us|with us))|"
+                            r"^how soon (can|could|would|will) you (be able to )?(begin|start|join)\b(?! .*\b(project|training|course)\b)")
 #: "Are you bonded by your current company/school? If yes, pls state the bond value." (Micron, 2026-12-26): a bond, never
 #: the school's name. The saved answer about bonds is the one for it.
 _BONDED = re.compile(r"\b(are|were|have) you (currently |been |still )?(bonded|under (a |any )?bond)\b|\bbond value\b")
@@ -838,6 +842,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     # Alone it says neither current nor expected: asked.
     if f.get("_after_pay_basis") and re.fullmatch(r"(please )?(enter|provide|specify|mention) (the |your )?salary( amount)?", norm(f.get("label") or "")):
         return "expected_ctc"
+    if _TIME_TO_START.search(norm(f.get("label") or f.get("context") or "")):
+        return "notice_period"
     if _BONDED.search(norm(f.get("label") or f.get("context") or "")):
         return None
     if _EXPECT_TO_EARN.match(norm(f.get("label") or f.get("context") or "")):
