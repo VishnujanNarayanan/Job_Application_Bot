@@ -1,0 +1,88 @@
+"""Oracle's emailed code is read only when it is new, Oracle's, and for the company applied to (#408)."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from src.atsapply import mail_code as mc
+
+NOW = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
+ORACLE = "abcd.fa.sender@workflow.mail.us2.cloud.oracle.com"
+
+
+def mail(code="123456", name="Acme Bank & Co. Human Resources", sender=ORACLE, html=True, extra="") -> bytes:
+    body = f"Please use this code to confirm your identity on our careers site: {'<b>' if html else ''}{code}{'</b>' if html else ''} {extra}"
+    kind = "html" if html else "plain"
+    return (f'From: "{name}" <{sender}>\r\nSubject: Take action to confirm your identity\r\n'
+            f"Content-Type: text/{kind}; charset=utf-8\r\n\r\n<style>.a{{color:#111111}}</style>{body}").encode() if html else (
+            f'From: "{name}" <{sender}>\r\nSubject: Take action\r\nContent-Type: text/{kind}\r\n\r\n{body}').encode()
+
+
+class Box:
+    """Gmail's side: (arrival, email) in order; what is asked of it is kept."""
+
+    def __init__(self, mails):
+        self.mails, self.calls = mails, []
+
+    def login(self, *a): self.calls.append("login")
+    def logout(self): self.calls.append("logout")
+    def select(self, name, readonly=False): self.calls.append(("select", readonly))
+
+    def search(self, _charset, *how):
+        self.calls.append(("search", how))
+        return "OK", [b" ".join(str(i + 1).encode() for i in range(len(self.mails)))]
+
+    def fetch(self, uid, what):
+        self.calls.append(("fetch", what))
+        at, raw = self.mails[int(uid) - 1]
+        return "OK", [(f'{uid} (INTERNALDATE "{at.strftime("%d-%b-%Y %H:%M:%S +0000")}" BODY[] {{9}}'.encode(), raw), b")"]
+
+
+@pytest.fixture
+def box(monkeypatch):
+    monkeypatch.setenv("ORACLE_MAIL_USER", "codes@example.com")
+    monkeypatch.setenv("ORACLE_MAIL_PASSWORD", "abcd efgh ijkl mnop")
+    monkeypatch.setattr(mc, "_USED", set())
+    monkeypatch.setattr(mc.time, "sleep", lambda s: None)
+
+    def put(*mails):
+        b = Box(list(mails))
+        monkeypatch.setattr(mc.imaplib, "IMAP4_SSL", lambda *a, **k: b)
+        return b
+    return put
+
+
+def get(company="Acme Bank"):
+    return mc.wait_for_code(company, NOW, limit_s=0)
+
+
+@pytest.mark.parametrize("html", [True, False])
+def test_the_new_code_is_read_once(box, html):
+    b = box((NOW - timedelta(minutes=5), mail("111222")), (NOW + timedelta(seconds=9), mail("333444", html=html)))
+    assert get() == "333444"
+    assert get() is None  # used once; the old one is never taken
+    assert ("select", True) in b.calls and all("PEEK" in c[1] for c in b.calls if c[0] == "fetch")
+    assert all("FROM" in c[1] for c in b.calls if c[0] == "search")
+
+
+@pytest.mark.parametrize("raw", [
+    mail(name="Other Corp"),
+    mail(sender="x@cloud.oracle.com.evil.example"), mail(sender="x@evilcloud.oracle.com.co"), mail(sender="x@notcloud.oracle.com"),
+    mail(extra="or 654321"),  # two codes: not guessed
+])
+def test_another_email_is_never_the_code(box, raw):
+    box((NOW + timedelta(seconds=9), raw))
+    assert get() is None
+
+
+@pytest.mark.parametrize("company, said, same", [
+    ("JPMorganChase", "JPMorgan Chase & Co. Human Resources", True), ("KPMG India", "KPMG Careers", True),
+    ("Oracle", "Oracle Recruiting", True), ("American Express", "Zensar Technologies", False), ("EXL", "EXL Talent Team", True),
+    ("Tech Mahindra Limited", "Kotak Mahindra Bank", True),  # one shared word is enough: the time limits it too
+])
+def test_the_company_is_known_by_its_name(company, said, same):
+    assert mc.names_company(company, said) is same
+
+
+def test_no_mailbox_no_code(monkeypatch):
+    monkeypatch.delenv("ORACLE_MAIL_USER", raising=False)
+    assert get() is None
