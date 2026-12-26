@@ -1937,6 +1937,9 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             # "Notice Period (Days required to Join)" is a box for the number, though it is type=text: "0 days" was
             # refused as empty (athenahealth, 2026-12-25).
             in_days = not opts and re.search(r"\b(in days|days required|(number|no) of days|how many days|notice period days)\b", norm(question))
+            # "... in number of weeks what how long of a notice is required" (MUFG, 2026-12-26: it got "15 days").
+            if not opts and re.search(r"\b(in weeks|(number|no) of weeks|how many weeks(?! or months)|weeks required)\b", norm(question)):
+                return Answer(str(round(days / 7)), choose), "fill"
             if (f.get("type") or "") == "number" or in_days:
                 return Answer(str(days), choose), "fill"
             return Answer(f"{days} days", choose), "fill"
