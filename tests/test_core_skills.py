@@ -96,8 +96,9 @@ def test_likely_titles_are_read_first_and_none_is_left_out():
     assert got == [("Data Engineer", 22), ("Data Engineer", 15), ("Technical Lead", 19), ("Account Executive", 23)]
 
 
-def test_it_is_off_in_the_shipped_settings():
+def test_the_shipped_settings_are_the_operators_choice():
+    """Two core skills, Python and SQL not counted; remote contract, part-time and intern jobs stay (2026-12-26)."""
     from src.config import settings
 
     rules = pipe.rules_from(settings)
-    assert (rules["min_core_skills"], rules["core_general"], rules["remote_any_job_type"]) == (0, False, False)
+    assert (rules["min_core_skills"], rules["core_general"], rules["remote_any_job_type"]) == (2, False, True)

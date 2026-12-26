@@ -30,7 +30,7 @@ from src.state.models import AllJobs
 ATSES = ("greenhouse", "lever", "ashby", "smartrecruiters", "workday",
          "recruitee", "rippling", "workable", "bamboohr", "eightfold", "oracle", "amazon", "keka",
          "successfactors", "avature", "phenom", "xmlfeed",
-         "goldman")
+         "goldman", "apple")
 
 # SmartRecruiters pages hold at most 100 postings.
 SR_PAGE = 100
@@ -118,6 +118,9 @@ def list_url(ats: str, board_id: str, *, country: str | None = None, offset: int
     if ats == "goldman":
         # #161: Goldman Sachs' own careers site (higher.gs.com), a GraphQL search.
         return "https://api-higher.gs.com/gateway/api/v1/graphql"
+    if ats == "apple":
+        # #361: Apple's own careers site, a server-rendered search, India only, newest first.
+        return f"https://{board_id}/en-in/search?location=india-INDC&sort=newest&page={offset // APPLE_PAGE + 1}"
     if ats == "xmlfeed":
         # #161: an employer's full XML job feed; the board id is its URL sans scheme.
         return f"https://{board_id}"
@@ -750,6 +753,46 @@ def _goldman(board_id: str, data: dict) -> list[Posting]:
     return out
 
 
+# --- Apple (#361) -------------------------------------------------------------------
+# jobs.apple.com renders its search and role pages on the server, with the data in
+# window.__staticRouterHydrationData: 20 roles a page, one row per place.
+
+APPLE_PAGE = 20
+_APPLE_DATA = re.compile(r'__staticRouterHydrationData = JSON\.parse\(("(?:[^"\\]|\\.)*")\)')
+
+
+def _apple_data(body: str, part: str) -> dict:
+    m = _APPLE_DATA.search(body)
+    data = json.loads(json.loads(m.group(1))) if m else {}
+    found = (data.get("loaderData") or {}).get(part)
+    if not isinstance(found, dict):
+        raise ValueError(f"apple: no {part} data on the page")
+    return found
+
+
+def apple_total(body: str) -> int:
+    return int(_apple_data(body, "search").get("totalRecords") or 0)
+
+
+def _apple(board_id: str, body: str) -> list[Posting]:
+    """One row per role and place, as listed: the poller joins a role's places."""
+    out = []
+    for j in _apple_data(body, "search").get("searchResults") or []:
+        pid = str(j.get("positionId") or "")
+        if not pid:
+            continue
+        places = [", ".join(dict.fromkeys(x for x in (l.get("name"), l.get("countryName")) if x)) for l in j.get("locations") or []]
+        url = f"https://{board_id}/en-in/details/{pid}/{j.get('transformedPostingTitle') or ''}".rstrip("/")
+        out.append(Posting(
+            ats="apple", board_id=board_id, posting_id=pid, title=(j.get("postingTitle") or "").strip(),
+            location=" / ".join(places), country="IN", remote=True if j.get("homeOffice") else None,
+            # A standing role ("PIPE-...", mostly shops) is dated today every day: no real date.
+            posted_at=None if j.get("managedPipelineRole") else _when(j.get("postDateInGMT")),
+            url=url, apply_url=url, company="Apple",
+        ))
+    return out
+
+
 def sf_total(data: dict) -> int:
     return int(data.get("totalJobs") or 0)
 
@@ -782,7 +825,7 @@ def detail_url(posting: Posting) -> str | None:
     """Where the description is, for lists that leave it out; else None."""
     if posting.description is not None:
         return None
-    if posting.ats in ("successfactors", "avature", "goldman"):
+    if posting.ats in ("successfactors", "avature", "goldman", "apple"):
         return posting.url
     if posting.ats == "phenom":   # POSTed with phenom_detail_body
         return list_url("phenom", posting.board_id)
@@ -1244,6 +1287,8 @@ _PARSERS = {"greenhouse": _greenhouse, "lever": _lever, "ashby": _ashby,
 def parse_list(ats: str, board_id: str, body: str) -> list[Posting]:
     if ats == "avature":   # an HTML search page
         return _avature(board_id, body)
+    if ats == "apple":   # likewise
+        return _apple(board_id, body)
     if ats == "xmlfeed":   # an XML feed
         try:
             return _xmlfeed(board_id, body)
@@ -1287,6 +1332,14 @@ def parse_detail(posting: Posting, body: str) -> None:
     link SmartRecruiters only gives there."""
     if posting.ats == "successfactors":   # an HTML page, not JSON
         posting.description = _sf_description(body)
+        return
+    if posting.ats == "apple":
+        job = _apple_data(body, "jobDetails").get("jobsData") or {}
+        parts = [f"{head}{html_to_text(job.get(k))}" for k, head in (
+            ("jobSummary", ""), ("description", "## Description\n\n"),
+            ("minimumQualifications", "## Minimum qualifications\n\n"),
+            ("preferredQualifications", "## Preferred qualifications\n\n")) if job.get(k)]
+        posting.description = "\n\n".join(parts) or None
         return
     if posting.ats == "goldman":   # the role page's Next.js data
         m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', body, re.S)
