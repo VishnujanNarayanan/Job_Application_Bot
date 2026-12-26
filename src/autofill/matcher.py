@@ -810,6 +810,12 @@ _NAME_ON_CARD = re.compile(r"\bname\b.*\b(match\w*|exactly as|same as|as per)\b.
 _WORK_LOCATION = re.compile(r"(please )?((enter|confirm|provide|specify|state|select|mention) )?(what is )?(your )?(current|present) work location( city)?")
 #: "Have you ever been issued a Cisco Employee ID or Cisco email address?" (2026-12-25): worked there before.
 _ISSUED_ID = re.compile(r"(have you (ever |previously )?(been issued|had|held)|were you (ever )?issued) (an? )?(\w+ ){0,4}(employee (id|number)|email address|badge)\b")
+#: "What would you expect to earn per year in the position for which you have applied?" (Invesco,
+#: 2026-12-26): the expected salary, said without the word.
+_EXPECT_TO_EARN = re.compile(r"(please )?(state |specify |tell us )?(what|how much) (would|do|did) you (expect|hope|want|like|wish) to (earn|be paid|make)\b"
+                             r".*\b(per|a|each) (year|annum|month)\b|"
+                             r"(please )?(what|how much) (would|do|did) you (expect|hope|want|like|wish) to (earn|be paid|make)\b"
+                             r".*\b(annually|monthly|position|role|job)\b")
 #: "Do you hold the professional certifications and/or clearance as outlined in the job description?" (PwC)
 _ADVERTS_CERTIFICATES = re.compile(r"\b(certifications?|clearance)\b.*\b(outlined|listed|described|specified|mentioned|stated|required) (in|by) "
                                    r"(the|this) (job|role|position|advert\w*|posting)")
@@ -828,6 +834,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     # "Please Enter Salary amount" after "Desired Annual Gross / Monthly Gross Salary?" (NCR, 2026-12-25).
     # Alone it says neither current nor expected: asked.
     if f.get("_after_pay_basis") and re.fullmatch(r"(please )?(enter|provide|specify|mention) (the |your )?salary( amount)?", norm(f.get("label") or "")):
+        return "expected_ctc"
+    if _EXPECT_TO_EARN.match(norm(f.get("label") or f.get("context") or "")):
         return "expected_ctc"
     if _WORK_LOCATION.fullmatch(norm(f.get("label") or "")):
         return "location"
