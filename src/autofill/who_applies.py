@@ -27,6 +27,10 @@ WAIT_S = 20  # a form waits this long for the decision, no longer
 _MAYBE = re.compile(r"\b(a\.?i\.?|gen ?ai|artificial intelligence|llms?|chat ?gpt|gpt|claude|gemini|copilot|(ro)?bots?|automat\w*|spam\w*|"
                     r"humans?|(real|actual|natural) person|by a person|in person or by|yourself|own words|ghost ?writ\w*)\b", re.I)
 
+#: "Do you think of yourself as: Female / Male": a survey question, not a check of who fills in the form.
+#: Taken for one, Precisely's form was opened 8 times in a day (2026-12-26).
+_SURVEY = re.compile(r"\b(think of|see|describe|consider|identify|define) yourself\b", re.I)
+
 _AI = r"(an? )?((ro)?bots?|a\.?i\.?|gen ?ai|llms?|chat ?gpt|artificial intelligence|automat\w*|(automated|ai) (tools?|assistants?|systems?|software|script))"
 _THIS = r"(this|these|your|the (above|following)) (\w+ ){0,2}(application|form|answers?|responses?|resume|cover letter|questionnaire|assessment)s?\b"
 _DONE = r"(submit\w*|complet\w*|fill\w*|writ\w*|wrote|generat\w*|creat\w*|prepar\w*|draft\w*|answer\w*|used?|using|help\w*|assist\w*)"
@@ -85,7 +89,7 @@ def asks_who_applies(text: str, *, ask_ai: bool = True) -> bool:
     """True when ``text`` asks who is applying. ``ask_ai`` False (the operator's own browser, which must
     stay instant): a decision made before, else the patterns."""
     text = re.sub(r"\s+", " ", text or "").strip()
-    if not _MAYBE.search(text) and not BOT_CHECK.search(text):
+    if not _MAYBE.search(_SURVEY.sub(" ", text)) and not BOT_CHECK.search(text):
         return False
     key = text.lower()[:1500]
     kept = _kept()

@@ -2825,7 +2825,8 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         return {"ref": f.get("ref"), "key": "english", "question": question_text(f), "source": "answers:english",
                 "required": bool(f.get("required")), "action": "fill", "value": level}
 
-    return [{"ref": d.get("ref"), "action": "unknown", "key": None, "reason": "asks who is applying: only the operator answers"}
+    return [{"ref": d.get("ref"), "action": "unknown", "key": None, "question": question_text(f), "required": bool(f.get("required")),
+             "reason": "asks who is applying: only the operator answers"}
             if d.get("action") == "fill" and asks_who_applies(question_text(f), ask_ai=auto) else english(f, d)
             for f, d in zip(fields, _match_form(fields, facts, job, site, today, prefilled, auto))]
 

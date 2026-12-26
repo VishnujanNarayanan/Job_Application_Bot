@@ -60,3 +60,27 @@ def test_the_ai_overrules_the_patterns(monkeypatch) -> None:
     monkeypatch.setattr(who_applies, "_ask", lambda t: False)
     assert asks_who_applies(q, ask_ai=False)  # the operator's own browser never waits for it
     assert not asks_who_applies(q)
+
+
+def test_a_survey_question_about_yourself_is_answered(monkeypatch) -> None:
+    """Precisely, 2026-12-26: taken for a bot check, the saved gender was left out."""
+    from src.autofill.facts import Facts
+    from src.autofill.matcher import match_form
+
+    monkeypatch.setattr(who_applies, "_ask", lambda t: True)  # even where the AI would say so
+    assert not asks_who_applies("Do you think of yourself as:") and not asks_who_applies("How would you describe yourself?")
+    assert asks_who_applies("Do you consider yourself a human or a bot?")
+    saved = {"key": "g", "asks": ["do you think of yourself as"], "answer": "Male", "choose": ["Male"], "source": "learned:g", "trusted": True}
+    field = {"ref": "a", "label": "Do you think of yourself as:", "type": "radio", "options": ["Female", "Male", "Non Binary"], "required": True}
+    assert match_form([field], Facts(values={}, answers=[saved]), {}, auto=True)[0]["value"] == "Male"
+
+
+def test_a_question_left_to_the_operator_keeps_its_text() -> None:
+    """Without it nothing could be asked, and the job was tried again on every run (2026-12-26)."""
+    from src.autofill.facts import Facts
+    from src.autofill.matcher import match_form
+
+    saved = {"key": "bot", "asks": ["are you a robot"], "answer": "No", "choose": ["No"], "source": "answers:bot", "trusted": True}
+    field = {"ref": "a", "label": "Are you a robot?", "type": "radio", "options": ["Yes", "No"], "required": True}
+    d = match_form([field], Facts(values={}, answers=[saved]), {}, auto=True)[0]
+    assert (d["action"], d["question"], d["required"]) == ("unknown", "Are you a robot?", True)
