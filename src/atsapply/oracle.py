@@ -272,11 +272,16 @@ def _pick(page, box, text: str) -> bool:
 
 #: A list this long is a part of what the site holds; the rest shows for what is typed (Kotak's 500 schools).
 LONG_LIST = 400
+_CODES = re.compile(r"\b(pin|zip|postal)( ?code)?\b", re.I)
 
 
 def _match(page, forward, endpoint: str, job_id: str, f: dict) -> dict:
     searched = {**f, "options": [], "kind": "text"}
     if len(f["options"]) >= LONG_LIST and _OTHER_LISTED.search(f["label"]):  # its "Others" is not the answer yet
+        return _asked(page, forward, endpoint, job_id, searched)
+    # A list of PIN codes shows only the one it holds, or a part, and one code has several areas: the
+    # code itself is the answer, and _area finds its row (Goldman's old 682001 stayed, 2026-12-26).
+    if _CODES.search(f["label"]):
         return _asked(page, forward, endpoint, job_id, searched)
     d = _asked(page, forward, endpoint, job_id, f)
     if len(f["options"]) >= 100 and d.get("value") in (None, "", []):
@@ -317,6 +322,12 @@ def _fill_date(page, row, value) -> bool:
 _OTHER_LISTED = re.compile(r"school|college|university|institut|major|field of study", re.I)
 
 
+def _area(rows: list[str], code: str, city: str | None) -> int | None:
+    """The row of a PIN code: "682011, Kochi, Kerala" before the code's other areas."""
+    of = [i for i, o in enumerate(rows) if re.match(rf"{re.escape(code)}\b", o)]
+    return next((i for i in of if city and re.search(rf"\b{re.escape(city)}\b", rows[i], re.I)), of[0] if of else None)
+
+
 def _fill(page, f: dict, value, pick, own: bool = False) -> bool:
     row = page.locator(f"[data-jab-ora='{f['i']}']").first
     wanted = [str(v) for v in (value if isinstance(value, list) else [value])]
@@ -335,7 +346,7 @@ def _fill(page, f: dict, value, pick, own: bool = False) -> bool:
     box = row.locator("input[role=combobox], input.cx-select-input, input.cx-multi-select-input").first
     for w in wanted if f["kind"] == "multiselect" else wanted[:1]:
         rows = _options(page, box)
-        k = pick(rows, w)
+        k = _area(rows, w, f.get("city")) if _CODES.search(f["label"]) else pick(rows, w)
         if k is None:  # a long list shows its rows for what is typed
             box.fill("")
             box.press_sequentially(w[:40], delay=45)
@@ -343,9 +354,7 @@ def _fill(page, f: dict, value, pick, own: bool = False) -> bool:
             while k is None and time.monotonic() < end:
                 time.sleep(0.6)
                 rows = _options(page, box, 1)
-                k = pick(rows, w)
-                if k is None and re.fullmatch(r"\d{4,}", w):  # "682011, Kochi, Kerala"
-                    k = next((i for i, o in enumerate(rows) if re.match(rf"{w}\b", o)), None)
+                k = _area(rows, w, f.get("city")) if re.fullmatch(r"\d{4,}", w) else pick(rows, w)
         if k is None and own and _OTHER_LISTED.search(f["label"]):  # a school or subject it does not know
             box.fill("")
             box.press_sequentially("Other", delay=45)
@@ -389,11 +398,52 @@ def _same(held: str, value) -> bool:
     return a == b or (b.isdigit() and a.startswith(b)) or (a.isdigit() and b.startswith(a))
 
 
+def _saved(page, forward, endpoint: str, job_id: str, label: str) -> str:
+    """The saved answer to a plain question ("City"), "" when there is none."""
+    d = _asked(page, forward, endpoint, job_id, {"label": label, "kind": "text", "options": [], "required": True, "group": ""})
+    return str(d.get("value") or "") if d.get("action") == "fill" else ""
+
+
+_STATE = re.compile(r"\W*(state|province|region)( ?/ ?\w+)?\W*", re.I)
+_CITY = re.compile(r"\W*(city|town)( ?(/|or) ?\w+)?\W*", re.I)
+
+
+def _leave_other_place(page, job_id: str, forward, endpoint: str) -> None:
+    """A draft can hold another state, and the site then lists only that state's PIN codes and cities; or
+    the right PIN code with another of its areas (Kotak, 2026-12-26). The state emptied empties all
+    three; they are filled anew. Once a page: a site may not know the home city at all."""
+    rows = [g for g in page.evaluate(_ROWS_JS, False) if g["kind"] == "list" and not g["disabled"]]
+    state = next((g for g in rows if _STATE.fullmatch(g["label"]) and g["value"]), None)
+    city = next((g for g in rows if _CITY.fullmatch(g["label"]) and g["value"]), None)
+    if state is None or not any(_CODES.search(g["label"]) for g in rows):
+        return
+
+    def other(g: dict | None, label: str) -> bool:
+        if g is None:
+            return False
+        home, held = _saved(page, forward, endpoint, job_id, label).split(",")[0].strip().lower(), g["value"].lower()
+        return bool(home) and home not in held and held not in home
+
+    if not (other(state, "State") or other(city, "City")):
+        return
+    if page.evaluate("() => { const was = document.body.dataset.jabPlace; document.body.dataset.jabPlace = '1'; return !!was; }"):
+        return
+    box = page.locator(f"[data-jab-ora='{state['i']}'] input[role=combobox]").first
+    box.click()
+    box.press("Control+a")
+    box.press("Delete")
+    time.sleep(0.5)
+    box.press("Tab")
+    time.sleep(1)
+    log.info("oracle_other_place_cleared", state=state["value"], city=city["value"] if city else None)
+
+
 def questions(page, job_id: str, forward, endpoint: str, pick, logger=None) -> list[dict]:
     """This step's fields one at a time in page order: read, answered, checked. The page is read again
     after each one, since an answer can reveal another. Returns what must be asked, with its options."""
     asks: dict[str, dict] = {}
     done: set[tuple] = set()
+    _leave_other_place(page, job_id, forward, endpoint)
     for _ in range(60):
         rows = page.evaluate(_ROWS_JS, False)
         seen: dict[tuple, int] = {}
@@ -417,6 +467,8 @@ def questions(page, job_id: str, forward, endpoint: str, pick, logger=None) -> l
                 time.sleep(0.2)
             d = _match(page, forward, endpoint, job_id, f)
             action, value = d.get("action"), d.get("value")
+            if _CODES.search(f["label"]) and value:
+                f["city"] = _saved(page, forward, endpoint, job_id, "City").split(",")[0].strip()
             if held := f["value"]:  # the site's or an earlier try's answer: only a saved one replaces it
                 if action != "fill" or value in (None, "", []) or _same(held, value):
                     continue
@@ -427,7 +479,7 @@ def questions(page, job_id: str, forward, endpoint: str, pick, logger=None) -> l
                     ok = _fill(page, f, held, pick)
                 if not ok:  # a choice lost to a redraw: once more, by the row's new place
                     time.sleep(0.8)
-                    f = next(({**g, "options": g["options"] or f["options"]} for g in page.evaluate(_ROWS_JS, False)
+                    f = next(({**g, "options": g["options"] or f["options"], "city": f.get("city")} for g in page.evaluate(_ROWS_JS, False)
                               if (g["group"], g["label"], g["kind"]) == (f["group"], f["label"], f["kind"])), f)
                     ok = _fill(page, f, value, pick)
         except Exception as exc:  # noqa: BLE001 - one field never ends the job: it is asked

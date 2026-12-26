@@ -27,7 +27,7 @@ def oracle(board, tmp_path, monkeypatch):  # noqa: F811
     html = (ZOO / "oracle.html").read_text()
     board.route(HOST + "/**", lambda r, q: r.fulfill(status=200, content_type="text/html", body=html))
     answers = tmp_path / "ats_answers.yaml"
-    answers.write_text(answers.read_text().replace("unanswered:", """\
+    answers.write_text(answers.read_text().replace("answers:\n", 'answers:\n  postal_code: "411001"\n', 1).replace("unanswered:", """\
   pan_number:
     asks: ["permanent account number", "pan number"]
     answer: "ABCDE1234F"
@@ -193,3 +193,11 @@ def test_a_label_that_asks_nothing_takes_the_text_above_it(oracle) -> None:
     page, out = oracle("?vague", dry_run=True)
     assert out.status == "dry_run", out
     assert "Are you legally authorized to work in India? Please provide a response: Yes" in out.review_text
+
+
+@pytest.mark.parametrize("left", ["state", "area"])
+def test_another_state_left_in_the_draft_is_emptied_and_the_pin_code_is_the_home_city_s(oracle, left) -> None:
+    """Kotak's draft held Mumbai: its PIN list then had only that state's codes (2026-12-26)."""
+    page, out = oracle(f"?place={left}", dry_run=True)
+    assert out.status == "dry_run", out
+    assert page.evaluate("() => window.area") == "411001, Pune, Maharashtra"
