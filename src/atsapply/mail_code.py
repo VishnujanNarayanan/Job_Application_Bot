@@ -25,11 +25,11 @@ import structlog
 log = structlog.get_logger(__name__)
 
 HOST = "imap.gmail.com"
-SENDER = "cloud.oracle.com"
+SENDER = "oracle.com"  # Goldman Sachs: GSRecruiting@oracle.com, "Your verification code" (#432)
 SUBJECT = "confirm your identity"
 #: The clocks of the laptop and the mail server differ a little.
 CLOCK_SLACK = timedelta(seconds=20)
-_FROM = re.compile(r"@(?:[\w-]+\.)*cloud\.oracle\.com$", re.I)
+_FROM = re.compile(r"@(?:[\w-]+\.)*oracle\.com$", re.I)
 _CODE = re.compile(r"(?<![\w-])(\d{6})(?![\w-])")
 _NO_NAME = frozenset("the and of for in india limited ltd inc llc pvt private company co corp corporation group global services "
                      "technologies technology solutions bank human resources careers career oracle cloud".split())
@@ -77,7 +77,7 @@ def code_in(raw: bytes, company: str) -> str | None:
         log.info("oracle_code_other_company", company=company)
         return None
     codes = set(_CODE.findall(text))
-    return codes.pop() if len(codes) == 1 and re.search(r"\bcode\b", text, re.I) else None
+    return codes.pop() if len(codes) == 1 and re.search(r"\b(?:pass)?code\b", text, re.I) else None
 
 
 def _look(box, company: str, asked: datetime) -> str | None:

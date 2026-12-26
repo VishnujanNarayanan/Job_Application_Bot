@@ -71,9 +71,19 @@ def test_a_code_from_the_company_s_own_address(box):
     assert get("American Express") == "333444"
 
 
+def test_oracle_s_plain_address_and_a_passcode(box):
+    """Goldman Sachs (#432): from oracle.com itself, another subject, "one-time passcode"."""
+    raw = (b'From: "Acme Bank Recruiting" <AcmeRecruiting@oracle.com>\r\nSubject: Your verification code\r\n'
+           b"Content-Type: text/plain\r\n\r\nPlease confirm your identity using the one-time passcode: 333444\r\n"
+           b"This code will expire in 10 minutes.")
+    box((NOW + timedelta(seconds=9), raw))
+    assert get() == "333444"
+    assert mc.code_in(raw.replace(b"This code will", b"It will"), "Acme Bank") == "333444"
+
+
 @pytest.mark.parametrize("raw", [
     mail(name="Other Corp"), mail(sender="no-reply@somewhere.example"),
-    mail(sender="x@cloud.oracle.com.evil.example"), mail(sender="x@evilcloud.oracle.com.co"), mail(sender="x@notcloud.oracle.com"),
+    mail(sender="x@cloud.oracle.com.evil.example"), mail(sender="x@evilcloud.oracle.com.co"), mail(sender="x@notoracle.com"),
     mail(extra="or 654321"),  # two codes: not guessed
 ])
 def test_another_email_is_never_the_code(box, raw):
