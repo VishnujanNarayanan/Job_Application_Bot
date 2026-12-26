@@ -883,9 +883,13 @@ def _sr_label(host, text: str, defs: dict[str, dict]) -> str:
     return label
 
 
-def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
+def smartrecruiters_questions(page, job_id: str, log=None, only: list[str] | None = None) -> list[dict]:
     """Read, match and fill SmartRecruiters' question components. Returns what must be asked on
-    Telegram (unknown questions, unsure answers), in the userscript's fallback / doubt shape."""
+    Telegram (unknown questions, unsure answers), in the userscript's fallback / doubt shape.
+    ``only``: these questions and no others, when an answer came in after the page was filled. The
+    rest hold their answers: filling them again spoilt right ones (Sutherland, 2026-12-26: Bachelor's
+    became "Higher Degree")."""
+    wanted = None if only is None else {_asked_as(q) for q in only}
     hosts = page.locator(_SR_HOSTS)
     defs = _sr_definition(page)
     found = []
@@ -899,7 +903,7 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
             if not text:
                 text = re.sub(r"^select\s+", "", h.get_attribute("aria-label") or "", flags=re.I).strip()
             text = _sr_label(h, text, defs)
-            if not text:
+            if not text or (wanted is not None and _asked_as(text) not in wanted):
                 continue
             required = h.get_attribute("required") is not None
             if tag == "spl-autocomplete":
@@ -1431,6 +1435,8 @@ def _sr_pick(texts: list[str], value) -> int | None:
     # Then whole words, never letters: "male" is inside "female".
     for w in wants:
         ww = set(w.split())
+        if re.fullmatch(r"[\d ]+", w):
+            continue  # a bare number is not the band it is written in: "2" is in "0 to 2" and "2 to 4"
         for j, o in enumerate(opts):
             if ww and o and (ww <= set(o.split()) or set(o.split()) <= ww):
                 return j
@@ -1471,6 +1477,12 @@ def _sr_choose(page, box, items, j: int, text: str) -> bool:
     except Exception:  # noqa: BLE001
         pass
     page.keyboard.press("Escape")
+    try:  # the keyboard may have taken another option: a wrong answer never stays in the box
+        if box.input_value():
+            box.fill("")
+            box.press("Tab")
+    except Exception:  # noqa: BLE001
+        pass
     return False
 
 
@@ -1575,6 +1587,9 @@ def _sr_fill(page, host, f: dict, value, log=None) -> bool:
                 page.keyboard.press("Escape")
                 return why("no listed option matches the value" if texts else "the list never opened",
                            listed=[t[:40] for t in texts[:12]])
+            if _asked_as(box.input_value()) == _asked_as(texts[j]):
+                page.keyboard.press("Escape")  # in the box already: a click on the chosen option takes it off
+                return True
             return _sr_choose(page, box, items, j, texts[j]) or why("the option would not take", listed=[texts[j][:40]])
         box = host.locator("input, textarea").first
         box.click(timeout=3000)
@@ -3164,8 +3179,10 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 # The boxes asked about were seen already: looked at again, now with an answer
                 # (JLL 2026-12-18: answered, saved, and left empty). A question leaves the asks
                 # only once its box holds the answer.
+                again = {"only": [d.get("question") or "" for d in answered if "ai_answer" in d]} \
+                    if read_parts is smartrecruiters_questions else {}
                 stuck = put_answers(page, job_id, answered, lambda: [
-                    d for d in read_parts(page, job_id, log) if not d.get("doubt")] if read_parts else [], log)
+                    d for d in read_parts(page, job_id, log, **again) if not d.get("doubt")] if read_parts else [], log)
                 doubts = [d for d in doubts if not _is_essay(d)]
                 fallbacks = [d for d in page.evaluate("() => window.__jabFallbacks || []")
                              if (d.get("question") or "").strip()] if not read_parts \
