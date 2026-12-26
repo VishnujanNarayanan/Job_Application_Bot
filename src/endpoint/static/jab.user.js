@@ -1962,7 +1962,9 @@
       return chosen();
     }
     // No list to read (a box that lists only what is typed): each choice searched in turn.
-    for (const want of wants) {
+    let line = [...wants];
+    while (line.length) {
+      const want = line.shift();
       if (Date.now() >= deadline) break;
       el.focus();
       setNative(el, String(want));
@@ -1986,7 +1988,22 @@
       trace('search ' + JSON.stringify(want) + ': ' + (hit ? 'hit ' + JSON.stringify(clean(hit.textContent)) : 'none')
         + ', shown ' + JSON.stringify([...document.querySelectorAll(PROMPT_OPTS)].filter(visible).map((o) => clean(o.textContent)).slice(0, 6))
         + (promptEmpty() ? ' (empty)' : '') + ', chosen ' + chosen());
-      if (chosen()) { close(); return true; }
+      if (chosen()) {
+        // Workday picks a lone result itself, whatever it is: Jabil's search for a careers page picked
+        // "Amazon Career Choice" (2026-12-26). Kept only when it is one of the answers. Only this box: a
+        // city's own pick is right in other words ("Bengaluru, Karnataka").
+        const item = box && box.querySelector('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"] li');
+        const said = clean((item && item.textContent) || '');
+        if (hit || !AUTO || !said || !/^source--|hear about/i.test(el.id + clean(labelOf(el) || '')) || pickFromTree([{ label: said, path: [] }], wants)) { close(); return true; }
+        const x = item.querySelector('[data-automation-id="DELETE_charm"], [aria-label*="remove" i], [aria-label*="delete" i], [role="button"], button');
+        if (x) pressOn(x); else { el.focus(); el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', keyCode: 8, bubbles: true })); }
+        for (let t = 0; t < 15 && chosen(); t++) await sleep(100);
+        trace('picked by the page ' + JSON.stringify(said) + ', not an answer: ' + (chosen() ? 'would not go' : 'taken out'));
+        if (chosen()) { close(); return false; }
+        // Every "career" wording finds that same one, and there is no time for all: the short names next.
+        const short = /^(website|linkedin|other|others|job board)$/i;
+        line = [...line.filter((w) => short.test(w)).sort((a, b) => /^(website|linkedin)$/i.test(b) - /^(website|linkedin)$/i.test(a)), ...line.filter((w) => !short.test(w))];
+      }
       setNative(el, '');
       fire(el, 'input');
     }

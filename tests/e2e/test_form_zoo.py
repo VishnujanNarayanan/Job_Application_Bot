@@ -360,6 +360,20 @@ def test_workday_dropdown_options_are_read_by_the_bot(zoo) -> None:
     assert (zoo.value(page, "#q1"), zoo.value(page, "#q3")) == ("Yes", "No")
 
 
+def test_a_lone_result_the_page_picks_is_no_source(zoo) -> None:
+    """Jabil (2026-12-26): the box lists only what is searched and picks a lone result itself. "Career"
+    picked "Amazon Career Choice", which is not where the job was found: it is taken out, and the next
+    true source is searched."""
+    page = zoo.open("https://acme.wd3.myworkdayjobs.com/en-US/careers/job/x/apply/applyManually", "workday_lone_source.html",
+                    auto={"jobId": "job-1", "noFiles": True})
+    page.wait_for_timeout(9000)
+    tried = page.evaluate("() => window.picked")
+    assert "Amazon Career Choice" in tried, tried  # the page did pick it
+    assert page.locator("[data-automation-id=selectedItem]").all_text_contents() == ["LinkedIn"], tried
+    assert page.evaluate("() => window.__jabSourceWrong()") is None
+    no_errors(page)
+
+
 def test_dropdowns_not_read_in_one_pass_are_read_in_the_next(zoo) -> None:
     """JLL's Workday (2026-12-18): a page of many dropdowns ran out of the 15 s for reading them, and
     the last two went to Telegram with no options. Those left are read, and answered, in a pass of
