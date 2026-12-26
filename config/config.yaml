@@ -1104,6 +1104,10 @@ autoapply:
   dry_run: false            # true: fill everything, stop before Submit, screenshot it
   search_term: "data engineer"
   location: "India"
+  # Each fresh run also searches one of these, the one searched longest ago, back to its own last search:
+  # "data engineer" alone holds 8-12 relevant jobs a day, and the rest of the 30 went to other roles (#434).
+  fresh_terms: [devops engineer, cloud engineer, platform engineer, analytics engineer]
+  fresh_terms_max_window_minutes: 960  # a term's first turn of the day looks back over the night
   posted_within_minutes: 60  # the search and the scrape both look back this far
   title_must_contain: []      # any title the search returns (it matched the profile)
   run_pipeline_first: true  # search + score + tailor before applying
