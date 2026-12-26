@@ -54,6 +54,7 @@ data/logs/*
 # names, JD snippets and scores — never committed.
 data/index/*
 !data/index/.gitkeep
+data/archive/
 data/reports/*
 !data/reports/.gitkeep
 # Weekly skills-registry review files (#188): advert lines.
