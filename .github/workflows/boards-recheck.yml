@@ -1,0 +1,49 @@
+# Reads again the boards that are not polled, to find companies that hire in India by now (#162,
+# tools/boards_recheck.py). Reads only, unless "apply" is ticked: then boards that have India or remote
+# jobs by now are switched on. Started by hand or by cron-job.org (Sundays), like ats-poll.
+
+name: boards-recheck
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Write the results to the database and switch the found boards on"
+        type: boolean
+        default: false
+      minutes:
+        description: "How long to read"
+        default: "45"
+
+concurrency:
+  group: boards-recheck
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  recheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      APPLY: ${{ inputs.apply }}
+      MINUTES: ${{ inputs.minutes }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up runtime
+        uses: ./.github/actions/setup-runtime
+      - name: Read the boards
+        run: python -m tools.boards_recheck measure --minutes "$MINUTES"
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boards-recheck-${{ github.run_id }}
+          path: data/ats_probe/recheck.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Switch the found boards on
+        if: inputs.apply
+        run: python -m tools.boards_recheck apply
