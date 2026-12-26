@@ -254,6 +254,16 @@ ats_poll:
   # Manager and a Process Trainer through on domain words ("E-commerce",
   # "fintech") in the first live run (2026-10-16).
   min_pool_skills: 3
+  # The advert decides, never the title (#412). 0 = off: the title filters above and min_pool_skills
+  # decide, as before. 2 = on: focus_titles and the role checks (non-tech, manager, executive) no
+  # longer drop a job; every advert is read, and one that names at least this many DIFFERENT core
+  # skills (config/core_skills.yaml) goes on to the scorer. Titles only set the reading order.
+  min_core_skills: 0
+  # Count Python and SQL as core skills too.
+  core_general: false
+  # Contract, part-time and internship jobs are dropped unless remote (operator, 2026-12-26).
+  # false = dropped always, as before.
+  remote_any_job_type: false
   # An unclear title whose description is shorter than this goes to the
   # parser unchecked: too short to name the skills, so the LLM reads it
   # rather than the job being dropped unread.

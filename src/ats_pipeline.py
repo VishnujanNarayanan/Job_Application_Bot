@@ -20,12 +20,15 @@ Front, in order (each skip is recorded in ``ats_postings.skipped``):
   B structured    employment type, title blocklist, seniority label
   C location      excluded regions only when every location is excluded
   D role          clearly non-tech or executive titles are recorded, not sent
+                  (not with ``min_core_skills``: the advert decides, G)
   E dedupe        already found on LinkedIn/Naukri: that job gets the ATS link
   F description   fetched for Greenhouse/SmartRecruiters
   G decide        unknown place -> India named in the description?
                   unclear title -> enough of the operator's skills named
                   (in the title or description)? a description too short
-                  to name them goes to the parser unchecked
+                  to name them goes to the parser unchecked.
+                  With ``min_core_skills`` (#412): any title -> that many
+                  different core skills (src/core_skills.py) named
 """
 
 from __future__ import annotations
@@ -143,21 +146,52 @@ def classify(p: ats.Posting, rules: dict) -> str | None:
         return "place:remote_locked" if "remote_locked" in rules["record_places"] else ats_poller.DROP
     if too_old(p.posted_at, rules.get("oldest")):
         return "age"
-    kind = ats.employment_type(p.employment_type)
-    if kind and filters.job_type_disallowed(kind, rules["job_type"]):
-        return f"type:{kind}"
-    if filters.title_disallowed(p.title, rules["title_patterns"]):
-        return "title"
+    if not (rules.get("remote_any_job_type") and is_remote(p)):
+        kind = ats.employment_type(p.employment_type)
+        if kind and filters.job_type_disallowed(kind, rules["job_type"]):
+            return f"type:{kind}"
+        if filters.title_disallowed(p.title, rules["title_patterns"]):
+            return "title"
     if filters.job_level_disallowed(p.level, rules["level_blocklist"]):
         return "level"
     if ats.location_disallowed(p, rules["disallowed_regions"]):
         return "location"
+    if rules.get("min_core_skills"):
+        return None  # the advert decides (#412), never the title
     family = role_family(p.title)
     if family in ("nontech", "exec", "manager"):
         return f"role:{family}"
     if not in_focus(p.title, rules.get("focus_titles")):
         return "role:off-focus"
     return None
+
+
+_REMOTE = re.compile(r"\bremote\b", re.I)
+
+
+def is_remote(p: ats.Posting) -> bool:
+    """The ATS says remote, or its location does. A location that also says hybrid is not."""
+    return bool(p.remote) or bool(_REMOTE.search(p.location or "")) and "hybrid" not in (p.location or "").lower()
+
+
+def job_type_wanted(job, wanted: str | None, *, remote_any: bool) -> str | None:
+    """The job type a stored job must have: any, for a remote one (operator, 2026-12-26: contract,
+    part-time and internships are dropped unless they are remote). ``ats.to_job`` writes "(Remote)"
+    into the location."""
+    return None if remote_any and _REMOTE.search(job.location or "") else wanted
+
+
+def likely_first(items: list, rules: dict) -> list:
+    """(posting, board) pairs in the order to fetch their descriptions: titles in the search's focus
+    first, clearly other work last, the newest first within each. A title only sets the order (#412):
+    what the time budget doesn't reach is fetched next run."""
+    def rank(item):
+        p = item[0]
+        family = role_family(p.title)
+        focus = bool(rules.get("focus_titles")) and in_focus(p.title, rules["focus_titles"])
+        return (0 if focus else 1 if family in ("tech", "unclear") else 2,
+                p.posted_at is None, -(p.posted_at.timestamp() if p.posted_at else 0.0))
+    return sorted(items, key=rank)
 
 
 def in_focus(title: str, patterns) -> bool:
@@ -203,8 +237,15 @@ def decide(p: ats.Posting, rules: dict) -> str | None:
 
     if ats.place(p) == "unknown" and not ats.mentions_india(p.description):
         return "place:unknown"
+    description = (p.description or "").strip()
+    if rules.get("min_core_skills"):
+        if len(description) < rules.get("short_description_chars", 500):
+            return None  # too short to name its skills: the parser reads it
+        from src import core_skills
+
+        named = len(core_skills.named(p.title, description, general=bool(rules.get("core_general"))))
+        return f"relevance:core={named}" if named < rules["min_core_skills"] else None
     if role_family(p.title) == "unclear":
-        description = (p.description or "").strip()
         # Too short to name the skills it wants: the parser reads it instead
         # of the job being dropped unread (title audit, 2026-11-01).
         if len(description) < rules.get("short_description_chars", 500):
@@ -229,6 +270,9 @@ def rules_from(cfg, *, now: datetime | None = None) -> dict:
         "level_blocklist": list(cfg.filters.get("job_level_blocklist") or []),
         "disallowed_regions": list(cfg.filters.get("disallowed_regions") or []),
         "min_pool_skills": int(a.get("min_pool_skills", 3)),
+        "min_core_skills": int(a.get("min_core_skills") or 0),
+        "core_general": bool(a.get("core_general", False)),
+        "remote_any_job_type": bool(a.get("remote_any_job_type", False)),
         "short_description_chars": int(a.get("short_description_chars", 500)),
         "focus_titles": list(a.get("focus_titles") or []),
     }
@@ -369,6 +413,8 @@ def collect(session, cfg, *, atses=None, now=None, lanes=None, stats=None, log=N
             continue
         fresh.append((p, board))
     session.commit()
+    if rules["min_core_skills"]:
+        fresh = likely_first(fresh, rules)
 
     # F: descriptions, for the lists that leave them out.
     fetched = ats_poller.fetch_details([p for p, _b in fresh], lanes, delay=delay,
@@ -914,7 +960,9 @@ def run(dry_run: bool, log, *, atses=None) -> int:
                 continue
             parsed = routed.parsed
             apply_to_row(job, parsed)
-            if filters.job_type_disallowed(parsed.job_type, cfg.filters.get("job_type")):
+            if filters.job_type_disallowed(parsed.job_type, job_type_wanted(
+                    job, cfg.filters.get("job_type"),
+                    remote_any=bool((cfg.get("ats_poll") or {}).get("remote_any_job_type", False)))):
                 queue.append((job, JOB_TYPE_DISALLOWED, str(parsed.job_type), None))
                 queue.extend(_share(job, siblings_of, SIBLING))
                 skipped += 1

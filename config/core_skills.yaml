@@ -1,0 +1,25 @@
+# Core skills (#412): what makes a career-site job worth scoring. The advert decides, never the title:
+# it goes on when it names at least ats_poll.min_core_skills DIFFERENT skills from this file.
+# Names are the skills registry's (config/skills_registry.yaml); every spelling the registry maps to one
+# ("AWS Glue" -> Glue, "k8s" -> Kubernetes) counts as that skill, once.
+# general: asked for in every kind of software job; counted only with ats_poll.core_general: true.
+data:
+  [Spark, PySpark, Spark SQL, Databricks, Snowflake, Airflow, Kafka, dbt, Hadoop, Hive, HDFS, Flink, BigQuery, Redshift, Glue,
+   Athena, EMR, Synapse, Azure Data Factory, Delta Lake, Apache Iceberg, Hudi, Lakehouse,
+   Data lake, Data warehousing, Data pipelines, ETL, Data modeling, Data ingestion, Data integration,
+   Data migration, Data quality, Data governance, Data processing, Data engineering, Apache NiFi, Informatica, Talend, SSIS, Dagster,
+   Prefect, Fivetran, Airbyte, Kinesis, Google Pub/Sub, Google Cloud Dataflow, Dataproc, Trino, Presto, Stream processing, Batch processing,
+   Big Data, Unity Catalog, ClickHouse, Teradata, Microsoft Fabric, AWS Step Functions, Parquet, Cassandra,
+   Workflow orchestration]
+devops:
+  [DevOps, DevSecOps, DataOps, MLOps, Docker, Kubernetes, Containerization, Container orchestration, Helm, Terraform, Ansible,
+   Jenkins, GitHub Actions, CI/CD, Argo CD, GitOps, Prometheus, Grafana, Infrastructure as Code,
+   CloudFormation, Pulumi, HashiCorp Packer, Puppet, Chef, OpenShift, Istio, Linux, SRE, Observability,
+   Monitoring, Alerting, Datadog, Splunk, ELK, CloudWatch, OpenTelemetry, SonarQube, HashiCorp Vault, Azure DevOps,
+   Deployment automation, Configuration management, Platform engineering, Shell scripting, Bash]
+cloud:
+  [AWS, Azure, GCP, Cloud computing, Cloud infrastructure, Cloud security, Cloud-native, Cloud migration,
+   Cloud architecture, EC2, S3, AWS Lambda, ECS, EKS, Google Kubernetes Engine, Azure Kubernetes Service, IAM, VPC, Serverless, RDS, DynamoDB,
+   CloudFront, SQS, SNS]
+general:
+  [Python, SQL]
