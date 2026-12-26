@@ -307,9 +307,9 @@ def test_a_question_inside_a_work_section_is_not_an_entry_box(facts) -> None:
 
 
 def test_phone_carries_its_digit_forms_and_join_in_days_is_notice(facts) -> None:
-    facts.values.update(phone="8129688626", phone_full="+91-8129-688-626", notice_days=15)
+    facts.values.update(phone="9876543210", phone_full="+91-9876-543-210", notice_days=15)
     d = _one(facts, "Your Mobile Number?", "text")
-    assert d["value"] == "+91-8129-688-626" and d["alts"][:2] == ["8129688626", "918129688626"]
+    assert d["value"] == "+91-9876-543-210" and d["alts"][:2] == ["9876543210", "919876543210"]
     assert _one(facts, "If Offered, in how many days you can join us ?", "text")["key"] == "notice_period"
 
 

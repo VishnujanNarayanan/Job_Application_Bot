@@ -55,6 +55,9 @@ SITES: dict[str, Site] = {
     # Workday (#343): Review's own "Submit"; then "Application Submitted" (or Candidate Home).
     "workday": Site("workday", SUBMIT, re.compile(GENERIC_SUCCESS.pattern + r"|application submitted|you.ve applied"
                                                   r"|successfully submitted|/userHome\b", re.I)),
+    # Oracle Recruiting (#408): "Thank you for your job application."
+    "oracle": Site("oracle", SUBMIT, re.compile(GENERIC_SUCCESS.pattern + r"|thank(s| you) for (submitting |confirming )?your job application"
+                                                r"|you applied on .{4,40} for", re.I)),
 }
 
 #: The job is gone: the site says so, or sends us to its list of openings.
@@ -130,6 +133,15 @@ def untested_workday(site: str, tested: list[str] | None, job_id: str, *urls: st
     if tested is None or kind(site) != "workday":
         return False
     return workday_board(job_id, *urls) not in {str(t).lower() for t in tested}
+
+
+def untested_oracle(site: str, tested: list[str] | None, *urls: str | None) -> bool:
+    """An Oracle company not yet practised with every answer read (``atsapply.oracle_tested``, by the
+    first part of its address: "fa-etvl-saasfaprod1"). No list: none is tested."""
+    if kind(site) != "oracle":
+        return False
+    host = next((m.group(1).lower() for u in urls if (m := re.match(r"https?://([\w-]+)\.[\w.-]*oraclecloud\.com/", u or "", re.I))), None)
+    return host not in {str(t).lower() for t in tested or []}
 
 
 def apply_url(site: str, job_id: str, job_url: str, job_url_direct: str | None = None) -> str:
