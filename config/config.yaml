@@ -246,6 +246,14 @@ ats_poll:
   # Re-poll interval by board tier: hot = sent a job in the last 7 days,
   # active = posted anything in 7 days, quiet = nothing.
   tier_hours: {hot: 1, active: 3, quiet: 12}
+  # Workday's own (operator, 2026-12-26): busy boards hourly, others every 4 hours, and once a
+  # day where nothing was posted in 7 days.
+  tier_hours_by_ats: {workday: {hot: 1, active: 4, quiet: 24}}
+  # In the ats-poll workflow Workday's lists are read by 4 machines at once, each its own share
+  # of the companies for this long, before the run (Workday agreed, operator 2026-12-26;
+  # src/scraper/shared_lists.py). Same pace and stop rules on each. Run by hand without --lists,
+  # the poll reads Workday itself, as before.
+  share_budget_minutes: 30
   # Recorded in ats_postings but not processed (remote tied to another
   # region). Remove to stop recording them.
   record_places: [remote_locked]
