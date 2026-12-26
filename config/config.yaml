@@ -246,6 +246,14 @@ ats_poll:
   # Re-poll interval by board tier: hot = sent a job in the last 7 days,
   # active = posted anything in 7 days, quiet = nothing.
   tier_hours: {hot: 1, active: 3, quiet: 12}
+  # Workday's own (operator, 2026-12-26): busy boards hourly, others every 4 hours, and once a
+  # day where nothing was posted in 7 days.
+  tier_hours_by_ats: {workday: {hot: 1, active: 4, quiet: 24}}
+  # In the ats-poll workflow Workday's lists are read by 4 machines at once, each its own share
+  # of the companies for this long, before the run (Workday agreed, operator 2026-12-26;
+  # src/scraper/shared_lists.py). Same pace and stop rules on each. Run by hand without --lists,
+  # the poll reads Workday itself, as before.
+  share_budget_minutes: 30
   # Recorded in ats_postings but not processed (remote tied to another
   # region). Remove to stop recording them.
   record_places: [remote_locked]
@@ -1173,7 +1181,8 @@ atsapply:
     nike.wd1, paloaltonetworks.wd5, paypal_site.wd1, philips.wd3, puma.wd502, pwc.wd3, roche.wd3,
     statestreet.wd1, synechron.wd1, syneoshealth.wd12, thehartford.wd5, thermofisher.wd5, vanguard.wd5,
     zillow.wd5,
-    amat.wd1, automationanywhere.wd5, chevron.wd5, cloudera.wd5, dxctechnology.wd1, ebay.wd5, procore.wd12, relx.wd3]
+    amat.wd1, automationanywhere.wd5, chevron.wd5, cloudera.wd5, dxctechnology.wd1, ebay.wd5, procore.wd12, relx.wd3,
+    athenahealth.wd1, lnw.wd5, rakuten.wd1, ttc.wd1]
   max_match_age_hours: 48   # only matches built this recently (older ones are taken as closed)
   idle_minutes: 5           # nothing to apply to: look again after this long
   ask_unknown: true         # a question with no saved answer: the job waits; asked on the questions bot

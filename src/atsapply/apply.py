@@ -883,9 +883,13 @@ def _sr_label(host, text: str, defs: dict[str, dict]) -> str:
     return label
 
 
-def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
+def smartrecruiters_questions(page, job_id: str, log=None, only: list[str] | None = None) -> list[dict]:
     """Read, match and fill SmartRecruiters' question components. Returns what must be asked on
-    Telegram (unknown questions, unsure answers), in the userscript's fallback / doubt shape."""
+    Telegram (unknown questions, unsure answers), in the userscript's fallback / doubt shape.
+    ``only``: these questions and no others, when an answer came in after the page was filled. The
+    rest hold their answers: filling them again spoilt right ones (Sutherland, 2026-12-26: Bachelor's
+    became "Higher Degree")."""
+    wanted = None if only is None else {_asked_as(q) for q in only}
     hosts = page.locator(_SR_HOSTS)
     defs = _sr_definition(page)
     found = []
@@ -899,7 +903,7 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
             if not text:
                 text = re.sub(r"^select\s+", "", h.get_attribute("aria-label") or "", flags=re.I).strip()
             text = _sr_label(h, text, defs)
-            if not text:
+            if not text or (wanted is not None and _asked_as(text) not in wanted):
                 continue
             required = h.get_attribute("required") is not None
             if tag == "spl-autocomplete":
@@ -949,7 +953,8 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
         if log:
             log.info("atsapply_smartrecruiters_question", question=f["label"][:80], value=str(value)[:60], filled=ok)
         if not ok:
-            asks.append({"question": f["label"], "answer": None, "type": f["type"], "options": f["options"][:20]})
+            asks.append({"question": f["label"], "answer": None, "type": f["type"], "options": f["options"][:20],
+                         "optional": not f["required"]})
         elif action == "review":
             asks.append({"question": f["label"], "answer": value if isinstance(value, list) else str(value), "type": f["type"],
                          "options": f["options"][:20], "doubt": True})
@@ -1430,6 +1435,8 @@ def _sr_pick(texts: list[str], value) -> int | None:
     # Then whole words, never letters: "male" is inside "female".
     for w in wants:
         ww = set(w.split())
+        if re.fullmatch(r"[\d ]+", w):
+            continue  # a bare number is not the band it is written in: "2" is in "0 to 2" and "2 to 4"
         for j, o in enumerate(opts):
             if ww and o and (ww <= set(o.split()) or set(o.split()) <= ww):
                 return j
@@ -1470,6 +1477,12 @@ def _sr_choose(page, box, items, j: int, text: str) -> bool:
     except Exception:  # noqa: BLE001
         pass
     page.keyboard.press("Escape")
+    try:  # the keyboard may have taken another option: a wrong answer never stays in the box
+        if box.input_value():
+            box.fill("")
+            box.press("Tab")
+    except Exception:  # noqa: BLE001
+        pass
     return False
 
 
@@ -1488,6 +1501,9 @@ def _sr_multi(page, host, value) -> bool:
             page.keyboard.press("Escape")
             ok = False
             continue
+        if any(norm(t) == norm(texts[j]) for t in _sr_tags(host)):
+            page.keyboard.press("Escape")  # chosen already: the list is a set of switches, a click takes it off
+            continue
         for force in (False, True):
             try:
                 items.nth(j).click(timeout=1500, force=force)
@@ -1503,11 +1519,13 @@ def _sr_multi(page, host, value) -> bool:
 
 #: The picks a multi-select shows: its chips (SPL-TAG) inside its shadow roots. Its plain text never
 #: holds them, so a pick that took was called failed (LinkedIn's "worked at LinkedIn or Microsoft?":
-#: "Not Applicable" picked, the job ended "a known answer didn't go in", 2026-12-23).
+#: "Not Applicable" picked, the job ended "a known answer didn't go in", 2026-12-23). A chip's words are
+#: its own text or, where the site gives it none, its label (Sutherland's skill lists, 2026-12-26: read
+#: as empty chips, every pick was called failed and three jobs were given up).
 _SR_TAGS_JS = """h => { const roots = [h]; if (h.shadowRoot) roots.push(h.shadowRoot); const out = [];
   for (let i = 0; i < roots.length; i++) for (const el of roots[i].querySelectorAll('*')) {
     if (el.shadowRoot) roots.push(el.shadowRoot);
-    if (el.tagName === 'SPL-TAG') out.push((el.textContent || '').replace(/\\s+/g, ' ').replace(/Remove[\\s\\S]*$/, '').trim()); }
+    if (el.tagName === 'SPL-TAG') out.push((el.textContent || '').replace(/\\s+/g, ' ').replace(/Remove[\\s\\S]*$/, '').trim() || (el.getAttribute('label') || '').trim()); }
   return out; }"""
 
 
@@ -1569,6 +1587,9 @@ def _sr_fill(page, host, f: dict, value, log=None) -> bool:
                 page.keyboard.press("Escape")
                 return why("no listed option matches the value" if texts else "the list never opened",
                            listed=[t[:40] for t in texts[:12]])
+            if _asked_as(box.input_value()) == _asked_as(texts[j]):
+                page.keyboard.press("Escape")  # in the box already: a click on the chosen option takes it off
+                return True
             return _sr_choose(page, box, items, j, texts[j]) or why("the option would not take", listed=[texts[j][:40]])
         box = host.locator("input, textarea").first
         box.click(timeout=3000)
@@ -2892,6 +2913,15 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
     return done
 
 
+def _without_optional(asks: list[dict], job_id: str, log) -> list[dict]:
+    """A box the site lets be empty and that won't take its answer never holds the application back
+    (Sutherland's skill lists: three jobs given up over them, 2026-12-26)."""
+    for d in asks:
+        if d.get("optional"):
+            log.info("atsapply_optional_left_empty", job_id=job_id, question=(d.get("question") or "")[:120])
+    return [d for d in asks if not d.get("optional")]
+
+
 def _holds(shown, want) -> bool:
     """A box shows this answer: the same words, or the site's longer form of it ("Pune" picked as
     "Pune, Maharashtra, India"); several picks, exactly those."""
@@ -3149,8 +3179,10 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 # The boxes asked about were seen already: looked at again, now with an answer
                 # (JLL 2026-12-18: answered, saved, and left empty). A question leaves the asks
                 # only once its box holds the answer.
+                again = {"only": [d.get("question") or "" for d in answered if "ai_answer" in d]} \
+                    if read_parts is smartrecruiters_questions else {}
                 stuck = put_answers(page, job_id, answered, lambda: [
-                    d for d in read_parts(page, job_id, log) if not d.get("doubt")] if read_parts else [], log)
+                    d for d in read_parts(page, job_id, log, **again) if not d.get("doubt")] if read_parts else [], log)
                 doubts = [d for d in doubts if not _is_essay(d)]
                 fallbacks = [d for d in page.evaluate("() => window.__jabFallbacks || []")
                              if (d.get("question") or "").strip()] if not read_parts \
@@ -3159,6 +3191,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                         if (d.get("question") or "").strip().lower() not in {(x.get("question") or "").strip().lower() for x in answered}] + stuck
             else:
                 asks = [d for d in asks if not d.get("doubt") or _is_essay(d)]
+        asks = _without_optional(asks, job_id, log)
         if asks and dry_run and os.environ.get("JAB_PRACTICE_THROUGH"):
             # A practice run that goes on to the last step (operator, 2026-12-25): every step's questions in one
             # run, not one step's per run. Placeholders stay in the site's saved application: never sent.

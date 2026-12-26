@@ -348,6 +348,21 @@ def _one_outside(a: str, b: str) -> bool:
     return bool(re.search(_OUTSIDE.pattern + r"( of| from)?( the)? " + re.escape(short) + r"\b", long)) and not _OUTSIDE.search(short)
 
 
+_PERCENT = re.compile(r"\s*(\d+(?:\.\d+)?)\s*%\s*")
+
+
+def _percent_band(real: list[str], value: float) -> str | None:
+    """The band a percentage falls in: "1%" is "0-25%", "Up to 25%". A bare "0%" or "25%" is no band."""
+    bands = [o for o in real if re.search(r"\d", o) and not re.fullmatch(r"\s*\d+(?:\.\d+)?\s*%?\s*", o)]
+    return _numeric_option([re.sub(r"\s*%", "", o) for o in bands], value) and next(
+        o for o in bands if _numeric_option([re.sub(r"\s*%", "", o)], value))
+
+
+def _range_end(option: str, cand: str) -> bool:
+    """A bare number against a range that only starts with it: "0%" is not "0-5%"."""
+    return bool(re.fullmatch(r"\d+", option) and re.fullmatch(r"\d+( \d+)+", cand))
+
+
 def pick_option(options: list[str], candidates: list[Any]) -> str | None:
     """The form's own option for an answer, or None. Never the nearest guess."""
     placeholders = _table()[2]
@@ -366,7 +381,11 @@ def pick_option(options: list[str], candidates: list[Any]) -> str | None:
         for o in real:
             if norm(o) == c:
                 return o
+        if (m := _PERCENT.fullmatch(str(cand))) and (hit := _percent_band(real, float(m.group(1)))):
+            return hit
         for o in real:
+            if _range_end(norm(o), c):
+                continue
             n = norm(o)
             # "No preference" / "No restrictions" are not a No: they never pick a bare "No".
             if n == "no" and _NOT_A_NO.match(c):
