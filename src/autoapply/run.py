@@ -448,6 +448,18 @@ def not_the_jobs_fault(detail: str | None) -> bool:
 MAX_ATTEMPTS = 3
 
 
+def answered_waiting(waiting: dict, tried: dict) -> tuple[list[dict], set[str]]:
+    """The waiting jobs whose every question is answered, and the ids :func:`retry_failed` leaves
+    alone: those jobs, and the ones still waiting. One that failed first and waits since was tried
+    again on every run, 5-6 times a day, with its question still open (2026-12-26)."""
+    from src.autoapply import questions
+
+    held = {j for j, w in waiting.items() if questions.unanswered(w["questions"])}
+    ready = [w["job"] for j, w in waiting.items()
+             if j not in held and (j not in tried or tried[j].get("status") in RETRY_STATUSES)]
+    return ready, held | {j["job_id"] for j in ready}
+
+
 def retry_failed(tried: dict, now: datetime) -> list[dict]:
     """Jobs a failure stopped, to try again: fewer than 3 tries, first tried under a day ago."""
     out = []
@@ -709,10 +721,9 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     save_state(state)
                     if rhythm.enabled(c):
                         deadline = rhythm.next_fresh_at(state, c)
-                ready_again = [w["job"] for j, w in waiting.items()
-                               if not questions.unanswered(w["questions"]) and j not in tried]
+                ready_again, held = answered_waiting(waiting, tried)
                 # Jobs a bot failure stopped (since fixed, often) are tried again: 3 tries, within a day.
-                retry = [] if dry else retry_failed(state.get("tried", {}), local)
+                retry = [] if dry else [j for j in retry_failed(state.get("tried", {}), local) if j["job_id"] not in held]
                 first = ready_again + retry
                 jobs = first + [j for j in jobs if j["job_id"] not in {r["job_id"] for r in first}
                                 and j["job_id"] not in waiting]
@@ -790,6 +801,9 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                         # Answered already, asked again: the answer didn't go in; never asked twice.
                         outcome.status = "error"
                         outcome.detail = "a known answer didn't go in: " + "; ".join(q[:80] for q in again[:3])
+                    if outcome.status == "waiting" and not any((a.get("question") or "").strip() for a in outcome.asks):
+                        # Nothing to ask: waiting would count as answered and try it for ever.
+                        outcome.status, outcome.detail = "error", "a question without its text couldn't be asked"
                     if outcome.status == "waiting":
                         # Unapplied until answered: not "tried", so a later run applies it.
                         qids = questions.ask(outcome.asks, job)

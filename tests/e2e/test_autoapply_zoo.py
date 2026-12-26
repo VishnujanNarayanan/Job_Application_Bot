@@ -229,3 +229,21 @@ def test_the_safety_reminder_is_found_in_one_call_among_hundreds_of_links(browse
     linkedin._through_interstitials(page)
     assert len(calls) == 1            # no reminder: one look, nothing clicked
     context.close()
+
+
+@pytest.mark.parametrize("confirms", [True, False])
+def test_a_dateless_entry_goes_though_the_click_cannot_get_through(browser, monkeypatch, confirms) -> None:  # noqa: F811
+    """A slow Edge gave up on the click, and LinkedIn's empty "From" was asked of the operator (2026-12-26)."""
+    monkeypatch.setattr(linkedin, "CLICK_MS", 300)
+    page = browser.new_page()
+    page.set_content("""<dialog open><div id="e"><label for="c">Company</label><input id="c" value="Unknown Labs">
+      <select><option>Month</option><option>June</option></select><button type="button" id="d">Delete experience</button></div></dialog>
+      <div style="position:fixed;inset:0;z-index:9"></div>
+      <script>d.onclick = () => { if (CONFIRMS) { const b = document.createElement('button'); b.textContent = 'Remove';
+        b.onclick = () => { e.remove(); b.remove(); }; document.body.append(b); } }</script>""".replace("CONFIRMS", str(confirms).lower()))
+    if not confirms:
+        page.set_default_timeout(500)
+        monkeypatch.setattr(linkedin, "_press", lambda b: b.evaluate("x => x.click()", timeout=500))
+    assert linkedin._remove_unknown_jobs(page, "j", structlog.get_logger()) == (1 if confirms else 0)
+    assert linkedin._dateless_left(linkedin._modal(page)) is not confirms  # left in: the step fails, nothing is asked
+    page.close()
