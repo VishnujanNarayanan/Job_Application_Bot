@@ -949,7 +949,8 @@ def smartrecruiters_questions(page, job_id: str, log=None) -> list[dict]:
         if log:
             log.info("atsapply_smartrecruiters_question", question=f["label"][:80], value=str(value)[:60], filled=ok)
         if not ok:
-            asks.append({"question": f["label"], "answer": None, "type": f["type"], "options": f["options"][:20]})
+            asks.append({"question": f["label"], "answer": None, "type": f["type"], "options": f["options"][:20],
+                         "optional": not f["required"]})
         elif action == "review":
             asks.append({"question": f["label"], "answer": value if isinstance(value, list) else str(value), "type": f["type"],
                          "options": f["options"][:20], "doubt": True})
@@ -1488,6 +1489,9 @@ def _sr_multi(page, host, value) -> bool:
             page.keyboard.press("Escape")
             ok = False
             continue
+        if any(norm(t) == norm(texts[j]) for t in _sr_tags(host)):
+            page.keyboard.press("Escape")  # chosen already: the list is a set of switches, a click takes it off
+            continue
         for force in (False, True):
             try:
                 items.nth(j).click(timeout=1500, force=force)
@@ -1503,11 +1507,13 @@ def _sr_multi(page, host, value) -> bool:
 
 #: The picks a multi-select shows: its chips (SPL-TAG) inside its shadow roots. Its plain text never
 #: holds them, so a pick that took was called failed (LinkedIn's "worked at LinkedIn or Microsoft?":
-#: "Not Applicable" picked, the job ended "a known answer didn't go in", 2026-12-23).
+#: "Not Applicable" picked, the job ended "a known answer didn't go in", 2026-12-23). A chip's words are
+#: its own text or, where the site gives it none, its label (Sutherland's skill lists, 2026-12-26: read
+#: as empty chips, every pick was called failed and three jobs were given up).
 _SR_TAGS_JS = """h => { const roots = [h]; if (h.shadowRoot) roots.push(h.shadowRoot); const out = [];
   for (let i = 0; i < roots.length; i++) for (const el of roots[i].querySelectorAll('*')) {
     if (el.shadowRoot) roots.push(el.shadowRoot);
-    if (el.tagName === 'SPL-TAG') out.push((el.textContent || '').replace(/\\s+/g, ' ').replace(/Remove[\\s\\S]*$/, '').trim()); }
+    if (el.tagName === 'SPL-TAG') out.push((el.textContent || '').replace(/\\s+/g, ' ').replace(/Remove[\\s\\S]*$/, '').trim() || (el.getAttribute('label') || '').trim()); }
   return out; }"""
 
 
@@ -2892,6 +2898,15 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
     return done
 
 
+def _without_optional(asks: list[dict], job_id: str, log) -> list[dict]:
+    """A box the site lets be empty and that won't take its answer never holds the application back
+    (Sutherland's skill lists: three jobs given up over them, 2026-12-26)."""
+    for d in asks:
+        if d.get("optional"):
+            log.info("atsapply_optional_left_empty", job_id=job_id, question=(d.get("question") or "")[:120])
+    return [d for d in asks if not d.get("optional")]
+
+
 def _holds(shown, want) -> bool:
     """A box shows this answer: the same words, or the site's longer form of it ("Pune" picked as
     "Pune, Maharashtra, India"); several picks, exactly those."""
@@ -3159,6 +3174,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                         if (d.get("question") or "").strip().lower() not in {(x.get("question") or "").strip().lower() for x in answered}] + stuck
             else:
                 asks = [d for d in asks if not d.get("doubt") or _is_essay(d)]
+        asks = _without_optional(asks, job_id, log)
         if asks and dry_run and os.environ.get("JAB_PRACTICE_THROUGH"):
             # A practice run that goes on to the last step (operator, 2026-12-25): every step's questions in one
             # run, not one step's per run. Placeholders stay in the site's saved application: never sent.
