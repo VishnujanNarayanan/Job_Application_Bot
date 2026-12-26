@@ -186,6 +186,7 @@ def test_a_wrong_answer_left_by_the_last_try_is_replaced(oracle) -> None:
     page, out = oracle("?draft", dry_run=True)
     assert out.status == "dry_run", out
     assert page.evaluate("() => window.works") == "No"
+    assert "Notice Period: 0 - 15 Days" in out.review_text
 
 
 def test_a_label_that_asks_nothing_takes_the_text_above_it(oracle) -> None:

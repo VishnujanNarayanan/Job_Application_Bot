@@ -374,6 +374,21 @@ def names(page) -> set[str]:
     return out
 
 
+#: Filled by the site from the address or the PIN code chosen: another choice here clears the others.
+_PLACES = re.compile(r"\b(country|city|town|state|district|province|region|county)\b", re.I)
+
+
+def _kept(g: dict) -> bool:
+    """A filled list or choice that is checked again: an earlier try's guess stayed in the site's saved
+    application (Goldman's PIN code, 2026-12-26)."""
+    return g["kind"] in ("list", "buttons") and g["required"] and not (_PLACES.search(g["label"]) and not re.search(r"\b(pin|zip|postal)\b|\?", g["label"], re.I))
+
+
+def _same(held: str, value) -> bool:
+    a, b = (re.sub(r"[^a-z0-9]+", " ", str(x).lower()).strip() for x in (held, value))
+    return a == b or (b.isdigit() and a.startswith(b)) or (a.isdigit() and b.startswith(a))
+
+
 def questions(page, job_id: str, forward, endpoint: str, pick, logger=None) -> list[dict]:
     """This step's fields one at a time in page order: read, answered, checked. The page is read again
     after each one, since an answer can reveal another. Returns what must be asked, with its options."""
@@ -387,7 +402,7 @@ def questions(page, job_id: str, forward, endpoint: str, pick, logger=None) -> l
             base = (g["group"], g["label"], g["kind"])
             seen[base] = seen.get(base, 0) + 1
             key = (*base, seen[base])
-            if g["label"] and not g["disabled"] and not g["value"] and key not in done:
+            if g["label"] and not g["disabled"] and key not in done and (not g["value"] or _kept(g)):
                 f = g
                 done.add(key)
                 break
@@ -402,8 +417,14 @@ def questions(page, job_id: str, forward, endpoint: str, pick, logger=None) -> l
                 time.sleep(0.2)
             d = _match(page, forward, endpoint, job_id, f)
             action, value = d.get("action"), d.get("value")
+            if held := f["value"]:  # the site's or an earlier try's answer: only a saved one replaces it
+                if action != "fill" or value in (None, "", []) or _same(held, value):
+                    continue
+                log.info("oracle_replaced", question=f["label"][:80])
             if action in ("fill", "review") and value not in (None, "", []):
                 ok = _fill(page, f, value, pick)
+                if held and not ok:
+                    ok = _fill(page, f, held, pick)
                 if not ok:  # a choice lost to a redraw: once more, by the row's new place
                     time.sleep(0.8)
                     f = next(({**g, "options": g["options"] or f["options"]} for g in page.evaluate(_ROWS_JS, False)
