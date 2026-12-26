@@ -1184,7 +1184,7 @@ atsapply:
     zillow.wd5,
     amat.wd1, automationanywhere.wd5, chevron.wd5, cloudera.wd5, dxctechnology.wd1, ebay.wd5, procore.wd12, relx.wd3,
     athenahealth.wd1, lnw.wd5, rakuten.wd1, ttc.wd1,
-    hp.wd5, invesco.wd1, micron.wd1, regeneron.wd1]
+    hp.wd5, invesco.wd1, micron.wd1, regeneron.wd1, walmart.wd504]
   max_match_age_hours: 48   # only matches built this recently (older ones are taken as closed)
   idle_minutes: 5           # nothing to apply to: look again after this long
   ask_unknown: true         # a question with no saved answer: the job waits; asked on the questions bot
