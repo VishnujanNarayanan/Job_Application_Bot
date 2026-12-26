@@ -76,7 +76,7 @@ def test_an_age_bracket_is_worked_out_from_the_birth_date(born, options, want) -
 INTEL = 'Please indicate your citizenship (please select "Citizen" under respective country, multiple citizenship selections can be applied).'
 
 
-@pytest.mark.parametrize("label", ["Citizenship Status", INTEL])
+@pytest.mark.parametrize("label", ["Citizenship Status", INTEL, "Please specify your Citizenship Status"])
 @pytest.mark.parametrize("options, want", [
     ([], "Citizen (India)"), (["Non Citizen (India)", "Citizen (India)"], "Citizen (India)"),
     (["Non Citizen (India)", "Citizen (Malaysia)"], None)])

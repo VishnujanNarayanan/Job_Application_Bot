@@ -899,7 +899,7 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "permit_fact"
     # "Citizenship Status" (Medline), "Please indicate your citizenship (please select "Citizen" under
     # respective country ...)" (Intel, 2026-12-24): Workday's own list, "Citizen (India)" / "Non Citizen (India)".
-    if re.fullmatch(r"(please (indicate|select|confirm) )?(your )?citizenship (status|please select citizen .*)", glab):
+    if re.fullmatch(r"(please (indicate|select|confirm|specify|provide|state|enter) )?(your )?citizenship (status|please select citizen .*)", glab):
         return "citizen_status_fact"
     # "Work Authorization Country" (Wipro): a country, not the yes/no "are you authorised" (2026-12-16).
     if re.fullmatch(r"(work |employment )?authori[sz]ation country|country of (work |employment )?authori[sz]ation", glab):
