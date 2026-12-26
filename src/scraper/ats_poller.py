@@ -31,7 +31,9 @@ is skipped for the run.
 
 Tiers: ``hot`` (a posting sent on in the last 7 days, or the measurement saw
 fitting jobs), ``active`` (anything posted in the last 7 days), ``quiet``
-(nothing). Each tier has its own interval (``ats_poll.tier_hours``).
+(nothing). Each tier has its own interval (``ats_poll.tier_hours``, and
+``tier_hours_by_ats`` for an ATS with its own). Workday's lists are read by
+several machines before the run (:mod:`src.scraper.shared_lists`).
 """
 
 from __future__ import annotations
@@ -108,6 +110,10 @@ class Lane:
         self.single = False
         # Requests made from a real browser page (``ats_poll.browser``, #343/#381).
         self.browser = False
+        # Workday: each board's India filter from an earlier run, and the ones found in this one
+        # (src/scraper/shared_lists.py). A known filter saves the board its first request.
+        self.filters: dict[str, dict] = {}
+        self.new_filters: dict[str, dict] = {}
         if get is None or post is None:
             session = requests.Session()
             session.headers["User-Agent"] = UA
@@ -254,11 +260,18 @@ class BoardResult:
 PRIORITY = {"hot": 0, "new": 1, "active": 2, "quiet": 3}
 
 
-def due_boards(session, now: datetime, atses) -> list[Board]:
-    """Boards to poll now, hot first, then by how long they have been due."""
-    from sqlalchemy import or_, select
+def due_boards(session, now: datetime, atses, *, pending: bool = False) -> list[Board]:
+    """Boards to poll now, hot first, then by how long they have been due.
+    ``pending``: also boards with a posting still waiting to be sent on, which
+    :func:`requeue_pending` makes due only once the run itself starts."""
+    from sqlalchemy import or_, select, tuple_
 
-    from src.state.models import AtsBoard
+    from src.state.models import AtsBoard, AtsPosting
+
+    due = [AtsBoard.next_poll_at.is_(None), AtsBoard.next_poll_at <= now]
+    if pending:
+        due.append(tuple_(AtsBoard.ats, AtsBoard.board_id).in_(
+            select(AtsPosting.ats, AtsPosting.board_id).where(AtsPosting.status == PENDING)))
 
     # Only the columns Board.of reads: whole rows were ~2.5 MB of transfer a
     # run, two thirds of it locations and jobs_url, which polling never uses.
@@ -267,7 +280,7 @@ def due_boards(session, now: datetime, atses) -> list[Board]:
                AtsBoard.polled_at, AtsBoard.fits_7d, AtsBoard.target_posted_7d, AtsBoard.tier,
                AtsBoard.poll_error, AtsBoard.etag, AtsBoard.list_fp)
         .where(AtsBoard.poll.is_(True), AtsBoard.ats.in_(list(atses)))
-        .where(or_(AtsBoard.next_poll_at.is_(None), AtsBoard.next_poll_at <= now))
+        .where(or_(*due))
         .order_by(AtsBoard.next_poll_at.asc().nullsfirst(), AtsBoard.polled_at.asc().nullsfirst())
     )
     boards = [Board.of(r) for r in rows]
@@ -342,17 +355,37 @@ def fetch_board(lane: Lane, board: Board, *, sr_max_pages: int = 30) -> BoardRes
 def _fetch_workday(lane: Lane, board: Board, res: BoardResult, *, max_pages: int) -> BoardResult:
     """Workday (#103): an unfiltered first page for the India facet ids, then
     the India-filtered pages. No India facet = no India postings (a complete,
-    empty list). POSTs carry no ETag, so every poll reads the list."""
+    empty list). POSTs carry no ETag, so every poll reads the list.
+
+    A filter known from an earlier run (``lane.filters``) saves the first
+    page. It is believed only when it lists something: an error or an empty
+    list reads the board from the start, so an old filter closes no job."""
     import json
 
     url = ats.list_url("workday", board.board_id)
+    known = (lane.filters.get(board.board_id) or {}).get("facets")
+    if known:
+        _workday_pages(lane, board, res, url, known, max_pages)
+        if res.postings and not res.error:
+            return res
+        res.postings, res.error, res.complete = [], None, True
     status, body, _ = lane.fetch(url, body=ats.workday_search())
     if status != 200:
         res.error = f"HTTP {status}"
         return res
-    facets = ats.workday_india_facets(json.loads(body))
+    data = json.loads(body)
+    facets = ats.workday_india_facets(data)
     if not facets:
         return res
+    if ats.workday_india_facets(data, country_only=True):
+        lane.new_filters[board.board_id] = {"facets": facets, "at": datetime.now(timezone.utc).isoformat()}
+    return _workday_pages(lane, board, res, url, facets, max_pages)
+
+
+def _workday_pages(lane: Lane, board: Board, res: BoardResult, url: str, facets: dict, max_pages: int) -> BoardResult:
+    """The India-filtered pages of a Workday board, into ``res``."""
+    import json
+
     offset, total = 0, None
     for _page in range(max_pages):
         status, body, _ = lane.fetch(url, body=ats.workday_search(offset, facets))
@@ -869,10 +902,13 @@ class Ledger:
     boards' schedules in bulk.
     """
 
-    def __init__(self, now: datetime, known: dict | None = None, tier_hours: dict | None = None):
+    def __init__(self, now: datetime, known: dict | None = None, tier_hours: dict | None = None,
+                 by_ats: dict[str, dict] | None = None):
         self.now = now
         self.known: dict[tuple[str, str], dict[str, Known]] = known or {}
         self.hours = {**TIER_HOURS, **(tier_hours or {})}
+        # An ATS with intervals of its own (``ats_poll.tier_hours_by_ats``).
+        self.hours_by_ats = {name: {**self.hours, **own} for name, own in (by_ats or {}).items()}
         # Boards whose list is unchanged: only their PENDING rows are in
         # ``known``; ``summary`` holds (newest unskipped first_seen_at, newest
         # open posted_at) for the tier.
@@ -885,7 +921,8 @@ class Ledger:
         self._sent: set[tuple[str, str]] = set()
 
     @classmethod
-    def load(cls, session, items: list, now: datetime, tier_hours: dict | None = None) -> "Ledger":
+    def load(cls, session, items: list, now: datetime, tier_hours: dict | None = None,
+             by_ats: dict[str, dict] | None = None) -> "Ledger":
         """Load what :meth:`record` needs. ``items`` are the fetched
         :class:`BoardResult` (or plain boards, all loaded in full).
 
@@ -922,7 +959,7 @@ class Ledger:
                            func.max(AtsPosting.posted_at).filter(AtsPosting.closed_at.is_(None)))
                     .where(where).group_by(AtsPosting.ats, AtsPosting.board_id)):
                 summary[(a, b)] = (sent, posted)
-        ledger = cls(now, known, tier_hours)
+        ledger = cls(now, known, tier_hours, by_ats)
         ledger.unchanged, ledger.summary = same, summary
         return ledger
 
@@ -1069,7 +1106,8 @@ class Ledger:
             tier = self.tier(res)
             # A few minutes early, so a board due hourly is not pushed past
             # the next run by the minutes this one took.
-            due = self.now + timedelta(hours=float(self.hours[tier])) - timedelta(minutes=10)
+            hours = self.hours_by_ats.get(res.board.ats, self.hours)[tier]
+            due = self.now + timedelta(hours=float(hours)) - timedelta(minutes=10)
         # A new ETag only from a list read in full; otherwise the old one.
         # An empty list held open keeps the old one, so the next poll reads
         # the list again rather than getting a 304 for the empty one.

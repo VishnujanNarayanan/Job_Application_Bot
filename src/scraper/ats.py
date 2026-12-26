@@ -297,11 +297,12 @@ def workday_search(offset: int = 0, facets: dict | None = None) -> dict:
     return {"appliedFacets": facets or {}, "limit": WORKDAY_PAGE, "offset": offset, "searchText": ""}
 
 
-def workday_india_facets(data: dict) -> dict[str, list[str]]:
+def workday_india_facets(data: dict, *, country_only: bool = False) -> dict[str, list[str]]:
     """{facet parameter: [ids]} that select India, from a search response.
     A country-level value ("India") is used when there is one; otherwise every
     site whose name is in India ("India, Bengaluru", "Pune"). Empty = the
-    board has no India postings."""
+    board has no India postings. ``country_only`` leaves the sites out: a
+    country's id stays the same, while the list of sites grows."""
     countries: dict[str, list[str]] = {}
     sites: dict[str, list[str]] = {}
 
@@ -325,6 +326,8 @@ def workday_india_facets(data: dict) -> dict[str, list[str]]:
         # One country facet is enough; several would AND together.
         param = next(iter(countries))
         return {param: countries[param]}
+    if country_only:
+        return {}
     if sites:
         param = max(sites, key=lambda k: len(sites[k]))
         return {param: sites[param]}
