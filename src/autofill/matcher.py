@@ -2390,6 +2390,9 @@ def _true_source(options: list[str], wanted: list[Any]) -> str | None:
     return None
 
 
+_BACHELOR = re.compile(r"bachelor|under ?grad|\bb ?(tech|eng?|e)\b|engineering graduate")
+
+
 def _own_degree(wanted: list[Any], options: list[str]) -> tuple[list[Any], list[str]]:
     """A plain "Bachelor" is never a degree in another subject: a B.Tech was sent as "Bachelor of Music"
     (Vanguard, 2026-12-25). With no plain one listed, the nearest true kind, then "Other"."""
@@ -2397,6 +2400,12 @@ def _own_degree(wanted: list[Any], options: list[str]) -> tuple[list[Any], list[
     if any(re.search(r"\bbachelor|\bb ?tech\b", norm(str(w))) for w in wanted):
         plain = [w for w in wanted if norm(str(w)) in ("bachelor", "bachelors", "bachelor s", "undergraduate")]
         named = [w for w in wanted if w not in plain]
+        # India's words for it: "Graduation" beside "Post Graduation" (KPMG, 2026-12-26: "Others" was picked).
+        if not any("bachelor" in norm(o) for o in options):
+            named = [*named, *[o for o in options if norm(o) in ("graduation", "graduate", "under graduation", "ug")]]
+        else:  # one word of the degree's name is not the degree: "Specialization", then "Technology", were
+            # picked beside "Bachelor's" (Cummins, 2026-12-26); a bare "Graduate" there is the one after it.
+            options = [o for o in options if _BACHELOR.search(norm(o))]
         plain_listed = [o for o in options if "bachelor" in norm(o) and not re.search(r"\bbachelors?( s)?( degree)? (of|in)\b", norm(o))]
         wanted = [*named, *plain_listed[:1], *[o for o in options if re.search(r"\bbachelors?( s)?( degree)? (of|in) (computer |information )?science\b", norm(o))][:1], *plain, *[o for o in options if norm(o) in ("other", "others", "other not listed", "not listed")][:1]]
     return wanted, options
@@ -2440,6 +2449,8 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
         wanted, options = _closest_words(wanted, options, decision.get("question") or "", facts)
         if key == "degree":
             wanted, options = _own_degree(wanted, options)
+        if key == "field_of_study" and wanted:  # a list's own spelling of it (Cummins: "Computer Sciences")
+            wanted = [*wanted, *(f"{wanted[-1]}{more}" for more in ("s", " and Engineering", " & Engineering"))]
         pick = _true_source(options, wanted) if key == "how_heard" else pick_option(options, wanted)
         if pick is None and key == "years_experience" and {norm(o) for o in options} <= {"yes", "no"}:
             # "How many years of X?" offered only Yes / No (Graphient): the form means "any
