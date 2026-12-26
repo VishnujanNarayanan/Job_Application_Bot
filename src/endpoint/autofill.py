@@ -69,7 +69,8 @@ class FormField(BaseModel):
     group: str = Field("", max_length=200)
     field_id: str = Field("", max_length=200)
     type: str = Field("", max_length=40)
-    options: list[str] = Field(default_factory=list, max_length=400)
+    #: Kotak lists over 400 languages and 500 schools (2026-12-26): refused whole at 400.
+    options: list[str] = Field(default_factory=list, max_length=2000)
     required: bool = False
     #: The questions just above it on the page.
     before: list[str] = Field(default_factory=list, max_length=5)
@@ -96,7 +97,8 @@ Value = str | list[str] | bool | None
 class SubmittedField(BaseModel):
     question: str = Field("", max_length=20000)
     type: str = Field("", max_length=40)
-    options: list[str] = Field(default_factory=list, max_length=400)
+    #: Kotak lists over 400 languages and 500 schools (2026-12-26): refused whole at 400.
+    options: list[str] = Field(default_factory=list, max_length=2000)
     #: What the field holds at submit, and what the autofill put there (None: nothing).
     value: Value = None
     filled: Value = None

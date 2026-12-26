@@ -2646,7 +2646,7 @@ _ABILITY_BOX = re.compile(_ABILITY + r"((,| and| or| &)? " + _ABILITY + r")*"
                           r"( (skills?|level|proficiency|ability))?")
 _LEVEL_BOX = re.compile(r"overall( (level|proficiency|rating))?|proficiency( level)?|fluency( level)?|language level")
 _LANGUAGE_SCALE = re.compile(r"\b(a1|a2|b1|b2|c1|c2|native|mother tongue|fluent|bilingual)\b", re.I)
-_ANY_SCALE = re.compile(r"\b(beginner|basic|elementary|intermediate|advanced|proficient|fluent|native)\b", re.I)
+_ANY_SCALE = re.compile(r"\b(beginner|basic|elementary|intermediate|advanced|proficient|fluent|native|fair|good|excellent|poor)\b", re.I)
 
 
 def _language_question(f: dict[str, Any]) -> dict[str, Any]:
