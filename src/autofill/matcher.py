@@ -550,10 +550,21 @@ def digits_only(f: dict[str, Any]) -> bool:
     return (f.get("type") or "") == "number" or "numeric" in f"{f.get('id') or ''} {f.get('name') or ''}".lower()
 
 
+_BARE_COMMENTS = re.compile(r"(additional |other |any |further )*(comments?|remarks?|notes?)")
+
+
+def _asks_nothing(f: dict[str, Any]) -> bool:
+    """An optional box that only says "Comments": the questions around it are not its question (Photon's got
+    "Yes" from the block it stands in, 2026-12-27). One whose own text asks something is still answered."""
+    around = f.get("context") or ""
+    return not f.get("required") and bool(_BARE_COMMENTS.fullmatch(norm(f.get("label") or ""))) \
+        and not around.strip().endswith("?")
+
+
 def question_text(f: dict[str, Any]) -> str:
     """What the field asks, as a person would read it."""
     label = (f.get("label") or "").strip()
-    if is_generic(label):
+    if is_generic(label) and not _asks_nothing(f):
         label = (f.get("context") or "").strip()
     return re.sub(r"\s+", " ", label.replace("*", " ")).strip()[:300]
 
@@ -1018,9 +1029,7 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     texts = [f.get("label") or ""]
     if is_generic(texts[0]):
         texts = [f.get("context") or ""]
-        # An optional "Comments" box asks nothing: the headings around it are not its question
-        # (Photon's got "Yes, I'm open to relocating.", 2026-12-27).
-        if _BARE_COMMENTS.fullmatch(norm(f.get("label") or "")) and not f.get("required") and "?" not in texts[0]:
+        if _asks_nothing(f):
             return None
     for t in texts:
         key, _ = _match_spec(norm(t), extra)
@@ -1900,9 +1909,6 @@ _NOT_SKILL = re.compile(
     r"currently employed|worked (for|at|with) (us|this company)|previously (worked|employed)|employee of|"
     r"non compete|offer|interviewed|applied|in the past|ever (worked|been)|formerly|former|"
     r"worked (with|for|at) [a-z0-9 ]{1,40} before)\b")
-
-
-_BARE_COMMENTS = re.compile(r"(additional |other |any |further )*(comments?|remarks?|notes?)")
 
 
 def _experience_unit(question: str) -> str:

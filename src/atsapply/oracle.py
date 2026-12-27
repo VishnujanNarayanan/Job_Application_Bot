@@ -553,7 +553,9 @@ _ENTRY_OPTIONAL = re.compile(r"^(job title|major|field of study|school( name)?|(
 def misread(kind: str, said: str, name: str) -> bool:
     """An entry the site made from the resume that is not as the resume says: the operator's job with no title
     or dates (Pearson), or the degree once more under the school's initials (Photon: "UPES", another end date)."""
-    said = re.sub(r"\s+", " ", said)
+    said = re.sub(r"\s+", " ", said).strip()
+    if kind == "license":  # no name, and the date it was given read as its last day (Photon)
+        return bool(re.match(r"other certification\W*(valid through|$)", said, re.I))
     if name.lower() in said.lower():
         return bool(re.search(r"\bunnamed\b", said, re.I) or kind == "experience" and re.search(r"no date provided", said, re.I))
     initials = "".join(w[0] for w in re.findall(r"[A-Za-z]+", name) if w.lower() not in ("of", "and", "the", "for")).upper()
@@ -561,7 +563,7 @@ def misread(kind: str, said: str, name: str) -> bool:
 
 
 def _drop_misread(page, block, kind: str, name: str) -> None:
-    for _ in range(4):
+    for _ in range(12):
         tiles = block.locator(_TILE)
         bad = next((tiles.nth(i) for i in range(tiles.count()) if misread(kind, tiles.nth(i).text_content() or "", name)), None)
         if bad is None:
@@ -580,6 +582,9 @@ def entries(page, job_id: str, forward, endpoint: str, pick) -> list[str]:
     """The operator's job and degree, where the site has a history to fill (KPMG has them declare it is
     complete). One already listed is left. Returns what a required box of an entry had no answer for."""
     left: list[str] = []
+    licences = _button(page, re.compile(r"^\s*add (license|certifi\w+)\s*$", re.I))
+    if licences is not None:
+        _drop_misread(page, licences.locator("xpath=ancestor::*[contains(@class,'apply-flow-block--')][1]"), "license", "")
     for kind, group, of in (("experience", "Work Experience 1", "Employer Name"), ("education", "Education 1", "School Name"), ("language", "Languages 1", "")):
         add = _button(page, re.compile(rf"^\s*add {kind}\s*$", re.I))
         if add is None:

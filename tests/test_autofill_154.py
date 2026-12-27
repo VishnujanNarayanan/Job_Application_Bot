@@ -91,6 +91,7 @@ def test_profile_facts(facts: Facts) -> None:
 @pytest.mark.parametrize("field", [
     {"label": "Relocation Reason"}, {"label": "Length of Willing to Relocate"},
     {"label": "Comments", "context": "Willing to Relocate Relocation Reason"},
+    {"label": "Comments", "type": "textarea", "context": "What is your notice period? No Yes Willing to Relocate No Yes Minimum Pay"},
     {"label": "Do you have military experience?", "options": ["Yes", "No"], "required": True},
 ])
 def test_what_is_only_near_a_yes_question_is_not_answered_yes(facts: Facts, field) -> None:

@@ -14,6 +14,8 @@ SCHOOL = "University of Applied Data and Engineering Studies"
     ("experience", "Unnamed Job Title Other Co", "Acme", False),   # not the operator's job: left
     ("education", "Computer Science UADES Pune 12/2025", SCHOOL, True),   # Photon
     ("education", f"Computer Science {SCHOOL} (UADES) From No date provided to No date provided", SCHOOL, False),
+    ("license", " Other Certification  Valid Through 10/01/2026", "", True),
+    ("license", "AWS Cloud Practitioner Valid Through 10/01/2028", "", False),
     ("education", "Class XII Some School 2021", SCHOOL, False),
 ])
 def test_an_entry_the_site_misread(kind, said, name, bad):
