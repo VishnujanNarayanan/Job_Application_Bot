@@ -3320,6 +3320,8 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             submit, nxt = wd_footer(page, site)
             if submit is not None:
                 break
+        if oracle:  # one with "Next" is not the last, whatever else on it says Submit (Pearson)
+            nxt = find_next(page)
         # A SuccessFactors step with "Next" is not the last: no waiting for a Submit it doesn't have.
         submit = wait_for_button(page, site.submit) if nxt is None else None
         if submit is not None:
@@ -3419,18 +3421,31 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
     if not dry_run and is_practice_only(job_id):  # asked again right before the press
         return Outcome("skipped", "a practice run left placeholders in this application")
     if dry_run:
-        submit.scroll_into_view_if_needed()
+        _drawn(page, lambda: submit.scroll_into_view_if_needed(timeout=10000))
         return Outcome("dry_run", "filled; stopped before Submit", _shot(page, job_id, "ready-to-submit"),
                        review=review, review_text=review_text)
     first = _deep_text(page)
     before, said_before, code_before = page.url, bool(site.success.search(first)), bool(sites.EMAIL_CODE.search(first))
-    submit.click()
+    _drawn(page, lambda: submit.click(timeout=15000))
     log.info("atsapply_submitted", job_id=job_id)
     try:
         return _after_submit(page, job, site, before, said_before, code_before, review, review_text)
     except Exception as exc:  # noqa: BLE001 - it may have gone through: never retried (no double application)
         return Outcome("unconfirmed", f"pressed Submit, then: {str(exc)[:150]}", _shot(page, job_id, "unconfirmed"),
                        review=review, review_text=review_text)
+
+
+def _drawn(page, act) -> None:
+    """``act`` on Submit. An Edge that has stopped drawing the page (minimised, covered) never shows a button
+    as still: brought up, and once more (Pearson, 2026-12-27). Never again once the press has begun."""
+    try:
+        act()
+    except Exception as exc:  # noqa: BLE001 - only the wait before the press is tried again
+        said = str(exc)
+        if "to be" not in said or "stable" not in said or "performing click" in said or "click action done" in said:
+            raise
+        page.bring_to_front()
+        act()
 
 
 def _after_submit(page, job: dict, site: sites.Site, before: str, said_before: bool, code_before: bool,

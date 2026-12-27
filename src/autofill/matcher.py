@@ -1018,6 +1018,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     texts = [f.get("label") or ""]
     if is_generic(texts[0]):
         texts = [f.get("context") or ""]
+        # An optional "Comments" box asks nothing: the headings around it are not its question
+        # (Photon's got "Yes, I'm open to relocating.", 2026-12-27).
+        if _BARE_COMMENTS.fullmatch(norm(f.get("label") or "")) and not f.get("required") and "?" not in texts[0]:
+            return None
     for t in texts:
         key, _ = _match_spec(norm(t), extra)
         # "At your current employer, are you working on a project with Accenture?": a yes/no
@@ -1891,11 +1895,14 @@ _SKILL_YES = re.compile(
     r"familiar|proficient|skilled|comfortable|experienced|certified|knowledgeable)\b")
 _SKILL_WORDS = re.compile(r"\b(experience|experienced|knowledge|proficiency|proficient|expertise|hands on|familiarity|exposure)\b")
 _NOT_SKILL = re.compile(
-    r"\b(sponsor\w*|visa|relocat\w*|criminal|convicted|felony|relative\w*|related to|disabilit\w*|veteran|"
+    r"\b(sponsor\w*|visa|relocat\w*|criminal|convicted|felony|relative\w*|related to|disabilit\w*|veteran|military|armed forces|"
     r"notice period|serving (your |the )?notice|relieved|graduat\w*|degree|backlog\w*|bond|night shift|shift|travel|age|gender|"
     r"currently employed|worked (for|at|with) (us|this company)|previously (worked|employed)|employee of|"
     r"non compete|offer|interviewed|applied|in the past|ever (worked|been)|formerly|former|"
     r"worked (with|for|at) [a-z0-9 ]{1,40} before)\b")
+
+
+_BARE_COMMENTS = re.compile(r"(additional |other |any |further )*(comments?|remarks?|notes?)")
 
 
 def _experience_unit(question: str) -> str:

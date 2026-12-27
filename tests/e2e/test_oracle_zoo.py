@@ -66,6 +66,14 @@ def test_a_new_email_goes_straight_to_the_form_and_every_kind_of_field_is_filled
     assert oracle.board.asked == []
 
 
+def test_lists_built_as_grids_are_read_too(oracle) -> None:
+    """Pearson, 2026-12-27: no row was found, so the city, PIN code and school stayed empty."""
+    page, out = oracle("?grid")
+    assert out.status == "applied", out
+    second = dict(page.evaluate("() => window.sent[1]"))
+    assert second["Notice Period"] == "0 - 15 Days" and second["Willing to Relocate"] == "Yes"
+
+
 @pytest.mark.parametrize("pin", ["six", "one"])
 def test_a_known_email_is_asked_for_the_code(oracle, pin) -> None:
     oracle.board.codes = ["246810"]

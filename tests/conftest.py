@@ -86,6 +86,12 @@ def _isolated_status_queue(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_confirmed_rules(tmp_path, monkeypatch):
+    """Rules the operator confirmed on this machine don't change what a test expects."""
+    monkeypatch.setattr("src.autofill.facts.CONFIRMED_PATH", tmp_path / "ats_confirmed.yaml")
+
+
+@pytest.fixture(autouse=True)
 def _no_question_drafts(monkeypatch):
     """No test asks an LLM for a suggested answer (#330) unless it switches drafts back on."""
     from src.autoapply import questions

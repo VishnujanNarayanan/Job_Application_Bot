@@ -11,8 +11,8 @@ function select(box, options) {  // opens on the box, listed only while open; th
   const own = box.id + '-listbox'; box.setAttribute('aria-controls', own); box.setAttribute('aria-expanded', 'false');
   let kept = box.value; const shut = () => { document.getElementById(own)?.remove(); box.setAttribute('aria-expanded', 'false'); box.value = kept; };
   const open = (typed) => { document.getElementById(own)?.remove(); box.setAttribute('aria-expanded', 'true');
-    const l = el(`<div role="listbox" id="${own}" class="cx-select__list"></div>`);
-    options.filter((o) => !typed || o.toLowerCase().includes(typed.toLowerCase())).forEach((o) => { const r = el(`<div role="option"><span class="cx-select__list-item--content">${o}</span></div>`);
+    const l = el(`<div role="${q.has('grid') ? 'grid' : 'listbox'}" id="${own}" class="cx-select__list"></div>`);
+    options.filter((o) => !typed || o.toLowerCase().includes(typed.toLowerCase())).forEach((o) => { const r = el(q.has('grid') ? `<div role="row"><div role="gridcell"><span class="cx-select__list-item--content">${o}</span></div></div>` : `<div role="option"><span class="cx-select__list-item--content">${o}</span></div>`);
       r.onmousedown = (e) => e.preventDefault(); r.onclick = (e) => { if (e.isTrusted) { kept = o; } shut(); }; l.append(r); });
     box.parentElement.append(l); };
   box.addEventListener('click', () => { if (box.getAttribute('aria-expanded') !== 'true') setTimeout(open, 80); });

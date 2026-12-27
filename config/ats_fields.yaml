@@ -109,7 +109,7 @@ fields:
   willing_to_relocate:
     asks: ["willing to relocate", "open to relocation", "open to relocating", "relocate", "relocation",
            "willing to move", "comfortable relocating"]
-    not: ["assistance", "package", "support", "allowance"]
+    not: ["assistance", "package", "support", "allowance", "reason", "length of"]
 
   # --- you -------------------------------------------------------------------
   prefix:

@@ -247,7 +247,7 @@ def _options(page, box, wait_s: float = 4) -> list[str]:
         end = time.monotonic() + wait_s / 2
         while time.monotonic() < end:
             rows = [re.sub(r"\s+", " ", t).strip() for t in _listed(page, box).all_inner_texts()]
-            if rows:
+            if any(rows):  # rows drawn before their words are not read yet (American Express' degrees)
                 return rows
             time.sleep(0.25)
     return []
@@ -255,7 +255,9 @@ def _options(page, box, wait_s: float = 4) -> list[str]:
 
 def _listed(page, box):
     own = box.get_attribute("aria-controls") or ""
-    return page.locator(f"[id='{own}'] [role=option]" if own else "[role=listbox]:visible [role=option]")
+    if own:  # Pearson's lists are grids of one cell a row
+        return page.locator(f"[id='{own}'] [role=option], [id='{own}'][role=grid] [role=gridcell]")
+    return page.locator("[role=listbox]:visible [role=option], .cx-select__list[role=grid]:visible [role=gridcell]")
 
 
 def _pick(page, box, text: str) -> bool:
@@ -622,7 +624,7 @@ def _entry(page, job_id: str, forward, endpoint: str, pick, group: str) -> list[
                 ok = bool(box.input_value())
             else:
                 ok = _fill(page, f, value, pick, own=True)
-        log.info("oracle_field", question=f"{group}: {f['label']}"[:80], kind=f["kind"], value=str(value)[:60], filled=ok, action=d.get("action"), **({} if ok or f["kind"] != "list" else {"options": f["options"][:40]}))
+        log.info("oracle_field", question=f"{group}: {f['label']}"[:80], kind=f["kind"], value=str(value)[:60], filled=ok, action=d.get("action"), **({} if ok or f["kind"] == "text" else {"options": f["options"][:40]}))
         if f["required"] and not ok:
             missing.append(f"{group}: {f['label']}")
     return missing
