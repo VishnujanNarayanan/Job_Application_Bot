@@ -683,7 +683,12 @@ class Hand:
         self.p.quiet(15000)
         for _ in range(8):  # some ask for a yes to the privacy notice first, in a window over the form
             if yes := self.p.js(f, "S => S.consent()"):
-                self.p.click(f, yes)
+                for x in yes["off"]:
+                    self.p.click(f, x)
+                    self.p.nap(150)
+                if any(self.p.handle(f, x).is_checked() for x in yes["off"]):
+                    raise No("unknown")  # it would sign up for something nobody asked for
+                self.p.click(f, yes["yes"])
                 self.p.nap(300)
                 self.p.quiet(15000)
                 break

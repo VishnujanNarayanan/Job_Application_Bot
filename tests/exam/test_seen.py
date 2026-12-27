@@ -386,3 +386,15 @@ def test_a_drawn_tick_without_a_label(page):
     f.page()
     assert page.evaluate("c.checked") and [r["filled"] for r in f.rows] == [True]
     f.close()
+
+
+@pytest.mark.parametrize("must,sticks,done", [("", "", True), (" required", "", False), ("", " onclick='return false'", False)])
+def test_a_ticked_offer_in_the_privacy_window_is_cleared_first(page, tmp_path, must, sticks, done):
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content((WINDOW % f"By clicking you consent to the Privacy Policy.</p><label><input type=checkbox id=o checked{must}{sticks.replace(chr(39), chr(34))}>I agree to receiving job recommendations by email</label><p>").replace("window.yes = 1", "window.yes = 1; window.offer = o.checked"))
+    f = Form(page, lambda *a: None, upload=str(cv))
+    f.page()
+    assert [r["filled"] for r in f.rows if r["kind"] == "file"] == [done] and bool(page.evaluate("window.yes")) == done and not page.evaluate("window.offer")
+    f.close()
