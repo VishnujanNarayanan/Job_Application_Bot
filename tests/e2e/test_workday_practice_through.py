@@ -23,6 +23,7 @@ document.querySelector('button').onclick = (ev) => {
 </script>"""
 
 
+@pytest.mark.slow_s(200)
 def test_every_steps_questions_in_one_run(board, monkeypatch, tmp_path) -> None:  # noqa: F811
     monkeypatch.setattr(A, "PRACTICE_ONLY", tmp_path / "practice_only.txt")
     from src.autoapply import drafts

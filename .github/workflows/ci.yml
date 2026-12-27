@@ -69,13 +69,13 @@ jobs:
   # with made-up data in tests/e2e/zoo, filled by the real userscript in a
   # headless Chromium. A change that breaks a design that used to fill fails here,
   # before it is merged. The main job skips these (no Playwright there).
-  # In 4 parts at once, as the suite is: one machine took 29 minutes.
+  # In 10 parts at once, dealt out test by test: one machine takes 45 minutes.
   form-zoo-part:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -105,10 +105,10 @@ jobs:
             python -m playwright install chromium --only-shell --with-deps
           fi
 
-      - name: Run the form zoo (part ${{ matrix.part }} of 4)
+      - name: Run the form zoo (part ${{ matrix.part }} of 10)
         env:
           DATABASE_URL: "postgresql://ci:ci@localhost:5432/ci"
-          TEST_SHARDS: "4"
+          TEST_SHARDS: "10"
           TEST_SHARD: ${{ matrix.part }}
         run: |
           source .venv/bin/activate
