@@ -164,6 +164,7 @@ def fixed() -> list[dict]:
     one("text: several lines", F, {"w": "text", "kind": "area", "max": "500"}, "Why do you want this job?", say)
     one("text: email", F, {"w": "text", "kind": "email"}, "Email", "asha.rao@example.com")
     one("text: phone with its own format", F, {"w": "text", "kind": "masked"}, "Phone", "9876543210")
+    one("text: phone that refuses the country's code", F, {"w": "text", "kind": "tel", "valid": r"^\d{10}$", "short": "9876543210"}, "Phone", "+91 9876543210", "9876543210")
     one("text: number", F, {"w": "text", "kind": "number"}, "Expected salary per year", "1200000")
     one("text: wrong answer already there", F, {"w": "text", "kind": "plain", "start": "Asha Raoo Resume"}, "Full name", "Asha Rao")
     one("text: right answer already there", F, {"w": "text", "kind": "plain", "start": "Asha Rao"}, "Full name", "Asha Rao")

@@ -82,6 +82,7 @@ def reference(page, answers, know, fault: str | None = None) -> dict:
         n, e = c["name"], el(c["name"])
         if f("leave") and c.get("start") or f("nothing"): return
         if f("novalue", "events"): return e.evaluate("(e,[v,ev])=>{'value' in e?e.value=v:e.textContent=v;if(ev)e.dispatchEvent(new Event('change',{bubbles:true}))}", [want, f("events")])
+        want = c.get("short") or want
         if f("cut"): want = want[:20]
         if f("line"): want = want.replace("\n", " ")
         if c.get("start") == want: return

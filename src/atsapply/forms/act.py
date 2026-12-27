@@ -292,7 +292,7 @@ class Hand:
             self.p.key("Tab")
         self.p.nap(200)
         now = self.facts(self.again(b))
-        if not now or now["invalid"]:
+        if not now:  # an error shown here may be about its neighbour: a code beside a number still missing
             return False
         if self.shows(now, want, was) and not self.shows({"value": was.get("value", ""), "shown": was.get("shown", [])}, want, was):
             return True  # it did not say so before the pick, and does now
@@ -667,7 +667,13 @@ class Hand:
             elif k == "list" or b.get("readonly"):
                 self.pick(b, str(want))
             else:
-                self.text(b, str(want))
+                bare = re.match(r"\+\d{1,3}[\s-]+(\d.*)$", str(want))
+                try:
+                    self.text(b, str(want))
+                except No as x:
+                    if not (bare and str(x) in ("refused", "no-option", "unknown")):
+                        raise
+                    self.text(self.again(b), re.sub(r"\D", "", bare[1]))  # it wants the number without the country's code
             return ""
         except No as x:
             return str(x)

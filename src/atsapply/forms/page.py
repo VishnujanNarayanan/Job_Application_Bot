@@ -10,8 +10,8 @@ _CHALLENGE = re.compile(r"recaptcha|hcaptcha|turnstile|challenges\.cloudflare|ar
 
 
 def norm(text) -> str:
-    """Case, spaces and the kinds of quotes and dashes aside, nothing else: what makes two texts the same."""
-    s = str(text if text is not None else "").replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    """Case, spaces, little pictures and the kinds of quotes and dashes aside, nothing else: what makes two texts the same."""
+    s = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200B-\u200F]", "", str(text if text is not None else "")).replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
     return re.sub(r"\s+", " ", re.sub(r"[‐‑‒–—]", "-", s)).strip().lower()
 
 
