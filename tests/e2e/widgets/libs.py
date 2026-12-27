@@ -58,3 +58,70 @@ DATES |= {
     "tempus-dominus": _lib(["@eonasdan/tempus-dominus@6.9.4/dist/css/tempus-dominus.min.css"], ["@popperjs/core@2.11.8/dist/umd/popper.min.js", "@eonasdan/tempus-dominus@6.9.4/dist/js/tempus-dominus.min.js"], INP, "new tempusDominus.TempusDominus(document.getElementById('s'),{display:{components:{clock:false}}})"),
 }
 
+
+BUILT_ON = set(LISTS) | set(DATES)  # all seen by now (2026-12-27); below, the third unseen set
+R = "import {%s} from '%s'"
+XD = "https://esm.sh/"
+AV = "<div><p>QQ</p><div id=r></div></div>"
+VUEJS = "vue@3.4.38/dist/vue.global.prod.js"
+NEW_DATES = {
+    "daterangepicker": _lib(["daterangepicker@3.1.0/daterangepicker.css"], [JQ, "moment@2.30.1/min/moment.min.js", "daterangepicker@3.1.0/daterangepicker.js"], INP, "$('#s').daterangepicker({singleDatePicker:true,autoUpdateInput:true})"),
+    "materialize": _lib(["materialize-css@1.0.0/dist/css/materialize.min.css"], ["materialize-css@1.0.0/dist/js/materialize.min.js"], INP, "M.Datepicker.init(document.querySelectorAll('#s'))"),
+    "gijgo": _lib(["gijgo@1.9.14/css/gijgo.min.css"], [JQ, "gijgo@1.9.14/js/gijgo.min.js"], INP, "$('#s').datepicker()"),
+    "zebra": _lib(["zebra_datepicker@2.2.2/dist/css/default/zebra_datepicker.min.css"], [JQ, "zebra_datepicker@2.2.2/dist/zebra_datepicker.min.js"], INP, "$('#s').Zebra_DatePicker()"),
+    "vuepic": _lib(["@vuepic/vue-datepicker@8.8.1/dist/main.css"], [VUEJS, "@vuepic/vue-datepicker@8.8.1/dist/vue-datepicker.iife.js"], AV, "Vue.createApp({components:{D:VueDatePicker},data:()=>({v:null}),template:'<D v-model=\"v\" :enable-time-picker=\"false\"/>'}).mount('#r')"),
+    "duet": f"<link rel=stylesheet href='{J}@duetds/date-picker@1.4.0/dist/duet/themes/default.css'><script type=module src='{J}@duetds/date-picker@1.4.0/dist/duet/duet.esm.js'></script><form style='padding:20px'><label for=s>QQ</label><duet-date-picker identifier=s></duet-date-picker></form>",
+    "mui-x": _react(f"import {{DatePicker as D}} from 'https://esm.sh/@mui/x-date-pickers@7.12.0/DatePicker{D18}';import {{LocalizationProvider as L}} from 'https://esm.sh/@mui/x-date-pickers@7.12.0/LocalizationProvider{D18}';import {{AdapterDayjs as A}} from 'https://esm.sh/@mui/x-date-pickers@7.12.0/AdapterDayjs{D18}'", "h(L,{dateAdapter:A},h(D,null))"),
+    "react-date-picker": _react(f"import D from 'https://esm.sh/react-date-picker@11.0.0{D18}';document.head.insertAdjacentHTML('beforeend','<link rel=stylesheet href={J}react-date-picker@11.0.0/dist/DatePicker.css><link rel=stylesheet href={J}react-calendar@5.0.0/dist/Calendar.css>')", "h(()=>{const[v,s]=React.useState(null);return h(D,{value:v,onChange:s})})"),
+    "jsuites": _lib(["jsuites@5.6.0/dist/jsuites.min.css"], ["jsuites@5.6.0/dist/jsuites.min.js"], INP, "jSuites.calendar(document.getElementById('s'),{format:'DD/MM/YYYY'})"),
+    "three lists": "<form style='padding:20px'><fieldset><legend>QQ</legend><select aria-label=Day><option>Day</option>" + "".join(f"<option>{i}</option>" for i in range(1, 32)) + "</select><select aria-label=Month><option>Month</option>" + "".join(f"<option>{m}</option>" for m in "January February March April May June July August September October November December".split()) + "</select><select aria-label=Year><option>Year</option>" + "".join(f"<option>{y}</option>" for y in range(2020, 2031)) + "</select></fieldset></form>",
+}
+YN = ["Yes", "No"]
+MANY = ["Python", "SQL", "Java", "Go"]
+_own = "<style>.b{display:inline-block;border:1px solid #999;padding:6px 14px;margin:3px;cursor:pointer}.on{background:#05f;color:#fff}.h{position:absolute;opacity:0;width:0;height:0}</style><form style='padding:20px'>%s</form><script>%s</script>"
+#: name: (page, the answer, a script that says what the page itself holds)
+CHOICES = {
+    "radio, legend": (_own % ("<fieldset><legend>QQ</legend><label><input type=radio name=a value=Yes> Yes</label><label><input type=radio name=a value=No> No</label></fieldset>", ""), "No", "[...document.querySelectorAll(':checked')].map(x=>x.value)"),
+    "radio drawn by its label": (_own % ("<p>QQ</p><div><input class=h type=radio name=a id=y value=Yes><label class=b for=y>Yes</label><input class=h type=radio name=a id=n value=No><label class=b for=n>No</label></div>", ""), "Yes", "[...document.querySelectorAll(':checked')].map(x=>x.value)"),
+    "ticks, several": (_own % ("<div><p>QQ</p>" + "".join(f"<div><input type=checkbox id=c{i} value={m}><label for=c{i}>{m}</label></div>" for i, m in enumerate(MANY)) + "</div>", ""), ["Python", "SQL"], "[...document.querySelectorAll(':checked')].map(x=>x.value)"),
+    "roles only": (_own % ("<div role=radiogroup aria-labelledby=q><span id=q>QQ</span><div><div role=radio tabindex=0 aria-checked=false class=b>Yes</div><div role=radio tabindex=0 aria-checked=false class=b>No</div></div></div>", "document.querySelectorAll('[role=radio]').forEach(x=>x.onclick=()=>{document.querySelectorAll('[role=radio]').forEach(y=>y.setAttribute('aria-checked',y===x))})"), "No", "[...document.querySelectorAll('[aria-checked=true]')].map(x=>x.innerText)"),
+    "plain buttons": (_own % ("<div><div>QQ</div><div><button type=button class=b>Yes</button><button type=button class=b>No</button></div></div>", "document.querySelectorAll('.b').forEach(x=>x.onclick=()=>{document.querySelectorAll('.b').forEach(y=>y.classList.toggle('on',y===x))})"), "Yes", "[...document.querySelectorAll('.on')].map(x=>x.innerText)"),
+    "divs as chips": (_own % ("<div><h4>QQ</h4><div>" + "".join(f"<div class=b>{m}</div>" for m in MANY) + "</div></div>", "document.querySelectorAll('.b').forEach(x=>x.onclick=()=>x.classList.toggle('on'))"), ["Python", "Go"], "[...document.querySelectorAll('.on')].map(x=>x.innerText)"),
+    "one tick": (_own % ("<label><input type=checkbox value=Yes> QQ</label>", ""), "Yes", "[...document.querySelectorAll(':checked')].map(x=>x.value)"),
+    "antd radio buttons": (_lib([], AJ, AV, "ReactDOM.createRoot(document.getElementById('r')).render(React.createElement(antd.Radio.Group,{optionType:'button',options:['Yes','No']}))"), "No", "[...document.querySelectorAll(':checked')].map(x=>x.value)"),
+    "antd ticks": (_lib([], AJ, AV, "ReactDOM.createRoot(document.getElementById('r')).render(React.createElement(antd.Checkbox.Group,{options:['Python','SQL','Java']}))"), ["SQL", "Java"], "[...document.querySelectorAll('.ant-checkbox-wrapper-checked')].map(x=>x.innerText)"),
+    "antd several from a list": (_lib([], AJ, AV, "ReactDOM.createRoot(document.getElementById('r')).render(React.createElement(antd.Select,{mode:'multiple',style:{width:300},options:['Python','SQL','Java'].map(v=>({value:v,label:v}))}))"), ["Python", "Java"], "[...document.querySelectorAll('.ant-select-selection-item-content')].map(x=>x.innerText)"),
+    "element-plus radios": (_lib(["element-plus@2.8.0/dist/index.css"], [VUEJS, "element-plus@2.8.0/dist/index.full.min.js"], AV, "Vue.createApp({data:()=>({v:''}),template:'<el-radio-group v-model=\"v\"><el-radio value=\"Yes\">Yes</el-radio><el-radio value=\"No\">No</el-radio></el-radio-group>'}).use(ElementPlus).mount('#r')"), "Yes", "[...document.querySelectorAll('.is-checked')].map(x=>x.innerText).filter((x,i,l)=>x&&l.indexOf(x)===i)"),
+    "react-select, several": (_react(f"import S from 'https://esm.sh/react-select@5.8.0{D18}'", "h(S,{isMulti:true,options:['Python','SQL','Java'].map(v=>({value:v,label:v}))})"), ["SQL", "Python"], "[...document.querySelectorAll('[aria-label^=Remove]')].map(x=>x.getAttribute('aria-label').replace('Remove ',''))"),
+    "select2, several": (_lib(["select2@4.0.13/dist/css/select2.min.css"], [JQ, "select2@4.0.13/dist/js/select2.min.js"], "<label for=s>QQ</label><select id=s multiple><option>Python</option><option>SQL</option><option>Java</option></select>", "$('#s').select2({width:300})"), ["Python", "Java"], "$('#s').val()"),
+}
+
+
+def cached(context, folder):
+    """The libraries' files kept on disk: the same page every time, and no waiting for the network."""
+    import hashlib
+    import json
+    from pathlib import Path
+
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def serve(route):
+        name = folder / hashlib.sha1(route.request.url.encode()).hexdigest()
+        if not (name.with_suffix(".json")).exists():
+            for _ in range(3):
+                try:
+                    r = route.fetch(timeout=15000)
+                except Exception:  # noqa: BLE001 - tried again
+                    continue
+                if r.ok:
+                    name.with_suffix(".body").write_bytes(r.body())
+                    name.with_suffix(".json").write_text(json.dumps({"type": r.headers.get("content-type", ""), "url": route.request.url}))
+                    break
+            else:
+                print("NOT FETCHED", route.request.url)
+                return route.abort()
+        kind = json.loads(name.with_suffix(".json").read_text())["type"]
+        return route.fulfill(body=name.with_suffix(".body").read_bytes(), headers={"content-type": kind, "access-control-allow-origin": "*"})
+
+    context.route("**/*", serve)

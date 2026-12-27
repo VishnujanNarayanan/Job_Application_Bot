@@ -25,12 +25,13 @@ const clipped = (e) => { if (!e) return false; if (!cut.has(e)) { const s = getC
 const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 1 && b.height > 1 && (!e.checkVisibility || e.checkVisibility({opacityProperty: true, visibilityProperty: true})) && !clipped(e); };
 const tx = (e) => ((e && (e.innerText ?? e.textContent)) || '').replace(/\s+/g, ' ').trim();
 const mark = (e) => { if (!e.hasAttribute('data-jf')) e.setAttribute('data-jf', String(++marks)); return e.getAttribute('data-jf'); };
-const byIds = (e, a) => (e.getAttribute(a) || '').split(/\s+/).filter(Boolean).map((i) => { const x = e.getRootNode().getElementById ? e.getRootNode().getElementById(i) : null; return x && x !== e && !x.contains(e) && !e.contains(x) ? tx(x) : ''; }).filter(Boolean).join(' ');
+const byIds = (e, a, inside) => (e.getAttribute(a) || '').split(/\s+/).filter(Boolean).map((i) => { const x = e.getRootNode().getElementById ? e.getRootNode().getElementById(i) : null; return x && x !== e && !x.contains(e) && (inside || !e.contains(x)) ? tx(x) : ''; }).filter(Boolean).join(' ');
 const NAT = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),select,textarea';
 const ROLE = '[role=combobox],[role=radio],[role=checkbox],[role=switch],[role=textbox],[role=spinbutton],[role=listbox],[contenteditable=true],[aria-haspopup]:not(a)';
 const ASK = /^(-+ ?)?(please )?(select|choose|pick|search|type|start typing)\b|^-+$|^\W*(dd|mm|yyyy)\b/i;
 // A box's own "Select..." is no question.
-const HINT = /^\W*((please )?(select|choose|pick|search|type)( (one|an?|your|the|from|here|to|option|item|value|date|answer|list|search))*|dd\W*mm\W*yyyy|mm\W*dd\W*yyyy|yyyy\W*mm\W*dd|combo ?box|drop ?down|list ?box|(open|toggle)( menu)?|(date|calendar)( ?picker)?)?\W*$/i;
+const HINT = {test: (s) => { const w = s.toLowerCase().replace(/[^a-z]+/g, ' ').trim(); return !w || /^(dd mm yyyy|mm dd yyyy|yyyy mm dd|dd mmm yyyy)$/.test(w) || w.split(' ').every((x) => OWN.has(x)); }};
+const OWN = new Set('please select choose pick search type start typing enter one an a the your from here to option options item value list answer date dates day datepicker picker calendar combobox combo box dropdown drop down listbox radio checkbox check group input field text textbox open toggle menu button undefined null'.split(' '));
 const FURN = 'nav,header,footer,[role=navigation],[role=banner],[role=contentinfo],[role=dialog][aria-label*=cookie i]';
 const isBox = (e) => { if (e.matches(NAT) || e.matches(ROLE)) return true;
   if (e.matches('label,option,li,form,body')) return false;
@@ -40,7 +41,7 @@ const isBox = (e) => { if (e.matches(NAT) || e.matches(ROLE)) return true;
   return own && ASK.test(tx(e)); };
 const choice = (e) => ['radio', 'checkbox'].includes(e.type) || ['radio', 'checkbox', 'switch'].includes(e.getAttribute('role'));
 // A native choice is often drawn by something else, itself hidden: its label is what is seen.
-const seenAs = (e) => vis(e) ? e : choice(e) ? [...(e.labels || []), up(e)].find((x) => x && vis(x)) : e.type === 'file' ? e : null;
+const seenAs = (e) => vis(e) ? e : choice(e) ? [...(e.labels || []), up(e)].find((x) => x && vis(x)) : e.matches('[role=combobox],[aria-haspopup]') && getComputedStyle(e).display !== 'none' ? [up(e), up(e) && up(up(e)), up(e) && up(up(e)) && up(up(up(e)))].find((x) => x && vis(x)) : e.type === 'file' ? e : null;
 const aboves = (e, stop) => { for (let n = e, i = 0; n && i < 7; n = up(n), i++) { for (let p = n.previousElementSibling; p; p = p.previousElementSibling) {
     if (p.matches('script,style')) continue; if ([...p.querySelectorAll(NAT + ',' + ROLE)].some((x) => vis(x)) || (p.matches(NAT) && vis(p))) return ''; const t = tx(p); if (t && !HINT.test(t)) return t.slice(0, 600); }
     const own = up(n) && [...up(n).childNodes].filter((c) => c.nodeType === 3 && (c.compareDocumentPosition(n) & 4)).map((c) => c.textContent).join(' ').replace(/\s+/g, ' ').trim(); if (own && !HINT.test(own)) return own.slice(0, 600); if (stop && n === stop) break; } return ''; };
@@ -49,25 +50,43 @@ const labelled = (e) => [byIds(e, 'aria-labelledby'), e.labels && e.labels.lengt
 const groupOf = (e) => { for (let n = up(e), i = 0; n && i < 8; n = up(n), i++) if (n.matches('fieldset,[role=radiogroup],[role=group]')) return n;
   const same = (x) => x.name && x.name === e.name && x.type === e.type; let n = e; if (e.name) while (up(n) && !(all(n).filter(same).length > 1 && all(n).filter(same).length === all(document).filter(same).length)) n = up(n);
   if (n !== e && up(n)) return n; for (n = up(e); n && n !== document.body; n = up(n)) if (all(n).filter((x) => x !== e && choice(x) && (x.type || x.getAttribute('role')) === (e.type || e.getAttribute('role'))).length) return n; return up(e); };
-const groupName = (g) => { const l = g.querySelector(':scope > legend'); return tx(l) || byIds(g, 'aria-labelledby') || g.getAttribute('aria-label') || aboves(g) || ''; };
+const groupName = (g, first) => { const l = g.querySelector(':scope > legend'), own = [tx(l), byIds(g, 'aria-labelledby', true), g.getAttribute('aria-label') || ''].find((s) => s && !HINT.test(s)); if (own) return own;
+  const o = first && first.labels && first.labels[0], f = first && (o && !o.contains(first) && (o.compareDocumentPosition(first) & 4) ? o : first), a = f && aboves(f, g); return a || aboves(g) || ''; };
 const optText = (e) => { const l = labelled(e) || tx(e); if (l) return l; const n = e.nextSibling; return ((n && n.textContent) || '').replace(/\s+/g, ' ').trim() || tx(up(e)); };
 const trap = (e) => e.tabIndex < 0 && e.getAttribute('aria-hidden') === 'true' && !choice(e) || (() => { const b = e.getBoundingClientRect(); return b.right < 0 || b.bottom + scrollY < 0; })();
 const region = (e) => { let n = e; for (let i = 0; i < 4 && up(n); i++) { const p = up(n); if (p.matches('form,body,fieldset') || [...p.querySelectorAll(NAT + ',' + ROLE)].some((x) => x !== e && !e.contains(x) && !x.contains(e) && vis(x) && !n.contains(x)) || [...p.children].some((c) => c !== n && c.matches('label,legend') && vis(c)) || (asked[e.getAttribute('data-jf')] && tx(p).includes(asked[e.getAttribute('data-jf')]) && !tx(n).includes(asked[e.getAttribute('data-jf')]))) break; n = p; } return n; };
+// Buttons side by side under a question, with nothing that says they are a choice: "Yes" "No".
+const LEAD = /^(next|back|previous|continue|submit|send|save|cancel|close|apply|upload|browse|attach|add|remove|delete|edit|clear|reset|log ?in|sign|search|ok|skip|help|menu|share|accept|reject|allow|today)\b/i;
+const pressable = (e) => e.matches('button:not([type=submit]):not([aria-haspopup]),[role=button]:not([aria-haspopup])') || (!e.matches('a,label,input,select,textarea,li,option') && getComputedStyle(e).cursor === 'pointer' && up(e) && getComputedStyle(up(e)).cursor !== 'pointer');
+const rowOf = (p) => { const k = [...p.children].map((c) => pressable(c) ? c : c.children.length === 1 && pressable(c.children[0]) ? c.children[0] : null).filter((c) => c && vis(c) && !isBox(c)); const w = k.map(tx);
+  return k.length > 1 && k.length <= 40 && k.length === [...p.children].filter(vis).length && new Set(w).size === k.length && w.every((x) => x && x.length < 90 && !LEAD.test(x) && !/^\W*\d{1,2}\W*$/.test(x)) ? k : null; };
+const toolOf = (e) => { if (e.matches('input,select,textarea')) return null; for (let n = up(e), i = 0; n && i < 4; n = up(n), i++) { const x = [...all(n)].filter((c) => c.matches('input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([type=file]),textarea') && vis(c)); if (x.length) return x.length === 1 && !e.contains(x[0]) ? x[0] : null; } return null; };
+J.opener = (id) => { const e = get(id); for (let n = e && up(e), i = 0; n && i < 4; n = up(n), i++) { const b = all(n).filter((c) => c !== e && !e.contains(c) && vis(c) && pressable(c) && !LEAD.test(tx(c))); if (b.length) return b.length <= 2 && toolOf(b[0]) === e ? mark(b[0]) : null; } return null; };
+J.look = (id) => { const e = get(id); if (!e) return ''; const s = getComputedStyle(e); return [e.className, e.getAttribute('aria-pressed'), e.getAttribute('aria-checked'), e.getAttribute('aria-selected'), e.getAttribute('data-state'), s.backgroundColor, s.borderColor, s.color, s.fontWeight].join('|'); };
 J.read = () => { cut = new Map(); const out = [], groups = new Map(), took = [];
   for (const e of all()) { if (!isBox(e) || e.disabled || e.getAttribute('aria-disabled') === 'true' || e.closest(FURN)) continue; const s = seenAs(e); if (!s || trap(e)) continue;
     if (took.some((t) => t.contains(e)) && !choice(e)) continue;
     if (choice(e)) { const g = groupOf(e); if (!groups.has(g)) { const o = {id: mark(g), kind: 'choice', els: [], options: [], checked: []}; groups.set(g, o); out.push([g, o]); }
       const o = groups.get(g); o.many = (e.type || e.getAttribute('role')) !== 'radio'; o.els.push(mark(e)); o.options.push(optText(e)); if (e.checked || e.getAttribute('aria-checked') === 'true') o.checked.push(optText(e)); o.req = o.req || e.required || e.getAttribute('aria-required') === 'true'; continue; }
+    if (e.matches('button,[role=button]') && toolOf(e)) continue;
     if (!e.matches(NAT)) took.push(e);
     out.push([e, {id: mark(e), kind: e.tagName === 'SELECT' ? 'select' : e.type === 'file' ? 'file' : 'box', type: (e.type || '').toLowerCase(), many: !!e.multiple || e.getAttribute('aria-multiselectable') === 'true',
       options: e.tagName === 'SELECT' ? [...e.options].map(tx) : [], placeholder: e.placeholder || (e.matches(NAT) ? '' : tx(e)), req: e.required || e.getAttribute('aria-required') === 'true'}]); }
-  return out.map(([e, o]) => { if (o.kind === 'choice') { o.question = o.els.length === 1 && !groupName(e) ? o.options[0] : groupName(e); } else { o.question = labelled(e) || hiddenTwin(e) || aboves(e) || o.placeholder; asked[o.id] = o.question;
+  for (const p of all()) { if (p.closest(FURN) || !vis(p) || took.some((t) => t.contains(p)) || out.some(([e]) => e.contains(p))) continue; const k = rowOf(p); if (!k) continue; const q = groupName(p) || aboves(p); if (!q) continue;
+    out.push([p, {id: mark(p), kind: 'buttons', els: k.map(mark), options: k.map(tx), question: q, many: k.every((x) => x.hasAttribute('aria-pressed')) && k.length > 2, checked: k.filter((x) => ['aria-pressed', 'aria-checked', 'aria-selected'].some((a) => x.getAttribute(a) === 'true')).map(tx)}]); }
+  const partOf = (o, e) => { const s = [labelled(e), o.placeholder, e.getAttribute('aria-label'), e.name, o.options[0]].filter(Boolean).map((x) => x.toLowerCase().replace(/[^a-z]/g, '')); return s.some((x) => /^(day|dd|d)$/.test(x)) ? 'd' : s.some((x) => /^(month|mm|mmm|m)$/.test(x)) ? 'm' : s.some((x) => /^(year|yyyy|yy|y)$/.test(x)) ? 'y' : ''; };
+  out.sort((a, b) => a[0] === b[0] ? 0 : a[0].compareDocumentPosition(b[0]) & 4 ? -1 : 1);
+  for (let i = 0; i < out.length; i++) { const parts = {}; let n = i; for (; n < out.length && ['box', 'select'].includes(out[n][1].kind); n++) { const k = partOf(out[n][1], out[n][0]); if (!k || parts[k]) break; parts[k] = out[n][1]; }
+    if (!(parts.y && parts.m)) continue; const e = out[i][0], g = e.closest('fieldset,[role=group],[role=radiogroup]'), l = [e, up(e)].map((x) => aboves(x)).find(Boolean); for (const o of Object.values(parts)) o.value = J.shown(o.id);
+    out.splice(i, n - i, [e, {id: mark(e), kind: 'dateparts', parts, options: [], placeholder: '', type: '', many: false, question: (g && groupName(g, e)) || l || '', req: Object.values(parts).some((o) => o.req), value: Object.values(parts).map((o) => o.value).join(' ')}]); }
+  out.sort((a, b) => a[0] === b[0] ? 0 : a[0].compareDocumentPosition(b[0]) & 4 ? -1 : 1);
+  return out.map(([e, o]) => { if (o.kind === 'buttons' || o.kind === 'dateparts') { /* read above */ } else if (o.kind === 'choice') { const f = get(o.els[0]), q = groupName(e, f); o.question = o.els.length === 1 ? (o.options[0] || q) : q; if (o.els.length === 1) o.section = q; } else { o.question = labelled(e) || hiddenTwin(e) || aboves(e) || (e.getAttribute('aria-label') || '').trim() || tx(e.labels && e.labels[0]) || o.placeholder; asked[o.id] = o.question;
       const g = e.closest('fieldset,[role=group]'); o.section = g ? groupName(g) : ''; }
-    o.required = !!o.req || /[*✱]\s*$|\brequired\b/i.test(o.question); delete o.req; if (o.kind !== 'choice') o.value = J.shown(o.id); return o; }); };
+    o.required = !!o.req || /[*✱]\s*$|\brequired\b/i.test(o.question); delete o.req; if (!['choice', 'buttons', 'dateparts'].includes(o.kind)) o.value = J.shown(o.id); return o; }); };
 const get = J.get = (id) => all().find((e) => e.getAttribute('data-jf') === id) || null;
 J.shown = (id) => { const e = get(id); if (!e) return ''; if (e.tagName === 'SELECT') return [...e.selectedOptions].map(tx).join('; ');
-  const r = region(e), val = 'value' in e && e.tagName !== 'BUTTON' ? e.value || '' : '', said = r.cloneNode ? [...all(r)].filter((x) => vis(x) && !x.children.length && !x.closest('[role=option],[role=listbox],label')).map(tx) : [];
-  if (!all(r).length) said.push(tx(r)); for (const x of all(r)) if (x !== e && x.matches('input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea') && vis(x) && x.value) said.push(x.value);  // the frame around the real box
+  const r = region(e), val = 'value' in e && e.tagName !== 'BUTTON' ? e.value || '' : '', said = [r, ...all(r)].filter((x) => vis(x) && !x.closest('[role=option],[role=listbox],label,select')).flatMap((x) => [...x.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent.trim()));
+  for (const x of all(r)) if (x !== e && x.matches('input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea') && vis(x) && x.value) said.push(x.value);  // the frame around the real box
   return [val, ...said].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(); };
 J.remember = () => { cut = new Map(); seen = new WeakSet(all().filter(vis)); };
 const MON = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
@@ -83,11 +102,14 @@ J.fresh = (id) => { cut = new Map(); const box = id && get(id), own = box && reg
   if (!items.length) { const by = new Map(); for (const e of f) { const p = up(e), t = tx(e); if (!p || !t || t.length > 200) continue; if (!by.has(p)) by.set(p, []); by.get(p).push(e); }
     const good = [...by.values()].filter((l) => l.length > 1 && new Set(l.map((e) => e.tagName)).size === 1); good.sort((a, b) => b.length - a.length); items = good[0] || []; }
   return items.length ? {kind: 'list', n: items.length, items: items.map((e) => ({id: mark(e), text: tx(e)}))} : {kind: 'other', n: f.length}; };
-J.month = (pop) => { const parts = [...all(pop)].filter((e) => vis(e) || e.tagName === 'OPTION'), said = []; for (const e of all(pop)) { if (e.tagName === 'SELECT' && vis(e)) said.push(tx(e.selectedOptions[0])); else if (e.tagName === 'INPUT' && vis(e)) said.push(e.value); else if (vis(e) && !e.closest('select')) for (const c of e.childNodes) if (c.nodeType === 3) said.push(c.textContent); }
+J.month = (pop) => { const d = all(pop).filter((e) => vis(e) && /^\d{1,2}$/.test(tx(e))); if (d.length < 28) return J.monthIn(pop); let g = d[0]; while (g !== pop && up(g) && d.filter((x) => g.contains(x)).length < 28) g = up(g);
+  for (; g && g !== pop; g = up(g)) { const m = J.monthIn(g); if (m) return m; } return J.monthIn(pop); };
+J.confirm = (id) => { const p = get(id), b = p && all(p).filter((e) => vis(e) && pressable(e) && /^\W*(ok|okay|done|apply|set|update|select|confirm|save)\W*$/i.test(tx(e))); return b && b.length ? mark(b[0]) : null; };
+J.monthIn = (pop) => { const parts = [...all(pop)].filter((e) => vis(e) || e.tagName === 'OPTION'), said = []; for (const e of all(pop)) { if (e.tagName === 'SELECT' && vis(e)) said.push(tx(e.selectedOptions[0])); else if (e.tagName === 'INPUT' && vis(e)) said.push(e.value); else if (vis(e) && !e.closest('select')) for (const c of e.childNodes) if (c.nodeType === 3) said.push(c.textContent); }
   const t = said.join(' ').replace(/\s+/g, ' '), m = t.match(new RegExp('\\b(' + MON + ')[a-z]*\\b', 'i')), y = t.match(/\b(19|20)\d\d\b/), s = !y && t.match(new RegExp('\\b(?:' + MON + ')[a-z]*\\W{1,3}(\\d\\d)\\b', 'i')); return m && (y || s) ? [y ? +y[0] : 2000 + +s[1], MON.split('|').indexOf(m[1].toLowerCase()) + 1] : null; };
 J.monthOf = (id) => { const p = get(id); return p ? J.month(p) : null; };
-J.steps = (id) => { cut = new Map(); const n = {}, p = get(id); return p ? all(p).filter((e) => vis(e) && !e.matches('select,input') && (e.matches('button,a,[role=button],[tabindex]') || getComputedStyle(e).cursor === 'pointer') && !/^\d+$/.test(tx(e)) && !/today|clear|now|^ok$|apply|cancel/i.test(tx(e)) && !new RegExp('\\b(' + MON + ')[a-z]*\\W+(19|20)?\\d\\d|^\\W*(' + MON + ')[a-z]*\\W*$|^\\W*(19|20)\\d\\d\\W*$', 'i').test(tx(e))
-  && !all(e).some((c) => /^\d{1,2}$/.test(tx(c)))).filter((e, i, l) => !l.some((o) => o !== e && o.contains(e))).map((e) => { const s = [e.tagName, e.getAttribute('class'), e.getAttribute('aria-label') || e.title || tx(e)].join('|'); n[s] = (n[s] || 0) + 1; return {id: mark(e), sig: s + '|' + n[s]}; }) : []; };
+J.steps = (id) => { cut = new Map(); const n = {}, p = get(id); return p ? all(p).filter((e) => vis(e) && !e.matches('select,input') && (e.matches('button,a,[role=button],[tabindex]') || getComputedStyle(e).cursor === 'pointer') && !/^\d+$/.test(tx(e)) && !/today|clear|now|^ok$|apply|cancel|^\W*(done|select|set|update|confirm|save|reset|close)\W*$/i.test(tx(e)) && !new RegExp('\\b(' + MON + ')[a-z]*\\W+(19|20)?\\d\\d|^\\W*(' + MON + ')[a-z]*\\W*$|^\\W*(19|20)\\d\\d\\W*$', 'i').test(tx(e))
+  && !all(e).some((c) => /^\d{1,2}$/.test(tx(c)))).filter((e, i, l) => l.filter((o) => o !== e && e.contains(o) && !l.some((q) => q !== o && q !== e && e.contains(q) && q.contains(o))).length < 2).filter((e, i, l) => !l.some((o) => o !== e && o.contains(e))).map((e) => { const s = [e.tagName, e.getAttribute('class'), e.getAttribute('aria-label') || e.title || tx(e)].join('|'); n[s] = (n[s] || 0) + 1; return {id: mark(e), sig: s + '|' + n[s]}; }) : []; };
 J.selects = (id) => { const p = get(id); return p ? all(p).filter((e) => e.tagName === 'SELECT' && vis(e)).map((e) => ({id: mark(e), options: [...e.options].map(tx)})) : []; };
 J.day = (id, d) => { const p = get(id); if (!p) return null; const set = all(p).filter((e) => vis(e) && /^\d{1,2}$/.test(tx(e)) && ![...e.children].some((c) => tx(c) === tx(e))); let on = false;
   for (const e of set) { const n = +tx(e); if (n === 1) { if (on) break; on = true; } if (on && n === d) return mark(e); } return null; };
@@ -145,6 +167,11 @@ def probe(page, mark: str) -> dict:
     if got["kind"] not in ("list", "calendar"):
         page.keyboard.press("ArrowDown")
         again = _appeared(page, mark, 0.8)
+        got = again if again["kind"] in ("list", "calendar") else got
+    held = _js(page, "([m]) => window.__jf.shown(m)", mark)  # beside an answer the small button may take it away
+    if got["kind"] not in ("list", "calendar") and not re.search(r"\w", held) and (by := _js(page, "([m]) => window.__jf.opener(m)", mark)):
+        _press(page, by)  # opened from a small button beside it
+        again = _appeared(page, mark)
         got = again if again["kind"] in ("list", "calendar") else got
     return got
 
@@ -239,6 +266,7 @@ def _calendar(page, mark: str, pop: str, d: date) -> bool:
     want = d.year * 12 + d.month - 1
 
     def here() -> str:
+        nonlocal pop
         if not _js(page, "([p]) => !!window.__jf.get(p)", pop):
             got = _js(page, "([m]) => window.__jf.fresh(m)", mark)
             return got["id"] if got["kind"] == "calendar" else pop
@@ -279,6 +307,14 @@ def _calendar(page, mark: str, pop: str, d: date) -> bool:
             break
         tried.add(sig)
         after = press(sig, now)
+        if after is None:  # another view of it (its years): shut, and opened anew
+            _shut(page)
+            got = probe(page, mark)
+            if got["kind"] != "calendar":
+                return False
+            pop, after = got["id"], None
+            now = at()
+            continue
         if after is not None and after != now:
             moves[sig] = after - now
         now = after
@@ -297,6 +333,9 @@ def _calendar(page, mark: str, pop: str, d: date) -> bool:
         return False
     _press(page, cell)
     time.sleep(0.3)
+    if not _date_shown(page, mark, d, picked=True) and (ok := _js(page, "([p]) => window.__jf.confirm(p)", here())):
+        _press(page, ok)
+        time.sleep(0.5)
     return _date_shown(page, mark, d, picked=True)
 
 
@@ -360,6 +399,10 @@ def _fill(page, box: dict, want) -> bool:
     mark, answers = box["id"], [str(w) for w in (want if isinstance(want, list) else [want])]
     if box["kind"] == "choice":
         return _fill_choice(page, box, answers)
+    if box["kind"] == "dateparts":
+        return bool(d := as_date(answers[0])) and _fill_parts(page, box["parts"], d)
+    if box["kind"] == "buttons":
+        return _fill_buttons(page, box, answers)
     if box["kind"] == "select":
         idx = [box["options"].index(h["text"]) for w in answers if (h := _choose([{"text": o} for o in box["options"]], w))]
         if len(idx) != len(answers):
@@ -371,8 +414,11 @@ def _fill(page, box: dict, want) -> bool:
     d = as_date(answers[0]) if len(answers) == 1 else None
     if d:
         return _fill_date(page, box, d)
+    got: dict = {}
     for n, w in enumerate(answers):
-        got = probe(page, mark)
+        # A list for several answers often stays open after one is taken: gone on with as it is.
+        still = _js(page, "([m]) => window.__jf.fresh(m)", mark) if n else {}
+        got = still if still.get("kind") == "list" else probe(page, mark)
         if got["kind"] == "list" or not _typable(page, mark):
             ok = _pick(page, mark, got, w)
             if not ok:
@@ -426,3 +472,60 @@ def _fill_choice(page, box: dict, answers: list[str]) -> bool:
             if el.evaluate(on) == (item["id"] in wanted):
                 break
     return all(_at(page, i["id"]).evaluate(on) == (i["id"] in wanted) for i in items)
+
+
+def _fill_buttons(page, box: dict, answers: list[str]) -> bool:
+    """Buttons used as a choice. What one looks like once chosen is not known: pressed, it has to come
+    to look unlike it did and unlike the ones that were not chosen, and stay so."""
+    items = [{"id": m, "text": t} for m, t in zip(box["els"], box["options"], strict=True)]
+    hits = [_choose(items, w) for w in answers]
+    if None in hits:
+        return False
+
+    def look(m: str) -> str:
+        return _js(page, "([m]) => window.__jf.look(m)", m)
+
+    held = {norm(x) for x in box.get("checked") or []}
+    if held and held == {norm(h["text"]) for h in hits}:
+        return True
+    away = (2, 2)
+    page.mouse.move(*away)
+    for h in hits:
+        before = look(h["id"])
+        _press(page, h["id"])
+        page.mouse.move(*away)  # a button merely pointed at looks different too
+        page.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
+        time.sleep(0.4)
+        if look(h["id"]) == before:
+            return False
+    chosen = {h["id"] for h in hits}
+    return not {look(m) for m in chosen} & {look(i["id"]) for i in items if i["id"] not in chosen}
+
+
+def _fill_parts(page, parts: dict, d: date) -> bool:
+    """Day, month and year in boxes of their own, each as its list or its width writes it."""
+    ways = {"d": [str(d.day), f"{d.day:02}"], "y": [str(d.year), f"{d.year % 100:02}"],
+            "m": [_MONTHS[d.month - 1], _MONTHS[d.month - 1][:3], f"{d.month:02}", str(d.month)]}
+    for k, box in parts.items():
+        if box["kind"] == "select":
+            tries = [w for w in ways[k] if any(norm(o) == norm(w) for o in box["options"])]
+            if not any(_fill(page, box, w) for w in tries):
+                return False
+            continue
+        number = {"d": d.day, "m": d.month, "y": d.year}[k]
+        for text in (f"{number:02}", str(number)):
+            _at(page, box["id"]).click(timeout=2000)
+            page.keyboard.press("Control+a")
+            page.keyboard.type(text, delay=30)
+            time.sleep(0.15)
+            if _number(page, box["id"]) == number:
+                break
+        else:
+            return False
+    _shut(page)
+    return all(box["kind"] == "select" or _number(page, box["id"]) == {"d": d.day, "m": d.month, "y": d.year}[k] for k, box in parts.items())
+
+
+def _number(page, mark: str) -> int | None:
+    said = _at(page, mark).evaluate("e => String('value' in e ? e.value : e.getAttribute('aria-valuenow') || e.innerText)")
+    return int(said) if re.fullmatch(r"\d+", said.strip()) else None
