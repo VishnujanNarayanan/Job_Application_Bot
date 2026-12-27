@@ -197,9 +197,15 @@ function pair(c) {
   setInterval(look, 60); wrap.append(first.wrap, slot);
   return {wrap, el: wrap, first, second: () => second, get: () => [first.get(), second ? second.get() : ''].filter(Boolean).join(' / '), seen: () => ''};
 }
+// a component from a real library: it tells us what it holds through its own change event
+function lib(c) {
+  const wrap = h('div', {class: 'w'}), root = h('div', {}); let held = c.multi ? [] : c.bool ? false : ''; wrap.append(root);
+  window['__KEY__L'].mount(c.kind, root, {q: c.q, o: c.options || [], set: v => { held = v; }});
+  return {wrap, el: wrap, get: () => held, seen: () => wrap.innerText};
+}
 function captcha(c) { const wrap = h('div', {class: 'w'}, h('div', {class: 'g-recaptcha', 'data-sitekey': 'exam'}, h('iframe', {title: 'reCAPTCHA', src: '/recaptcha/api2/anchor', width: 300, height: 74}))); return {wrap, el: wrap, get: () => '', seen: () => ''}; }
 
-const make = {entries, pair, drop, text, choice, date, native, file, odd, captcha}, form = h('form', {action: '/submit', method: 'post'});
+const make = {lib, entries, pair, drop, text, choice, date, native, file, odd, captcha}, form = h('form', {action: '/submit', method: 'post'});
 form.addEventListener('submit', e => { e.preventDefault(); log.submits++; });
 for (const c of SPEC.boxes) { W[c.name] = make[c.w](c); }
 const trap = h('input', {type: 'text', name: 'website_url', tabindex: '-1', autocomplete: 'off', 'aria-label': 'Leave this field blank'}), trapWrap = h('div', {'aria-hidden': 'true', style: 'position:absolute;left:-9999px'}, trap); let trapped = false; trap.addEventListener('input', () => { trapped = true; });

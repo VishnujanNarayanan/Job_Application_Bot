@@ -21,7 +21,8 @@ def launch(p):
 
 def html(spec: dict, key: str) -> str:
     js = (HERE / "widgets.js").read_text().replace("__KEY__", key).replace("__SPEC__", json.dumps(spec).replace("</", "<\\/"))
-    return f"<!doctype html><html lang=en><head><meta charset=utf-8><title>Apply</title><style>{CSS}</style></head><body><script>{js}</script></body></html>"
+    real = "<link rel=stylesheet href=/libs.css><script src=/libs.js></script>" if any(b["w"] == "lib" for b in spec["boxes"]) else ""
+    return f"<!doctype html><html lang=en><head><meta charset=utf-8><title>Apply</title><style>{CSS}</style>{real}</head><body><script>{js}</script></body></html>"
 
 
 def sit(browser, case: dict, filler, variant: str = "plain", limit: int = 60) -> dict:
@@ -33,6 +34,8 @@ def sit(browser, case: dict, filler, variant: str = "plain", limit: int = 60) ->
     doc = html(spec, key)
     def serve(route):
         u = route.request.url
+        if u.endswith(("/libs.js", "/libs.css")):
+            return route.fulfill(status=200, content_type="text/css" if u.endswith("css") else "text/javascript", body=(HERE / "libs/dist" / u.rsplit("/", 1)[1]).read_text().replace("__KEY__", key))
         if u.endswith("/apply") and case.get("frame"): body = "<!doctype html><title>Apply</title><h1>Careers</h1><iframe src='/inner' style='width:900px;height:1100px'></iframe>"
         elif u.endswith(("/apply", "/inner")): body = doc
         else: body = "[]" if "/options" in u else "<p>-</p>"

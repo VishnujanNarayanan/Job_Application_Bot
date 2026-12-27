@@ -7,6 +7,7 @@ Pages a form filler has to fill, and a judge that looks at what the page holds, 
 | `cases.py` | the parts a box can have, the pages met on real forms, and mixtures that cover every pair |
 | `evidence.json` | how many real forms and libraries showed each kind of list (counts only) |
 | `widgets.js` | draws a page; keeps what each box truly holds out of the filler's sight |
+| `libs/` | 35 real components from 11 libraries; build with `npm install && npm run build` there (its pages are left out when not built) |
 | `judge.py` | pass or fail; shares no code with a filler |
 | `reference.py` | a filler that is told how the page is built: proves each page can be done, and is broken on purpose in many ways to test the judge |
 

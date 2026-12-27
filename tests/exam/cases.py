@@ -230,6 +230,20 @@ def fixed() -> list[dict]:
     return out
 
 
+#: Real components (libs/entry.jsx), each with the kind of answer it takes.
+LIBS = {"list": ["mui-autocomplete", "mui-autocomplete-server", "mui-select", "antd-select", "antd-select-search", "react-select", "react-select-body", "react-select-server", "react-select-creatable", "radix-select", "headless-listbox", "headless-combobox", "downshift", "aria-select", "aria-combobox", "select2", "select2-server", "jqueryui-autocomplete", "selectize"],
+        "many": ["mui-autocomplete-many", "antd-select-many", "react-select-many", "select2-many"], "date": ["mui-date", "antd-date", "aria-date", "jqueryui-date"],
+        "radio": ["mui-radio", "antd-radio", "radix-radio"], "bool": ["mui-checkbox", "antd-checkbox", "radix-checkbox"], "text": ["mui-text", "antd-text"]}
+
+
+def libraries() -> list[dict]:
+    """Empty when the bundle is not built (npm install && npm run build in libs/)."""
+    if not (Path(__file__).parent / "libs/dist/libs.js").exists(): return []
+    ask = {"list": ("Country of residence", COUNTRIES, "India"), "many": ("Which of these have you used?", SKILLS, ["SQL", "Java"]), "date": ("Start date", None, "2027-02-05"),
+           "radio": ("Are you willing to relocate?", ["Yes", "No"], "No"), "bool": ("I agree to the terms", None, True), "text": ("Employer", None, "Acme")}
+    return [page(f"lib: {n}", "fill", [{"w": "lib", "name": "it", "kind": n, "q": q, "options": o, "multi": k == "many", "bool": k == "bool"}], {q: a}, expect={"it": a}) for k, ns in LIBS.items() for n in ns for q, o, a in [ask[k]]]
+
+
 def evidence() -> dict: return json.loads((Path(__file__).parent / "evidence.json").read_text())
 
 
@@ -246,4 +260,4 @@ def core(c: dict[str, str]) -> tuple[str, ...]:
 def usual(c: dict[str, str]) -> bool: return c["pick"] not in ("key",) and c["open"] != "focus" and c["closes"] != "stays"
 
 
-def all_cases() -> list[dict]: return fixed() + generated()
+def all_cases() -> list[dict]: return fixed() + libraries() + generated()

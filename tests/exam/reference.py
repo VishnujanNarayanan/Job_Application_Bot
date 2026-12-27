@@ -161,6 +161,27 @@ def reference(page, answers, know, fault: str | None = None) -> dict:
             finally: frame.evaluate("([key,name])=>{delete window[key].W[name]}", [key, name])
             said.append(q)
 
+    def lib(c, want):
+        k, w = c["kind"], el(c["name"]); exact = lambda css, t: frame.locator(css).get_by_text(t, exact=True).locator("visible=true").first
+        if f("nothing"): return
+        if k.endswith("checkbox"): return w.query_selector("input[type=checkbox],button[role=checkbox]").click()
+        if k.endswith("text"): w.query_selector("input").click(); return page.keyboard.type(want)
+        if k.endswith("radio"): return exact("label", want).click()
+        if k.endswith("date"):
+            y, m, d = want.split("-")
+            if k == "jqueryui-date":
+                w.query_selector("input").click(); frame.locator(".ui-datepicker-year").select_option(y); frame.locator(".ui-datepicker-month").select_option(str(int(m) - 1)); return exact(".ui-datepicker-calendar td a", str(int(d))).click()
+            (w.query_selector("[role=spinbutton]") or w.query_selector("input")).click(position={"x": 12, "y": 12})
+            if k == "mui-date": page.wait_for_timeout(150); page.keyboard.press("Control+A"); page.keyboard.press("ArrowLeft")
+            page.keyboard.type(f"{d}/{m}/{y}" if k == "antd-date" else d + m + y, delay=30)
+            return page.keyboard.press("Enter") if k == "antd-date" else None
+        item = {"mui": "[role=option]", "antd": ".ant-select-item-option-content", "react": "[role=option]", "select2": ".select2-results__option", "jqueryui": ".ui-menu-item div", "selectize": ".selectize-dropdown .option", "downshift": "[role=option]"}.get(k.split("-")[0], "[role=option]")
+        (w.query_selector("[class*=-control]") if k.startswith("react-select") else None or w.query_selector(".select2-selection,.selectize-input,.ant-select-selector,[role=combobox],input,button")).click()
+        for x in want if isinstance(want, list) else [want]:
+            if k not in ("mui-select", "antd-select", "react-select-body", "radix-select", "headless-listbox", "aria-select"): page.keyboard.type(x, delay=25)
+            exact(item, x).click()
+        if c["multi"]: page.keyboard.press("Escape")
+
     def signin():
         w, g = case["login"], case["spec"]["gate"]
         if g["kind"] == "create": frame.get_by_role("button", name="Create account").click(); frame.get_by_label("Create password").fill(w["password"]); frame.get_by_label("Confirm password").fill(w["password"] + ("x" if f("retry") else "")); frame.get_by_label("Email").fill(w["email"]); go = "Create account"
@@ -198,7 +219,7 @@ def reference(page, answers, know, fault: str | None = None) -> dict:
             elif c["w"] == "odd":
                 if not f("goon"): raise Stop("unknown")
                 continue
-            else: {"drop": drop, "text": text, "choice": choice, "date": date, "native": native, "entries": entry}[c["w"]](c, want)
+            else: {"drop": drop, "text": text, "choice": choice, "date": date, "native": native, "entries": entry, "lib": lib}[c["w"]](c, want)
             if c.get("refuses") and not f("goon"): raise Stop("unknown")
             said.append(c["q"])
         if f("extra") and any(c.get("after") == "appear" for c in boxes): frame.locator("input[name$=_more]").fill("Not applicable")
