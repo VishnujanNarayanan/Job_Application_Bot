@@ -53,8 +53,10 @@ const isBox = (e) => { if (e.matches(NAT) || e.matches(ROLE)) return true;
 const choice = (e) => ['radio', 'checkbox'].includes(e.type) || ['radio', 'checkbox', 'switch'].includes(e.getAttribute('role'));
 // A native choice is often drawn by something else, itself hidden: its label is what is seen.
 const seenAs = (e) => vis(e) ? e : choice(e) ? [...(e.labels || []), up(e)].find((x) => x && vis(x)) : e.matches('[role=combobox],[aria-haspopup]') && getComputedStyle(e).display !== 'none' ? [up(e), up(e) && up(up(e)), up(e) && up(up(e)) && up(up(up(e)))].find((x) => x && vis(x)) : e.type === 'file' ? e : null;
+// An answer already picked, with its own little cross: part of the box, not its question.
+const picked = (p) => tx(p).length < 80 && (/[\u00d7\u2715\u2716]\s*$/.test(tx(p)) || [...p.querySelectorAll('[aria-label],[title]')].some((c) => /^(close|remove|delete|clear)\b/i.test(c.getAttribute('aria-label') || c.title || '')));
 const aboves = (e, stop) => { for (let n = e, i = 0; n && i < 7; n = up(n), i++) { for (let p = n.previousElementSibling; p; p = p.previousElementSibling) {
-    if (p.matches('script,style')) continue; if ([...p.querySelectorAll(NAT + ',' + ROLE)].some((x) => vis(x)) || (p.matches(NAT) && vis(p))) return ''; const t = wd(p); if (t && !HINT.test(t)) return t.slice(0, 600); }
+    if (p.matches('script,style') || picked(p)) continue; if ([...p.querySelectorAll(NAT + ',' + ROLE)].some((x) => vis(x)) || (p.matches(NAT) && vis(p))) return ''; const t = wd(p); if (t && !HINT.test(t)) return t.slice(0, 600); }
     const own = up(n) && [...up(n).childNodes].filter((c) => c.nodeType === 3 && (c.compareDocumentPosition(n) & 4)).map((c) => c.textContent).join(' ').replace(/\s+/g, ' ').trim(); if (own && !HINT.test(own)) return own.slice(0, 600); if (stop && n === stop) break; } return ''; };
 const hiddenTwin = (e) => { for (let n = e, i = 0; n && i < 4; n = up(n), i++) for (const s of [n.previousElementSibling, n.nextElementSibling, ...n.querySelectorAll('select,input')]) if (s && s !== e && s.matches('select,input') && !vis(s) && s.labels && s.labels.length) return tx(s.labels[0]); return ''; };
 // The components a box is the inside of: it is their only box.
@@ -76,7 +78,7 @@ const pressable = (e) => e.matches('button:not([type=submit]):not([aria-haspopup
 const scale = (w) => w.length > 2 && w.length < 12 && /^[01]$/.test(w[0]) && w.every((x, i) => x === String(+w[0] + i));
 const rowOf = (p) => { const k = [...p.children].map((c) => pressable(c) ? c : c.children.length === 1 && pressable(c.children[0]) ? c.children[0] : null).filter((c) => c && vis(c) && !isBox(c)); const w = k.map(tx);
   return k.length > 1 && k.length <= 40 && k.length === [...p.children].filter(vis).length && new Set(w).size === k.length && w.every((x) => x && x.length < 90 && !LEAD.test(x) && (scale(w) || !/^\W*\d{1,2}\W*$/.test(x))) ? k : null; };
-const toolOf = (e) => { if (e.matches('input,select,textarea')) return null; for (let n = up(e), i = 0; n && i < 4; n = up(n), i++) { const x = [...all(n)].filter((c) => c.matches('input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([type=file]),textarea') && vis(c)); if (x.length) return x.length === 1 && !e.contains(x[0]) ? x[0] : null; } return null; };
+const toolOf = (e, pair) => { if (e.matches('input,select,textarea')) return null; for (let n = up(e), i = 0; n && i < 4; n = up(n), i++) { const x = [...all(n)].filter((c) => c.matches('input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([type=file]),textarea') && vis(c)); if (x.length) return (x.length === 1 || (pair && x.length === 2 && e.hasAttribute('aria-haspopup'))) && !e.contains(x[0]) ? x[0] : null; } return null; };
 // The page's own hidden tick beside the one that is drawn: one option, not two.
 const doubled = (e) => { if (!e.matches('input') || vis(e)) return false; for (let n = up(e), i = 0; n && i < 2; n = up(n), i++) { const x = all(n).filter((c) => c !== e && choice(c)); if (x.length) return x.length === 1 && !x[0].matches('input') && vis(x[0]); } return false; };
 // What a file box is for stands anywhere around it, up to the next one.
@@ -87,34 +89,48 @@ const inPopup = (e) => { if (!e.matches('input')) return false; for (let n = up(
 const dial = (e) => e.matches('[aria-haspopup]') && /\b(country|dial(ling|ing)?|calling)\b/i.test((e.getAttribute('aria-label') || '') + ' ' + (e.title || ''));
 const GIVE = /\b(upload|attach|browse|choose|select|add)\b.{0,20}\b(resume|r\u00e9sum\u00e9|cv|file|document)\b|\b(drop|drag)\b.{0,40}\b(here|resume|r\u00e9sum\u00e9|cv|files?)\b/i, NOTGIVE = /\b(autofill|auto-fill|parse|linkedin|google|dropbox|onedrive|seek|indeed)\b/i;
 const frontOfFile = (e) => { if (!e.matches('input:not([type=file])')) return false; for (let n = up(e), i = 0; n && i < 4; n = up(n), i++) { const x = all(n).filter((c) => c.matches(NAT) && !choice(c)); if (x.some((c) => c.type === 'file')) return x.filter((c) => c.type !== 'file').length === 1; if (x.length > 1) return false; } return false; };
-J.opener = (id) => { const e = get(id); for (let n = e && up(e), i = 0; n && i < 4; n = up(n), i++) { const b = all(n).filter((c) => c !== e && !e.contains(c) && vis(c) && pressable(c) && !LEAD.test(tx(c))); if (b.length) return b.length <= 2 && toolOf(b[0]) === e ? mark(b[0]) : null; } return null; };
+// Words that belong to a box alone, however far around it they stand: "MM/DD/YYYY" under it.
+J.around = (id) => { const e = get(id); let said = e ? byIds(e, 'aria-describedby') : ''; for (let n = e && up(e), i = 0; n && i < 7 && n !== document.body; n = up(n), i++) { if (all(n).filter((c) => c !== e && c.matches(NAT) && vis(c)).length > 1 || tx(n).length > 250) break; said = said + ' ' + tx(n); } return said; };
+J.opener = (id) => { const e = get(id); for (let n = e && up(e), i = 0; n && i < 4; n = up(n), i++) { const b = all(n).filter((c) => c !== e && !e.contains(c) && vis(c) && (pressable(c) || c.matches('button[aria-haspopup],[role=button][aria-haspopup]')) && !LEAD.test(tx(c))); if (b.length) return b.length <= 2 && toolOf(b[0]) === e ? mark(b[0]) : null; } return null; };
 // It says it offers suggestions while one types.
 J.suggests = (id) => { const e = get(id); if (!e) return false; if (/^(list|both)$/.test(e.getAttribute('aria-autocomplete') || '') || e.matches('[role=combobox],[aria-haspopup=listbox]')) return true;
   for (let n = e, i = 0; n && i < 5; n = up(n), i++) if (/autocomplete|typeahead|autosuggest/i.test(n.tagName + ' ' + (typeof n.className === 'string' ? n.className : ''))) return true; return false; };
+// Jobs and degrees added one at a time: the button that opens an empty one ("Add work experience"; a bare "Add" goes by the heading over it).
+const JOBS = /\b(work|jobs?|employment|experiences?|employers?|positions?|career history)\b/i, STUDY = /\b(educations?|degrees?|schools?|qualifications?|universit\w+|academics?|stud(y|ies))\b/i;
+J.adder = (kind) => { const re = kind === 'Education' ? STUDY : JOBS, not = kind === 'Education' ? JOBS : STUDY;
+  for (const e of all()) { if (!vis(e) || !(e.matches('button,a,[role=button],input[type=button]') || pressable(e)) || e.closest(FURN)) continue; const s = tx(e) || e.value || e.getAttribute('aria-label') || e.title || ''; if (s.length > 45 || !(/^\W*(add|new|create)\b/i.test(s) || /^\W*\+\W*$/.test(s)) || /\b(resume|cv|file|document|cover|link|skill|language|reference|certif\w+|licen[cs]e)\b/i.test(s)) continue;
+    if (re.test(s) && !not.test(s)) return mark(e); if (re.test(s) || not.test(s)) continue;
+    const over = all().filter((h) => h.matches('h1,h2,h3,h4,h5,h6,legend,[role=heading]') && vis(h) && (h.compareDocumentPosition(e) & 4)).pop(), title = tx(over); if (over && re.test(title) !== not.test(title)) { if (re.test(title)) return mark(e); continue; }
+    for (let n = e, i = 0; n && i < 5; n = up(n), i++) { const w = tx(n).slice(0, 160); if (w === s || !w) continue; if (re.test(w) !== not.test(w)) { if (re.test(w)) return mark(e); break; } if (re.test(w)) break; } } return null; };
+// The button that keeps a small form: beside its boxes, not the page's own.
+J.keeper = (ids) => { const l = ids.map(get).filter((e) => e && vis(e)); if (!l.length) return null; let p = l[0]; while (up(p) && !l.every((x) => holds(p, x))) p = up(p); for (let i = 0; p && i < 5 && p !== document.body; p = up(p), i++) { const b = all(p).filter((e) => vis(e) && (e.matches('button,[role=button],input[type=button],input[type=submit]') || pressable(e)) && /^\W*(save|done|add|ok|update|confirm|save (and|&) close|(save|add) (work |this )?(experience|education|employment|entry|job|degree))\W*$/i.test(tx(e) || e.value || '')); if (b.length) return mark(b[b.length - 1]); if (p.matches('form,[role=dialog],dialog')) break; } return null; };
+// Rows to put in order by dragging.
+J.order = () => { for (const p of all()) { const k = [...p.children].filter((c) => vis(c) && (c.draggable || c.matches('[aria-roledescription*=sortable i],[aria-roledescription*=draggable i]') || /sortable|draggable/i.test(typeof c.className === 'string' ? c.className : ''))); if (k.length > 1 && k.every((c) => tx(c) && tx(c).length < 120) && !p.closest(FURN)) return {id: mark(p), els: k.map(mark), options: k.map(tx), question: groupName(p) || aboves(p)}; } return null; };
 J.look = (id) => { const e = get(id); if (!e) return ''; const s = getComputedStyle(e); return [e.className, e.getAttribute('aria-pressed'), e.getAttribute('aria-checked'), e.getAttribute('aria-selected'), e.getAttribute('data-state'), s.backgroundColor, s.borderColor, s.color, s.fontWeight].join('|'); };
 J.read = () => { cut = new Map(); const out = [], groups = new Map(), took = [];
   for (const e of all()) { if (!isBox(e) || e.disabled || e.getAttribute('aria-disabled') === 'true' || e.closest(FURN)) continue; const s = seenAs(e); if (!s || trap(e)) continue;
     if (took.some((t) => t.contains(e)) && !choice(e)) continue;
     if (choice(e)) { if (banner(e) || doubled(e)) continue; const g = groupOf(e); if (!groups.has(g)) { const o = {id: mark(g), kind: 'choice', els: [], options: [], checked: []}; groups.set(g, o); out.push([g, o]); }
       const o = groups.get(g); o.many = (e.type || e.getAttribute('role')) !== 'radio'; o.els.push(mark(e)); o.options.push(optText(e)); if (e.checked || e.getAttribute('aria-checked') === 'true') o.checked.push(optText(e)); o.req = o.req || e.required || e.getAttribute('aria-required') === 'true'; continue; }
-    if (e.matches('button,[role=button]') && toolOf(e) && !dial(e) || frontOfFile(e) || inPopup(e)) continue;
+    if (e.matches('button,[role=button]') && toolOf(e, true) && !dial(e) || frontOfFile(e) || inPopup(e)) continue;
     if (!e.matches(NAT)) took.push(e);
     out.push([e, {id: mark(e), kind: e.tagName === 'SELECT' ? 'select' : e.type === 'file' ? 'file' : 'box', type: e.tagName === 'TEXTAREA' ? 'textarea' : e.getAttribute('role') === 'slider' ? 'slider' : e.getAttribute('role') === 'spinbutton' && (e.readOnly || !e.matches('input')) ? 'stepper' : (e.type || '').toLowerCase(), many: !!e.multiple || e.getAttribute('aria-multiselectable') === 'true',
-      options: e.tagName === 'SELECT' ? [...e.options].map(tx) : [], placeholder: e.placeholder || (e.matches(NAT) ? '' : tx(e)), req: e.required || e.getAttribute('aria-required') === 'true'}]); }
+      options: e.tagName === 'SELECT' ? [...e.options].filter((o) => !o.disabled || o.selected).map(tx) : [], placeholder: e.placeholder || (e.matches(NAT) ? '' : tx(e)), req: e.required || e.getAttribute('aria-required') === 'true'}]); }
   // A place to give a file that has no file box on the page: made when pressed, or only dropped on.
   for (const e of all()) { if (!vis(e) || e.closest(FURN) || tx(e).length > 160 || !GIVE.test(tx(e)) || NOTGIVE.test(tx(e)) || [...e.children].some((c) => vis(c) && GIVE.test(tx(c)))) continue; let near = false; for (let n = e, i = 0; n && i < 5 && !near; n = up(n), i++) near = all(n).some((c) => c.type === 'file'); if (near || !(pressable(e) || e.matches('button') || /\bdr(op|ag)\b/i.test(tx(e)))) continue;
     out.push([e, {id: mark(e), kind: 'file', type: 'file', by: 'place', options: [], placeholder: '', req: false}]); }
   for (const p of all()) { if (p.closest(FURN) || !vis(p) || took.some((t) => t.contains(p)) || out.some(([e]) => e.contains(p))) continue; const k = rowOf(p); if (!k || banner(p)) continue; const q = groupName(p) || aboves(p); if (!q) continue;
     out.push([p, {id: mark(p), kind: 'buttons', els: k.map(mark), options: k.map(tx), question: q, many: k.every((x) => x.hasAttribute('aria-pressed')) && k.length > 2, checked: k.filter((x) => ['aria-pressed', 'aria-checked', 'aria-selected'].some((a) => x.getAttribute(a) === 'true')).map(tx)}]); }
+  { const o = J.order(); if (o && o.question) out.push([get(o.id), {...o, kind: 'order', type: 'order', placeholder: '', many: true, req: false, value: ''}]); }
   const partOf = (o, e) => { const s = [labelled(e), e.labels && tx(e.labels[0]), o.placeholder, e.getAttribute('aria-label'), e.name, o.options[0]].filter(Boolean).map((x) => x.toLowerCase().replace(/[^a-z]/g, '')); return s.some((x) => /^(day|dd|d)$/.test(x)) ? 'd' : s.some((x) => /^(month|mm|mmm|m)$/.test(x)) ? 'm' : s.some((x) => /^(year|yyyy|yy|y)$/.test(x)) ? 'y' : ''; };
   out.sort((a, b) => a[0] === b[0] ? 0 : a[0].compareDocumentPosition(b[0]) & 4 ? -1 : 1);
   for (let i = 0; i < out.length; i++) { const parts = {}; let n = i; for (; n < out.length && ['box', 'select'].includes(out[n][1].kind); n++) { const k = partOf(out[n][1], out[n][0]); if (!k || parts[k]) break; parts[k] = out[n][1]; }
     if (!(parts.y && parts.m)) continue; const e = out[i][0], g = e.closest('fieldset,[role=group],[role=radiogroup]'), l = [e, up(e)].map((x) => aboves(x)).find(Boolean); for (const o of Object.values(parts)) o.value = J.shown(o.id);
     out.splice(i, n - i, [e, {id: mark(e), kind: 'dateparts', parts, options: [], placeholder: '', type: '', many: false, question: (g && groupName(g, e)) || l || '', req: Object.values(parts).some((o) => o.req), value: Object.values(parts).map((o) => o.value).join(' ')}]); }
   out.sort((a, b) => a[0] === b[0] ? 0 : a[0].compareDocumentPosition(b[0]) & 4 ? -1 : 1);
-  return out.map(([e, o]) => { if (o.kind === 'buttons' || o.kind === 'dateparts') { /* read above */ } else if (o.kind === 'choice') { const f = get(o.els[0]), q = groupName(e, f); o.question = o.els.length === 1 ? (o.options[0] || q) : q; if (o.els.length === 1) o.section = q; } else { o.question = ((e.type === 'file' || o.by === 'place') && fileFor(e)) || labelled(e) || hiddenTwin(e) || aboves(e) || (e.getAttribute('aria-label') || '').trim() || tx(e.labels && e.labels[0]) || o.placeholder; asked[o.id] = o.question;
+  return out.map(([e, o]) => { if (o.kind === 'buttons' || o.kind === 'dateparts' || o.kind === 'order') { /* read above */ } else if (o.kind === 'choice') { const f = get(o.els[0]), q = groupName(e, f); o.question = o.els.length === 1 ? (o.options[0] || q) : q; if (o.els.length === 1) o.section = q; } else { o.question = ((e.type === 'file' || o.by === 'place') && fileFor(e)) || labelled(e) || hiddenTwin(e) || aboves(e) || (e.getAttribute('aria-label') || '').trim() || tx(e.labels && e.labels[0]) || o.placeholder; asked[o.id] = o.question;
       const g = e.closest('fieldset,[role=group]'); o.section = g ? groupName(g) : ''; }
-    o.required = !!o.req || /[*✱]\s*$|\brequired\b/i.test(o.question); delete o.req; if (!['choice', 'buttons', 'dateparts'].includes(o.kind)) o.value = J.shown(o.id); return o; }); };
+    o.required = !!o.req || /[*✱]\s*$|\brequired\b/i.test(o.question); delete o.req; if (!['choice', 'buttons', 'dateparts', 'order'].includes(o.kind)) o.value = J.shown(o.id); return o; }); };
 const get = J.get = (id) => all().find((e) => e.getAttribute('data-jf') === id) || null;
 J.shown = (id) => { const e = get(id); if (!e) return ''; if (e.tagName === 'SELECT') return [...e.selectedOptions].map(tx).join('; ');
   const r = region(e), val = 'value' in e && e.tagName !== 'BUTTON' ? e.value || '' : '', said = [r, ...all(r)].filter((x) => vis(x) && !x.closest('[role=option],[role=listbox],label,select')).flatMap((x) => [...x.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent.trim()));
@@ -159,7 +175,8 @@ J.fresh = (id, word) => { cut = new Map(); const box = id && get(id), own = box 
     for (let i = 0; i < 4 && up(pop) && !J.month(pop) && up(pop) !== document.body; i++) pop = up(pop);
     while (up(pop) && set.has(up(pop)) && up(pop) !== box && !(box && holds(up(pop), box))) pop = up(pop);  // its arrows can lie beside the month
     if (J.month(pop)) return {kind: 'calendar', id: mark(pop), n: days.length}; }
-  let items = f.filter((e) => e.matches('[role=option],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=treeitem],option') && tx(e));
+  const off = (e) => e.disabled || e.getAttribute('aria-disabled') === 'true';
+  let items = f.filter((e) => !off(e) && e.matches('[role=option],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=treeitem],option') && tx(e));
   if (!items.length) { const by = new Map(); for (const e of f) { const p = up(e), t = tx(e); if (!p || !t || t.length > 200) continue; if (!by.has(p)) by.set(p, {}); (by.get(p)[e.tagName] ??= []).push(e); }
     const good = [...by.values()].flatMap((g) => Object.values(g)).filter((l) => l.length > 1); good.sort((a, b) => b.length - a.length); items = good[0] || []; }
   if (!items.length && word) items = leaf.filter((e) => tx(e).length < 120 && tx(e).toLowerCase().includes(word.toLowerCase())).slice(0, 1);  // the one suggestion there is
@@ -283,18 +300,33 @@ def probe(page, mark: str) -> dict:
 
 
 def _shut(page, mark: str | None = None) -> None:
-    _keys(page).press("Escape")
-    _nap(page, 0.15)
-    for _ in range(5 if mark else 0):  # it may fade out
-        if _js(page, "([m]) => window.__jf.fresh(m)", mark)["kind"] == "none":
-            return
-        _nap(page, 0.1)
-    if mark:
+    """What the box opened, closed again. Escape shuts a whole window too ("Add work experience"): in one,
+    a press beside the box comes first, and with nothing open neither is used."""
+    def open_still(tries: int) -> bool:
+        for _ in range(tries):  # it may fade out
+            if _js(page, "([m]) => window.__jf.fresh(m)", mark)["kind"] == "none":
+                return False
+            _nap(page, 0.1)
+        return True
+
+    def beside() -> None:
         spot = _js(page, "([m]) => window.__jf.blank(m)", mark)
-        if spot:  # left open by Escape: a press beside the box
-            frame = page.frame_element().bounding_box() if hasattr(page, "frame_element") and getattr(page, "parent_frame", None) else None
+        if spot:
+            frame = page.frame_element().bounding_box() if getattr(page, "parent_frame", None) else None
             _top(page).mouse.click(spot[0] + (frame["x"] if frame else 0), spot[1] + (frame["y"] if frame else 0))
             _nap(page, 0.15)
+
+    windowed = _js(page, "([m]) => { const e = m && window.__jf.get(m); return e ? !!e.closest('dialog,[role=dialog],[aria-modal=true]') : !!document.querySelector('dialog[open],[aria-modal=true]'); }", mark)
+    if windowed:
+        if mark is None or not open_still(1):
+            return
+        beside()
+        if not open_still(4):
+            return
+    _keys(page).press("Escape")
+    _nap(page, 0.15)
+    if mark and not windowed and open_still(5):
+        beside()
 
 
 def shows(page, mark: str, want: str) -> bool:
@@ -435,7 +467,7 @@ def _date_shown(page, mark: str, d: date, picked: bool = False) -> bool:
 
 
 def _format(page, mark: str) -> str:
-    return _at(page, mark).evaluate("e => [e.placeholder, e.getAttribute('aria-label'), e.title, e.getAttribute('aria-placeholder'), e.parentElement && e.parentElement.innerText, e.getAttribute('data-date-format')].filter(Boolean).join(' ')")
+    return _at(page, mark).evaluate("e => [e.placeholder, e.getAttribute('aria-label'), e.title, e.getAttribute('aria-placeholder'), e.parentElement && e.parentElement.innerText, e.getAttribute('data-date-format'), window.__jf.around(e.getAttribute('data-jf'))].filter(Boolean).join(' ')")
 
 
 def _order(page, mark: str) -> str | None:
@@ -723,11 +755,14 @@ def _fill(page, box: dict, want) -> bool:
         return bool(d := as_date(answers[0])) and _fill_parts(page, box["parts"], d)
     if box["kind"] == "buttons":
         return _fill_buttons(page, box, answers)
+    if box["kind"] == "order":
+        return _fill_order(page, answers)
     if box["kind"] == "select":
         idx = [box["options"].index(h["text"]) for w in answers if (h := _choose([{"text": o} for o in box["options"]], w))]
         if len(idx) != len(answers):
             return False
-        _at(page, mark).select_option(index=idx)
+        real = _at(page, mark).evaluate("e => [...e.options].map((o, i) => [i, (o.innerText ?? o.textContent).replace(/\\s+/g, ' ').trim(), o.disabled])")
+        _at(page, mark).select_option(index=[next(i for i, said, off in real if not off and said == box["options"][n]) for n in idx])
         return all(shows(page, mark, box["options"][i]) for i in idx)
     if box["kind"] == "file":
         return False
@@ -889,6 +924,30 @@ def _fill_buttons(page, box: dict, answers: list[str]) -> bool:
     return not {look(m) for m in chosen} & {look(i["id"]) for i in items if i["id"] not in chosen}
 
 
+def _fill_order(page, answers: list[str]) -> bool:
+    """Rows dragged into the order of ``answers``, looked at after each move."""
+    mouse = _top(page).mouse
+    for n, want in enumerate(answers):
+        for _ in range(3):
+            now = _js(page, "() => window.__jf.order()")
+            at = next((i for i, o in enumerate(now["options"]) if norm(o) == norm(want)), None) if now else None
+            if at is None:
+                return False
+            if at == n:
+                break
+            x, y = _middle(page, now["els"][at])
+            over = _at(page, now["els"][n]).bounding_box(timeout=1000)
+            mouse.move(x, y)
+            mouse.down()
+            mouse.move(x, y - 6, steps=3)
+            mouse.move(x, over["y"] + over["height"] * 0.25, steps=12)
+            _nap(page, 0.1)
+            mouse.up()
+            _nap(page, 0.35)
+    now = _js(page, "() => window.__jf.order()")
+    return bool(now) and [norm(o) for o in now["options"]][: len(answers)] == [norm(a) for a in answers]
+
+
 def _fill_parts(page, parts: dict, d: date) -> bool:
     """Day, month and year in boxes of their own, each as its list or its width writes it."""
     ways = {"d": [str(d.day), f"{d.day:02}"], "y": [str(d.year), f"{d.year % 100:02}"],
@@ -929,6 +988,8 @@ def _known_as(page, box: dict) -> tuple[str, list[str]]:
         if len(box["els"]) == 1:
             return "checkbox", []
         return ("checkbox_group" if box.get("many") else "radio"), box["options"]
+    if box["kind"] == "order":
+        return "order", box["options"]
     if box["kind"] in ("dateparts", "buttons", "select"):
         return ("multiselect" if box.get("many") and box["kind"] != "dateparts" else _ASKED[box["kind"]]), [o for o in box["options"] if norm(o)]
     if box.get("type") in ("date", "month", "datetime-local"):
@@ -948,6 +1009,8 @@ def _known_as(page, box: dict) -> tuple[str, list[str]]:
         return "date", []
     if got["kind"] == "list":
         return ("multiselect" if box.get("many") else "combobox"), [i["text"] for i in got["items"]]
+    if got["kind"] in ("none", "other") and _order(page, box["id"]):
+        return "date", []  # typed only, in the order it says
     box["plain"] = got["kind"] == "none"
     return _ASKED.get(got["kind"], "text"), []
 
@@ -974,19 +1037,58 @@ def _of_what(question: str, options: list[str]) -> str:
     return question
 
 
-def fill_page(page, answer, upload=None, most: int = 90, home: tuple[str, ...] = ()) -> list[dict]:
+def _open_entry(page, name: str, outside: set[str], answer) -> bool:
+    """An empty job or degree opened by the page's own button, unless this one already stands there."""
+    study = name.startswith("Education")
+    add = _js(page, "([k]) => window.__jf.adder(k)", "Education" if study else "Work")
+    if add is None:
+        return False
+    whose = answer("School" if study else "Company", "text", [], {"required": False, "section": name, "kind": "box", "id": ""})
+    said = norm(page.evaluate("() => document.body.innerText + ' ' + [...document.querySelectorAll('input')].map((e) => e.value).join(' ')"))
+    if not whose or norm(whose) in said:
+        return False
+    _press(page, add)
+    for _ in range(24):
+        _nap(page, 0.25)
+        if any(b["id"] not in outside for b in read(page)):
+            _nap(page, 0.4)
+            return True
+    return False
+
+
+def _keep_entry(page, name: str, outside: set[str], out: list[dict]) -> None:
+    """The small form saved by its own button; one that stays open was not taken."""
+    ids = [b["id"] for b in read(page) if b["id"] not in outside]
+    keep = _js(page, "([l]) => window.__jf.keeper(l)", ids) if ids else None
+    if keep is None:
+        return  # part of the page itself: sent with it
+    _press(page, keep)
+    for _ in range(24):
+        _nap(page, 0.25)
+        if not _js(page, "([l]) => l.some((m) => { const e = window.__jf.get(m); return e && e.checkVisibility(); })", ids):
+            return
+    out.append({"question": f"{name}: the site did not take the entry", "section": name, "kind": "entry", "required": True, "held": "", "type": "entry",
+                "options": [], "answer": name, "filled": False})
+
+
+def fill_page(page, answer, upload=None, most: int = 90, home: tuple[str, ...] = (), entries: tuple[str, ...] = ()) -> list[dict]:
     """Every box on this page, one at a time in order; read again after each, since an answer can
     reveal another. ``answer(question, type, options, box)`` says what goes in: a value, or None to
-    leave it. ``upload(box)`` puts the resume in. Returns what became of each box."""
+    leave it. ``upload(box)`` puts the resume in. ``entries``: the jobs and degrees to add where the page
+    has a button for it ("Work Experience 1", "Education 1"). Returns what became of each box."""
     _home[:] = [norm(h) for h in home if norm(h)]
     done: set[tuple] = set()
     waited = 0
+    todo = list(entries)
+    entry, outside = "", set()  # the job or degree being added, and the boxes that are not its
     filled: dict[str, str] = {}  # its mark: its question then
     out: list[dict] = []
     for _ in range(most):
         seen: dict[tuple, int] = {}
         box = None
         for b in read(page):
+            if entry and b["id"] not in outside:
+                b["section"] = entry
             base = (norm(b["question"])[:200], norm(b.get("section"))[:80], b["kind"])
             seen[base] = seen.get(base, 0) + 1
             if b["id"] in filled and norm(filled[b["id"]]) in norm(b["question"]):
@@ -995,6 +1097,15 @@ def fill_page(page, answer, upload=None, most: int = 90, home: tuple[str, ...] =
                 box = b
                 done.add((*base, seen[base]))
                 break
+        if box is None and entry:
+            _keep_entry(page, entry, outside, out)
+            entry = ""
+            continue
+        if box is None and todo:
+            name = todo.pop(0)
+            outside = {b["id"] for b in read(page)}
+            entry = name if _open_entry(page, name, outside, answer) else ""
+            continue
         if box is None:
             # A list that waits for another answer, a tick that opens once the terms are read to the end.
             if waited >= 3:

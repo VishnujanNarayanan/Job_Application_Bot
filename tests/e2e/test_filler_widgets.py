@@ -140,6 +140,6 @@ def test_every_way_a_box_behaves(browser, name):
     page.set_default_timeout(4000)
     page.set_content("<!doctype html><body>" + html)
     form = filler.form_in(page)
-    filler.fill_page(form, answer, lambda box: filler.upload(form, box, PDF))
+    filler.fill_page(form, answer, lambda box: filler.upload(form, box, PDF), entries=("Work Experience 1",))
     assert page.evaluate("() => " + held) == want
     page.close()
