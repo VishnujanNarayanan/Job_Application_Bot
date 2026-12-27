@@ -48,13 +48,13 @@ MAX_REFUSALS = 6  # refusals naming a newly required field, not counted as tries
 RETRY_STATUSES = ("skipped", "error")
 LABELS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "workable": "Workable",
           "smartrecruiters": "SmartRecruiters", "keka": "Keka", "bamboohr": "BambooHR", "recruitee": "Recruitee",
-          "rippling": "Rippling", "successfactors": "SuccessFactors", "workday": "Workday"}
+          "rippling": "Rippling", "successfactors": "SuccessFactors", "workday": "Workday", "oracle": "Oracle"}
 
 
 #: Each site's port pair is cdp_port / cdp_relay_port + 2 x its place here (fixed: a site
 #: keeps its ports and profile whatever ``sites`` lists). New sites go at the end.
 SITE_ORDER = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters", "keka", "bamboohr", "recruitee",
-              "rippling", "successfactors", "workday")
+              "rippling", "successfactors", "workday", "oracle")
 
 
 #: Every page in the ATS Edges: window.open does nothing; a target="_blank" link does nothing,
@@ -241,7 +241,8 @@ def queue(state: dict, dry: bool) -> list[dict]:
             if not any(h in j["job_id"].lower() for h in held)]
     if not dry:  # a company on Workday is applied to once its form was tested, never before
         line = [j for j in line if not sites.untested_workday(
-            j.get("site") or "", cfg().get("workday_tested"), j["job_id"], j.get("apply_url"), j.get("url"))]
+            j.get("site") or "", cfg().get("workday_tested"), j["job_id"], j.get("apply_url"), j.get("url"))
+            and not sites.untested_oracle(j.get("site") or "", cfg().get("oracle_tested"), j.get("apply_url"), j.get("url"))]
     down = state.get("down", {})  # a page that read as down lets the others go first
     return sorted(line, key=lambda j: int((down.get(j["job_id"]) or {}).get("n") or 0))
 

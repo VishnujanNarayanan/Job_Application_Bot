@@ -1,0 +1,94 @@
+<!doctype html><html><head><title>Oracle Recruiting, made up</title><style>[hidden]{display:none!important} .cx-select-pill-section--selected{font-weight:bold}</style></head><body>
+<!-- Built as Oracle's page program builds it (2026-12-26). ?start=code|new|applied|outage|closed, ?pin=one -->
+<div id="app"></div>
+<script>
+const q = new URLSearchParams(location.search), app = document.getElementById('app'), start = q.get('start') || 'new';
+window.sent = []; window.submitted = 0;
+const go = (p) => history.pushState({}, '', p + location.search), el = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstChild; };
+let n = 0;
+const label = (id, words, req) => `<label class="input-row__label ${req ? 'input-row__label--required' : ''}" for="${id}"><span class="input-row__linebreak" id="labelText-${id}">${words}</span></label>`;
+function select(box, options) {  // opens on the box, listed only while open; the arrow opens and shuts it
+  const own = box.id + '-listbox'; box.setAttribute('aria-controls', own); box.setAttribute('aria-expanded', 'false');
+  let kept = box.value; const shut = () => { document.getElementById(own)?.remove(); box.setAttribute('aria-expanded', 'false'); box.value = kept; };
+  const open = (typed) => { document.getElementById(own)?.remove(); box.setAttribute('aria-expanded', 'true');
+    const l = el(`<div role="listbox" id="${own}" class="cx-select__list"></div>`);
+    options.filter((o) => !typed || o.toLowerCase().includes(typed.toLowerCase())).forEach((o) => { const r = el(`<div role="option"><span class="cx-select__list-item--content">${o}</span></div>`);
+      r.onmousedown = (e) => e.preventDefault(); r.onclick = (e) => { if (e.isTrusted) { kept = o; } shut(); }; l.append(r); });
+    box.parentElement.append(l); };
+  box.addEventListener('click', () => { if (box.getAttribute('aria-expanded') !== 'true') setTimeout(open, 80); });
+  box.addEventListener('input', () => open(box.value)); box.addEventListener('blur', shut);
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') shut(); });
+}
+const list = (words, options, req) => { const id = 'q' + (++n), r = el(`<div class="input-row input-row--has-picker">${label(id, words, req)}<div><input role="combobox" class="cx-select-input" id="${id}" ${req ? 'aria-required="true"' : ''}></div></div>`); select(r.querySelector('input'), options); return r; };
+const pills = (words, options, req) => { const id = 'q' + (++n), r = el(`<div class="input-row input-row--has-picker">${label(id, words, req)}<ul role="radiogroup" aria-label="${words}" class="cx-select-pills-container">${options.map((o) => `<li role="presentation"><button type="button" role="radio" aria-checked="false" class="cx-select-pill-section "><span class="cx-select-pill-name"> ${o}</span></button></li>`).join('')}</ul></div>`);
+  r.querySelectorAll('button').forEach((b) => b.onclick = () => r.querySelectorAll('button').forEach((x) => { x.classList.toggle('cx-select-pill-section--selected', x === b); x.setAttribute('aria-checked', String(x === b)); })); return r; };
+const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const date = (words, name) => { const r = el(`<div class="datepicker-row input-row" aria-label="${words}">${label(name + '-8', words, true)}${['month','day','year'].map((p) => `<div><span>${p[0].toUpperCase() + p.slice(1)}</span><input role="combobox" class="cx-select-input" name="${name}" id="${p}-${name}-8" aria-label="${words} ${p[0].toUpperCase() + p.slice(1)}"></div>`).join('')}</div>`);
+  const [m, d, y] = r.querySelectorAll('input'); select(m, MONTHS); select(d, [...Array(31)].map((_, i) => String(i + 1))); select(y, [...Array(60)].map((_, i) => String(2030 - i))); return r; };
+const text = (words, name, req, type = 'text') => el(`<div class="input-row input-row--text">${label(name + '-1', words, req)}<input type="${type}" id="${name}-1" name="${name}" ${req ? 'aria-required="true"' : ''}></div>`);
+const block = (cls, title, ...rows) => { const b = el(`<div class="apply-flow-block apply-flow-block--${cls}"><h2 class="apply-flow-block-title">${title}</h2></div>`); b.append(...rows); return b; };
+const upload = () => { const u = el(`<div class="attachment-upload"><input type="file" id="attachment-upload-2" aria-label="Upload Resume"><p></p></div>`); u.querySelector('input').onchange = (e) => { window.resume = e.target.files[0].name; fetch('/hcmRestApi/resources/latest/recruitingCEJobApplicationDrafts/1/child/attachments', {method: 'POST', body: '{}'}); }; return u; };
+const tel = () => { const r = el(`<div class="input-row input-row--has-picker">${label('phoneNumber-1', 'Phone Number', true)}<input role="combobox" class="cx-select-input" id="country-codes-dropdownphoneNumber" value="+91"><input type="tel" aria-label="Phone Number"></div>`); return r; };
+// Work and education: an entry is a small form; "Current Job" is ticked only by the keyboard and frees the end date
+function timeline() { const b = block('work-and-education-timeline', 'Work and Education History', el('<button type="button">Add Experience</button>'), el('<button type="button">Add Education</button>'), el('<div id="made"></div>'), el('<div id="entry"></div>')); window.entries = [];
+  const open = (kind, rows) => { const f = el('<div class="standard-apply-flow-timeline-form"></div>'); f.append(...rows, el('<button type="button">Cancel</button>'), el(`<button type="button">Add ${kind}</button>`));
+    const [cancel, add] = [...f.querySelectorAll('button')].slice(-2); cancel.onclick = () => f.remove();
+    add.onclick = () => { const held = {}; let bad = false; f.querySelectorAll('.input-row').forEach((r) => { const l = r.querySelector('.input-row__label'), box = r.querySelector('input[type=checkbox]'), v = box ? box.checked : [...r.querySelectorAll('input')].map((x) => x.value).join(' ').trim(); held[box ? r.textContent.trim() : l.textContent.trim()] = v; if (l && l.matches('.input-row__label--required') && !v) bad = true; });
+      if (bad) return; window.entries.push(held); b.querySelector('#made').append(el(`<div data-profile-item-tile="true">${held['Employer Name'] || held['School Name']}</div>`)); f.remove(); };
+    b.querySelector('#entry').append(f); };
+  const dates = (words, name, req) => { const r = date(words, name); r.querySelector('[id^=day-]').parentElement.remove(); if (!req) r.querySelector('label').classList.remove('input-row__label--required'); return r; };
+  const [x, e] = b.querySelectorAll('button');
+  x.onclick = () => { const end = dates('End Date', 'endDate', true), tick = el('<div class="input-row input-row--checkbox"><input type="checkbox" style="position:absolute;opacity:0" id="af-now"><label for="af-other"><span>Current Job</span></label></div>');
+    tick.querySelector('input').onchange = (v) => end.querySelector('label').classList.toggle('input-row__label--required', !v.target.checked);
+    open('Experience', [text('Employer Name', 'employerName', true), text('Job Title', 'jobTitle', true), dates('Start Date', 'startDate', true), end, tick, list('Employer Country', ['Iceland', 'India'])]); };
+  e.onclick = () => open('Education', [list('Degree', ['Bachelor of Arts (BA)', 'Bachelor of Engineering / Technology (BE/BTech)'], true), text('Major', 'major'), text('School Name', 'educationalEstablishment'), dates('End Date', 'endDate', true), list('Education Level', ['Graduation', 'Post Graduation', 'Others'], true)]);
+  return b; }
+const cover = () => el(`<div class="attachment-upload"><input type="file" id="attachment-upload-3" aria-label="Upload Cover Letter"></div>`);
+function identity() { const b = block('personal-identifying-information', 'Sensitive Personal Information', date('Date of Birth', 'dateOfBirth'), el('<p>' + (q.get('id') || 'A valid PAN Card is mandatory.') + '</p>'), el('<p id="idneed">The national identifier is required.</p>'), el('<div id="idbox"></div>'), el('<button type="button">Add national identifier</button>'));
+  const box = b.querySelector('#idbox'), add = b.lastChild; let kind = '';
+  add.onclick = () => { add.hidden = true; box.innerHTML = `<form class="profile-item-form">${q.has('idlist') ? '<div id="kinds"></div>' : '<div role="radiogroup"><button type="button" role="radio">Aadhaar Number</button><button type="button" role="radio">Permanent Account Number</button></div>'}
+    <div class="input-row input-row--text"><label class="input-row__label input-row__label--required" for="nid">National ID</label><input id="nid" name="nationalId"></div><button type="submit">Add national identifier</button></form>`;
+    if (q.has('idlist')) { const l = list('National ID Type', ['Aadhaar Number', 'National Identifier', 'Permanent Account Number'], true), i = l.querySelector('input'); i.name = 'nationalIdtype'; box.querySelector('#kinds').append(l); box.querySelector('#nid').disabled = true; setInterval(() => { kind = i.value; const n = box.querySelector('#nid'); if (n) n.disabled = !kind || i.getAttribute('aria-expanded') === 'true'; }, 50); }
+    box.querySelectorAll('[role=radio]').forEach((r) => r.onclick = () => { kind = r.textContent; });
+    box.querySelector('form').onsubmit = (e) => { e.preventDefault(); (window.documents = window.documents || []).push([kind, box.querySelector('#nid').value]); box.innerHTML = `<div class="profile-item-tile">${kind} ****</div>`; b.querySelector('#idneed')?.remove(); add.hidden = false; }; };
+  return b; }
+// A Yes / No of plain radio boxes, an error beside them, and the last try's answer still in it
+const radios = () => { const r = el(`<div class="input-row input-row--radiogroup" role="radiogroup" aria-labelledby="w-10-label"><label class="input-row__label input-row__label--required" id="w-10-label"><span class="input-row__linebreak">Do you currently work at Example Co?</span></label><div class="input-row__control-container">${['Yes', 'No'].map((o) => `<input type="radio" class="input-row__hidden-control" id="w-${o}" name="w-10" value="${o}" ${o === 'Yes' ? 'checked' : ''}><label for="w-${o}"><span>${o}</span></label>`).join('')}</div><div class="input-row__validation">This info is required.</div></div>`); r.onchange = () => { window.works = r.querySelector('input:checked').value; }; return r; };
+const held = (r, v) => { r.querySelector('input').value = v; return r; };
+// PIN code, city and state: the PIN list is the state's own; one chosen fills the others, the state emptied empties them
+const AREAS = ['682001, Kochi, Kerala', '411001, Haveli, Maharashtra', '411001, Pune, Maharashtra'];
+function place() { const state = held(list('State', ['Kerala', 'Maharashtra'], true), q.get('place') === 'area' ? 'Maharashtra' : 'Kerala'), city = held(list('City', ['Kochi', 'Pune'], true), q.get('place') === 'area' ? 'Haveli' : 'Kochi'), code = held(list('Pin Code', [], true), '682001');
+  const [s, c, p] = [state, city, code].map((r) => r.querySelector('input')), own = 'areas'; p.replaceWith(p.cloneNode()); const b = code.querySelector('input'); b.value = q.get('place') === 'area' ? '411001' : '682001'; b.setAttribute('aria-controls', own); b.setAttribute('aria-expanded', 'false');
+  const shut = () => { document.getElementById(own)?.remove(); b.setAttribute('aria-expanded', 'false'); };
+  const open = (typed) => { shut(); b.setAttribute('aria-expanded', 'true'); const l = el(`<div role="listbox" id="${own}"></div>`);
+    AREAS.filter((a) => (!s.value || a.endsWith(s.value)) && a.includes(typed)).forEach((a) => { const r = el(`<div role="option">${a}</div>`); r.onmousedown = (e) => e.preventDefault(); r.onclick = () => { const x = a.split(', '); shut(); b.value = x[0]; c.value = x[1]; s.value = x[2]; window.area = a; }; l.append(r); }); b.parentElement.append(l); };
+  b.onclick = () => { if (b.getAttribute('aria-expanded') !== 'true') open(''); }; b.oninput = () => open(b.value); b.onkeydown = (e) => { if (e.key === 'Escape') shut(); };
+  const again = el('<div></div>'); s.addEventListener('blur', () => { if (window.emptied) { s.value = c.value = b.value = ''; window.emptied = false; } }, true); s.addEventListener('input', () => { if (!s.value) window.emptied = true; });
+  return block('address', 'Address', code, city, state, again); }
+const PAGES = [
+  () => [block('profile-import', 'Import your profile', upload()), block('contact', 'Contact Information', text('Last Name', 'lastName', true), text('First Name', 'firstName', true), tel()), identity(), ...(q.has('history') ? [timeline()] : []), ...(q.has('place') ? [place()] : [])],
+  () => [block('disqualification-questions', 'Application Questions', (q.has('draft') ? held(list('Notice Period', ['0 - 15 Days', '15 - 30 Days', '30 - 45 Days'], true), '30 - 45 Days') : list('Notice Period', ['0 - 15 Days', '15 - 30 Days', '30 - 45 Days'], true)), pills('Willing to Relocate', ['No', 'Yes'], true), ...(q.has('draft') ? [radios()] : []), ...(q.has('vague') ? [el('<div><p>Are you legally authorized to work in India?</p></div>'), pills('Please provide a response', ['No', 'Yes'], true)] : []), list('Favourite moon', ['Io', 'Europa', 'Titan'], q.has('moon')))],
+  () => [block('file-upload', 'Supporting Documents', cover()), block('apply-flow-e-signature', 'E-Signature', text('Full Name', 'fullName', true))]];
+let at = 0;
+function step(i) { at = i; go(location.pathname.replace(/\/apply\/.*|$/, '') + '/apply/section/' + (i + 1)); app.innerHTML = ''; app.append(...PAGES[i]());
+  const last = i === PAGES.length - 1, b = el(`<button type="button">${last ? 'Submit' : 'Next'}</button>`);
+  b.onclick = () => { const bad = [...app.querySelectorAll('.input-row__label--required')].some((l) => { const r = l.closest('.input-row'); return r.querySelector('ul') ? !r.querySelector('.cx-select-pill-section--selected') : [...r.querySelectorAll('input')].some((x) => !x.value); }) || app.querySelector('#idneed');
+    window.sent[i] = [...app.querySelectorAll('.input-row')].map((r) => [r.querySelector('.input-row__label').textContent.trim(), [...r.querySelectorAll('input')].map((x) => x.value).join(' ') || (r.querySelector('.cx-select-pill-section--selected') || {}).textContent?.trim() || '']);
+    if (bad) { app.querySelector('.input-row').classList.add('input-row--invalid'); return; }
+    if (last) { window.submitted++; const end = q.get('end'); app.innerHTML = end === 'link' ? `<h1>You're almost done</h1><p>Thank you for your application. An email was sent to you. Click the link in the email to confirm your identity and complete your job application.</p>` : '<h1>Thank you for your job application.</h1>'; if (end === 'code') pin(() => { app.innerHTML = '<h1>Thank you for your job application.</h1>'; }); return; }
+    step(i + 1); };
+  app.append(b); }
+function pin(then) { window.codes = window.codes || []; const one = q.get('pin') === 'one';
+  app.innerHTML = `<h1>Confirm Your Identity</h1><p>The verification code was sent to this email address.</p><fieldset>${(one ? [1] : [1,2,3,4,5,6]).map((i) => `<input class="pin-code-input__input" id="pin-code-${i}">`).join('')}</fieldset><button type="button" id="v">Verify</button><button type="button" id="again">Send New Code</button><p id="bad"></p>`;
+  const boxes = [...app.querySelectorAll('input')]; boxes.forEach((b, i) => b.oninput = () => boxes[i + 1] && b.value && boxes[i + 1].focus());
+  const again = app.querySelector('#again'), wait = el('<p>You can ask for a new code in 00:59</p>');
+  again.onclick = () => { window.resent = (window.resent || 0) + 1; if (q.has('dead')) return; again.replaceWith(wait); setTimeout(() => wait.replaceWith(again), 1500); };
+  app.querySelector('#v').onclick = () => { const c = boxes.map((b) => b.value).join(''); window.codes.push(c); c === '246810' ? then() : (app.querySelector('#bad').textContent = "The code isn't valid. Enter a valid code."); }; }
+function email() { go(location.pathname + '/apply/email'); app.innerHTML = `<label for="primary-email-0">Email Address</label><input type="email" id="primary-email-0" name="primary-email"><label for="honey-pot-1">honeypot</label><input id="honey-pot-1" name="honey-pot">
+  <input type="checkbox" id="legal-disclaimer-checkbox"><label for="legal-disclaimer-checkbox">I agree with the terms and conditions</label><button type="button">Next</button>`;
+  app.querySelector('button').onclick = () => { window.asked = [app.querySelector('#primary-email-0').value, app.querySelector('#honey-pot-1').value, app.querySelector('#legal-disclaimer-checkbox').checked];
+    if (!window.asked[0] || !window.asked[2]) return; start === 'code' ? pin(() => step(0)) : start === 'applied' ? (app.innerHTML = '<h1>You already applied for this job.</h1>') : step(0); }; }
+if (start === 'outage') app.innerHTML = '<h1>Unplanned Outage</h1><p>The service you are trying to access is temporarily unavailable.</p>';
+else if (start === 'closed') app.innerHTML = '<p>This job is no longer available.</p>';
+else { app.innerHTML = '<h1>Data Engineer</h1><p>About the job.</p><button type="button">Apply Now</button>'; app.querySelector('button').onclick = email; }
+</script></body></html>

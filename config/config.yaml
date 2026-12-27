@@ -1173,6 +1173,9 @@ atsapply:
                             # (PR #314); smartrecruiters 2026-12-11 (PR #316: both pages filled in live dry runs)
   # hp_wd5_exteu-ac: HP's site for agency contractors and former staff; the same jobs are on its normal site.
   hold_boards: [hp_wd5_exteu-ac]   # boards on a live site not applied to yet (Wipro on 2026-12-17: first real application confirmed, #347)
+  # Oracle companies practised the same way, by the first part of their address (#408); none elsewhere on Oracle.
+  # KPMG India, Cummins, Kotak, Goldman Sachs, Zensar.
+  oracle_tested: [ejgk, fa-espx-saasfaprod1, hcbt, hdpc, fa-etvl-saasfaprod1]
   # Workday companies whose form was filled in a practice run with every answer read. A real application goes
   # only to these; a match anywhere else on Workday is for the operator's own hand.
   workday_tested: [

@@ -24,11 +24,12 @@ import urllib.parse
 import time
 
 import structlog
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from src.autofill.who_applies import asks_who_applies
 from src.atsapply import demanded, sites
+from src.atsapply import oracle as oracle_site
 from src.autoapply.linkedin import ENDPOINT, GM_SHIM, SCRIPT, Outcome, _forward
 from src.config import settings
 from urllib.parse import quote  # a job id may hold a space ("ashby-par technology-...", 2026-12-23)
@@ -151,7 +152,9 @@ def _inject(page, job_id: str, no_files: bool = False) -> None:
     script = (SCRIPT.read_text(encoding="utf-8").replace("__JAB_ENDPOINT__", ENDPOINT)
               .replace("__JAB_HOST__", "localhost"))
     page.evaluate("(a) => { window.__jabAutoApply = a; window.__jabPasses = 0; }",
-                  {"jobId": job_id, "scope": None, "overwrite": False, "noFiles": bool(no_files),
+                  # Oracle keeps the last try's answers and its own reading of the resume: a saved answer
+                  # replaces them ("Do you currently work at Cummins?" had stayed Yes, 2026-12-26).
+                  {"jobId": job_id, "scope": None, "overwrite": "oraclecloud.com/" in page.url, "noFiles": bool(no_files),
                    "neverSkip": bool(cfg().get("never_skip", True)),
                    "years": math.ceil(float(settings.operator.get("years_experience") or 1))})
     page.evaluate(GM_SHIM)
@@ -1609,6 +1612,41 @@ def _sr_fill(page, host, f: dict, value, log=None) -> bool:
 _RUN_ANSWERS: list[dict] = []
 
 
+def _oracle_enter(page, job: dict) -> str:
+    from src.autofill.facts import load_facts
+
+    try:
+        page.set_viewport_size(VIEWPORT)
+    except Exception:  # noqa: BLE001 - the form is still tried
+        pass
+    return oracle_site.enter(page, job["apply_url"], job.get("company") or "",
+                             str((load_facts().values or {}).get("email") or ""), sites.CLOSED)
+
+
+def _oracle_first(page, job: dict, note: dict, log):
+    """What an Oracle step needs before its questions: this job's resume in its box, wherever the
+    company puts it, and the identity document. An Outcome only when the job must stop."""
+    if not note.get("resume") and (box := oracle_site.resume_box(page)):
+        with oracle_site.upload_saved(page, settings.resume_filename) as saved:
+            mark = _upload_resume(page, job["job_id"], box)
+        if not mark or not saved():
+            return _fail(page, job, "resume", "skipped", "the tailored resume did not upload")
+        note["resume"] = f"attached {mark}"
+    from src.autofill.facts import load_facts
+
+    known = load_facts().values or {}
+    oracle_site.phone(page, str(known.get("phone") or ""), str(known.get("phone_country_code") or ""))
+    if missing := oracle_site.identity(page, job["job_id"], _forward_ats, ENDPOINT):
+        return _fail(page, job, "identity", "skipped", "the site requires an identity document that is not saved", missing)
+    if missing := oracle_site.entries(page, job["job_id"], _forward_ats, ENDPOINT, _sr_pick):
+        return _fail(page, job, "history", "skipped", "a job or degree entry could not be filled", missing)
+    return None
+
+
+def oracle_questions(page, job_id: str, log=None) -> list[dict]:
+    return oracle_site.questions(page, job_id, _forward_ats, ENDPOINT, _sr_pick, log)
+
+
 def _asked_as(question: str) -> str:
     return re.sub(r"\s+", " ", (question or "").lower()).strip(" *")
 
@@ -3000,7 +3038,7 @@ def is_practice_only(job_id: str) -> bool:
     return PRACTICE_ONLY.exists() and job_id in PRACTICE_ONLY.read_text(encoding="utf-8").split("\n")
 
 
-def placeholders(page, job_id: str, asks: list[dict], kept: list[dict], log) -> list[dict]:
+def placeholders(page, job_id: str, asks: list[dict], kept: list[dict], log, read_again=lambda: []) -> list[dict]:
     """A placeholder in each question's box, and the question kept for the operator. Returns those
     whose box took none: the run stops there."""
     from src.autofill.matcher import norm
@@ -3008,12 +3046,14 @@ def placeholders(page, job_id: str, asks: list[dict], kept: list[dict], log) -> 
     put = []
     for d in asks:
         opts = [str(o) for o in d.get("all_options") or d.get("options") or [] if norm(str(o)) not in ("", "select one", "select")]
+        # A personal question's placeholder says nothing: "Bisexual" had gone into Goldman's saved draft (2026-12-26).
+        opts.sort(key=lambda o: not re.search(r"\b(prefer not|do(n.t| not) wish|decline|not to (say|disclose|answer))", o, re.I))
         value = opts[0] if opts else ("1" if (d.get("type") or "") == "number" else "To be confirmed")
         kept.append({k: v for k, v in d.items() if k != "ai_answer"})
         put.append({**d, "ai_answer": value})
         _RUN_ANSWERS.append({"question": d.get("question") or "", "value": value})
     log.info("atsapply_placeholders", job_id=job_id, questions=[(d.get("question") or "")[:80] for d in asks])
-    return put_answers(page, job_id, put, lambda: [], log)
+    return put_answers(page, job_id, put, read_again, log)
 
 
 #: Most pages a form in steps may have before its Submit.
@@ -3065,9 +3105,16 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
     site = sites.SITES.get(sites.kind(job["site"]))
     if site is None:
         return Outcome("skipped", f"{job['site']} is not a site the ATS bot knows")
-    state = _open_form(page, site, job["apply_url"])
+    oracle = site.name == "oracle"
+    state = _oracle_enter(page, job) if oracle else _open_form(page, site, job["apply_url"])
     if state == "down":
-        return Outcome("error", "the site is down (Workday service interruption); try later", _shot(page, job_id, "down"))
+        return Outcome("error", f"the site is down ({'outage page' if oracle else 'Workday service interruption'}); try later",
+                       _shot(page, job_id, "down"))
+    if state == "locked":
+        return Outcome("error", "the site takes no more codes for 30 minutes; try later", _shot(page, job_id, "locked"))
+    if state == "code":
+        return Outcome("email_code", "the site emailed a code, and the bot could not read it or it was refused",
+                       _shot(page, job_id, "code"))
     if state == "closed":
         return Outcome("closed", "the site says the job is closed", _shot(page, job_id, "closed"))
     if state == "applied":
@@ -3111,11 +3158,14 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
     except Exception:  # noqa: BLE001 - already exposed on this page
         pass
     workday = sites.kind(job["site"]) == "workday"
-    _inject(page, job_id, no_files=workday)
+    own_files = workday or oracle
+    if oracle and (failed := _oracle_first(page, job, note, log)):
+        return failed
+    _inject(page, job_id, no_files=own_files)
     wait_filled(page)
     # A form in steps (SmartRecruiters: details, then the company's questions): each page is filled
     # and checked like a one-page form, then "Next"; Submit only on the last one.
-    for step in range(WD_MAX_STEPS if sites.kind(job["site"]) == "workday" else MAX_STEPS):
+    for step in range(WD_MAX_STEPS if workday or oracle else MAX_STEPS):
         lever_location(page, log)
         if step == 0 and sites.kind(job["site"]) == "smartrecruiters":
             time.sleep(3)  # the resume is read, its entries opened
@@ -3141,13 +3191,15 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             time.sleep(3)
             wait_filled(page, limit_s=20, quiet_s=4)
         fallbacks = page.evaluate("() => window.__jabFallbacks || []")
-        read_parts = {"smartrecruiters": smartrecruiters_questions,
-                      "successfactors": successfactors_questions}.get(sites.kind(job["site"]))
+        read_parts = {"smartrecruiters": smartrecruiters_questions, "successfactors": successfactors_questions,
+                      "oracle": oracle_questions}.get(sites.kind(job["site"]))
         if read_parts:
             # Its question components: read and filled here; the userscript saw them without words.
             fallbacks = [d for d in fallbacks if (d.get("question") or "").strip()]
             extra = [dict(d, component=True) for d in read_parts(page, job_id, log)]
             seen = {(d.get("question") or "").strip().lower() for d in extra}
+            if oracle:  # its lists and dates are filled by the reader, whatever the userscript made of them
+                seen |= oracle_site.names(page)
             fallbacks = [d for d in fallbacks if (d.get("question") or "").strip().lower() not in seen]
             fallbacks += [d for d in extra if not d.get("doubt")]
             sr_doubts = [d for d in extra if d.get("doubt")]
@@ -3202,7 +3254,8 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             # run, not one step's per run. Placeholders stay in the site's saved application: never sent.
             practice_only(job_id)
             kept = note.setdefault("unanswered", [])
-            asks = kept if placeholders(page, job_id, asks, kept, log) else []
+            asks = kept if placeholders(page, job_id, asks, kept, log, *(
+                [lambda: [d for d in read_parts(page, job_id, log) if not d.get("doubt")]] if oracle else [])) else []
         if asks:
             # Unknown questions and unconfirmed answers: never sent. The job waits for the operator.
             for d in asks:
@@ -3233,9 +3286,9 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
         if step == 0 and resume_attached(page, settings.resume_filename) is False \
                 and sites.kind(job["site"]) == "successfactors":
             _upload_resume(page, job["job_id"])
-        if step == 0 and resume_attached(page, settings.resume_filename) is False:
+        if step == 0 and not oracle and resume_attached(page, settings.resume_filename) is False:
             return _fail(page, job, "resume", "skipped", "the tailored resume did not upload")
-        if step == 0 and not workday:  # Workday's box comes on a later step: wd_resume, above
+        if step == 0 and not own_files:  # Workday's box comes on a later step: wd_resume, above
             # Which résumé is in the box, by its content (#353): another job's never goes out.
             seen, detail = resume_check(page, job_id)
             note["resume"] = f"{seen} {detail}" if seen in ("verified", "attached") else seen
@@ -3243,6 +3296,8 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             if seen == "wrong":
                 return _fail(page, job, "resume-wrong", "skipped", "the resume in the upload box is not this job's")
         nxt = None
+        if oracle:
+            note.setdefault("answers", {})[step] = oracle_site.answers(page)
         if sites.kind(job["site"]) == "successfactors":
             # The step can redraw itself after a choice (a skeleton for a few seconds): Next is
             # looked for until it is back, rather than taking its absence for the last step.
@@ -3329,8 +3384,10 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             # Still the same page: it refused to move on (a box it wants is empty).
             return _fail(page, job, "next-refused", "skipped", "the site refused the form",
                          problems(page) + empty_required(page))
+        if oracle and (failed := _oracle_first(page, job, note, log)):
+            return failed
         if page.evaluate("() => !window.__jabAutoApply"):
-            _inject(page, job_id, no_files=workday)  # a new document: the userscript again
+            _inject(page, job_id, no_files=own_files)  # a new document: the userscript again
             wait_filled(page)
         else:
             # The same document, the next step drawn in it (Workday): a pass over this step, and
@@ -3343,6 +3400,8 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             wait_filled(page, after=done)
     if submit is None:
         return _fail(page, job, "no-submit", "error", "no Submit button found")
+    if oracle and not note.get("resume"):
+        return _fail(page, job, "no-resume", "skipped", "no resume is attached: no step had a resume box the bot knows")
     if workday and not note.get("resume"):
         # No step this run went through held it: a saved application opened past My Experience shows
         # it on Review. Shown nowhere, nothing is sent (the box may go by a name not known here).
@@ -3351,6 +3410,8 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                          "resume box the bot knows, and the review page names none")
         note["resume"] = "unread"
     review, review_text = record_review(page, job_id)
+    if oracle:  # its earlier pages are gone by now: what each held was kept
+        review_text = "\n".join(f"Page {i + 1}: {line}" for i, held in sorted(note.get("answers", {}).items()) for line in held)
     if dry_run and note.get("unanswered"):
         asks = note["unanswered"]
         return Outcome("waiting", f"{len(asks)} question(s) need your answer, found on every step", _shot(page, job_id, "waiting"),
@@ -3378,9 +3439,20 @@ def _after_submit(page, job: dict, site: sites.Site, before: str, said_before: b
     (the operator checks; never retried), so no job is applied to twice."""
     job_id = job["job_id"]
     deadline = time.monotonic() + CONFIRM_WAIT_S
+    code_tried, sent_at = False, datetime.now(timezone.utc)
     while time.monotonic() < deadline:
         time.sleep(0.8)
         text = _deep_text(page)
+        if site.name == "oracle":
+            if oracle_site.LINK_EMAILED.search(text):  # before the thanks: it is not sent until then
+                return Outcome("email_code", "not sent yet: the site emailed a link to press to finish the application",
+                               record_failure(page, job_id, "email-link", "a link was emailed", job_url=job.get("url", "")),
+                               review=review, review_text=review_text)
+            if not code_tried and oracle_site.state(page) == "code":
+                code_tried = True
+                if oracle_site.enter_code(page, job.get("company") or "", sent_at):
+                    deadline = time.monotonic() + CONFIRM_WAIT_S
+                    continue
         # The site's words count only if they are new, or the form has gone (an advert can say
         # "thank you for your interest" before anything is sent).
         if site.success.search(page.url) or (site.success.search(text) and (

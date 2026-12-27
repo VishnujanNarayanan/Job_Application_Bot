@@ -179,6 +179,9 @@ def test_wrong_answers_sent_on_the_first_workday_day():
     assert ask("Degree", ["Select One", "M.Eng", "B.Eng", "High School", "Other"]) == "B.Eng"
     assert ask("Highest education qualification", ["Banking Graduate", "Engineering Graduate", "Other Graduate"]) == "Engineering Graduate"
     assert ask("Degree", arts) is None
+    for row in (["Graduation", "Post Graduation", "Others"], ["Others", "Post Graduate", "Graduate"], ["UG", "PG"]):
+        assert ask("Education Level", row) == next(o for o in row if o in ("Graduation", "Graduate", "UG"))
+    assert ask("Education Level", ["Bachelor's Degree", "Graduate"]) == "Bachelor's Degree"
     assert ask("Degree", ["High School", "Bachelors", "Masters"]) == "Bachelors"
     assert salary_text(6, "What's your desired annual salary? (Please express in your local currency. For example USD, CAD, EUR, etc)", "text")[0] == "600000"
     assert salary_text(6, "Expected salary in USD", "text")[0] != "600000"
