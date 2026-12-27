@@ -67,7 +67,8 @@ J.read = () => { cut = new Map(); const out = [], groups = new Map(), took = [];
 const get = J.get = (id) => all().find((e) => e.getAttribute('data-jf') === id) || null;
 J.shown = (id) => { const e = get(id); if (!e) return ''; if (e.tagName === 'SELECT') return [...e.selectedOptions].map(tx).join('; ');
   const r = region(e), val = 'value' in e && e.tagName !== 'BUTTON' ? e.value || '' : '', said = r.cloneNode ? [...all(r)].filter((x) => vis(x) && !x.children.length && !x.closest('[role=option],[role=listbox],label')).map(tx) : [];
-  if (!all(r).length) said.push(tx(r)); return [val, ...said].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(); };
+  if (!all(r).length) said.push(tx(r)); for (const x of all(r)) if (x !== e && x.matches('input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea') && vis(x) && x.value) said.push(x.value);  // the frame around the real box
+  return [val, ...said].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(); };
 J.remember = () => { cut = new Map(); seen = new WeakSet(all().filter(vis)); };
 const MON = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
 J.fresh = (id) => { cut = new Map(); const box = id && get(id), own = box && region(box);
@@ -83,9 +84,9 @@ J.fresh = (id) => { cut = new Map(); const box = id && get(id), own = box && reg
     const good = [...by.values()].filter((l) => l.length > 1 && new Set(l.map((e) => e.tagName)).size === 1); good.sort((a, b) => b.length - a.length); items = good[0] || []; }
   return items.length ? {kind: 'list', n: items.length, items: items.map((e) => ({id: mark(e), text: tx(e)}))} : {kind: 'other', n: f.length}; };
 J.month = (pop) => { const parts = [...all(pop)].filter((e) => vis(e) || e.tagName === 'OPTION'), said = []; for (const e of all(pop)) { if (e.tagName === 'SELECT' && vis(e)) said.push(tx(e.selectedOptions[0])); else if (e.tagName === 'INPUT' && vis(e)) said.push(e.value); else if (vis(e) && !e.closest('select')) for (const c of e.childNodes) if (c.nodeType === 3) said.push(c.textContent); }
-  const t = said.join(' ').replace(/\s+/g, ' '), m = t.match(new RegExp('\\b(' + MON + ')[a-z]*\\b', 'i')), y = t.match(/\b(19|20)\d\d\b/); return m && y ? [+y[0], MON.split('|').indexOf(m[1].toLowerCase()) + 1] : null; };
+  const t = said.join(' ').replace(/\s+/g, ' '), m = t.match(new RegExp('\\b(' + MON + ')[a-z]*\\b', 'i')), y = t.match(/\b(19|20)\d\d\b/), s = !y && t.match(new RegExp('\\b(?:' + MON + ')[a-z]*\\W{1,3}(\\d\\d)\\b', 'i')); return m && (y || s) ? [y ? +y[0] : 2000 + +s[1], MON.split('|').indexOf(m[1].toLowerCase()) + 1] : null; };
 J.monthOf = (id) => { const p = get(id); return p ? J.month(p) : null; };
-J.steps = (id) => { cut = new Map(); const n = {}, p = get(id); return p ? all(p).filter((e) => vis(e) && !e.matches('select,input') && (e.matches('button,a,[role=button],[tabindex]') || getComputedStyle(e).cursor === 'pointer') && !/^\d+$/.test(tx(e)) && !/today|clear|now|^ok$|apply|cancel/i.test(tx(e)) && !new RegExp('\\b(' + MON + ')[a-z]*\\W+(19|20)\\d\\d', 'i').test(tx(e))
+J.steps = (id) => { cut = new Map(); const n = {}, p = get(id); return p ? all(p).filter((e) => vis(e) && !e.matches('select,input') && (e.matches('button,a,[role=button],[tabindex]') || getComputedStyle(e).cursor === 'pointer') && !/^\d+$/.test(tx(e)) && !/today|clear|now|^ok$|apply|cancel/i.test(tx(e)) && !new RegExp('\\b(' + MON + ')[a-z]*\\W+(19|20)?\\d\\d|^\\W*(' + MON + ')[a-z]*\\W*$|^\\W*(19|20)\\d\\d\\W*$', 'i').test(tx(e))
   && !all(e).some((c) => /^\d{1,2}$/.test(tx(c)))).filter((e, i, l) => !l.some((o) => o !== e && o.contains(e))).map((e) => { const s = [e.tagName, e.getAttribute('class'), e.getAttribute('aria-label') || e.title || tx(e)].join('|'); n[s] = (n[s] || 0) + 1; return {id: mark(e), sig: s + '|' + n[s]}; }) : []; };
 J.selects = (id) => { const p = get(id); return p ? all(p).filter((e) => e.tagName === 'SELECT' && vis(e)).map((e) => ({id: mark(e), options: [...e.options].map(tx)})) : []; };
 J.day = (id, d) => { const p = get(id); if (!p) return null; const set = all(p).filter((e) => vis(e) && /^\d{1,2}$/.test(tx(e)) && ![...e.children].some((c) => tx(c) === tx(e))); let on = false;
@@ -337,7 +338,25 @@ def _fill_date(page, box: dict, d: date) -> bool:
 
 
 def fill(page, box: dict, want) -> bool:
-    """``want`` (one answer, or a list of them) into this box; True only when the box then shows it."""
+    """``want`` (one answer, or a list of them) into this box; True only when the box then shows it.
+    A try that fails leaves no other answer behind in a box that can be emptied."""
+    typed = box["kind"] == "box" and _at(page, box["id"]).evaluate("e => 'value' in e && e.tagName !== 'BUTTON'")
+    was = _at(page, box["id"]).input_value() if typed else None
+    if _fill(page, box, want):
+        return True
+    if typed:
+        try:
+            _shut(page)
+            if _at(page, box["id"]).input_value() != was:
+                _type(page, box["id"], was or "", False)
+                page.keyboard.press("Tab")
+                log.info("filler_put_back", question=box["question"][:80])
+        except Exception:  # noqa: BLE001 - it takes no typing: the job is held by its failed box
+            pass
+    return False
+
+
+def _fill(page, box: dict, want) -> bool:
     mark, answers = box["id"], [str(w) for w in (want if isinstance(want, list) else [want])]
     if box["kind"] == "choice":
         return _fill_choice(page, box, answers)
