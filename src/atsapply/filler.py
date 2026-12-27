@@ -33,6 +33,8 @@ const ASK = /^(-+ ?)?(please )?(select|choose|pick|search|type|start typing)\b|^
 const HINT = {test: (s) => { const w = s.toLowerCase().replace(/[^a-z]+/g, ' ').trim(); return !w || /^(dd mm yyyy|mm dd yyyy|yyyy mm dd|dd mmm yyyy)$/.test(w) || w.split(' ').every((x) => OWN.has(x)); }};
 const OWN = new Set('please select choose pick search type start typing enter one an a the your from here to option options item value list answer date dates day datepicker picker calendar combobox combo box dropdown drop down listbox radio checkbox check group input field text textbox open toggle menu button undefined null'.split(' '));
 const FURN = 'nav,header,footer,[role=navigation],[role=banner],[role=contentinfo],[role=dialog][aria-label*=cookie i]';
+// A banner about cookies is the site's own, wherever it stands.
+const banner = (e) => { for (let n = e, i = 0; n && i < 6 && n !== document.body; n = up(n), i++) if (/\bcookies?\b/i.test(tx(n)) && tx(n).length < 1500 && !n.querySelector('input[type=file],textarea,input[type=email]')) return true; return false; };
 const isBox = (e) => { if (e.matches(NAT) || e.matches(ROLE)) return true;
   if (e.matches('label,option,li,form,body')) return false;
   if (e.tabIndex >= 0 && !e.matches('a[href],button') && [...e.querySelectorAll('select,input')].some((x) => !choice(x) && x.type !== 'file') && ![...e.querySelectorAll(NAT + ',' + ROLE)].some((x) => vis(x) && x.tagName !== 'SELECT')) return true;
@@ -66,13 +68,13 @@ J.look = (id) => { const e = get(id); if (!e) return ''; const s = getComputedSt
 J.read = () => { cut = new Map(); const out = [], groups = new Map(), took = [];
   for (const e of all()) { if (!isBox(e) || e.disabled || e.getAttribute('aria-disabled') === 'true' || e.closest(FURN)) continue; const s = seenAs(e); if (!s || trap(e)) continue;
     if (took.some((t) => t.contains(e)) && !choice(e)) continue;
-    if (choice(e)) { const g = groupOf(e); if (!groups.has(g)) { const o = {id: mark(g), kind: 'choice', els: [], options: [], checked: []}; groups.set(g, o); out.push([g, o]); }
+    if (choice(e)) { if (banner(e)) continue; const g = groupOf(e); if (!groups.has(g)) { const o = {id: mark(g), kind: 'choice', els: [], options: [], checked: []}; groups.set(g, o); out.push([g, o]); }
       const o = groups.get(g); o.many = (e.type || e.getAttribute('role')) !== 'radio'; o.els.push(mark(e)); o.options.push(optText(e)); if (e.checked || e.getAttribute('aria-checked') === 'true') o.checked.push(optText(e)); o.req = o.req || e.required || e.getAttribute('aria-required') === 'true'; continue; }
     if (e.matches('button,[role=button]') && toolOf(e)) continue;
     if (!e.matches(NAT)) took.push(e);
     out.push([e, {id: mark(e), kind: e.tagName === 'SELECT' ? 'select' : e.type === 'file' ? 'file' : 'box', type: e.tagName === 'TEXTAREA' ? 'textarea' : (e.type || '').toLowerCase(), many: !!e.multiple || e.getAttribute('aria-multiselectable') === 'true',
       options: e.tagName === 'SELECT' ? [...e.options].map(tx) : [], placeholder: e.placeholder || (e.matches(NAT) ? '' : tx(e)), req: e.required || e.getAttribute('aria-required') === 'true'}]); }
-  for (const p of all()) { if (p.closest(FURN) || !vis(p) || took.some((t) => t.contains(p)) || out.some(([e]) => e.contains(p))) continue; const k = rowOf(p); if (!k) continue; const q = groupName(p) || aboves(p); if (!q) continue;
+  for (const p of all()) { if (p.closest(FURN) || !vis(p) || took.some((t) => t.contains(p)) || out.some(([e]) => e.contains(p))) continue; const k = rowOf(p); if (!k || banner(p)) continue; const q = groupName(p) || aboves(p); if (!q) continue;
     out.push([p, {id: mark(p), kind: 'buttons', els: k.map(mark), options: k.map(tx), question: q, many: k.every((x) => x.hasAttribute('aria-pressed')) && k.length > 2, checked: k.filter((x) => ['aria-pressed', 'aria-checked', 'aria-selected'].some((a) => x.getAttribute(a) === 'true')).map(tx)}]); }
   const partOf = (o, e) => { const s = [labelled(e), o.placeholder, e.getAttribute('aria-label'), e.name, o.options[0]].filter(Boolean).map((x) => x.toLowerCase().replace(/[^a-z]/g, '')); return s.some((x) => /^(day|dd|d)$/.test(x)) ? 'd' : s.some((x) => /^(month|mm|mmm|m)$/.test(x)) ? 'm' : s.some((x) => /^(year|yyyy|yy|y)$/.test(x)) ? 'y' : ''; };
   out.sort((a, b) => a[0] === b[0] ? 0 : a[0].compareDocumentPosition(b[0]) & 4 ? -1 : 1);
@@ -127,6 +129,11 @@ def _top(page):
     return getattr(page, "page", None) or page
 
 
+def _nap(page, seconds: float) -> None:
+    """A wait in which the browser is still answered (``keep_drawing`` needs it)."""
+    _top(page).wait_for_timeout(seconds * 1000)
+
+
 def _keys(page):
     return _top(page).keyboard
 
@@ -143,6 +150,18 @@ def _at(page, mark: str):
 def read(page) -> list[dict]:
     """Every box on the page, in order: question, kind (box, select, choice, file), options, required, value."""
     return _js(page, "() => window.__jf.read()")
+
+
+def keep_drawing(page) -> None:
+    """A minimised window draws about once a second, and every click waits for it (2 s each instead of
+    0.2, 2026-12-27): asked for its picture all along, the page keeps drawing."""
+    top = _top(page)
+    try:
+        cdp = top.context.new_cdp_session(top)
+        cdp.on("Page.screencastFrame", lambda f: cdp.send("Page.screencastFrameAck", {"sessionId": f["sessionId"]}))
+        cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 1, "maxWidth": 64, "maxHeight": 64})
+    except Exception as exc:  # noqa: BLE001 - only slower without it
+        log.info("filler_draws_slowly", error=str(exc)[:120])
 
 
 def _press(page, mark: str) -> None:
@@ -166,7 +185,7 @@ def _appeared(page, mark: str, wait_s: float = 1.5) -> dict:
         last = now
         if now["kind"] == "none" and time.monotonic() > start + 0.7:
             break
-        time.sleep(0.12)
+        _nap(page, 0.12)
     return last or {"kind": "none", "n": 0}
 
 
@@ -189,12 +208,16 @@ def probe(page, mark: str) -> dict:
 
 def _shut(page) -> None:
     _keys(page).press("Escape")
-    time.sleep(0.15)
+    _nap(page, 0.15)
 
 
 def shows(page, mark: str, want: str) -> bool:
     said = norm(_js(page, "([m]) => window.__jf.shown(m)", mark))
-    return bool(norm(want)) and f" {norm(want)} " in f" {said} "
+    if bool(norm(want)) and f" {norm(want)} " in f" {said} ":
+        return True
+    # A number the site writes its own way: "+91 98765 43210", "12,00,000".
+    digits = re.sub(r"\D", "", str(want))
+    return len(digits) >= 5 and not re.search(r"[a-z]", str(want), re.I) and re.sub(r"\D", "", said).endswith(digits[-10:])
 
 
 def _choose(items: list[dict], want: str) -> dict | None:
@@ -220,7 +243,7 @@ def _pick(page, mark: str, got: dict, want: str) -> bool:
     hit = _choose(got["items"], want) if got["kind"] == "list" else None
     if hit is None and _typable(page, mark):
         _keys(page).type(want[:40], delay=25)
-        time.sleep(0.4)
+        _nap(page, 0.4)
         end = time.monotonic() + 4  # a list fetched for what is typed
         while hit is None and time.monotonic() < end:
             got = _appeared(page, mark, 0.6)
@@ -230,7 +253,7 @@ def _pick(page, mark: str, got: dict, want: str) -> bool:
             break
         before = [i["text"] for i in got["items"]]
         _at(page, got["items"][-1]["id"]).evaluate("e => { let p = e; while (p && p.scrollHeight <= p.clientHeight + 2) p = p.parentElement; if (p) p.scrollTop += Math.max(60, p.clientHeight * .8); }")
-        time.sleep(0.15)
+        _nap(page, 0.15)
         got = _js(page, "([m]) => window.__jf.fresh(m)", mark)
         if [i["text"] for i in got.get("items", [])] == before:
             break
@@ -238,7 +261,7 @@ def _pick(page, mark: str, got: dict, want: str) -> bool:
     if hit is None:
         return False
     _press(page, hit["id"])
-    time.sleep(0.3)
+    _nap(page, 0.3)
     return shows(page, mark, hit["text"]) or shows(page, mark, want)
 
 
@@ -298,7 +321,7 @@ def _calendar(page, mark: str, pop: str, d: date) -> bool:
         for _ in range(12):
             if at() != was:
                 break
-            time.sleep(0.05)
+            _nap(page, 0.05)
         return at()
 
     for n in range(len(_js(page, "([p]) => window.__jf.selects(p)", here()))):
@@ -308,7 +331,7 @@ def _calendar(page, mark: str, pop: str, d: date) -> bool:
             _at(page, lists[n]["id"]).select_option(index=names.index(str(d.year)), timeout=2000)
         elif len(names) == 12:
             _at(page, lists[n]["id"]).select_option(index=d.month - 1, timeout=2000)
-        time.sleep(0.2)
+        _nap(page, 0.2)
     moves: dict[str, int] = {}
     tried: set[str] = set()
     now = at()
@@ -338,15 +361,15 @@ def _calendar(page, mark: str, pop: str, d: date) -> bool:
             break
     if at() != want:
         return False
-    time.sleep(0.3)  # a month that slides in
+    _nap(page, 0.3)  # a month that slides in
     cell = _js(page, "([p, n]) => window.__jf.day(p, n)", here(), d.day)
     if cell is None:
         return False
     _press(page, cell)
-    time.sleep(0.3)
+    _nap(page, 0.3)
     if not _date_shown(page, mark, d, picked=True) and (ok := _js(page, "([p]) => window.__jf.confirm(p)", here())):
         _press(page, ok)
-        time.sleep(0.5)
+        _nap(page, 0.5)
     return _date_shown(page, mark, d, picked=True)
 
 
@@ -379,7 +402,7 @@ def _fill_date(page, box: dict, d: date) -> bool:
         try:
             _type(page, mark, text, True)
             _keys(page).press("Tab")
-            time.sleep(0.3)
+            _nap(page, 0.3)
             if _date_shown(page, mark, d):
                 return True
         except Exception:  # noqa: BLE001 - it takes no typing
@@ -429,8 +452,12 @@ def _fill(page, box: dict, want) -> bool:
     for n, w in enumerate(answers):
         # A list for several answers often stays open after one is taken: gone on with as it is.
         still = _js(page, "([m]) => window.__jf.fresh(m)", mark) if n else {}
-        got = still if still.get("kind") == "list" else probe(page, mark)
-        if got["kind"] == "list" or not _typable(page, mark):
+        if still.get("kind") != "list" and box.get("plain"):  # used a moment ago: nothing opened
+            still = {"kind": "none"}
+        else:
+            still = still if still.get("kind") == "list" else probe(page, mark)
+        got = still
+        if got["kind"] == "list" or not (box.get("plain") or _typable(page, mark)):
             ok = _pick(page, mark, got, w)
             if not ok:
                 _shut(page)
@@ -451,7 +478,7 @@ def _fill(page, box: dict, want) -> bool:
                     ok = _pick(page, mark, got, w)
                 else:
                     _keys(page).press("Tab")
-                    time.sleep(0.15)
+                    _nap(page, 0.15)
                     ok = shows(page, mark, w)
                 if ok:
                     break
@@ -479,7 +506,7 @@ def _fill_choice(page, box: dict, answers: list[str]) -> bool:
                 way()
             except Exception:  # noqa: BLE001 - drawn by its label: the next way
                 pass
-            time.sleep(0.15)
+            _nap(page, 0.15)
             if el.evaluate(on) == (item["id"] in wanted):
                 break
     return all(_at(page, i["id"]).evaluate(on) == (i["id"] in wanted) for i in items)
@@ -506,7 +533,7 @@ def _fill_buttons(page, box: dict, answers: list[str]) -> bool:
         _press(page, h["id"])
         _top(page).mouse.move(*away)  # a button merely pointed at looks different too
         page.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
-        time.sleep(0.4)
+        _nap(page, 0.4)
         if look(h["id"]) == before:
             return False
     chosen = {h["id"] for h in hits}
@@ -528,7 +555,7 @@ def _fill_parts(page, parts: dict, d: date) -> bool:
             _at(page, box["id"]).click(timeout=2000)
             _keys(page).press("Control+a")
             _keys(page).type(text, delay=30)
-            time.sleep(0.15)
+            _nap(page, 0.15)
             if _number(page, box["id"]) == number:
                 break
         else:
@@ -558,11 +585,13 @@ def _known_as(page, box: dict) -> tuple[str, list[str]]:
     if box.get("type") == "date":
         return "date", []
     if box.get("type") in _PLAIN:
+        box["plain"] = True
         return box["type"], []
     got = probe(page, box["id"])
     _shut(page)
     if got["kind"] == "list":
         return ("multiselect" if box.get("many") else "combobox"), [i["text"] for i in got["items"]]
+    box["plain"] = got["kind"] == "none"
     return _ASKED.get(got["kind"], "text"), []
 
 
