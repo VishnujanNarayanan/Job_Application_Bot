@@ -40,8 +40,12 @@ def kind_of(b: dict) -> str:
     if b["kind"] == "tick":
         return "checkbox"
     if b["kind"] in ("choice", "checks"):
-        return "radio" if b["kind"] == "choice" else "checkbox-group"
-    if b["kind"] in ("list", "many"):
+        return "radio" if b["kind"] == "choice" else "checkbox_group"
+    if b.get("calendar"):
+        return "date"
+    if b["kind"] == "many":
+        return "multiselect"
+    if b["kind"] == "list":
         return "select" if b["how"] == "native" else "combobox"
     if b["kind"] in ("file", "date"):
         return b["kind"]
@@ -67,13 +71,16 @@ class Form:
         self.rows.append(row)
         try:
             if b["kind"] == "file":
-                row["answer"] = self.answer(b["question"], "file", [], b) if self.upload is None else self.upload
+                row["answer"] = self.answer(b["question"], "file", [], b) if self.upload is None else self.upload if self.is_resume(b) else None
             else:
-                if b["kind"] == "list" and b["how"] != "native":
+                if (b["kind"] == "list" or b.get("readonly") and b["kind"] == "text") and b["how"] != "native":
                     row["options"] = self.hand.options(b)
                     b = self.hand.again(b)
                     if b.get("many"):
                         row["kind"] = b["kind"] = "many"
+                if b["kind"] == "list" and sum(bool(re.search(r"\b(USD|EUR|INR|GBP|AUD|CAD)\b", o)) for o in row["options"]) > 1 and not re.search("currency", b["question"], re.I):
+                    b["question"] = row["question"] = f"{b['question']} (currency)"  # the small list beside an amount
+                row["type"] = kind_of(b)
                 row["answer"] = self.answer(b["question"], row["type"], row["options"], b)
             if row["answer"] in (None, "", []):
                 row["why"] = "no-answer" if b["must"] and not b["held"] else ""
@@ -89,10 +96,20 @@ class Form:
         row["filled"] = not row["why"]
         return row
 
+    def is_resume(self, b: dict) -> bool:
+        """The resume goes into the box that asks for it; into an unnamed one only when no other asks."""
+        files = [x for x in self.p.boxes() if x["kind"] == "file"]
+        cv = re.compile(r"resume|résumé|\bc\.?v\b|curriculum|lebenslauf", re.I)
+        if cv.search(b["question"]):
+            return True
+        if re.search(r"cover|letter|photo|picture|image|certificate|transcript|portfolio|passport|other|additional|supporting", b["question"], re.I):
+            return False
+        return not any(cv.search(x["question"]) for x in files) and files[0]["key"] == b["key"]
+
     # -- the boxes of a page
     def page(self, most: int = 120) -> list[dict]:
         """Every box now on the page, one at a time; what an answer brings up is taken in as well."""
-        start, done, given, waited = len(self.rows), set(), {}, 0
+        start, done, waited = len(self.rows), set(), 0
         for w in self.p.gather("cover"):  # numbers, one per frame: closed below
             self.uncover()
             break
@@ -110,14 +127,12 @@ class Form:
                 continue
             waited = 0
             done.add(b["key"])
-            same = (norm(b["question"]), b["kind"] if b["kind"] in ("file", "tick") else "")
-            if b["question"] and same in given and b["kind"] not in ("file",) and not b["held"]:
+            same = (norm(b["question"]),)
+            if b["question"] and b["kind"] == "text" and [norm(x["question"]) for x in boxes if x["kind"] == "text" and x["frame"] == b["frame"]].count(same[0]) > 1 and self.answer(b["question"], kind_of(b), [], b) not in (None, "", []) and not b["held"]:
                 # asked twice, one answer: which of them it belongs to is a guess
-                self.rows.append({"question": b["question"], "section": "", "kind": b["kind"], "type": kind_of(b), "required": b["must"], "held": "", "options": [], "answer": None, "filled": False, "why": "unknown" if b["must"] else "", "key": b["key"], "page": 0, "twice": True})
+                self.rows.append({"question": b["question"], "section": "", "kind": b["kind"], "type": kind_of(b), "required": b["must"], "held": "", "options": [], "answer": None, "filled": False, "why": "unknown", "key": b["key"], "page": 0, "twice": True})
                 continue
             row = self.one(b)
-            if row["filled"]:
-                given[same] = True
             self.mend(boxes, b)
         self.last_look(start)
         return self.rows[start:]

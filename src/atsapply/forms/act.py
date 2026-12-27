@@ -18,8 +18,12 @@ class No(Exception):
 
 
 def as_date(want) -> tuple[int, int, int | None] | None:
-    m = re.fullmatch(r"(\d{4})-(\d\d)(?:-(\d\d))?", str(want or "").strip())
-    return (int(m[1]), int(m[2]), int(m[3]) if m[3] else None) if m else None
+    t = str(want or "").strip()
+    if m := re.fullmatch(r"(\d{4})-(\d\d)(?:-(\d\d))?", t):
+        return int(m[1]), int(m[2]), int(m[3]) if m[3] else None
+    m = re.fullmatch(r"(?:(\d{1,2})(?:st|nd|rd|th)? )?([A-Za-z]{3,9})\.?,? (\d{4})", t) or re.fullmatch(r"(?:)()([A-Za-z]{3,9}) (\d{4})", t)
+    at = m and next((i for i, x in enumerate(MONTHS) if x.startswith(m[2].lower())), None)
+    return (int(m[3]), at + 1, int(m[1]) if m[1] else None) if m and at is not None else None
 
 
 def same_option(text: str, want: str, home: tuple[str, ...] = ()) -> bool:
@@ -43,7 +47,7 @@ def choose(items: list[dict], want: str, home: tuple[str, ...] = ()) -> dict | N
 
 class Hand:
     def __init__(self, page: Page, home: tuple[str, ...] = ()):
-        self.p, self.home = page, home
+        self.p, self.home, self.listed = page, home, set()  # listed: text boxes that turned out to be lists
 
     # -- lists ------------------------------------------------------------------------------------------------------
     def popup(self, b) -> dict:
@@ -165,11 +169,11 @@ class Hand:
             return True
         return False
 
-    def pick(self, b, want: str, many: bool = False) -> None:
+    def pick(self, b, want: str, many: bool = False, was: dict | None = None) -> None:
         """One option of a list, by its exact words; raises No."""
-        f, was = b["frame"], self.facts(self.again(b)) or {}
+        f, was = b["frame"], was or self.facts(self.again(b)) or {}  # was: before anything was typed
         half = want[:-1] if len(want) > 3 else want
-        found = asked = False
+        found = asked = wrote = False
         for way in ("open", "type", "scroll", "keys"):
             b = self.again(b)
             got = self.popup(b) if way != "open" or many else {"open": False}
@@ -190,7 +194,7 @@ class Hand:
                         self.p.focus(f, i)
                     self.p.clear()
                     self.p.type(text)
-                    typed = asked = True
+                    typed = asked = wrote = True
                     self.p.nap(120)
                     got = self.wait(b, first=1300, need=True)
                     hit = choose(got["items"], want, self.home) if got["open"] else None
@@ -224,7 +228,7 @@ class Hand:
                         hit = choose(self.popup(b).get("items", []), want, self.home) or hit
                     self.p.nap(90)
                     self.p.quiet(1500)
-                    if self.taken(b, want, was, many, typed):
+                    if self.taken(b, want, was, many, wrote):
                         return
             # a list that listens to the keyboard only
             got = self.popup(b)
@@ -280,11 +284,11 @@ class Hand:
         now = self.facts(self.again(b))
         if not now or now["invalid"]:
             return False
-        if self.shows(now, want, was):
-            return True
+        if self.shows(now, want, was) and not self.shows({"value": was.get("value", ""), "shown": was.get("shown", [])}, want, was):
+            return True  # it did not say so before the pick, and does now
         # it shows a code or a shorter form of what was pressed: the pick is certain when the display changed with it and the list, opened again, marks it
         text, old = norm(" ".join([now["value"], *now["shown"]])), norm(" ".join([was.get("value", ""), *was.get("shown", [])]))
-        if not text or text == old or re.fullmatch(r"\W*(please )?(select|choose|search).{0,20}", text):
+        if not text or text == old or typed and norm(want).startswith(text) and len(text) > 2 or re.fullmatch(r"\W*(please )?(select|choose|search).{0,20}", text):
             return False
         got = self.open(b)
         marks = [i for i in got.get("items", []) if i["on"]]
@@ -353,6 +357,7 @@ class Hand:
         f = b["frame"]
         if b.get("max") and len(want) > b["max"]:
             raise No("no-option")  # it would be cut
+        first = self.facts(self.again(b)) or {}
         for go in range(3):
             b = self.again(b)
             self.p.js(f, "S => S.mark()")
@@ -372,10 +377,11 @@ class Hand:
                 got = self.wait(b, first=1300 if go else 330)  # suggestions come a moment after the last key
                 if got["open"] and got["kind"] == "options" or got.get("note"):  # it is a list after all
                     b["kind"] = "list"
+                    self.listed.add(tuple(b["key"]))
                     self.p.clear()  # so that what stands there afterwards comes from the pick
                     self.p.nap(80)
                     self.shut(b)
-                    self.pick(b, want)
+                    self.pick(b, want, was=first)
                     return
             self.p.key("Tab")
             self.p.nap(130)
@@ -621,15 +627,22 @@ class Hand:
             return dial[1] in re.findall(r"\d+", b["held"])
         return bool(b["held"]) and sorted(norm(x) for x in b["held"].split("; ")) == sorted(norm(x) for x in w)
 
+    def stands(self, b, want) -> bool:
+        """A list that shows its pick beside an empty box: the answer is there already, nothing to do."""
+        if not (b["kind"] in ("list", "many") and b["how"] != "native" or tuple(b["key"]) in self.listed) or b["kind"] == "date" or as_date(want):
+            return False
+        now = self.facts(self.again(b))
+        return bool(now) and not now["value"] and all(self.shows(now, str(w), now) for w in (want if isinstance(want, list) else [want])) and (not isinstance(want, list) or len(now["shown"]) == len(want))
+
     def put(self, b, want) -> str:
         k = b["kind"]
         try:
             if k == "file":
                 self.file(b, str(want))
-            elif self.holds(b, want):
+            elif self.holds(b, want) or self.stands(b, want):
                 pass
             elif k == "tick":
-                self.tick(b, want if isinstance(want, bool) else norm(want) in ("yes", "true", "on"))
+                self.tick(b, want if isinstance(want, bool) else norm(want) not in ("no", "false", "off"))
             elif k in ("choice", "checks"):
                 self.choice(b, [str(w) for w in want] if isinstance(want, list) else [str(want)])
             elif b["how"] == "native" and k in ("list", "many"):

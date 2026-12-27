@@ -1,0 +1,118 @@
+"""From the link of a job to the first box of its form (#444): close what lies over the page, press the right Apply,
+follow it to a new tab or another site, choose to fill in by hand. Never signs in and never fills anything."""
+from __future__ import annotations
+
+import re
+import time
+
+from .page import Page, keep_drawing
+
+CLOSED = re.compile(r"no longer (available|accepting|open|active|taking)|(job|position|role|posting|vacancy|opening|requisition).{0,40}(has (been )?(expired|closed|filled|removed)|is (closed|filled|expired|no longer)|(was |could )?not (be )?found|doesn'?t exist)|applications? (are|is|have|has) (now )?(closed|been closed)|page (you.{0,40})?(not found|doesn'?t exist|can'?t be found)", re.I)
+BLOCKED = re.compile(r"access denied|you have been blocked|verify(ing)? (that )?you are (a )?human|checking your browser|unusual traffic|enable javascript and cookies to continue", re.I)
+WITH = re.compile(r"\b(linked ?in|indeed|seek|google|facebook|xing|github|apple|whats ?app|naukri|glassdoor|monster|dropbox|autofill|my ?greenhouse)\b", re.I)
+#: What leads on, best first. Each is the whole text of the button, not words somewhere in it.
+LEAD = [re.compile(p, re.I) for p in (
+    r"^\W*((apply|continue|fill( (it|this|form))?( in| out)?|enter( details)?) (manually|by hand)|(apply|continue) (as (a )?guest|without .{0,30})|manual(ly)? apply|start from scratch|skip (this|and continue))\W*$",
+    r"^\W*(apply( (now|here|online|today|directly|externally))?|apply (for|to) (this |the |a )?(job|position|role|opening|opportunity|vacancy|post)( (now|online|here))?|apply (on|at|via|through) .{0,40}(site|website|page|portal)|i'?m interested|express interest|(start|begin|continue|complete|open)( (your|my|the|an))? application|application form|submit (an |your )?application|send (us )?(your )?(cv|resume))\W*$",
+    r"^\W*(application|next|continue|proceed|get started|agree (and|&) (continue|apply)|i agree)\W*$",
+)]
+
+
+def is_form(boxes: list[dict]) -> bool:
+    """Boxes of an application: not a search, a job alert or a newsletter."""
+    real = [b for b in boxes if b["input"] != "search" and not re.search(r"\b(search|keyword|filter|sort|subscribe|newsletter|job alerts?|where|what)\b", b["question"], re.I)]
+    if any(b["input"] == "password" for b in real):
+        return False
+    name = lambda w: any(re.search(w, b["question"], re.I) or re.search(w, b["input"], re.I) for b in real)
+    return len(real) >= 3 and (any(b["kind"] == "file" for b in real) or name(r"e-?mail") and name(r"name|phone|mobile")) or len(real) >= 6
+
+
+def ways(buttons: list[dict]) -> list[dict]:
+    """The buttons that may lead to the form, best first. Several jobs, each with its own Apply: none of them."""
+    live = [b for b in buttons if not b["off"] and not WITH.search(b["text"] + " " + b["label"])]
+    for lead in LEAD:
+        hit = [b for b in live if lead.match(b["text"]) or b["label"] and not b["text"] and lead.match(b["label"])]
+        if not hit:
+            continue
+        to = {b["href"].split("#")[0].rstrip("/") for b in hit if b["link"] and b["href"]}
+        if len(to) > 2:
+            return []
+        return hit
+    return []
+
+
+def reach(page, turns: int = 7, enter=None):
+    """(page, state): "form", "sign-in", "captcha", "closed", "blocked", "no-apply" or "lost". The page can be another tab.
+    ``enter(page)``: called once on a page that wants a sign-in; returns "in" when it is through."""
+    from .fill import Form
+
+    signed = False
+    tried: set = set()
+    for _ in range(turns):
+        f = Form(page, lambda *a: None)
+        p: Page = f.p
+        try:
+            boxes: list = []
+            for wait in range(24):  # pages that draw themselves late
+                try:
+                    boxes = p.boxes()
+                    if is_form(boxes) or f.gate() or ways(p.gather("buttons")):
+                        break
+                    if wait > 6 and CLOSED.search(page.inner_text("body")[:6000]):
+                        break
+                except Exception:  # noqa: BLE001 - it is going to another page
+                    pass
+                p.nap(400)
+            f.uncover()
+            boxes = p.boxes()
+            if is_form(boxes):
+                p.nap(400)  # a first part that is about to be replaced
+                if is_form(p.boxes()):
+                    return page, "form"
+                continue
+            text = page.inner_text("body")[:8000]
+            if CLOSED.search(text) and not ways(p.gather("buttons")):
+                return page, "closed"
+            if f.is_door():
+                by_hand = [b for b in p.gather("buttons") if LEAD[0].match(b["text"])]
+                if not by_hand:
+                    if signed or not enter:
+                        return page, "sign-in"
+                    signed = True
+                    got = enter(page)
+                    if got != "in":
+                        return page, "sign-in"
+                    continue
+            if p.captcha():
+                return page, "captcha"
+            if BLOCKED.search(text) and len(text) < 2500:
+                return page, "blocked"
+            go = [b for b in ways(p.gather("buttons")) if (page.url, b["text"], b["href"]) not in tried]
+            if not go:
+                return page, "lost" if tried else "no-apply"
+            b = go[0]
+            tried.add((page.url, b["text"], b["href"]))
+            old, tabs = p.js(b["frame"], "S => { S.read(); return S.sign(); }"), list(page.context.pages)
+            was = page.url
+            p.click(b["frame"], b["id"])
+            end = time.time() + 12
+            while time.time() < end:
+                p.nap(150)
+                new = [x for x in page.context.pages if x not in tabs]
+                if new:
+                    page = new[-1]
+                    keep_drawing(page)
+                    try:
+                        page.wait_for_load_state("domcontentloaded", timeout=20000)
+                    except Exception:  # noqa: BLE001 - slow, looked at anyway
+                        pass
+                    break
+                try:
+                    if page.url != was or p.js(page.main_frame, "S => { S.read(); return S.sign(); }") != old:
+                        p.nap(300)
+                        break
+                except Exception:  # noqa: BLE001 - on its way
+                    continue
+        finally:
+            f.close()
+    return page, "lost"

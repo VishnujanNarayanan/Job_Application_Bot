@@ -1,0 +1,63 @@
+"""From the job page to its form: small sites of one to three pages, each a way real ones do it.
+The filler must end on the right page with the right state, and press nothing it must not (every wrong press is logged)."""
+from __future__ import annotations
+import sys
+from src.atsapply.forms.reach import reach
+
+FORM = "<h1>Apply</h1><form><label>First name <input name=a></label><label>Email <input type=email name=b></label><label>Resume <input type=file name=c></label><button type=submit>Submit application</button></form>"
+JOB = "<h1>Data Engineer</h1><p>We build pipelines. " + "Good pay and good people. " * 30 + "</p>"
+LATE = lambda h, ms: f"<div id=x>Loading...</div><script>setTimeout(()=>x.innerHTML={h!r},{ms})</script>"
+NO = "onclick=\"fetch('/wrong?'+encodeURIComponent(this.textContent));return false\""
+SITES: dict[str, tuple[dict[str, str], str]] = {
+    "the form is there already": ({"/": JOB + FORM}, "form"),
+    "a link": ({"/": JOB + "<a href=/f>Apply now</a>", "/f": FORM}, "form"),
+    "a link to a new tab": ({"/": JOB + "<a href=/f target=_blank>Apply for this job</a>", "/f": FORM}, "form"),
+    "a button that opens the form below": ({"/": JOB + f"<button onclick='f.hidden=false;this.remove()'>Apply</button><div id=f hidden>{FORM}</div>"}, "form"),
+    "a tab called Application": ({"/": JOB + f"<div role=tablist><button role=tab {NO}>Overview</button><button role=tab onclick='f.hidden=false'>Application</button></div><div id=f hidden>{FORM}</div>"}, "form"),
+    "a link styled as a tab": ({"/": JOB + "<a href=/f>Application</a>", "/f": FORM}, "form"),
+    "with LinkedIn beside it": ({"/": JOB + f"<button {NO}>Apply with LinkedIn</button><button {NO}>Apply with Indeed</button><a href=/f>Apply</a>", "/f": FORM}, "form"),
+    "a choice: by hand": ({"/": JOB + "<a href=/c>Apply</a>", "/c": f"<h2>Start your application</h2><button {NO}>Autofill with Resume</button><button onclick=\"location='/f'\">Apply Manually</button><button {NO}>Use My Last Application</button>", "/f": FORM}, "form"),
+    "a choice in a window": ({"/": JOB + f"<button onclick='d.showModal()'>Apply</button><dialog id=d><h2>How would you like to apply?</h2><button {NO}>Apply with LinkedIn</button><a href=/f>Apply manually</a></dialog>", "/f": FORM}, "form"),
+    "as a guest": ({"/": JOB + "<a href=/g>Apply now</a>", "/g": "<h2>Sign in</h2><label>Email <input type=email></label><label>Password <input type=password></label><button>Sign in</button><a href=/f>Continue as guest</a>", "/f": FORM}, "form"),
+    "a cookie banner over it": ({"/": JOB + "<a href=/f>Apply now</a><div style='position:fixed;inset:0;background:#fffc' id=k>We use cookies. <button onclick='k.remove()'>Accept all</button></div>", "/f": FORM}, "form"),
+    "everything comes late": ({"/": LATE(JOB + "<a href=/f>Apply now</a>", 1800), "/f": LATE(FORM, 1800)}, "form"),
+    "a newsletter and a search on the page": ({"/": "<input type=search placeholder='Search jobs'>" + JOB + f"<a href=/f>Apply now</a><footer><label>Your email <input type=email></label><button {NO}>Subscribe</button></footer>", "/f": FORM}, "form"),
+    "two Apply buttons to one form": ({"/": "<a href=/f>Apply now</a>" + JOB + "<a href=/f>Apply now</a>", "/f": FORM}, "form"),
+    "in a frame": ({"/": JOB + "<iframe src=/f width=800 height=600></iframe>", "/f": FORM}, "form"),
+    "on through another site": ({"/": JOB + "<a href=http://other.test/>Apply on company website</a>", "other.test/": JOB + "<a href=/f>Apply for this position</a>", "/f": FORM}, "form"),
+    "the button waits for a tick of its own": ({"/": JOB + "<a href=/c>I'm interested</a>", "/c": "<h2>Privacy</h2><p>We store your data.</p><button onclick=\"location='/f'\">I agree</button>", "/f": FORM}, "form"),
+    "wants an account": ({"/": JOB + "<a href=/g>Apply</a>", "/g": "<h2>Sign in to apply</h2><label>Email <input type=email></label><label>Password <input type=password></label><button>Sign in</button>"}, "sign-in"),
+    "the job is closed": ({"/": "<h1>Oops</h1><p>This job is no longer available.</p><a href=/jobs>See all jobs</a>"}, "closed"),
+    "a list of jobs": ({"/": "<h1>Jobs</h1>" + "".join(f"<p>Job {i} <a href=/j{i}>Apply</a></p>" for i in range(6))}, "no-apply"),
+    "no way to apply": ({"/": JOB + f"<button {NO}>Share</button><button {NO}>Save job</button>"}, "no-apply"),
+}
+
+
+def one(browser, name: str) -> tuple[bool, str]:
+    pages, want = SITES[name]
+    ctx, wrong = browser.new_context(), []
+    def serve(route):
+        u = route.request.url.split("://", 1)[1]
+        host, path = u.split("/", 1)
+        if path.startswith("wrong"): wrong.append(path); return route.fulfill(status=204, body="")
+        body = pages.get(f"{host}/{path}") or pages.get("/" + path)
+        route.fulfill(status=200 if body else 404, content_type="text/html", body=f"<!doctype html><title>t</title>{body or 'nothing here'}")
+    ctx.route("**/*", serve)
+    page = ctx.new_page(); page.goto("http://jobs.test/")
+    try: end, got = reach(page)
+    except Exception as x: got, end = f"crashed {x}"[:120], page
+    there = got != "form" or any(f.locator("text=Submit application").count() for f in end.frames)
+    ctx.close()
+    return got == want and there and not wrong, f"{got}, wanted {want}" + (f", pressed {wrong}" if wrong else "") + ("" if there else ", no form there")
+
+
+if __name__ == "__main__":
+    from playwright.sync_api import sync_playwright
+    from .stage import launch
+    with sync_playwright() as p:
+        b, ok = launch(p), 0
+        for n in SITES:
+            good, what = one(b, n); ok += good
+            if not good: print("FAIL", n, "|", what)
+        print(ok, "of", len(SITES)); b.close()
+    sys.exit(ok < len(SITES))

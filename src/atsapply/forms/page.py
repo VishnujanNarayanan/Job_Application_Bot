@@ -172,3 +172,21 @@ class Page:
         if b:
             self.page.mouse.move(b["x"] + b["width"] / 2, b["y"] + min(b["height"] / 2, 80))
             self.page.mouse.wheel(0, by)
+
+
+def keep_drawing(page) -> None:
+    """A window that is minimised draws about once a second and every click waits for that. Asked for its
+    picture all along, it keeps drawing. Only slower without it."""
+    try:
+        cdp = page.context.new_cdp_session(page)
+
+        def drawn(frame) -> None:
+            try:
+                cdp.send("Page.screencastFrameAck", {"sessionId": frame["sessionId"]})
+            except Exception:  # noqa: BLE001 - the page is closing: an error here leaves the program hanging
+                pass
+
+        cdp.on("Page.screencastFrame", drawn)
+        cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 1, "maxWidth": 64, "maxHeight": 64})
+    except Exception:  # noqa: BLE001
+        pass

@@ -64,7 +64,9 @@ function gather() {
   for (const e of A) {
     if (e.matches('input[type=file]')) { if (!e.disabled && !near(e, '[inert]')) C.push({el: e, face: face(e) || [...(e.labels || [])].find(drawn) || null, type: 'file'}); continue; }
     if (!usable(e)) continue;
+    if (/^(textbox|searchbox)$/.test(role(e)) && !e.matches(TYPABLE)) continue;  // words dressed as a box
     if (role(e) === 'listbox' && (near(up(e) || e, '[role=combobox]') || !drawn(e) || e.querySelectorAll('[role=option]').length < 2)) continue;
+    if (e.matches(TICK) && (!drawn(e) || e.tabIndex < 0 && !(e.labels || []).length || e.tabIndex < 0 && e.type === 'checkbox') && [...(up(e) || e).children].filter(k => k !== e && (k.localName === 'button' || role(k) === 'button') && drawn(k)).length > 1) continue;  // only the memory of the buttons beside it
     const outer = A.find(o => o !== e && holds(o, e) && o.matches('[role=combobox],[role=spinbutton],[role=radio],[role=checkbox],[role=switch]')); if (outer && !away(outer)) continue;
     const f = face(e); if (!f) continue;
     if (LEAVE.test([at(e, 'aria-label'), at(e, 'placeholder'), ...[...(e.labels || [])].map(l => l.textContent)].join(' '))) continue;
@@ -90,14 +92,14 @@ function order(a, b) { // also across shadow roots
 // ---- what a box asks --------------------------------------------------------------------------------------------------
 const faces = () => C.flatMap(c => [c.el, c.face]).filter(Boolean);
 function before(els, parts) { // the words just before it, in the smallest piece of the page that has any
-  const set = new Set(els), first = els[0]; let x = first; while (x && !els.every(e => holds(x, e))) x = up(x); const others = C.filter(c => !set.has(c.el) && !(parts && parts.has(c.el)));
-  for (let k = 0; x && k < 9; k++, x = up(x)) {
+  const set = new Set(els), first = els[0], own = els.length > 1 ? new Set(els.flatMap(e => [...(e.labels || []), near(e, 'label')]).filter(Boolean)) : new Set(), said = els.length > 1 ? new Set(els.map(e => optionName({el: e}))) : new Set(); let x = first; S.heading = false; const others = C.filter(c => !set.has(c.el) && !(parts && parts.has(c.el)));
+  for (let k = 0; x && k < (els.length > 1 ? 13 : 9); k++, x = up(x)) {
     const p = up(x); if (!p || /^(body|html)$/.test(p.localName) && k > 6) break;
     const kids = [...((p.shadowRoot && holds(p.shadowRoot.host, x) && x.getRootNode() === p.shadowRoot) ? p.shadowRoot : p).childNodes], n = kids.indexOf(x); let t = [];
     for (let i = n - 1; i >= 0; i--) {
       const s = kids[i]; if (s.nodeType === 1 && others.some(c => holds(s, c.el))) return flat(t.reverse().join(' '));
       if (s.nodeType === 1 && (s.matches('[role=alert],[aria-live],button,[role=button],[role=status]') || S.open.includes(s))) continue;
-      const w = flat(words(s, e => e.matches('button,[role=button],[role=alert]') || els.includes(e)).join('')); if (w && !/^\W+$/.test(w)) t.push(w);
+      const w = flat(words(s, e => e.matches('button,[role=button],[role=alert]') || els.includes(e) || own.has(e)).join('')); if (w && !/^\W+$/.test(w) && !said.has(w)) { t.push(w); if (s.nodeType === 1 && (/^h[1-3]$/.test(s.localName) || s.querySelector('h1,h2'))) S.heading = true; }
     }
     if (t.length) return flat(t.reverse().join(' '));
     if (kids.slice(0, n).some(s => s.nodeType === 1 && others.some(c => holds(s, c.el)))) return '';
@@ -117,7 +119,9 @@ const outside = (e, f) => { for (let x = up(e); x && x !== document.body; x = up
 function asks(c) {
   const e = c.el, own = c.type === 'drawn' ? flat(e.innerText) : ''; let n = named(e, own);
   if (own && n.length > own.length && n.endsWith(own) && !EMPTY.test(own)) n = flat(n.slice(0, -own.length));
-  return n || (c.face !== e && c.face && c.type !== 'file' ? named(c.face) : '') || (c.type === 'file' ? '' : outside(e, c.face)) || before([e]) || (h => PLAIN.test(h) ? '' : h)(flat(at(e, 'placeholder') || at(e, 'aria-placeholder') || at(e, 'title'))) || (c.type === 'file' ? (c.face ? text(c.face) : '') : '');
+  const hint1 = h => PLAIN.test(h) || EMPTY.test(h) && !/^\W*(select|choose|enter|type)( (your|an?|the))? [a-z]/i.test(h) ? '' : flat(h.replace(/^\W*(please )?(select|choose|enter|type)( (your|an?|the))? /i, ''));
+  for (const f of [() => n, () => c.face !== e && c.face && c.type !== 'file' ? named(c.face) : '', () => c.type === 'file' ? '' : outside(e, c.face), () => { const t = before([e]); return S.heading && hint1(flat(at(e, 'placeholder'))) ? '' : t; }, () => hint1(flat(at(e, 'placeholder') || at(e, 'aria-placeholder') || at(e, 'title'))), () => e.localName === 'select' && e.options[0] ? hint1(flat(e.options[0].text)) : c.type === 'drawn' ? hint1(own) : '', () => c.type === 'file' && c.face ? text(c.face) : '']) { const t = f(); if (bare(t || '')) return t; }
+  return '';
 }
 const MUST = /\*|\(required\)|\brequired\b\W*$|✱|＊/i;
 const bare = q => flat(q.replace(/[*✱＊]+/g, ' ').replace(/\(?\brequired\b\)?\W*$/i, '').replace(/\s*:\s*$/, ''));
@@ -136,6 +140,12 @@ const lit = e => { const s = getComputedStyle(e); return [e.className, s.backgro
 const ticked = c => 'checked' in c.el ? c.el.checked : at(c.el, 'aria-checked') === 'true';
 function optionName(c) { const e = c.el; const l = [...(e.labels || [])].map(x => text(x)).filter(Boolean).join(' ') || (near(e, 'label') ? text(near(e, 'label')) : '') || named(e) || (e.localName !== 'input' ? text(e) : ''); if (l) return flat(l);
   for (let x = e, k = 0; x && k < 4; x = up(x), k++) { for (const s of [x.nextSibling, x.nextElementSibling]) if (s) { const t = flat(words(s).join('')); if (t && !C.some(o => o !== c && s.nodeType === 1 && holds(s, o.el))) return t; } } return flat(at(e, 'value')); }
+function optionNames(g) {
+  const e_ = c => c.el, says = [c => [...(c.el.labels || [])].map(x => text(x)).join(' ') || (near(c.el, 'label') ? text(near(c.el, 'label')) : ''), c => c.el.localName !== 'input' ? text(c.el) : '', c => find(c.el, at(c.el, 'aria-labelledby')).filter(x => g.every(o => o === c || !find(o.el, at(o.el, 'aria-labelledby')).includes(x))).map(x => text(x)).join(' '), c => at(c.el, 'aria-label'), optionName, c => c.face ? text(c.face) : '', c => at(c.el, 'value')];
+  let got = null; for (const f of says) { const t = g.map(c => flat(f(c))); if (t.every(Boolean) && new Set(t).size === t.length) { got = t; break; } } if (!got) return g.map(optionName);
+  if (g.length > 1) { let n = 0; while (got.every(t => t[n] !== undefined && t[n] === got[0][n])) n++; const cut = got[0].slice(0, n).lastIndexOf(' ') + 1, q = bare(got[0].slice(0, cut)); if (cut > 8 && (/[?:*]\W*$/.test(got[0].slice(0, cut).trim()) || g.map(e_).some(e => named(near(up(e), '[role=radiogroup],[role=group],fieldset') || e) .startsWith(q)))) got = got.map(t => t.slice(cut).trim()); }
+  return got;
+}
 S.read = () => {
   gather(); const out = [], done = new Set(); owner = new Map();
   const add = (c, o) => { const b = {id: id(c.el), face: id(c.face || c.el), hint: hint(c.el), max: +at(c.el, 'maxlength') || null, invalid: at(c.el, 'aria-invalid') === 'true', auto: at(c.el, 'autocomplete'), input: c.el.type || '', ...o}; b.must = b.must || c.el.required || at(c.el, 'aria-required') === 'true' || MUST.test(b.raw || ''); b.question = bare(b.raw || ''); delete b.raw; out.push(b); return b; };
@@ -144,8 +154,8 @@ S.read = () => {
   const together = (c, set) => { const g = ticks.filter(o => set(o) && o.type === c.type); return g; };
   function groupOf(c) {
     const e = c.el, native = e.localName === 'input'; if (role(e) === 'switch') return [c];
+    if (c.type === 'check' && long(c)) return [c];  // each promise is its own tick
     if (native && e.name) { const g = together(c, o => o.el.name === e.name && o.el.form === e.form); if (c.type === 'radio' || g.length > 1) return g; }
-    if (c.type === 'check' && long(c)) return [c];
     for (let x = up(e), k = 0; x && k < 9; x = up(x), k++) {
       const inside = C.filter(o => holds(x, o.el)); if (inside.some(o => o.type !== c.type || (c.type === 'check' && long(o)))) return [c];
       if (inside.length > 1 && (x.matches('[role=radiogroup],[role=group],fieldset') || before(inside.map(o => o.el)))) return inside;
@@ -155,7 +165,7 @@ S.read = () => {
   // buttons of which one is pressed: brothers of one make, with a question before them
   const press = new Map(); for (const e of deep()) { if (!(e.localName === 'button' || role(e) === 'button' || pointer(e)) || !drawn(e) || e.matches('a[href],label,input,select') || away(e) || inPop(e) || near(e, 'nav,[role=tablist],[role=toolbar],[role=menu],header,footer') || C.some(c => holds(c.el, e) || holds(e, c.el) || c.face && c.type !== 'file' && holds(c.face, e))) continue;
     const p = up(e), t = flat(e.innerText); if (!p || pointer(p) || !t || t.length > 60 || ACT.test(t) || e.type === 'submit') continue; if (!press.has(p)) press.set(p, []); press.get(p).push(e); }
-  for (const [p, g] of press) if (g.length > 1 && g.length < 16 && g.every(e => e.localName === g[0].localName) && new Set(g.map(e => flat(e.innerText))).size === g.length) C.push({el: g[0], face: g[0], type: 'press', all: g, p});
+  for (const [p, g] of press) if (!C.some(c => c.type === 'line' && (up(c.el) === p || up(up(c.el)) === p)) && g.length > 1 && g.length < 16 && g.every(e => e.localName === g[0].localName) && new Set(g.map(e => flat(e.innerText))).size === g.length) C.push({el: g[0], face: g[0], type: 'press', all: g, p});
   C.sort((a, b) => a.el === b.el ? 0 : order(a.el, b.el));
   // dates in three pieces
   const parts = C.map(c => [c, part(c)]).filter(x => x[1]);
@@ -170,7 +180,7 @@ S.read = () => {
       const g = groupOf(c); g.forEach(x => done.add(x)); const els = g.map(x => x.el);
       if (c.type === 'check' && g.length === 1) { add(c, {kind: 'tick', raw: optionName(c), held: ticked(c) ? 'yes' : '', about: before([e])}); continue; }
       let r = els[0]; while (r && !els.every(x => holds(r, x))) r = up(r); let raw = ''; for (let x = r; x && !raw && x !== document.body && only(x, new Set(els)); x = up(x)) raw = named(x); raw = raw || before(els);
-      const o = g.map(x => ({id: id(x.el), face: id(x.face), text: optionName(x), on: ticked(x)}));
+      const nm = optionNames(g), o = g.map((x, k) => ({id: id(x.el), face: id(x.face), text: nm[k], on: ticked(x)}));
       add(c, {kind: c.type === 'check' ? 'checks' : 'choice', how: 'tick', raw, must: els.some(x => x.required || at(x, 'aria-required') === 'true') || !!near(e, '[role=radiogroup][aria-required=true],[role=group][aria-required=true]'), options: o, held: o.filter(x => x.on).map(x => x.text).join('; ')}); continue;
     }
     if (c.type === 'file') { add(c, {kind: 'file', raw: asks(c), held: e.files && e.files.length ? e.files[0].name : '', accept: at(e, 'accept')}); continue; }
@@ -184,9 +194,11 @@ S.read = () => {
     const line = /^(input|textarea)$/.test(e.localName), v = line ? e.value : flat(e.innerText), inner = !line && e.querySelector && deep(e).find(x => x.matches(TYPABLE));
     const pattern = /\b(d{1,2}|m{1,3}|y{4}|y{2})\s*[\/.\- ]\s*(d{1,2}|m{1,3}|y{4})(\s*[\/.\- ]\s*(d{1,2}|m{1,3}|y{4}|y{2}))?\b/i.exec([at(e, 'placeholder'), raw, hint(e), v].join(' ').replace(/\u2009|\u2066|\u2069/g, ''));
     const mate = t === 'tel' ? null : C.find(o => o !== c && o.el.type === 'tel' && o.type === 'line' && up(up(o.el)) && holds(up(up(o.el)), e)); if (com && mate && /country|dial|code|\+\d/i.test(at(e, 'aria-label') + ' ' + v) && !/city|location/i.test(raw)) raw = 'Phone country code';
-    add(c, {kind: native || pattern ? 'date' : com ? 'list' : 'text', how: native ? 'native' : line ? 'line' : 'free', raw, typable: line ? !e.readOnly : !!inner || e.isContentEditable, readonly: !!e.readOnly, long: e.localName === 'textarea' || e.isContentEditable && !line, format: pattern ? pattern[0] : '', held: com && !v ? beside(e, c.face) : EMPTY.test(v) && !line ? '' : v});
+    add(c, {kind: native || pattern ? 'date' : com ? 'list' : 'text', how: native ? 'native' : line ? 'line' : 'free', raw, typable: line ? !e.readOnly : !!inner || e.isContentEditable, readonly: !!e.readOnly, long: e.localName === 'textarea' || e.isContentEditable && !line, format: pattern ? pattern[0] : '', held: com && (!v || !line && EMPTY.test(v)) ? beside(e, c.face) : EMPTY.test(v) && !line ? '' : v});
   }
   for (const c of C) if (c.type === 'select' && c.el.localName === 'select') { const tel = C.find(o => o.el.type === 'tel' && holds(up(up(c.el)) || c.el, o.el)); const b = tel && out.find(x => x.id === id(c.el)); if (b && b.options.filter(o => /\+\s?\d/.test(o.text)).length > 1) b.question = 'Phone country code'; }
+  const UNIT = /^(years?|months?|days?|weeks?|hours?|%|lpa|lakhs?|annual(ly)?|monthly|per (year|month|annum))$/i; let past = null;
+  for (let i = 0; i < out.length; i++) { const b = out[i], u = out[i + 1]; if (!u || !u.readonly || !UNIT.test(u.held) || !/text|list/.test(b.kind)) { past = null; continue; } b.unit = u.held; if (!b.question && past) b.question = past; past = b.question.replace(/ \([^)]*\)$/, ''); if (b.question && !new RegExp('\\b' + u.held.slice(0, 4), 'i').test(b.question)) b.question += ` (${u.held})`; out.splice(i + 1, 1); }
   for (const b of out) owner.set(b.id, b);
   return out;
 };
@@ -198,7 +210,7 @@ function chunks(p, e, q) { const b = owner.get(id(e)), ask_ = b ? b.question : n
 
 // ---- one box, looked at again: everything that can prove an answer ----------------------------------------------------------
 S.facts = i => { const e = S.el(i); if (!e) return null; if (!C.some(c => c.el === e)) gather(); const p = block(e), line = /^(input|textarea)$/.test(e.localName), hid = [...p.querySelectorAll('input[type=hidden],select,input[aria-hidden=true],input[tabindex="-1"]')].filter(x => x !== e).map(x => x.value).join('|');
-  return {value: line ? e.value : e.localName === 'select' ? '' : flat(e.innerText), shown: chunks(p, e, [...find(e, at(e, 'aria-labelledby')), ...(e.labels || [])]), hidden: hid, invalid: at(e, 'aria-invalid') === 'true' || [...p.querySelectorAll('[role=alert]')].some(x => drawn(x) && flat(x.innerText)), said: [...p.querySelectorAll('[role=alert]')].map(x => flat(x.innerText)).join(' '), expanded: at(e, 'aria-expanded') === 'true', focus: S.active() === e, files: e.files ? [...e.files].map(f => f.name) : null}; };
+  return {value: line ? e.value : e.localName === 'select' || EMPTY.test(flat(e.innerText)) ? '' : flat(e.innerText), shown: chunks(p, e, [...find(e, at(e, 'aria-labelledby')), ...(e.labels || [])]), hidden: hid, invalid: at(e, 'aria-invalid') === 'true' || [...p.querySelectorAll('[role=alert]')].some(x => drawn(x) && flat(x.innerText)), said: [...p.querySelectorAll('[role=alert]')].map(x => flat(x.innerText)).join(' '), expanded: at(e, 'aria-expanded') === 'true', focus: S.active() === e, files: e.files ? [...e.files].map(f => f.name) : null}; };
 S.active = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };
 S.typeInto = i => { const e = S.el(i); if (!e) return null; if (e.matches(TYPABLE)) return e.readOnly ? null : id(e); const x = deep(e).find(y => y.matches(TYPABLE) && !y.readOnly && !y.disabled); return x ? id(x) : null; };
 S.arrow = i => { const e = S.el(i); if (!e) return null; const p = block(e); const o = deep(p).filter(x => (x.localName === 'button' || role(x) === 'button' || pointer(x) || /^(svg|i)$/.test(x.localName)) && drawn(x) && !holds(x, e) && !holds(e, x) && !/clear|remove|delete|info|help|tip/i.test(at(x, 'aria-label') + at(x, 'title')) && !x.matches('a[href],label') && order(e, x) < 0 && flat(x.innerText || '').length < 25); return o.length ? id(o[0]) : null; };
