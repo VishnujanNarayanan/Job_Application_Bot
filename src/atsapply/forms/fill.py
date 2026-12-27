@@ -10,7 +10,7 @@ from .act import Hand, No
 from .page import Page, norm
 
 NEXT = re.compile(r"^\W*(next( step| page)?|continue( to .{0,30})?|proceed|save (and|&) (continue|next|proceed)|review( (my |your )?application)?)\W*$", re.I)
-SUBMIT = re.compile(r"^\W*(submit|send|finish|complete)\b.{0,40}$|^\W*(apply( now| for this (job|position|role))?|i'?m done)\W*$", re.I)
+SUBMIT = re.compile(r"^\W*(submit|send|finish|complete|apply)( (&|and) (submit|send|finish|apply|close))?( (my|your|this|the|an?|now|online|job|for this (job|position|role|opening)|application|form|details|profile|information|cv|resume))*\W*$|^\W*i'?m done\W*$", re.I)
 SAVE = re.compile(r"^\W*(save|done|ok|add|save (and|&) close|save entry|update)\W*$", re.I)
 SIGNIN = re.compile(r"^\W*(sign ?in|log ?in|login|submit|continue|next)\W*$", re.I)
 CREATE = re.compile(r"^\W*(create( (an|a new|my|your))?( account| profile)?|sign ?up|register( now)?|new user\??.*)\W*$", re.I)
@@ -74,6 +74,11 @@ class Form:
                 row["answer"] = self.answer(b["question"], "file", [], b) if self.upload is None else self.upload if self.is_resume(b) else None
             else:
                 if (b["kind"] == "list" or b.get("readonly") and b["kind"] == "text") and b["how"] != "native":
+                    if b["question"] == "Phone country code" and b["held"]:  # a list of 200: opened only when it is wrong
+                        row["answer"] = self.answer(b["question"], "combobox", [], b)
+                        if row["answer"] and self.hand.holds(b, row["answer"]):
+                            row["filled"] = True
+                            return row
                     row["options"] = self.hand.options(b)
                     b = self.hand.again(b)
                     if b.get("many"):

@@ -91,6 +91,12 @@ class Hand:
         if got["open"]:
             return got
         b = self.again(b)
+        if (self.facts(b) or {}).get("focus"):  # one that opens when it is entered has to be left first
+            self.p.key("Tab")
+            self.p.nap(80)
+            self.p.click(f, b["face"] if b["how"] != "drawn" else b["id"])
+            if (got := self.wait(b))["open"]:
+                return got
         a = self.p.js(f, "(S, i) => S.arrow(i)", b["id"])
         if a:
             self.p.click(f, a)
@@ -124,6 +130,10 @@ class Hand:
         ``stop``: leave off at the option that is wanted, in sight."""
         seen: dict[str, dict] = {}
         f, idle = b["frame"], 0
+        if (got.get("scroll") or {}).get("top", 0) > 4 and not (stop and choose(got["items"], stop, self.home)):  # some open where they were left
+            self.p.wheel(f, got["scroll"]["id"], -100000)
+            self.p.nap(150)
+            got = self.wait(b, first=200)
         for turn in range(150):
             for i in got["items"]:
                 seen.setdefault(norm(i["text"]), i)
@@ -349,6 +359,9 @@ class Hand:
     def same_text(self, b, held: str, want: str) -> bool:
         if b["input"] in ("tel", "number") or re.fullmatch(r"[\d\s().+,-]{6,}", want):
             h, w = re.sub(r"[^\d.]", "", held), re.sub(r"[^\d.]", "", want)
+            if b["input"] == "tel" and len(h) != len(w) and min(len(h), len(w)) >= 7:
+                long, short = (held, w) if len(h) > len(w) else (want, h)  # one of them has the country's code in front
+                return long.strip().startswith("+") and re.sub(r"\D", "", long).endswith(short) and abs(len(h) - len(w)) <= 3
             return bool(h) and h.lstrip("0") == w.lstrip("0")
         clean = lambda s: re.sub(r"\s+", " ", s.replace("\r", "")).strip()
         return clean(held) == clean(want)
@@ -622,7 +635,7 @@ class Hand:
             return bool(v and b["held"]) and self.is_day(b["held"], *v, self.order(b.get("format") or ""))
         if b["kind"] == "text":
             return self.same_text(b, b["held"], w[0]) if b["held"] else False
-        dial = re.search(r"\+\s?(\d+)$", w[0])
+        dial = re.search(r"\+?\s?(\d{1,4})\)?$", w[0])
         if dial and b["question"] == "Phone country code":
             return dial[1] in re.findall(r"\d+", b["held"])
         return bool(b["held"]) and sorted(norm(x) for x in b["held"].split("; ")) == sorted(norm(x) for x in w)

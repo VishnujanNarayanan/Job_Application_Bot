@@ -94,12 +94,17 @@ function drop(c) {
     const o = h(c.list === 'li' ? 'li' : 'div', {class: 'opt', role: c.list === 'option' ? 'option' : null, 'data-i': i, 'aria-selected': c.list === 'option' ? String(st.held.includes(x)) : null}); o.__t = x;
     if (multi) { const k = h('input', {type: 'checkbox', tabindex: '-1'}); k.checked = (st.marked || st.held).includes(x); k.onclick = e => e.preventDefault(); o.append(k); } o.append(x);
     if (c.pick === 'key') return o;
-    o.addEventListener(c.pick === 'mousedown' ? 'mousedown' : 'click', e => { e.preventDefault(); choose(x); }); return o;
+    o.addEventListener(c.pick === 'mousedown' ? 'mousedown' : 'click', e => { e.preventDefault(); if (c.extra === 'inview') { const a = o.getBoundingClientRect(), b = st.pop.body.getBoundingClientRect(); if (a.top < b.top - 1 || a.bottom > b.bottom + 1) return; } choose(x); }); return o;
   }
   function rows(p, list) {
     if (c.extra === 'virtual' && list.length > 12) {
       const H = 30, in_ = h('div', {style: `position:relative;height:${list.length * H}px`}); p.body.style.cssText = 'height:210px;overflow:auto'; p.body.replaceChildren(in_);
       const paint = () => { const a = Math.max(0, Math.floor(p.body.scrollTop / H) - 1); in_.replaceChildren(...list.slice(a, a + 10).map((x, k) => { const o = row(x, a + k); o.style.cssText = `position:absolute;left:0;right:0;height:${H}px;top:${(a + k) * H}px`; o.setAttribute('aria-setsize', list.length); return o; })); }; p.body.onscroll = paint; return paint();
+    }
+    if (c.extra === 'more') { // the next ten come from the server when the end is reached
+      p.body.style.cssText = 'height:210px;overflow:auto'; p.body.replaceChildren(); let n = 0, busy = false;
+      const add = () => { p.body.append(...list.slice(n, n + 10).map((x, k) => row(x, n + k))); n += 10; busy = false; };
+      p.body.onscroll = async () => { if (busy || n >= list.length || p.body.scrollTop + p.body.clientHeight < p.body.scrollHeight - 20) return; busy = true; await fetch('/options?from=' + n).catch(() => {}); await wait(300); add(); }; add(); return;
     }
     p.body.replaceChildren(); const box = c.list === 'li' ? h('ul', {}) : p.body; if (box !== p.body) p.body.append(box);
     list.forEach((x, i) => { if (c.extra === 'groups' && i % 4 === 0) box.append(h(c.list === 'li' ? 'li' : 'div', {class: 'grp', role: c.list === 'option' ? 'presentation' : null}, 'Group ' + (i / 4 + 1))); box.append(row(x, i)); });

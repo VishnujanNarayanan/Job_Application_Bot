@@ -54,6 +54,11 @@ def reference(page, answers, know, fault: str | None = None) -> dict:
         for w in wants:
             look()
             if f("nopick"): page.keyboard.press("Tab"); return
+            if c["extra"] == "more" and c["box"] != "input":
+                for _ in range(20):
+                    if hand("(W,n,w)=>W[n].find(w)", n, w): break
+                    b = until("(W,n)=>W[n].pop()&&W[n].pop().body", n).bounding_box(); page.mouse.move(b["x"] + 30, b["y"] + 60); page.mouse.wheel(0, 900); page.wait_for_timeout(450)
+            if c["extra"] == "more" and c["box"] == "input": el(n).fill(w)
             if c["extra"] == "virtual":
                 until("(W,n)=>W[n].pop()&&W[n].index(W[n].at?'':'' )>-2&&W[n].pop().querySelector('[data-i]')", n)
                 i = api("(W,n,w)=>W[n].index(w)", n, w); api("(W,n)=>W[n].pop().querySelector('[data-i]').scrollIntoView({block:'nearest'})", n)

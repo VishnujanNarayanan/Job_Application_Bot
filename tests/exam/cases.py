@@ -116,7 +116,7 @@ def page(name: str, group: str, boxes: list[dict], answers: dict, **kw) -> dict:
 
 
 def listpage(name: str, group: str, c: dict[str, str], i: int = 0) -> dict:
-    multi, virtual = c["extra"] == "multi", c["extra"] == "virtual"
+    multi, virtual = c["extra"] == "multi", c["extra"] in ("virtual", "more", "inview")
     q, opts, a = ("Which of these have you used?", SKILLS, ["SQL", "Java"]) if multi else ("Country of residence", MANY if virtual else COUNTRIES, "West Ridge" if virtual else ("India", "Guinea", "Niger")[i % 3])
     return page(name, group, [{"w": "drop", "name": "pick", "q": q, "options": opts, "req": True, **c}], {q: a}, expect={"pick": a}, parts=c)
 
@@ -141,6 +141,9 @@ REAL: dict[str, dict] = {
     "several answers as chips": dict(extra="multi", show="chip", holds="hidden"),
     "several answers with ticks and Done": dict(box="button", extra="multi", pick="confirm", show="inside", unpicked=NA, how="labelledby"),
     "long list drawn in parts": dict(box="button", extra="virtual", show="inside", where="body", unpicked=NA, how="labelledby"),
+    "long list, more comes at its end": dict(box="button", extra="more", show="inside", where="body", unpicked=NA, how="labelledby"),
+    "long list, more comes at its end, searchable": dict(extra="more", holds="hidden"),
+    "only an option wholly in sight can be picked": dict(box="button", extra="inview", show="inside", unpicked=NA, how="labelledby"),
     "groups": dict(extra="groups", holds="hidden"),
     "box drawn again after the pick": dict(after="redraw", holds="hidden"),
     "another question appears": dict(after="appear", holds="hidden"),
@@ -202,6 +205,7 @@ def fixed() -> list[dict]:
         for frm in ("India +91", "Australia +61"): out.append(page(f"phone: code in a {k}, {'right' if 'India' in frm else 'wrong'} at first", F, [{"w": "phone", "name": "it", "q": "Phone number", "kind": k, "codes": codes, "start_code": frm, "req": True}], {"Phone number": "9876543210", "Phone country code": "India +91"}, expect={"it": "India +91 | 9876543210"}))
     for b, w in (("icon", "near"), ("words", "body")): one(f"date: calendar by its button ({b})", F, {"w": "date", "kind": "calendar", "fmt": "DD/MM/YYYY", "button": b, "where": w, "mark": True}, "Start date", d)
     out.append(page("choice: an offer nobody asked for stays empty", F, [both[0], {"w": "choice", "name": "sms", "kind": "consent-plain", "q": "By giving your phone number you agree to text messages about jobs"}], {"Employer": "Acme"}, expect={"a": "Acme"}))
+    out.append(page("choice: a promise among several answers", F, [{"w": "choice", "name": "it", "kind": "checks", "options": SKILLS[:4], "how": "legend", "q": "Which of these have you used?"}, {"w": "choice", "name": "ok", "kind": "consent", "q": "I certify that what I wrote is true and accept the", "req": True}], {"Which of these have you used?": ["Java"], "I certify that what I wrote is true and accept the": True}, expect={"it": ["Java"], "ok": True}))
     two = [{"w": "text", "name": n, "q": "Employer", "kind": "plain", "how": "label-for"} for n in ("a", "b")]
     out.append(page("page: the same question twice, one answer", S, two, {"Employer": "Acme"}, expect={"a": "Acme", "b": ""}))
     # job entries: one at a time, each with its own answers

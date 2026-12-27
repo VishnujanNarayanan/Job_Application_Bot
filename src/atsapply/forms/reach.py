@@ -13,7 +13,7 @@ WITH = re.compile(r"\b(linked ?in|indeed|seek|google|facebook|xing|github|apple|
 #: What leads on, best first. Each is the whole text of the button, not words somewhere in it.
 LEAD = [re.compile(p, re.I) for p in (
     r"^\W*((apply|continue|fill( (it|this|form))?( in| out)?|enter( details)?) (manually|by hand)|(apply|continue) (as (a )?guest|without .{0,30})|manual(ly)? apply|start from scratch|skip (this|and continue))\W*$",
-    r"^\W*(apply( (now|here|online|today|directly|externally))?|apply (for|to) (this |the |a )?(job|position|role|opening|opportunity|vacancy|post)( (now|online|here))?|apply (on|at|via|through) .{0,40}(site|website|page|portal)|i'?m interested|express interest|(start|begin|continue|complete|open)( (your|my|the|an))? application|application form|submit (an |your )?application|send (us )?(your )?(cv|resume))\W*$",
+    r"^\W*(apply|(submit|start|begin|continue|complete|open|send|go to|proceed to|create|fill( (in|out))?)( (us|my|your|the|an?|this|new|online|job))* (application|cv|resume)( form)?|application form|i'?m interested|express interest)( (now|here|online|today|directly|externally|for|to|on|at|via|through|this|that|the|an?|our|your|job|position|role|opening|opportunity|vacancy|post|company|employer|career|careers|web ?site|site|page|portal))*\W*$",
     r"^\W*(application|next|continue|proceed|get started|agree (and|&) (continue|apply)|i agree)\W*$",
 )]
 
@@ -41,8 +41,9 @@ def ways(buttons: list[dict]) -> list[dict]:
     return []
 
 
-def reach(page, turns: int = 7, enter=None):
+def reach(page, turns: int = 7, enter=None, link: str = ""):
     """(page, state): "form", "sign-in", "captcha", "closed", "blocked", "no-apply" or "lost". The page can be another tab.
+    ``link``: the address of the job; a site that answers it with its front page has taken the job down.
     ``enter(page)``: called once on a page that wants a sign-in; returns "in" when it is through."""
     from .fill import Form
 
@@ -89,7 +90,9 @@ def reach(page, turns: int = 7, enter=None):
                 return page, "blocked"
             go = [b for b in ways(p.gather("buttons")) if (page.url, b["text"], b["href"]) not in tried]
             if not go:
-                return page, "lost" if tried else "no-apply"
+                path = lambda u: re.sub(r"^https?://[^/]+|[?#].*$", "", u).strip("/")
+                front = link and len(path(link)) > 8 and len(path(page.url)) < 4
+                return page, "lost" if tried else "closed" if front else "no-apply"
             b = go[0]
             tried.add((page.url, b["text"], b["href"]))
             old, tabs = p.js(b["frame"], "S => { S.read(); return S.sign(); }"), list(page.context.pages)
