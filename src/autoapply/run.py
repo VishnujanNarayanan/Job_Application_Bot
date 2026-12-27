@@ -155,8 +155,50 @@ def post_review(title: str, shots: list[str], review_text: str) -> str | None:
                 first = r.json()["result"]["message_id"]
     if first is None:
         return None
+    return _post_link(chat, first)
+
+
+def post_resume(job_id: str, title: str, seen: str = "") -> tuple[str, bool] | None:
+    """The PDF a job was applied to with, as a file in the review channel: (link to it, whether its
+    content was compared with what the form held). ``seen`` is the outcome's own check ("verified
+    <fingerprint>"). None: no channel, the form held another file, or it couldn't be sent."""
+    import os
+    import urllib.request
+
+    from src.autoapply.linkedin import ENDPOINT
+    from src.autoapply.questions import _redact, review_chat
+    from src.resume_fingerprint import fingerprint
+
+    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), review_chat()
+    if not (token and chat) or seen.startswith("wrong"):
+        return None
+    try:
+        import requests
+
+        with urllib.request.urlopen(f"{ENDPOINT}/resume/{quote(job_id, safe='')}.pdf", timeout=60) as r:
+            pdf = r.read()
+        for attempt in range(3):
+            try:
+                reply = requests.post(f"https://api.telegram.org/bot{token}/sendDocument", timeout=60,
+                                      data={"chat_id": chat, "caption": f"📎 {title}"[:1024]},
+                                      files={"document": (settings.resume_filename, pdf, "application/pdf")}).json()
+                break
+            except requests.ConnectionError:
+                if attempt == 2:
+                    raise
+                time.sleep(2 + 3 * attempt)
+        if not reply.get("ok"):
+            log.warning("autoapply_resume_not_posted", job_id=job_id, error=str(reply.get("description"))[:200])
+            return None
+        return _post_link(chat, reply["result"]["message_id"]), fingerprint(pdf) in seen.split()
+    except Exception as exc:  # noqa: BLE001 - the outcome is told without it
+        log.warning("autoapply_resume_not_posted", job_id=job_id, error=_redact(str(exc))[:200])
+        return None
+
+
+def _post_link(chat: object, message_id: int) -> str:
     cid = str(chat)
-    return f"https://t.me/c/{cid[4:] if cid.startswith('-100') else cid.lstrip('-')}/{first}"
+    return f"https://t.me/c/{cid[4:] if cid.startswith('-100') else cid.lstrip('-')}/{message_id}"
 
 
 def notify_review(text: str, shots: list[str], review_text: str, job_id: str) -> None:
@@ -218,25 +260,34 @@ def when():
     return _when()
 
 
+#: After the résumé link when the form's own file could not be read back.
+UNCHECKED = " (the file in the form could not be compared)"
+
+
 def tell(job_id: str, status: str, fallback: str | None, *, title: str = "", shots: list[str] | None = None,
-         review_text: str = "", photo: str | None = None) -> None:
+         review_text: str = "", photo: str | None = None, resume: str | None = None) -> None:
     """An outcome, shown on the job's own match message (#323): ``status`` replaces its status
     line. What was sent (``shots``, ``review_text``) or the failure's screenshot (``photo``) goes
     to the review channel, linked from the line. Only when the match message can't be edited is
-    ``fallback`` sent as a new message, as before (None: nothing to send). Never raises."""
+    ``fallback`` sent as a new message, as before (None: nothing to send). Never raises.
+
+    ``resume`` (the outcome's résumé check, "" when it said nothing): the job was applied to, and the
+    PDF it went with is posted and linked too."""
     import threading
 
     from src import match_status
 
     def send() -> None:
-        link = None
+        link = pdf = None
         sent = bool(shots or review_text)
         try:
             pics = list(shots or []) or ([photo] if photo else [])
             if pics or review_text:
                 link = post_review(title, pics, review_text)
+            pdf = post_resume(job_id, title, resume) if resume is not None else None
             word = "What was sent" if sent else "Screenshot"
-            if match_status.set_status(job_id, status + (f"\n🔎 [{word}]({link})" if link else "")):
+            if match_status.set_status(job_id, status + (f"\n🔎 [{word}]({link})" if link else "")
+                                       + (f"\n📎 [Résumé sent]({pdf[0]})" + ("" if pdf[1] else UNCHECKED) if pdf else "")):
                 return
         except Exception as exc:  # noqa: BLE001
             from src.autoapply.questions import _redact
@@ -244,12 +295,13 @@ def tell(job_id: str, status: str, fallback: str | None, *, title: str = "", sho
             log.warning("match_status_failed", job_id=job_id, error=_redact(str(exc))[:200])
         if fallback is None:
             return
+        after = f"\n📎 Résumé sent → {pdf[0]}" + ("" if pdf[1] else UNCHECKED) if pdf else ""
         if link:
-            notify(fallback + f"\n\n🔎 {'See what was sent' if sent else 'Screenshot'} → {link}")
+            notify(fallback + f"\n\n🔎 {'See what was sent' if sent else 'Screenshot'} → {link}" + after)
         elif photo or shots:
-            _photo_now(fallback, photo or (shots or [None])[0])
+            _photo_now(fallback + after, photo or (shots or [None])[0])
         else:
-            notify(fallback)
+            notify(fallback + after)
 
     threading.Thread(target=send, daemon=True).start()
 
@@ -399,7 +451,8 @@ def find_backlog(context) -> Path:
             if bk.get("rested", {}).get(term) == today:
                 continue  # ran out today: new postings tomorrow
             got = discover_unseen(page, term, c.get("location"), skip=skip | {r["id"].removeprefix("li-") for r in rows},
-                                  want=want - len(rows), max_pages=int(c.get("backlog_max_pages", 30)), log=log.info)
+                                  want=want - len(rows), max_pages=int(c.get("backlog_max_pages", 30)), log=log.info,
+                                  seconds=int(float(c.get("backlog_max_age_days") or 0) * 86400) or None)
             rows += got["rows"]
             known |= (set(got["listed"]) & pending) - tried
             bk["term"] = i
@@ -631,6 +684,39 @@ def without_repeats(jobs: list[dict], tried: dict, days: int = 30) -> list[dict]
     return keep
 
 
+def only_targets(jobs: list[dict], state: dict, *, dry: bool = False) -> list[dict]:
+    """The jobs of the kinds the operator is after (``src.target_jobs``, #434). The others are recorded, so
+    each is judged once, and their match message says why. ``autoapply.targets_only: false``: all of them."""
+    if not jobs or not bool(cfg().get("targets_only", False)):
+        return jobs
+    from sqlalchemy import select
+
+    from src.state.db import session_scope
+    from src.state.models import AllJobs
+    from src.target_jobs import kind
+
+    rules = settings.target_jobs
+    with session_scope() as s:
+        text = dict(s.execute(select(AllJobs.job_id, AllJobs.jd_text)
+                              .where(AllJobs.job_id.in_([j["job_id"] for j in jobs]))).tuples().all())
+    keep = []
+    for j in jobs:
+        found = kind(j.get("role"), text.get(j["job_id"]), rules)
+        if found:
+            keep.append({**j, "kind": found})
+            continue
+        log.info("autoapply_not_target", job_id=j["job_id"], company=j.get("company"), role=j.get("role"))
+        if dry:
+            continue
+        at = now_local().isoformat()
+        state.setdefault("tried", {})[j["job_id"]] = {"status": "not_target", "at": at, "last": at, "role": j.get("role"),
+                                                      "company": j.get("company"), "detail": "not a target role"}
+        tell(j["job_id"], "🚫 Job Bot didn't apply: not a data, DevOps, cloud, AI or Python job", None)
+    if len(keep) < len(jobs) and not dry:
+        save_state(state)
+    return keep
+
+
 def matched_before(tried: dict, found: Path, have: set[str]) -> list[dict]:
     """Jobs a fresh search showed that another run (the cloud's, usually) had already matched: the
     pipeline calls them duplicates and builds nothing, so they were never applied to (#434). They count
@@ -704,6 +790,8 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
             # The newest-postings search when it is due (about hourly, varied), else the backlog.
             order = [str(m) for m in (c.get("schedule") or ["fresh"])]
             mode = "fresh" if "backlog" not in order or rhythm.fresh_due(state, local, c) else "backlog"
+            if mode == "backlog" and local.strftime("%H:%M") < str(c.get("backlog_from") or "00:00"):
+                mode = "fresh"  # older postings only fill what the day's new ones left of the cap
         else:
             mode = mode_now()
     # A backlog that yielded to the hourly run picks up where it stopped (no new search).
@@ -779,6 +867,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     jobs = candidates(tried, since=since, ids=found_ids)
                     if mode == "fresh" and found is not None:
                         jobs += matched_before(tried, found, {j["job_id"] for j in jobs})
+                    jobs = only_targets(jobs, state, dry=dry)
                 # Jobs that waited for answers come first once every question of theirs is answered.
                 waiting = state.setdefault("waiting", {})
                 if queued:
@@ -921,7 +1010,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                         tell(job["job_id"], f"✅ Applied by Job Bot (Easy Apply), {when()}" + wrong
                              + (f"\n{plain(defaults)}" if defaults else ""),
                              text, title=f"Applied (Easy Apply): {title}", shots=outcome.review,
-                             review_text=outcome.review_text,
+                             review_text=outcome.review_text, resume=outcome.resume or "",
                              photo=None if (outcome.review or outcome.review_text) else outcome.screenshot)
                     elif outcome.status == "dry_run":
                         notify(f"🧪 Dry run, ready to submit: {title}\n{job['url']}\nScreenshot: {outcome.screenshot}"

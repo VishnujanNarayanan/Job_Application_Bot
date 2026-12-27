@@ -108,12 +108,17 @@ def _fresh_llm_client():
         client.reset_clients()
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "slow_s(seconds): about how long a slow browser test takes, to split them evenly")
+
+
 def pytest_collection_modifyitems(config, items) -> None:
     """CI runs the suite in parallel parts: TEST_SHARD of TEST_SHARDS (1-based), each on its own
     machine at once. A whole file stays in one part (its fixtures are shared); files go, biggest
     first, to the part with the fewest tests so far, so the parts finish together. Every machine
     collects the same tests, so the split is the same everywhere and each test runs exactly once.
-    Unset: every test."""
+    The browser tests take 11 s each and one file of them ten minutes, so those are dealt out one by
+    one instead; `slow_s` marks the few that take minutes. Unset: every test."""
     import os
 
     shards = int(os.environ.get("TEST_SHARDS") or 0)
@@ -125,12 +130,22 @@ def pytest_collection_modifyitems(config, items) -> None:
         by_file.setdefault(str(item.fspath), []).append(item)
     load = [0] * shards
     part_of: dict[str, int] = {}
+    browser = [i for i in items if "/e2e/" in str(i.fspath).replace("\\", "/")]
+    seconds = {i.nodeid: (m.args[0] if (m := i.get_closest_marker("slow_s")) else 11) for i in browser}
+    dealt = [0] * shards
+    for n in sorted(seconds, key=lambda n: -seconds[n]):  # the order of the files is kept among equals
+        k = dealt.index(min(dealt))
+        part_of[n] = k + 1
+        dealt[k] += seconds[n]
+    for i in browser:
+        by_file.pop(str(i.fspath), None)
     for f in sorted(by_file, key=lambda f: (-len(by_file[f]), f)):
         k = load.index(min(load))
         part_of[f] = k + 1
         load[k] += len(by_file[f])
-    keep = [i for i in items if part_of[str(i.fspath)] == shard]
-    drop = [i for i in items if part_of[str(i.fspath)] != shard]
+    mine = {id(i) for i in items if part_of.get(i.nodeid, part_of.get(str(i.fspath))) == shard}
+    keep = [i for i in items if id(i) in mine]
+    drop = [i for i in items if id(i) not in mine]
     if drop:
         config.hook.pytest_deselected(items=drop)
     items[:] = keep
