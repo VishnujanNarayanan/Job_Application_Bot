@@ -23,10 +23,13 @@ def test_short_choice_and_essay_questions_are_answered_and_kept(monkeypatch):
             {"question": "Top 3 reasons to join us.", "options": [], "type": "textarea"},
             {"question": "Are you open to travel?", "options": ["Yes", "No"], "type": "radio", "doubt": True, "answer": "Yes"}]
     job = {"job_id": "workday-x", "company": "Micron"}
+    apply._RUN_ANSWERS.clear()
     done = apply.ai_answer(asks, job, "https://micron.wd1.myworkdayjobs.com/x", Log())
     assert [d["question"][:12] for d in done] == ["Do you have ", "Which city d", "Top 3 reason", "Are you open"]
     assert [(r["value"], r["company_only"]) for r in kept] == [("No", False), ("Bengaluru", False), ("Bengaluru", True)]  # the doubt goes as it stands, never saved
     assert all(r["by"] == "llm" for r in kept)
+    assert apply.essays_text() == "✍️ Top 3 reasons to join us.\nBengaluru"  # told with the "Applied" message
+    apply._RUN_ANSWERS.clear()
 
 
 def test_no_answer_from_the_ai_leaves_it_asked(monkeypatch):

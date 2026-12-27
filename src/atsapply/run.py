@@ -298,6 +298,7 @@ def _label(job: dict) -> str:
 
 def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     """Keep the outcome in the state and tell the operator on Telegram (the LinkedIn bots for now)."""
+    from src.atsapply import apply as ats
     from src.autoapply import questions
     from src.autoapply.run import _defaults_text, mark_applied, notify_photo, tell
     from src.match_status import plain, when
@@ -371,9 +372,11 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
         here = sum(1 for r in state.get("tried", {}).values() if r.get("status") == "applied"
                    and r.get("site") == job["site"] and str(r.get("last") or "").startswith(day))
         counts = f"Applied today: {today['applied']} on all ATSs, {here} on {label}"
+        essays = ats.essays_text()
         text = (f"✅ Applied ({label}): {title}\n{job['url']}\n{counts}"
-                + defaults)
-        tell(job["job_id"], f"✅ Applied by Job Bot ({label}), {when(now)}\n{counts}" + (f"\n{plain(defaults)}" if defaults else ""),
+                + defaults + (f"\n\n{essays}" if essays else ""))
+        tell(job["job_id"], f"✅ Applied by Job Bot ({label}), {when(now)}\n{counts}" + (f"\n{plain(defaults)}" if defaults else "")
+             + (f"\n\n{plain(essays)}" if essays else ""),
              text, title=f"Applied ({label}): {title}", shots=outcome.review, review_text=outcome.review_text,
              resume=outcome.resume or "", photo=None if (outcome.review or outcome.review_text) else outcome.screenshot)
     elif outcome.status == "dry_run":

@@ -2904,8 +2904,16 @@ def _is_essay(d: dict) -> bool:
     return drafts.kind(q) == "essay"
 
 
+def essays_text(most: int = 3, length: int = 500) -> str:
+    """The essays the AI wrote in this application, for the operator's "Applied" message."""
+    done = {a["question"]: str(a["value"]) for a in _RUN_ANSWERS if a.get("essay")}
+    said = [f"✍️ {q[:150]}\n{v[:length]}{'…' if len(v) > length else ''}" for q, v in done.items()]
+    more = f"\n\n…and {len(said) - most} more" if len(said) > most else ""
+    return "\n\n".join(said[:most]) + more
+
+
 def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
-    """Each ask but an essay answered by the AI (drafts.draft: saved answers, profile, resume;
+    """Each ask, essays too (operator, 2026-12-27), answered by the AI (drafts.draft: saved answers, profile, resume;
     one of the form's options), so the userscript fills it on its next pass (_RUN_ANSWERS). It is
     also saved as far as it holds (drafts.scope): for every form, for this company only, or, when it
     depends on this job or its place, not at all. A doubt (a rule's answer already in the box, not
@@ -2945,7 +2953,7 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
             rows.append({"question": question, "value": answer, "options": q["options"],
                          "type": q["type"] or ("radio" if q["options"] else "text"), "source": "", "filled": None,
                          "asked": True, "by": "llm", "company_only": holds == "company"})
-        _RUN_ANSWERS.append({"question": question, "value": answer})
+        _RUN_ANSWERS.append({"question": question, "value": answer, "essay": k == "essay"})
         d["ai_answer"] = answer
         done.append(d)
         log.info("atsapply_ai_answered", job_id=job["job_id"], question=question[:120], answer=str(answer)[:80], holds=holds)
@@ -3225,10 +3233,10 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                            _shot(page, job_id, "ineligible"), [clearance[:200]])
         asks = (fallbacks if bool(cfg().get("ask_unknown", True)) else []) + doubts
         if asks and bool(cfg().get("ai_answers", True)):
-            # The AI answers every question but an essay itself (operator, 2026-12-18: "other
+            # The AI answers every question itself (operator, 2026-12-18: "other
             # questions should be answered by AI on its own ... that's the whole point"): from the
             # saved answers, the profile and the resume, one of the form's own options. Kept with
-            # the saved answers (by "llm"), filled, and never asked. Essays still go to Telegram.
+            # the saved answers (by "llm"), filled, and never asked. Essays as well (operator, 2026-12-27).
             answered = ai_answer(asks, job, page.url, log)
             if answered:
                 # The boxes asked about were seen already: looked at again, now with an answer
