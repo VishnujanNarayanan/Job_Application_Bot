@@ -17,13 +17,19 @@ import structlog
 log = structlog.get_logger(__name__)
 
 _JS = r"""(() => { if (window.__jf) return; const J = window.__jf = {}; let seen = new WeakSet(), marks = 0; const asked = {};
-const all = (r = document, out = []) => { for (const e of r.querySelectorAll('*')) { out.push(e); if (e.shadowRoot) all(e.shadowRoot, out); } return out; };
+const all = (r = document, out = []) => { if (r.shadowRoot && !out.length) all(r.shadowRoot, out); for (const e of r.querySelectorAll('*')) { out.push(e); if (e.shadowRoot) all(e.shadowRoot, out); } return out; };
 const up = (e) => e.parentElement || (e.getRootNode().host || null);
 let cut = new Map();
 // Hidden by being cut away, itself or by what holds it: there for the page's program, not for the eye.
 const clipped = (e) => { if (!e) return false; if (!cut.has(e)) { const s = getComputedStyle(e); cut.set(e, (s.clip !== 'auto' && /^rect\((0(px)?|1px)[, ]+(0(px)?|1px)[, ]+(0(px)?|1px)[, ]+(0(px)?|1px)\)$/.test(s.clip) && s.position !== 'static') || /^inset\((50|100)%/.test(s.clipPath) || clipped(up(e))); } return cut.get(e); };
 const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 1 && b.height > 1 && (!e.checkVisibility || e.checkVisibility({opacityProperty: true, visibilityProperty: true})) && !clipped(e); };
-const tx = (e) => ((e && (e.innerText ?? e.textContent)) || '').replace(/\s+/g, ' ').trim();
+// Words given to a component from outside stand in its slots, which its own text leaves out.
+const given = (e) => e.getRootNode() !== document && e.querySelector ? [...e.querySelectorAll('slot')].flatMap((s) => s.assignedNodes({flatten: true})).filter((n) => !(n.matches && n.matches('style,script'))).map((n) => n.innerText ?? n.textContent).join(' ') : '';
+const tx = (e) => ((e && (e.innerText ?? e.textContent)) || '').concat(e ? ' ' + given(e) : '').replace(/\s+/g, ' ').trim();
+// Holds it, also through the walls between components.
+const holds = (p, x) => { for (let n = x; n; n = up(n)) if (n === p) return true; return false; };
+// What an element is drawn in, slots included.
+const over = (e) => e.assignedSlot || up(e);
 // The words around a list without the list's own options: a label can hold the list itself.
 const LISTS = 'select,[role=listbox],[role=option],option,ul[class*=list],datalist';
 const wd = (e) => { if (!e || !e.querySelector || !e.querySelector(LISTS)) return tx(e); const out = []; const w = document.createTreeWalker(e, 4); while (w.nextNode()) { const p = w.currentNode.parentElement; if (p && !p.closest('script,style') && !p.closest(LISTS) && vis(p)) out.push(w.currentNode.textContent); } return out.join(' ').replace(/\s+/g, ' ').trim(); };
@@ -51,7 +57,9 @@ const aboves = (e, stop) => { for (let n = e, i = 0; n && i < 7; n = up(n), i++)
     if (p.matches('script,style')) continue; if ([...p.querySelectorAll(NAT + ',' + ROLE)].some((x) => vis(x)) || (p.matches(NAT) && vis(p))) return ''; const t = wd(p); if (t && !HINT.test(t)) return t.slice(0, 600); }
     const own = up(n) && [...up(n).childNodes].filter((c) => c.nodeType === 3 && (c.compareDocumentPosition(n) & 4)).map((c) => c.textContent).join(' ').replace(/\s+/g, ' ').trim(); if (own && !HINT.test(own)) return own.slice(0, 600); if (stop && n === stop) break; } return ''; };
 const hiddenTwin = (e) => { for (let n = e, i = 0; n && i < 4; n = up(n), i++) for (const s of [n.previousElementSibling, n.nextElementSibling, ...n.querySelectorAll('select,input')]) if (s && s !== e && s.matches('select,input') && !vis(s) && s.labels && s.labels.length) return tx(s.labels[0]); return ''; };
-const labelled = (e) => [byIds(e, 'aria-labelledby'), e.labels && e.labels.length ? [...e.labels].map(wd).filter(Boolean).join(' ') : '', (e.getAttribute('aria-label') || '').trim()].find((s) => s && !HINT.test(s)) || '';
+// The components a box is the inside of: it is their only box.
+const hosts = (e) => { const out = []; for (let r = e.getRootNode(); r.host && out.length < 4; r = r.host.getRootNode()) { if (all(r).some((x) => x !== e && x.matches(NAT + ',[role=combobox],[role=textbox]') && vis(x))) break; out.push(r.host); } return [e, ...out].filter((h) => h.tagName.includes('-')); };
+const labelled = (e) => [byIds(e, 'aria-labelledby'), e.labels && e.labels.length ? [...e.labels].map(wd).filter(Boolean).join(' ') : '', (e.getAttribute('aria-label') || '').trim(), ...hosts(e).flatMap((h) => [h.getAttribute('label'), h.getAttribute('aria-label'), byIds(h, 'aria-labelledby'), h.id && h.getRootNode().querySelector ? wd(h.getRootNode().querySelector(`label[for="${CSS.escape(h.id)}"]`)) : ''])].map((s) => (s || '').trim()).find((s) => s && !HINT.test(s)) || '';
 const groupOf = (e) => { for (let n = up(e), i = 0; n && i < 8; n = up(n), i++) if (n.matches('fieldset,[role=radiogroup],[role=group]')) return n;
   const same = (x) => x.name && x.name === e.name && x.type === e.type; let n = e; if (e.name) while (up(n) && !(all(n).filter(same).length > 1 && all(n).filter(same).length === all(document).filter(same).length)) n = up(n);
   if (n !== e && up(n)) return n; for (n = up(e); n && n !== document.body; n = up(n)) if (all(n).filter((x) => x !== e && choice(x) && (x.type || x.getAttribute('role')) === (e.type || e.getAttribute('role'))).length) return n; return up(e); };
@@ -112,15 +120,26 @@ J.shown = (id) => { const e = get(id); if (!e) return ''; if (e.tagName === 'SEL
   const r = region(e), val = 'value' in e && e.tagName !== 'BUTTON' ? e.value || '' : '', said = [r, ...all(r)].filter((x) => vis(x) && !x.closest('[role=option],[role=listbox],label,select')).flatMap((x) => [...x.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent.trim()));
   for (const x of all(r)) if (x !== e && x.matches('input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea') && vis(x) && x.value) said.push(x.value);  // the frame around the real box
   if (dial(e)) { const m = (e.getAttribute('aria-label') || '').match(/\bselected:?\s+(.+)$/i); if (m && !/^country$/i.test(m[1])) said.unshift(m[1]); else if (e.title && !/\b(select|choose|change)\b/i.test(e.title)) said.unshift(e.title); }
+  if (!val && !said.length) for (const h of hosts(e)) { const q = asked[id] || ''; for (const x of h.shadowRoot ? all(h.shadowRoot) : []) if (vis(x) && !x.closest('[role=option],[role=listbox],select,style,script')) for (const c of x.childNodes) if (c.nodeType === 3 && c.textContent.trim() && !HINT.test(c.textContent) && !q.includes(c.textContent.trim()) && !(h.getAttribute('label') || '').includes(c.textContent.trim())) said.push(c.textContent.trim()); if (said.length) break; }
   return [val, ...said].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(); };
 J.remember = () => { cut = new Map(); seen = new WeakSet(all().filter(vis)); };
 const MON = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
 const MONTHS12 = MON.split('|');
 const isMonths = (l) => l.length === 12 && l.every((x, i) => x.toLowerCase().startsWith(MONTHS12[i]));
 // Lists side by side that are turned rather than pressed: days, months, years.
-J.wheels = () => { const w = {}; for (const e of all()) { if (!vis(e) || seen.has(e) || e.scrollHeight <= e.clientHeight + 8 || !/auto|scroll/.test(getComputedStyle(e).overflowY)) continue; const k = all(e).filter((c) => !c.children.length && tx(c) && c.getBoundingClientRect().height > 4), s = k.map(tx);
-    const months = k.filter((c) => new RegExp('^(' + MON + ')[a-z]*$', 'i').test(tx(c))); const what = months.length === 12 ? 'm' : s.length >= 28 && s.length <= 31 && s.every((x) => /^\d{1,2}$/.test(x)) ? 'd' : s.length > 2 && s.every((x) => /^(19|20)\d\d$/.test(x)) ? 'y' : ''; if (what && !w[what]) w[what] = k.map((c) => ({id: mark(c), text: tx(c)})); } return w; };
-J.turn = (id) => { const e = get(id); if (!e) return; let p = up(e); while (p && p.scrollHeight <= p.clientHeight + 8) p = up(p); if (!p) return; const a = e.getBoundingClientRect(), b = p.getBoundingClientRect(); p.scrollTop += a.top + a.height / 2 - b.top - b.height / 2; };
+J.wheels = () => { const w = {}, by = new Map(); for (const e of all()) { if (!vis(e) || seen.has(e) || e.tagName === 'OPTION' || !/^(\d{1,4}|[a-z]{3,9})$/i.test(tx(e))) continue; const p = up(e); if (!by.has(p)) by.set(p, []); by.get(p).push(e); }
+  for (const k of by.values()) { const s = k.map(tx), y = k.map((c) => c.getBoundingClientRect().top); if (s.length < 3 || y.some((v, i) => i && v <= y[i - 1])) continue;  // one above the other
+    const run = (a, b) => s.length >= a && s.length <= b && s.every((x, i) => +x === i + 1), what = isMonths(s) || run(12, 12) ? 'm' : run(28, 31) ? 'd' : s.every((x) => /^(19|20)\d\d$/.test(x)) ? 'y' : ''; if (what && !w[what]) w[what] = k.map((c) => ({id: mark(c), text: tx(c)})); } return w; };
+J.scrolls = (id) => { for (let p = over(get(id)); p; p = over(p)) if (p.scrollHeight > p.clientHeight + 8 && /auto|scroll/.test(getComputedStyle(p).overflowY)) return true; return false; };
+// Of a wheel that is pressed: this row if it can be, else the one in sight nearest to it.
+J.reach = (ids, i) => { const on = (m) => { const e = get(m), r = e && e.getBoundingClientRect(), h = r && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!h && (e.contains(h) || h === e); }; let best = -1; ids.forEach((m, n) => { if (on(m) && (best < 0 || Math.abs(n - i) < Math.abs(best - i))) best = n; }); return best; };
+// Months one under the other in a frame that scrolls: each with its own heading.
+J.rolling = (id) => { const p = get(id); if (!p) return null; const re = new RegExp('^(' + MON + ')[a-z]*\\W{1,3}((19|20)\\d\\d)$', 'i'), list = all(p), heads = list.filter((e) => re.test(tx(e)) && ![...e.children].some((c) => re.test(tx(c))) && e.getBoundingClientRect().height > 1); if (heads.length < 2) return null;
+  let f = heads[0]; while (f && !(f.scrollHeight > f.clientHeight + 8 && /auto|scroll/.test(getComputedStyle(f).overflowY) && heads.every((h) => { for (let n = h; n; n = over(n)) if (n === f) return true; return false; }))) f = over(f); if (!f || f === document.body || f === document.documentElement) return null;
+  return {frame: mark(f), heads: heads.map((h) => { const m = tx(h).match(re); return {id: mark(h), ym: +m[2] * 12 + MONTHS12.indexOf(m[1].toLowerCase()), top: h.getBoundingClientRect().top}; })}; };
+J.dayUnder = (head, pop, d) => { const l = all(get(pop)), h = get(head); let n = 0; for (const e of l.slice(l.indexOf(h) + 1)) { const s = tx(e); if (!/^\d{1,2}$/.test(s) || !vis(e) || [...e.children].some((c) => tx(c) === s)) continue; if (+s === 1) { if (n) return null; n = 1; } if (n && +s === d) { e.scrollIntoView({block: 'center'}); return mark(e); } } return null; };
+J.dayUnder = (head, pop, d) => { const l = all(get(pop)), h = get(head); let n = 0; for (const e of l.slice(l.indexOf(h) + 1)) { const s = tx(e); if (!/^\d{1,2}$/.test(s) || !vis(e) || [...e.children].some((c) => tx(c) === s)) continue; if (+s === 1) { if (n) return null; n = 1; } if (n && +s === d) { e.scrollIntoView({block: 'center'}); return mark(e); } } return null; };
+J.turn = (id) => { const e = get(id); if (!e) return; let p = over(e); while (p && p.scrollHeight <= p.clientHeight + 8) p = over(p); if (!p) return; const a = e.getBoundingClientRect(), b = p.getBoundingClientRect(); p.scrollTop += a.top + a.height / 2 - b.top - b.height / 2; };
 J.year = (id) => { const p = get(id), m = p && [...new Set((tx(p).match(/\b(19|20)\d\d\b/g) || []))]; return m && m.length === 1 ? +m[0] : null; };
 // A point beside the box where a press means nothing: it shuts what Escape leaves open.
 J.blank = (id) => { const e = id && get(id); if (!e) return null; const s = seenAs(e) || e, r = s.getBoundingClientRect(), home = e.closest('form,[role=dialog],dialog') || document.body;
@@ -133,12 +152,12 @@ J.stepButtons = (id) => { const e = get(id); for (let n = e && up(e), i = 0; n &
 J.fresh = (id, word) => { cut = new Map(); const box = id && get(id), own = box && region(box);
   const f = all().filter((e) => !seen.has(e) && vis(e) && e !== box), says = all().some((e) => !e.children.length && tx(e).length < 40 && /^\W*(loading|searching|please wait|fetching)\b/i.test(tx(e)) && vis(e)); if (!f.length) return says ? {kind: 'other', n: 0, busy: true} : {kind: 'none', n: 0};
   const busy = says || f.some((e) => e.getAttribute('aria-busy') === 'true' || e.getAttribute('role') === 'progressbar');
-  const top = (l) => { let p = l[0]; while (up(p) && !l.every((x) => p.contains(x))) p = up(p); while (up(p) && set.has(up(p)) && !(box && up(p).contains(box))) p = up(p); return mark(p); };
+  const top = (l) => { let p = l[0]; while (up(p) && !l.every((x) => holds(p, x))) p = up(p); while (up(p) && set.has(up(p)) && !(box && holds(up(p), box))) p = up(p); return mark(p); };
   const set = new Set(f), leaf = f.filter((e) => ![...e.children].some((c) => set.has(c) && tx(c)));
   const days = leaf.filter((e) => /^\d{1,2}$/.test(tx(e))), nums = new Set(days.map((e) => +tx(e)));
-  if (days.length >= 28 && Object.keys(J.wheels()).length < 2 && Array.from({length: 28}, (_, i) => i + 1).every((d) => nums.has(d))) { let pop = days[0]; while (up(pop) && !days.every((d) => pop.contains(d))) pop = up(pop);
+  if (days.length >= 28 && Object.keys(J.wheels()).length < 2 && Array.from({length: 28}, (_, i) => i + 1).every((d) => nums.has(d))) { let pop = days[0]; while (up(pop) && !days.every((d) => holds(pop, d))) pop = up(pop);
     for (let i = 0; i < 4 && up(pop) && !J.month(pop) && up(pop) !== document.body; i++) pop = up(pop);
-    while (up(pop) && set.has(up(pop)) && up(pop) !== box && !(box && up(pop).contains(box))) pop = up(pop);  // its arrows can lie beside the month
+    while (up(pop) && set.has(up(pop)) && up(pop) !== box && !(box && holds(up(pop), box))) pop = up(pop);  // its arrows can lie beside the month
     if (J.month(pop)) return {kind: 'calendar', id: mark(pop), n: days.length}; }
   let items = f.filter((e) => e.matches('[role=option],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=treeitem],option') && tx(e));
   if (!items.length) { const by = new Map(); for (const e of f) { const p = up(e), t = tx(e); if (!p || !t || t.length > 200) continue; if (!by.has(p)) by.set(p, {}); (by.get(p)[e.tagName] ??= []).push(e); }
@@ -153,7 +172,7 @@ J.confirm = (id) => { const p = get(id), b = p && all(p).filter((e) => vis(e) &&
 J.monthIn = (pop) => { const parts = [...all(pop)].filter((e) => vis(e) || e.tagName === 'OPTION'), said = []; for (const e of all(pop)) { if (e.tagName === 'SELECT' && vis(e)) said.push(tx(e.selectedOptions[0])); else if (e.tagName === 'INPUT' && vis(e)) said.push(e.value); else if (vis(e) && !e.closest('select')) for (const c of e.childNodes) if (c.nodeType === 3) said.push(c.textContent); }
   const t = said.join(' ').replace(/\s+/g, ' '), m = t.match(new RegExp('\\b(' + MON + ')[a-z]*\\b', 'i')), y = t.match(/\b(19|20)\d\d\b/), s = !y && t.match(new RegExp('\\b(?:' + MON + ')[a-z]*\\W{1,3}(\\d\\d)\\b', 'i')); return m && (y || s) ? [y ? +y[0] : 2000 + +s[1], MON.split('|').indexOf(m[1].toLowerCase()) + 1] : null; };
 J.monthOf = (id) => { const p = get(id); return p ? J.month(p) : null; };
-J.steps = (id) => { cut = new Map(); const n = {}, p = get(id); return p ? all(p).filter((e) => vis(e) && !e.matches('select,input') && (e.matches('button,a,[role=button],[tabindex]') || getComputedStyle(e).cursor === 'pointer') && !/^\d+$/.test(tx(e)) && !/today|clear|now|^ok$|apply|cancel|^\W*(done|select|set|update|confirm|save|reset|close)\W*$/i.test(tx(e)) && !new RegExp('\\b(' + MON + ')[a-z]*\\W*(19|20)?\\d\\d|^\\W*(' + MON + ')[a-z]*\\W*$|^\\W*(19|20)\\d\\d\\W*$', 'i').test(tx(e))
+J.steps = (id) => { cut = new Map(); const n = {}, p = get(id); return p ? all(p).filter((e) => vis(e) && !e.matches('select,input') && !(up(e) && up(e).closest('button,a,[role=button]')) && (e.matches('button,a,[role=button],[tabindex]') || getComputedStyle(e).cursor === 'pointer') && !/^\d+$/.test(tx(e)) && !/today|clear|now|^ok$|apply|cancel|^\W*(done|select|set|update|confirm|save|reset|close)\W*$/i.test(tx(e)) && !new RegExp('\\b(' + MON + ')[a-z]*\\W*(19|20)?\\d\\d|^\\W*(' + MON + ')[a-z]*\\W*$|^\\W*(19|20)\\d\\d\\W*$', 'i').test(tx(e))
   && !all(e).some((c) => /^\d{1,2}$/.test(tx(c)))).filter((e, i, l) => l.filter((o) => o !== e && e.contains(o) && !l.some((q) => q !== o && o.contains(q))).length < 2).filter((e, i, l) => !l.some((o) => o !== e && o.contains(e))).map((e) => { const s = [e.tagName, (e.getAttribute('class') || '').split(/\s+/).filter((c) => !/hover|focus|active|press/i.test(c)).join(' '), e.getAttribute('aria-label') || e.title || tx(e)].join('|'); n[s] = (n[s] || 0) + 1; return {id: mark(e), sig: s + '|' + n[s]}; }) : []; };
 J.selects = (id) => { const p = get(id); return p ? all(p).filter((e) => e.tagName === 'SELECT' && vis(e)).map((e) => ({id: mark(e), options: [...e.options].map(tx)})) : []; };
 J.day = (id, d) => { const p = get(id); if (!p) return null; const set = all(p).filter((e) => vis(e) && /^\d{1,2}$/.test(tx(e)) && ![...e.children].some((c) => tx(c) === tx(e))); let on = false;
@@ -241,7 +260,7 @@ def _use(page, box: dict) -> dict:
     """What the box offers: opened, or already open from the last look."""
     if box.pop("open", False):
         got = _appeared(page, box["id"])
-        if got["kind"] != "none":
+        if got["kind"] in _SEEN:
             return got
     return probe(page, box["id"])
 
@@ -266,7 +285,11 @@ def probe(page, mark: str) -> dict:
 def _shut(page, mark: str | None = None) -> None:
     _keys(page).press("Escape")
     _nap(page, 0.15)
-    if mark and _js(page, "([m]) => window.__jf.fresh(m)", mark)["kind"] != "none":
+    for _ in range(5 if mark else 0):  # it may fade out
+        if _js(page, "([m]) => window.__jf.fresh(m)", mark)["kind"] == "none":
+            return
+        _nap(page, 0.1)
+    if mark:
         spot = _js(page, "([m]) => window.__jf.blank(m)", mark)
         if spot:  # left open by Escape: a press beside the box
             frame = page.frame_element().bounding_box() if hasattr(page, "frame_element") and getattr(page, "parent_frame", None) else None
@@ -445,12 +468,17 @@ def _calendar(page, mark: str, pop: str, d: date) -> bool:
         if there is None:
             return was
         _press(page, there)
-        for _ in range(12):
-            if at() != was:
+        last = was
+        for _ in range(14):  # changed, and done changing: one that slides shows both months for a while
+            _nap(page, 0.06)
+            now = at()
+            if now != was and now == last:
                 break
-            _nap(page, 0.05)
-        return at()
+            last = now
+        return last
 
+    if (rolled := _rolling(page, mark, pop, d)) is not None:
+        return rolled
     for n in range(len(_js(page, "([p]) => window.__jf.selects(p)", here()))):
         lists = _js(page, "([p]) => window.__jf.selects(p)", here())
         names = [norm(o) for o in lists[n]["options"]] if n < len(lists) else []
@@ -484,6 +512,8 @@ def _calendar(page, mark: str, pop: str, d: date) -> bool:
         if now is None or now == want:
             break
         fit = [s for s, by in moves.items() if by * (want - now) > 0 and abs(by) <= abs(want - now)]
+        if not fit and any(by * (now - want) == abs(now - want) for by in moves.values()):
+            fit = [s for s, by in moves.items() if by * (want - now) > 0]  # past it, then back month by month
         if not fit or press(max(fit, key=lambda s: abs(moves[s])), now) == now:
             break
     if at() != want:
@@ -565,15 +595,60 @@ def _drill(page, mark: str, got: dict, d: date) -> bool:
     return False
 
 
+def _middle(page, mark: str) -> tuple[float, float]:
+    r = _at(page, mark).bounding_box(timeout=1000)
+    return r["x"] + r["width"] / 2, r["y"] + r["height"] / 2
+
+
+def _rolling(page, mark: str, pop: str, d: date) -> bool | None:
+    """Months under each other in a frame that scrolls: to the month by how far apart two of them lie.
+    None: the calendar is not of that kind."""
+    want = d.year * 12 + d.month - 1
+    for _ in range(40):
+        now = _js(page, "([p]) => window.__jf.rolling(p)", pop)
+        if now is None:
+            return None
+        heads = sorted(now["heads"], key=lambda h: h["ym"])
+        here = next((h for h in heads if h["ym"] == want), None)
+        if here:
+            cell = _js(page, "([h, p, n]) => window.__jf.dayUnder(h, p, n)", here["id"], pop, d.day)
+            _nap(page, 0.4)
+            if cell and _js(page, "([c]) => !!window.__jf.get(c)", cell) and any(h["id"] == here["id"] and h["ym"] == want for h in (_js(page, "([p]) => window.__jf.rolling(p)", pop) or now)["heads"]):
+                _press(page, cell)
+                _nap(page, 0.3)
+                if not _date_shown(page, mark, d, picked=True) and (ok := _js(page, "([p]) => window.__jf.confirm(p)", pop)):
+                    _press(page, ok)
+                    _nap(page, 0.4)
+                return _date_shown(page, mark, d, picked=True)
+            continue
+        apart = (heads[-1]["top"] - heads[0]["top"]) / max(1, heads[-1]["ym"] - heads[0]["ym"])
+        near = min(heads, key=lambda h: abs(h["ym"] - want))
+        _js(page, "([f, by]) => { window.__jf.get(f).scrollTop += by; }", now["frame"], apart * (want - near["ym"]))
+        _nap(page, 0.35)
+    return False
+
+
 def _wheels(page, mark: str, d: date) -> bool:
     wheels = _js(page, "() => window.__jf.wheels()")
     if len(wheels) < 2 or "m" not in wheels or "y" not in wheels:
         return False
     for k, rows in wheels.items():
-        want = {"d": str(d.day), "m": _MONTHS[d.month - 1][:3], "y": str(d.year)}[k]
-        row = next((r for r in rows if (norm(r["text"]).lstrip("0") if k == "d" else norm(r["text"])[:3] if k == "m" else r["text"]) == want), None)
+        n = {"d": d.day, "m": d.month}.get(k)
+        row = next((r for r in rows if r["text"] == str(d.year)), None) if n is None else rows[n - 1] if n <= len(rows) else None
         if row is None:
             return False
+        if not _js(page, "([i]) => window.__jf.scrolls(i)", row["id"]):  # moved by pressing its rows
+            ids = [r["id"] for r in rows]
+            goal = ids.index(row["id"])
+            for _ in range(len(ids)):
+                n = _js(page, "([a, i]) => window.__jf.reach(a, i)", ids, goal)
+                if n < 0:
+                    return False
+                _top(page).mouse.click(*_middle(page, ids[n]))
+                _nap(page, 0.4)
+                if n == goal:
+                    break
+            continue
         for _ in range(2):  # it may settle a little off
             _js(page, "([i]) => window.__jf.turn(i)", row["id"])
             _nap(page, 0.35)
@@ -906,6 +981,7 @@ def fill_page(page, answer, upload=None, most: int = 90, home: tuple[str, ...] =
     _home[:] = [norm(h) for h in home if norm(h)]
     done: set[tuple] = set()
     waited = 0
+    filled: dict[str, str] = {}  # its mark: its question then
     out: list[dict] = []
     for _ in range(most):
         seen: dict[tuple, int] = {}
@@ -913,6 +989,8 @@ def fill_page(page, answer, upload=None, most: int = 90, home: tuple[str, ...] =
         for b in read(page):
             base = (norm(b["question"])[:200], norm(b.get("section"))[:80], b["kind"])
             seen[base] = seen.get(base, 0) + 1
+            if b["id"] in filled and norm(filled[b["id"]]) in norm(b["question"]):
+                continue
             if (*base, seen[base]) not in done:
                 box = b
                 done.add((*base, seen[base]))
@@ -965,6 +1043,8 @@ def fill_page(page, answer, upload=None, most: int = 90, home: tuple[str, ...] =
                     row["filled"] = _pick(page, box["id"], deep["got"], str(then), box)
         except Exception as exc:  # noqa: BLE001 - one box never ends the page
             row["error"] = str(exc).splitlines()[0][:160] if str(exc) else type(exc).__name__
+        if row["filled"] and norm(box["question"]) and box["kind"] == "box":
+            filled[box["id"]] = box["question"]
         log.info("filler_box", question=box["question"][:90], kind=row["type"] or box["kind"], filled=row["filled"], error=row.get("error"))
     return out
 
