@@ -70,7 +70,7 @@ J.read = () => { cut = new Map(); const out = [], groups = new Map(), took = [];
       const o = groups.get(g); o.many = (e.type || e.getAttribute('role')) !== 'radio'; o.els.push(mark(e)); o.options.push(optText(e)); if (e.checked || e.getAttribute('aria-checked') === 'true') o.checked.push(optText(e)); o.req = o.req || e.required || e.getAttribute('aria-required') === 'true'; continue; }
     if (e.matches('button,[role=button]') && toolOf(e)) continue;
     if (!e.matches(NAT)) took.push(e);
-    out.push([e, {id: mark(e), kind: e.tagName === 'SELECT' ? 'select' : e.type === 'file' ? 'file' : 'box', type: (e.type || '').toLowerCase(), many: !!e.multiple || e.getAttribute('aria-multiselectable') === 'true',
+    out.push([e, {id: mark(e), kind: e.tagName === 'SELECT' ? 'select' : e.type === 'file' ? 'file' : 'box', type: e.tagName === 'TEXTAREA' ? 'textarea' : (e.type || '').toLowerCase(), many: !!e.multiple || e.getAttribute('aria-multiselectable') === 'true',
       options: e.tagName === 'SELECT' ? [...e.options].map(tx) : [], placeholder: e.placeholder || (e.matches(NAT) ? '' : tx(e)), req: e.required || e.getAttribute('aria-required') === 'true'}]); }
   for (const p of all()) { if (p.closest(FURN) || !vis(p) || took.some((t) => t.contains(p)) || out.some(([e]) => e.contains(p))) continue; const k = rowOf(p); if (!k) continue; const q = groupName(p) || aboves(p); if (!q) continue;
     out.push([p, {id: mark(p), kind: 'buttons', els: k.map(mark), options: k.map(tx), question: q, many: k.every((x) => x.hasAttribute('aria-pressed')) && k.length > 2, checked: k.filter((x) => ['aria-pressed', 'aria-checked', 'aria-selected'].some((a) => x.getAttribute(a) === 'true')).map(tx)}]); }
@@ -122,6 +122,15 @@ def norm(text) -> str:
     return re.sub(r"[^a-z0-9+#]+", " ", str(text or "").lower()).strip()
 
 
+def _top(page):
+    """The page a form stands in: a form in a frame of another site is read there, but the keyboard is the page's."""
+    return getattr(page, "page", None) or page
+
+
+def _keys(page):
+    return _top(page).keyboard
+
+
 def _js(page, code: str, *args):
     page.evaluate(_JS)
     return page.evaluate(code, list(args))
@@ -144,17 +153,19 @@ def _press(page, mark: str) -> None:
     except Exception:  # noqa: BLE001 - something of the widget's own lies over it: pressed where it is drawn
         box = el.bounding_box(timeout=1000) if el.count() else None
         if box:
-            page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            _top(page).mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
 
 
 def _appeared(page, mark: str, wait_s: float = 1.5) -> dict:
     """What is on the screen since ``remember``, once it has stopped changing."""
-    end, last = time.monotonic() + wait_s, None
-    while time.monotonic() < end:
+    start, last = time.monotonic(), None
+    while time.monotonic() < start + wait_s:
         now = _js(page, "([m]) => window.__jf.fresh(m)", mark)
         if now["kind"] in ("list", "calendar") and last and (now["kind"], now["n"]) == (last["kind"], last["n"]):
             return now
         last = now
+        if now["kind"] == "none" and time.monotonic() > start + 0.7:
+            break
         time.sleep(0.12)
     return last or {"kind": "none", "n": 0}
 
@@ -165,7 +176,7 @@ def probe(page, mark: str) -> dict:
     _press(page, mark)
     got = _appeared(page, mark)
     if got["kind"] not in ("list", "calendar"):
-        page.keyboard.press("ArrowDown")
+        _keys(page).press("ArrowDown")
         again = _appeared(page, mark, 0.8)
         got = again if again["kind"] in ("list", "calendar") else got
     held = _js(page, "([m]) => window.__jf.shown(m)", mark)  # beside an answer the small button may take it away
@@ -177,7 +188,7 @@ def probe(page, mark: str) -> dict:
 
 
 def _shut(page) -> None:
-    page.keyboard.press("Escape")
+    _keys(page).press("Escape")
     time.sleep(0.15)
 
 
@@ -208,7 +219,7 @@ def _typable(page, mark: str) -> bool:
 def _pick(page, mark: str, got: dict, want: str) -> bool:
     hit = _choose(got["items"], want) if got["kind"] == "list" else None
     if hit is None and _typable(page, mark):
-        page.keyboard.type(want[:40], delay=25)
+        _keys(page).type(want[:40], delay=25)
         time.sleep(0.4)
         end = time.monotonic() + 4  # a list fetched for what is typed
         while hit is None and time.monotonic() < end:
@@ -343,9 +354,9 @@ def _type(page, mark: str, text: str, keys: bool) -> None:
     el = _at(page, mark)
     if keys:
         el.click(timeout=2000)
-        page.keyboard.press("Control+a")
-        page.keyboard.press("Delete")
-        page.keyboard.type(text, delay=20)
+        _keys(page).press("Control+a")
+        _keys(page).press("Delete")
+        _keys(page).type(text, delay=20)
     else:
         el.fill(text, timeout=2000)
 
@@ -367,7 +378,7 @@ def _fill_date(page, box: dict, d: date) -> bool:
     for text in (sep.join(parts[k] for k in order), "".join(parts[k] for k in order)):
         try:
             _type(page, mark, text, True)
-            page.keyboard.press("Tab")
+            _keys(page).press("Tab")
             time.sleep(0.3)
             if _date_shown(page, mark, d):
                 return True
@@ -388,7 +399,7 @@ def fill(page, box: dict, want) -> bool:
             _shut(page)
             if _at(page, box["id"]).input_value() != was:
                 _type(page, box["id"], was or "", False)
-                page.keyboard.press("Tab")
+                _keys(page).press("Tab")
                 log.info("filler_put_back", question=box["question"][:80])
         except Exception:  # noqa: BLE001 - it takes no typing: the job is held by its failed box
             pass
@@ -439,7 +450,7 @@ def _fill(page, box: dict, want) -> bool:
                 if got["kind"] == "list":  # suggestions: one of them is the answer, not the typed words
                     ok = _pick(page, mark, got, w)
                 else:
-                    page.keyboard.press("Tab")
+                    _keys(page).press("Tab")
                     time.sleep(0.15)
                     ok = shows(page, mark, w)
                 if ok:
@@ -489,11 +500,11 @@ def _fill_buttons(page, box: dict, answers: list[str]) -> bool:
     if held and held == {norm(h["text"]) for h in hits}:
         return True
     away = (2, 2)
-    page.mouse.move(*away)
+    _top(page).mouse.move(*away)
     for h in hits:
         before = look(h["id"])
         _press(page, h["id"])
-        page.mouse.move(*away)  # a button merely pointed at looks different too
+        _top(page).mouse.move(*away)  # a button merely pointed at looks different too
         page.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
         time.sleep(0.4)
         if look(h["id"]) == before:
@@ -515,8 +526,8 @@ def _fill_parts(page, parts: dict, d: date) -> bool:
         number = {"d": d.day, "m": d.month, "y": d.year}[k]
         for text in (f"{number:02}", str(number)):
             _at(page, box["id"]).click(timeout=2000)
-            page.keyboard.press("Control+a")
-            page.keyboard.type(text, delay=30)
+            _keys(page).press("Control+a")
+            _keys(page).type(text, delay=30)
             time.sleep(0.15)
             if _number(page, box["id"]) == number:
                 break
@@ -529,3 +540,80 @@ def _fill_parts(page, parts: dict, d: date) -> bool:
 def _number(page, mark: str) -> int | None:
     said = _at(page, mark).evaluate("e => String('value' in e ? e.value : e.getAttribute('aria-valuenow') || e.innerText)")
     return int(said) if re.fullmatch(r"\d+", said.strip()) else None
+
+
+#: What a kind of box is called when its question is asked (the matcher's own names).
+_ASKED = {"list": "combobox", "calendar": "date", "dateparts": "date", "select": "select", "buttons": "radio"}
+_PLAIN = ("email", "tel", "number", "url", "password", "textarea")
+
+
+def _known_as(page, box: dict) -> tuple[str, list[str]]:
+    """The type of answer this box takes, and its options: found by using it."""
+    if box["kind"] == "choice":
+        if len(box["els"]) == 1:
+            return "checkbox", []
+        return ("checkbox_group" if box.get("many") else "radio"), box["options"]
+    if box["kind"] in ("dateparts", "buttons", "select"):
+        return ("multiselect" if box.get("many") and box["kind"] != "dateparts" else _ASKED[box["kind"]]), [o for o in box["options"] if norm(o)]
+    if box.get("type") == "date":
+        return "date", []
+    if box.get("type") in _PLAIN:
+        return box["type"], []
+    got = probe(page, box["id"])
+    _shut(page)
+    if got["kind"] == "list":
+        return ("multiselect" if box.get("many") else "combobox"), [i["text"] for i in got["items"]]
+    return _ASKED.get(got["kind"], "text"), []
+
+
+def fill_page(page, answer, upload=None, most: int = 90) -> list[dict]:
+    """Every box on this page, one at a time in order; read again after each, since an answer can
+    reveal another. ``answer(question, type, options, box)`` says what goes in: a value, or None to
+    leave it. ``upload(box)`` puts the resume in. Returns what became of each box."""
+    done: set[tuple] = set()
+    out: list[dict] = []
+    for _ in range(most):
+        seen: dict[tuple, int] = {}
+        box = None
+        for b in read(page):
+            base = (norm(b["question"])[:200], norm(b.get("section"))[:80], b["kind"])
+            seen[base] = seen.get(base, 0) + 1
+            if (*base, seen[base]) not in done:
+                box = b
+                done.add((*base, seen[base]))
+                break
+        if box is None:
+            break
+        held = "; ".join(box["checked"]) if box["kind"] in ("choice", "buttons") else box.get("value") or ""
+        row = {"question": box["question"], "section": box.get("section") or "", "kind": box["kind"], "required": box["required"], "held": held,
+               "type": "", "options": [], "answer": None, "filled": False}
+        out.append(row)
+        try:
+            if box["kind"] == "file":
+                row["type"], row["filled"] = "file", bool(upload and upload(box))
+                continue
+            row["type"], row["options"] = _known_as(page, box)
+            row["answer"] = answer(box["question"], row["type"], row["options"], box)
+            if row["answer"] in (None, "", []):
+                continue
+            if row["type"] == "checkbox":
+                row["filled"] = norm(row["answer"]) in ("no", "false") or _fill_choice(page, box, ["yes"])
+            else:
+                row["filled"] = fill(page, box, row["answer"])
+        except Exception as exc:  # noqa: BLE001 - one box never ends the page
+            row["error"] = str(exc).splitlines()[0][:160] if str(exc) else type(exc).__name__
+        log.info("filler_box", question=box["question"][:90], kind=row["type"] or box["kind"], filled=row["filled"], error=row.get("error"))
+    return out
+
+
+def form_in(page):
+    """The page itself, or the frame in it that holds the form."""
+    best, most = page, -1
+    for f in _top(page).frames:
+        try:
+            n = len(read(f))
+        except Exception:  # noqa: BLE001 - a frame that is gone or not a page
+            continue
+        if n > most:
+            best, most = f, n
+    return best
