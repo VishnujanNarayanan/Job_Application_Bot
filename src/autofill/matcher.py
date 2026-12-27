@@ -1416,6 +1416,9 @@ def _operator_answer(question: str, options: Any, facts: Facts,
         if entry.get("asked") and not str(entry.get("source") or "").startswith("answers:") and len(norm(question).split()) > 1 \
                 and all(len(norm(a).split()) == 1 for a in entry["asks"]):
             continue  # a one-word label ("Experience": Fresher / Experience) is no part of a longer question (Synechron, 2026-12-25)
+        if entry.get("asked") and entry.get("options") and not options and len(norm(question).split()) == 1 \
+                and norm(str(entry["answer"])) in {norm(str(o)) for o in entry["options"]}:
+            continue  # nor does its option go into a box of the same name to type in (Keka's "Experience", in years, 2026-12-27)
         if own_only and entry.get("by") and not (named and any(countries_in(a) == named for a in entry["asks"])):
             continue
         if _yes_no_into_box(entry, question, options):
@@ -1726,7 +1729,7 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
     # The label itself: in a section, "From" / "To" are the question, not filler.
     words = set(norm(label).split())
     part = "month" if "month" in words else "year" if "year" in words else None
-    is_from, is_to = bool(words & {"from", "start"}), bool(words & {"to", "end"})
+    is_from, is_to = bool(words & {"from", "start", "joining", "joined"}), bool(words & {"to", "end", "relieving", "leaving"})
     if m.group(1) == "education":
         rows = v.get("_education") or []
         if idx >= len(rows):
@@ -1734,9 +1737,9 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
         e = rows[idx]
         if words & {"school", "university", "college", "institution", "institute"}:
             return (Answer(e["institution"], [e["institution"]]), "fill") if e["institution"] else None
-        if words & {"field", "study", "major", "specialization", "specialisation", "discipline"}:
+        if words & {"field", "study", "major", "specialization", "specialisation", "discipline", "branch"}:
             return (_study_answer(e["field"]), "fill") if e["field"] else None
-        if "degree" in words:
+        if words & {"degree", "course", "qualification"} and not (is_from or is_to):
             return (degree_answer(e["degree"], e["degree_full"]), "fill") if e["degree"] else None
         if words & {"city", "location", "place", "town"}:
             # The school's place ("UPES, Dehradun" -> Dehradun), never where the operator lives.

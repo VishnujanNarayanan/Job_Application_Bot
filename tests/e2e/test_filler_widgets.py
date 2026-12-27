@@ -132,9 +132,10 @@ def test_every_way_a_box_behaves(browser, name):
     _, html, answers, held, want = behaviours.BEHAVIOURS[name]
 
     def answer(question, _type, options, box):
-        said = (question + " " + (box.get("section") or "")).lower()
+        section = box.get("section") or ""
+        said = f"{section} / {question} {section}".lower()
         value = next((v for words, v in answers.items() if words.lower() in said), None)
-        return next((v for v in value if v in options), None) if isinstance(value, tuple) else value
+        return next((v for v in value if v in options), None if options else value[-1]) if isinstance(value, tuple) else value
 
     page = browser.new_page()
     page.set_default_timeout(4000)

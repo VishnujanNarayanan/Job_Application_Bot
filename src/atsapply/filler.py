@@ -91,7 +91,7 @@ const GIVE = /\b(upload|attach|browse|choose|select|add)\b.{0,20}\b(resume|r\u00
 const frontOfFile = (e) => { if (!e.matches('input:not([type=file])')) return false; for (let n = up(e), i = 0; n && i < 4; n = up(n), i++) { const x = all(n).filter((c) => c.matches(NAT) && !choice(c)); if (x.some((c) => c.type === 'file')) return x.filter((c) => c.type !== 'file').length === 1 || (e.readOnly && /\bno file\b|\bchoose\b.{0,12}\bfile\b/i.test(tx(n))); if (x.length > 1) return false; } return false; };
 // Words that belong to a box alone, however far around it they stand: "MM/DD/YYYY" under it.
 J.around = (id) => { const e = get(id); let said = e ? byIds(e, 'aria-describedby') : ''; for (let n = e && up(e), i = 0; n && i < 7 && n !== document.body; n = up(n), i++) { if (all(n).filter((c) => c !== e && c.matches(NAT) && vis(c)).length > 1 || tx(n).length > 250) break; said = said + ' ' + tx(n); } return said; };
-J.opener = (id) => { const e = get(id); for (let n = e && up(e), i = 0; n && i < 4; n = up(n), i++) { const b = all(n).filter((c) => c !== e && !e.contains(c) && vis(c) && (pressable(c) || c.matches('button[aria-haspopup],[role=button][aria-haspopup]')) && !LEAD.test(tx(c))); if (b.length) return b.length <= 2 && toolOf(b[0]) === e ? mark(b[0]) : null; } return null; };
+J.opener = (id) => { const e = get(id); for (let n = e && up(e), i = 0; n && i < 4; n = up(n), i++) { const b = all(n).filter((c) => c !== e && !e.contains(c) && vis(c) && !(!c.matches('button') && c.closest('[role=combobox],[role=listbox]')) && (pressable(c) || c.matches('button[aria-haspopup],[role=button][aria-haspopup]')) && !LEAD.test(tx(c))); if (b.length) return b.length <= 2 && toolOf(b[0]) === e ? mark(b[0]) : null; } return null; };
 // It says it offers suggestions while one types.
 J.suggests = (id) => { const e = get(id); if (!e) return false; if (/^(list|both)$/.test(e.getAttribute('aria-autocomplete') || '') || e.matches('[role=combobox],[aria-haspopup=listbox]')) return true;
   for (let n = e, i = 0; n && i < 5; n = up(n), i++) if (/autocomplete|typeahead|autosuggest/i.test(n.tagName + ' ' + (typeof n.className === 'string' ? n.className : ''))) return true; return false; };
@@ -103,7 +103,7 @@ J.adder = (kind) => { const re = kind === 'Education' ? STUDY : JOBS, not = kind
     const over = all().filter((h) => h.matches('h1,h2,h3,h4,h5,h6,legend,[role=heading]') && vis(h) && (h.compareDocumentPosition(e) & 4)).pop(), title = tx(over); if (over && re.test(title) !== not.test(title)) { if (re.test(title)) return mark(e); continue; }
     for (let n = e, i = 0; n && i < 5; n = up(n), i++) { const w = tx(n).slice(0, 160); if (w === s || !w) continue; if (re.test(w) !== not.test(w)) { if (re.test(w)) return mark(e); break; } if (re.test(w)) break; } } return null; };
 // The button that keeps a small form: beside its boxes, not the page's own.
-J.keeper = (ids, no) => { const l = ids.map(get).filter((e) => e && vis(e)); if (!l.length) return null; let p = l[0]; while (up(p) && !l.every((x) => holds(p, x))) p = up(p); for (let i = 0; p && i < 5 && p !== document.body; p = up(p), i++) { const b = all(p).filter((e) => vis(e) && (e.matches('button,[role=button],input[type=button],input[type=submit]') || pressable(e)) && (no ? /^\W*(cancel|discard|close|remove|delete)\b/i : /^\W*(save|done|add|ok|update|confirm|save (and|&) close|(save|add) (work |this )?(experience|education|employment|entry|job|degree))\W*$/i).test(tx(e) || e.value || '')); if (b.length) return mark(b[b.length - 1]); if (p.matches('form,[role=dialog],dialog')) break; } return null; };
+J.keeper = (ids, no) => { const l = ids.map(get).filter((e) => e && vis(e)); if (!l.length) return null; let p = l[0]; while (up(p) && !l.every((x) => holds(p, x))) p = up(p); for (let i = 0; p && i < 14 && p !== document.body && (i < 3 || !all(p).some((c) => c.matches(NAT) && vis(c) && !l.includes(c) && !choice(c))); p = up(p), i++) { const b = all(p).filter((e) => vis(e) && (e.matches('button,[role=button],input[type=button],input[type=submit]') || pressable(e)) && (no ? /^\W*(cancel|discard|close|remove|delete)\b/i : /^\W*(save|done|add|ok|update|confirm|save (and|&) close|(save|add) (work |this )?(experience|education|employment|entry|job|degree))\W*$/i).test(tx(e) || e.value || '')); if (b.length) return mark(b[b.length - 1]); if (p.matches('form,[role=dialog],dialog')) break; } return null; };
 // Rows to put in order by dragging.
 J.order = () => { for (const p of all()) { const k = [...p.children].filter((c) => vis(c) && (c.draggable || c.matches('[aria-roledescription*=sortable i],[aria-roledescription*=draggable i]') || /sortable|draggable/i.test(typeof c.className === 'string' ? c.className : ''))); if (k.length > 1 && k.every((c) => tx(c) && tx(c).length < 120) && !p.closest(FURN)) return {id: mark(p), els: k.map(mark), options: k.map(tx), question: groupName(p) || aboves(p)}; } return null; };
 J.look = (id) => { const e = get(id); if (!e) return ''; const s = getComputedStyle(e); return [e.className, e.getAttribute('aria-pressed'), e.getAttribute('aria-checked'), e.getAttribute('aria-selected'), e.getAttribute('data-state'), s.backgroundColor, s.borderColor, s.color, s.fontWeight].join('|'); };
@@ -157,7 +157,7 @@ J.rolling = (id) => { const p = get(id); if (!p) return null; const re = new Reg
 J.dayUnder = (head, pop, d) => { const l = all(get(pop)), h = get(head); let n = 0; for (const e of l.slice(l.indexOf(h) + 1)) { const s = tx(e); if (!/^\d{1,2}$/.test(s) || !vis(e) || [...e.children].some((c) => tx(c) === s)) continue; if (+s === 1) { if (n) return null; n = 1; } if (n && +s === d) { e.scrollIntoView({block: 'center'}); return mark(e); } } return null; };
 J.dayUnder = (head, pop, d) => { const l = all(get(pop)), h = get(head); let n = 0; for (const e of l.slice(l.indexOf(h) + 1)) { const s = tx(e); if (!/^\d{1,2}$/.test(s) || !vis(e) || [...e.children].some((c) => tx(c) === s)) continue; if (+s === 1) { if (n) return null; n = 1; } if (n && +s === d) { e.scrollIntoView({block: 'center'}); return mark(e); } } return null; };
 J.turn = (id) => { const e = get(id); if (!e) return; let p = over(e); while (p && p.scrollHeight <= p.clientHeight + 8) p = over(p); if (!p) return; const a = e.getBoundingClientRect(), b = p.getBoundingClientRect(); p.scrollTop += a.top + a.height / 2 - b.top - b.height / 2; };
-J.year = (id) => { const p = get(id), m = p && [...new Set((tx(p).match(/\b(19|20)\d\d\b/g) || []))]; return m && m.length === 1 ? +m[0] : null; };
+J.year = (id) => { const p = get(id), m = p && [...new Set(((tx(p) + ' ' + all(p).filter((c) => c.matches('input,select') && vis(c)).map((c) => c.tagName === 'SELECT' ? tx(c.selectedOptions[0]) : c.value).join(' ')).match(/\b(19|20)\d\d\b/g) || []))]; return m && m.length === 1 ? +m[0] : null; };
 // A point beside the box where a press means nothing: it shuts what Escape leaves open.
 J.blank = (id) => { const e = id && get(id); if (!e) return null; const s = seenAs(e) || e, r = s.getBoundingClientRect(), home = e.closest('form,[role=dialog],dialog') || document.body;
   for (const [x, y] of [[r.left - 8, r.top + r.height / 2], [r.right + 30, r.top + r.height / 2], [r.left + 4, r.top - 6], [r.right + 80, r.top - 6]]) { const h = document.elementFromPoint(x, y); if (h && (home.contains(h) || h.contains(home)) && !h.closest('a,button,input,select,textarea,label,[role=button],[role=option],[onclick]') && getComputedStyle(h).cursor !== 'pointer' && (seen.has(h) || h === document.documentElement)) return [x, y]; } return null; };
@@ -788,6 +788,11 @@ def _fill(page, box: dict, want) -> bool:
     if d:
         return _fill_date(page, box, d)
     got: dict = {}
+    kept: dict[str, str] = {}  # an answer the box shows in its own short way: what it showed when it was picked
+
+    def said() -> str:
+        return norm(_js(page, "([m]) => window.__jf.shown(m)", mark))
+
     for n, w in enumerate(answers):
         # A list for several answers often stays open after one is taken: gone on with as it is.
         still = _js(page, "([m]) => window.__jf.fresh(m)", mark) if n else {}
@@ -802,6 +807,7 @@ def _fill(page, box: dict, want) -> bool:
                 if not box.get("deeper"):
                     _shut(page, mark)
                 return False
+            kept[w] = said()
             continue
         if n or len(answers) > 1:
             ok = _pick(page, mark, got, w)
@@ -820,6 +826,7 @@ def _fill(page, box: dict, want) -> bool:
                 got = _appeared(page, mark, 5, 5, w[:12]) if offers and keys else _appeared(page, mark, 0.7)
                 if got["kind"] == "list":  # suggestions: one of them is the answer, not the typed words
                     ok = _pick(page, mark, got, w)
+                    kept[w] = said() if ok else ""
                 else:
                     _keys(page).press("Tab")
                     _nap(page, 0.15)
@@ -829,7 +836,7 @@ def _fill(page, box: dict, want) -> bool:
         if not ok:
             return False
     _shut(page, mark)
-    return all(shows(page, mark, w) for w in answers)
+    return all(shows(page, mark, w) or (len(answers) == 1 and kept.get(w) and kept[w] == said()) for w in answers)
 
 
 _TAGS = re.compile(r"\b(press|hit|and|then|use) (enter|return|comma)\b|\bcomma[- ]separated\b|\badd (a )?(tag|skill)", re.I)
@@ -1090,6 +1097,47 @@ def _keep_entry(page, name: str, outside: set[str], out: list[dict]) -> None:
                 "options": [], "answer": name, "filled": False})
 
 
+_EMPLOYER = re.compile(r"^(name of (the )?)?(previous |last )?(company|employer|organi[sz]ation)( name)?$")
+_SCHOOL = re.compile(r"^(name of (the )?)?(school|university|college|institut(e|ion))\b.{0,40}$")
+_OF_ENTRY = re.compile(r"\b(title|designation|position|role|company|employer|organi[sz]ation|location|city|description|responsibilities|from|to|start|end|joining|relieving|leaving|"
+                       r"currently|current|month|year|dates?|degree|course|qualification|major|branch|field|speciali[sz]ation|study|gpa|cgpa|grade|percentage|school|university|college|institut\w+)\b")
+_ENTRY_DATE = re.compile(r"\b(from|to|start|end|joining|relieving|leaving|year|dates?)\b")
+
+
+def _number_entries(boxes: list[dict], answer, names: dict[str, list[str]]) -> None:
+    """Jobs and degrees that already stand on the page, side by side (a site that read the resume draws
+    them): each box is told whose it is ("Work Experience 2"), by the employer it holds, else in order."""
+    for kind, ask, lead in (("Work Experience", "Company", _EMPLOYER), ("Education", "School", _SCHOOL)):
+        blocks = []
+        for i in [i for i, b in enumerate(boxes) if b["kind"] in ("box", "select") and lead.match(norm(b["question"]))]:
+            used, block = {norm(boxes[i]["question"])}, [i]
+            for way in (-1, 1):
+                j = i + way
+                while 0 <= j < len(boxes):
+                    q = norm(boxes[j]["question"])
+                    if (q and (q in used or len(q.split()) > 6 or not _OF_ENTRY.search(q))) or any(j in b for b in blocks) or lead.match(q):
+                        break
+                    used.add(q) if q else None
+                    block.append(j)
+                    j += way
+            if any(_ENTRY_DATE.search(norm(boxes[j]["question"])) for j in block) and not re.search(r"\d$", str(boxes[i].get("section") or "")):
+                blocks.append(block)
+        if not blocks:
+            continue
+        if kind not in names:
+            names[kind] = [norm(answer(ask, "text", [], {"required": False, "section": f"{kind} {n}", "kind": "box", "id": ""}) or "") for n in range(1, 6)]
+        whose: dict[int, int] = {}
+        for k, block in enumerate(blocks):
+            held = norm(boxes[block[0]].get("value"))
+            hit = next((n for n, name in enumerate(names[kind]) if name and held and (name in held or held in name) and n not in whose.values()), None)
+            if hit is not None:
+                whose[k] = hit
+        for k, block in enumerate(blocks):
+            n = whose.setdefault(k, next(n for n in range(99) if n not in whose.values()))
+            for j in block:
+                boxes[j]["section"] = f"{kind} {n + 1}"
+
+
 def fill_page(page, answer, upload=None, most: int = 90, home: tuple[str, ...] = (), entries: tuple[str, ...] = ()) -> list[dict]:
     """Every box on this page, one at a time in order; read again after each, since an answer can
     reveal another. ``answer(question, type, options, box)`` says what goes in: a value, or None to
@@ -1098,6 +1146,7 @@ def fill_page(page, answer, upload=None, most: int = 90, home: tuple[str, ...] =
     _home[:] = [norm(h) for h in home if norm(h)]
     done: set[tuple] = set()
     waited = 0
+    names: dict[str, list[str]] = {}  # the employers and schools of the applicant
     dropped: set[str] = set()  # the boxes of an entry the site did not take
     todo = list(entries)
     entry, outside = "", set()  # the job or degree being added, and the boxes that are not its
@@ -1106,7 +1155,10 @@ def fill_page(page, answer, upload=None, most: int = 90, home: tuple[str, ...] =
     for _ in range(most):
         seen: dict[tuple, int] = {}
         box = None
-        for b in read(page):
+        now = read(page)
+        if not entry:
+            _number_entries(now, answer, names)
+        for b in now:
             if entry and b["id"] not in outside:
                 b["section"] = entry
             base = (norm(b["question"])[:200], norm(b.get("section"))[:80], b["kind"])
