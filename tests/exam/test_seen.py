@@ -11,6 +11,7 @@ from .stage import launch
 O = lambda *t: [{"text": x} for x in t]
 HOME = ("Ernakulam", "Kerala", "Keralam", "India", "IND", "IN")
 
+JOB = "<form><label>Full name <input></label><label>Email <input type=email></label><label>Resume <input type=file></label><button>Submit application</button></form>"
 # html -> [(question, kind, options or None)]
 SEEN = {
     "a tick called only Yes takes the words above it": ("<div><div>Please confirm, you agree to the Privacy Policy.*</div><div><input type=checkbox id=a><label for=a>Yes</label></div></div>", [("Please confirm, you agree to the Privacy Policy. Yes", "tick", None)]),
@@ -22,6 +23,14 @@ SEEN = {
     "a question in the fieldset, answers by label": ("<fieldset><legend>Notice period?</legend><label><input type=radio name=n value=1>15 days</label><label><input type=radio name=n value=2>30 days</label></fieldset>", [("Notice period?", "choice", ["15 days", "30 days"])]),
     "two promises under one name stay two": ("<div><input type=checkbox name=c id=a><label for=a>I have read the privacy notice of this company</label></div><div><input type=checkbox name=c id=b><label for=b>I want to hear about other jobs at this company</label></div>", [("I have read the privacy notice of this company", "tick", None), ("I want to hear about other jobs at this company", "tick", None)]),
     "a box only a machine sees is left out": ("<label>Name <input></label><div style='position:absolute;left:-5000px'><label>Leave this empty <input name=hp></label></div><p style='display:none'><textarea></textarea></p>", [("Name", "text", None)]),
+    "ticks of a cookie notice are no questions": ("<label>Name <input></label></form><div><p>We use cookies to make this site better.</p><label><input type=checkbox>Functional</label><label><input type=checkbox>Analytics</label><button>Accept all</button></div>", [("Name", "text", None)]),
+    "a promise about cookies in the form itself stays": ("<label>Name <input></label><label><input type=checkbox>I agree to the privacy and cookie policy</label><button>Submit application</button>", [("Name", "text", None), ("I agree to the privacy and cookie policy", "tick", None)]),
+    "only the job form, not its neighbours": ("<label>Email address <input type=email></label><button>Subscribe</button></form><label>Language <select><option>English<option>Deutsch</select></label>" + JOB + "<form><label>Name <input></label><label>Email <input type=email></label><label>Message <textarea></textarea></label><button>Send</button>", [("Full name", "text", None), ("Email", "text", None), ("Resume", "file", None)]),
+    "an entry with its own Save beside the job form stays": (JOB[6:-7] + "</form><form><label>Job title <input></label><label>Company <input></label><button>Save</button>", [("Full name", "text", None), ("Email", "text", None), ("Resume", "file", None), ("Job title", "text", None), ("Company", "text", None)]),
+    "a trap is never a box": ("<label>Name <input></label><div class='x-honeypot'><label>Phone <input></label></div><label>Leave this field empty <input></label>", [("Name", "text", None)]),
+    "a name that tells what stands there is no question": ("<div><label>Date available</label><button type=button aria-haspopup=dialog aria-label='Pick a date'></button></div><div><b>Start date</b><input value='02/15/2027' aria-label='The current value is 02/15/2027.'></div>", [("Start date", "text", None)]),
+    "the button that opens the calendar is no box of its own": ("<div><label for=d>Date available</label><div><input id=d placeholder='mm/dd/yyyy'><div><button type=button aria-haspopup=dialog aria-label='Pick a date'>D</button></div></div></div>", [("Date available", "date", None)]),
+    "a list with its placeholder in its name": ("<div><button type=button aria-haspopup=listbox aria-label='State –Select–'>–Select–</button><p>Please make a selection.</p></div>", [("State", "list", None)]),
     "the first option asks the question": ("<select><option value=''>Select your gender</option><option>Woman</option><option>Man</option></select>", [("gender", "list", None)]),
 }
 
@@ -69,3 +78,29 @@ def test_role(text, what):
 
 def test_norm():
     assert norm("Ernākulam  – “x”") == 'ernakulam - "x"'
+
+
+def test_a_line_kept_open_and_a_frame_that_never_loads_do_not_hold_it_up():
+    import time
+    from playwright.sync_api import sync_playwright
+    from src.atsapply.forms.fill import Form
+    html = "<!doctype html><form>" + "".join(f"<label>{q} <input name={q}></label>" for q in ("One", "Two", "Three")) + "</form><iframe src=/never width=300 height=200></iframe><script>fetch('/never2')</script>"
+    with sync_playwright() as p:
+        b = launch(p)
+        page = b.new_page()
+        page.route("**/*", lambda r: None if "never" in r.request.url else r.fulfill(status=200, content_type="text/html", body=html))
+        page.goto("http://t.test/", wait_until="commit")
+        page.wait_for_selector("[name=Three]")
+        f, t = Form(page, lambda q, k, o, x: "answer"), time.time()
+        f.page()
+        assert [r["filled"] for r in f.rows] == [True] * 3 and time.time() - t < 14
+        b.close()
+
+
+def test_what_vanished_is_not_filled(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><form><label>One <input></label><label>Two <input></label><label>Three <input onchange=\"setTimeout(()=>document.body.innerHTML='Sorry, an error occurred',50)\"></label></form>")
+    f = Form(page, lambda q, k, o, x: "answer")
+    f.page()
+    assert not any(r["filled"] for r in f.rows)
+    f.close()

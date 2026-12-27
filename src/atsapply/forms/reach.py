@@ -23,13 +23,15 @@ def is_form(boxes: list[dict]) -> bool:
     real = [b for b in boxes if b["input"] != "search" and not re.search(r"\b(search|keyword|filter|sort|subscribe|newsletter|job alerts?|where|what)\b", b["question"], re.I)]
     if any(b["input"] == "password" for b in real):
         return False
+    if any(re.search(r"^\W*(sort(ed)? by|filter)\b|\bsearch (for )?(jobs?|location)", b["question"], re.I) for b in boxes):
+        return False  # a page to look for jobs
     name = lambda w: any(re.search(w, b["question"], re.I) or re.search(w, b["input"], re.I) for b in real)
     return len(real) >= 3 and (any(b["kind"] == "file" for b in real) or name(r"e-?mail") and name(r"name|phone|mobile")) or len(real) >= 6
 
 
 def ways(buttons: list[dict]) -> list[dict]:
     """The buttons that may lead to the form, best first. Several jobs, each with its own Apply: none of them."""
-    live = [b for b in buttons if not b["off"] and not WITH.search(b["text"] + " " + b["label"])]
+    live = [b for b in buttons if not b["off"] and not re.match("(mailto|tel):", b["href"] or "") and not WITH.search(b["text"] + " " + b["label"])]
     for lead in LEAD:
         hit = [b for b in live if lead.match(b["text"]) or b["label"] and not b["text"] and lead.match(b["label"])]
         if not hit:
@@ -47,6 +49,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
     ``enter(page)``: called once on a page that wants a sign-in; returns "in" when it is through."""
     from .fill import Form
 
+    last, opened = "", set()
     signed, known = False, list(page.context.pages)
     tried: set = set()
     fresh = lambda found: [b for b in found if (page.url, b["text"], b["href"]) not in tried]
@@ -85,11 +88,13 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     if got != "in":
                         return page, "sign-in"
                     continue
-            if p.captcha():
-                return page, "captcha"
             if BLOCKED.search(text) and len(text) < 2500:
                 return page, "blocked"
             go = fresh(ways(p.gather("buttons")))
+            if not go and p.captcha():  # many a page carries one that nobody has to solve yet
+                return page, "captcha"
+            if re.search(r"\b(must|need to|have to|please)\b.{0,30}\b(register|sign.?in|log.?in|create an? .{0,10}account)\b.{0,60}|\bto apply\b.{0,60}\b(register|sign.?in|log.?in|create an?)\b", text, re.I) and not go:
+                return page, "sign-in"
             if not go and tried:  # what was pressed may still be on its way, in this tab or a new one
                 for _ in range(30):
                     late = [x for x in page.context.pages if x not in known]
@@ -107,12 +112,17 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     continue
                 if page.url != here or is_form(p.boxes()):
                     continue
+                if last.startswith("http") and last not in opened:  # the link was pressed and nothing came of it: its address is known
+                    opened.add(last)
+                    page.goto(last, wait_until="domcontentloaded", timeout=45000)
+                    continue
             if not go:
                 path = lambda u: re.sub(r"^https?://[^/]+|[?#].*$", "", u).strip("/")
                 front = link and len(path(link)) > 8 and len(path(page.url)) < 4
                 return page, "lost" if tried else "closed" if front else "no-apply"
             b = go[0]
             tried.add((page.url, b["text"], b["href"]))
+            last = b["href"] or ""
             old, tabs = p.js(b["frame"], "S => { S.read(); return S.sign(); }"), list(page.context.pages)
             was = page.url
             p.click(b["frame"], b["id"])

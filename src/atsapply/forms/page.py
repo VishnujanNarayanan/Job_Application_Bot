@@ -20,16 +20,25 @@ def norm(text) -> str:
 class Page:
     def __init__(self, page):
         self.page = getattr(page, "page", None) or page
-        self.busy: set = set()
+        self._open: dict = {}  # what the page asked of a server, and since when
+        self._long: set = set()  # addresses that once stayed open for long: a line kept open, no answer to a press
         for event, act in (("request", self._asked), ("requestfinished", self._told), ("requestfailed", self._told)):
             self.page.on(event, act)
 
     def _asked(self, r) -> None:
         if r.resource_type in ("xhr", "fetch"):
-            self.busy.add(r)
+            self._open[r] = time.time()
 
     def _told(self, r) -> None:
-        self.busy.discard(r)
+        self._open.pop(r, None)
+
+    @property
+    def busy(self) -> bool:
+        for r, since in list(self._open.items()):
+            if time.time() - since > 5:
+                self._long.add(r.url.split("?")[0])
+                self._open.pop(r, None)
+        return any(r.url.split("?")[0] not in self._long for r in self._open)
 
     def close(self) -> None:
         for event, act in (("request", self._asked), ("requestfinished", self._told), ("requestfailed", self._told)):
@@ -51,7 +60,7 @@ class Page:
     def frames(self) -> list:
         out = []
         for f in self.page.frames:
-            if f.is_detached() or _CHALLENGE.search(f.url or ""):
+            if f.is_detached() or not f.url or _CHALLENGE.search(f.url or ""):
                 continue
             if f != self.page.main_frame:
                 try:
@@ -72,7 +81,7 @@ class Page:
                 continue
             seen: dict = {}
             for b in got:
-                k = (b.get("dom") or norm(b["question"]), b["kind"])  # what a file box is called changes with the file in it
+                k = (b.get("dom") or norm(b["question"]),)  # what a file box is called changes with the file in it; what kind a box is can change with its answer
                 seen[k] = seen.get(k, 0) + 1
                 out.append({**b, "frame": f, "key": (self.page.frames.index(f), *k, seen[k])})
         return out

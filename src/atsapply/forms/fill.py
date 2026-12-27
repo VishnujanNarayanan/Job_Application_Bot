@@ -91,7 +91,7 @@ class Form:
             if row["answer"] in (None, "", []):
                 row["why"] = "no-answer" if b["must"] and not b["held"] else ""
                 return row
-            if not b["question"]:
+            if not b["question"] and b["kind"] != "file":
                 row["why"] = "unknown"
                 return row
             row["why"] = self.hand.put(b, row["answer"])
@@ -115,7 +115,7 @@ class Form:
     # -- the boxes of a page
     def page(self, most: int = 120) -> list[dict]:
         """Every box now on the page, one at a time; what an answer brings up is taken in as well."""
-        start, done, waited = len(self.rows), set(), 0
+        start, done, waited, row = len(self.rows), set(), 0, None
         for w in self.p.gather("cover"):  # numbers, one per frame: closed below
             self.uncover()
             break
@@ -123,6 +123,9 @@ class Form:
             done |= self.entries()
         for _ in range(most):
             boxes = self.p.boxes()
+            if row and row["filled"]:  # what it looked like right after it was filled
+                row["stood"] = next((x["held"] for x in boxes if x["key"] == row["key"]), None)
+            row = None
             b = next((x for x in boxes if x["key"] not in done), None)
             if b is None:
                 if waited >= 2:
@@ -178,8 +181,22 @@ class Form:
             if r["filled"] and b and b["kind"] != "file" and not b["held"] and r["answer"] not in (False, "no", "No") and b["how" if "how" in b else "kind"] != "press" and not (b["kind"] == "tick" and not r["answer"]):
                 r["why"] = self.hand.put(b, r["answer"])
                 r["filled"] = not r["why"]
+            elif r["filled"] and b and b["kind"] not in ("file", "tick") and r.get("stood") and b["held"] != r["stood"] and not self.hand.holds(b, r["answer"]):  # something later changed it
+                r["why"] = self.hand.put(b, r["answer"])
+                r["filled"] = not r["why"]
             elif r["why"] in ("no-answer",) and b and b["held"]:
                 r["why"] = ""
+        self.settle(start)
+
+    def settle(self, start: int) -> None:
+        """Only looks: what no longer stands is not filled, whatever was seen before."""
+        now = {x["key"]: x for x in self.p.boxes()}
+        said = [r for r in self.rows[start:] if r["filled"] and r["kind"] in ("text", "list", "date", "choice") and not r["section"]]
+        for r in said:
+            b = now.get(r["key"])
+            gone = b is None and len(said) > 1 and not any(x["key"] in now for x in said)  # the whole form went away
+            if gone or b and b["kind"] == r["kind"] and not b["held"] and r.get("stood") or b and b["kind"] == "text" and r.get("stood") and b["held"] != r["stood"] and not self.hand.holds(b, r["answer"]):
+                r["filled"], r["why"] = False, "unknown"
 
     # -- jobs and degrees
     def entries(self) -> set:
@@ -249,11 +266,12 @@ class Form:
 
     def is_door(self) -> bool:
         b = self.p.boxes()
+        b = [x for x in b if x["kind"] != "tick"]  # "I agree with the terms" beside the address
         words = [x for x in b if x["kind"] in ("text", "list") and x["input"] != "password"]
         if any(x["input"] == "password" for x in b):
             return True
         go = [x for x in self.p.gather("buttons") if (role(x) in ("sign-in", "next") or re.search(r"^\W*(send|e-?mail|get)\b.{0,20}\b(sign|log).?in\b.{0,8}\b(link|code)", x["text"], re.I)) and not x["link"]]
-        return len(b) == len(words) == 1 and bool(re.search(r"e-?mail|user ?name|user id", words[0]["question"], re.I)) and bool(go) and bool(re.search(r"sign ?in|log ?in", self.p.page.inner_text("body"), re.I))
+        return len(b) == len(words) == 1 and bool(re.search(r"e-?mail|user ?name|user id", words[0]["question"], re.I)) and bool(go) and bool(re.search(r"sign ?in|log ?in|authenticat|verify (your|it)|one.?time|do(n.t| not) (need|have) .{0,20}account", self.p.page.inner_text("body"), re.I))
 
     def sign_in(self, email: str, password: str, known: bool = True, may_create: bool = False) -> str:
         """"in", or why not. At most two passwords are ever sent: accounts get locked."""

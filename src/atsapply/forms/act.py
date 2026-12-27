@@ -540,6 +540,10 @@ class Hand:
                 if now and self.is_day(now["value"], y, m, d, order) and not now["invalid"]:
                     return
         got = self.open(b)
+        if not got["open"] and not order and b.get("typable") and b["how"] == "line":
+            # a plain line without a calendar or a pattern: the month in words can be read one way only
+            self.text(b, f"{d or ''} {MONTHS[m - 1].capitalize()} {y}".strip())
+            return
         if not got["open"] or got["kind"] != "calendar":
             self.shut(self.again(b))
             raise No("unknown")
