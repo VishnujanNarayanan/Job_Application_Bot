@@ -555,7 +555,7 @@ def misread(kind: str, said: str, name: str) -> bool:
     or dates (Pearson), or the degree once more under the school's initials (Photon: "UPES", another end date)."""
     said = re.sub(r"\s+", " ", said).strip()
     if kind == "license":  # no name, and the date it was given read as its last day (Photon)
-        return bool(re.match(r"other certification\W*(valid through|$)", said, re.I))
+        return bool(re.match(r"(other certification|unnamed licen[cs]e)\W*(valid through|$)", said, re.I))
     if name.lower() in said.lower():
         return bool(re.search(r"\bunnamed\b", said, re.I) or kind == "experience" and re.search(r"no date provided", said, re.I))
     initials = "".join(w[0] for w in re.findall(r"[A-Za-z]+", name) if w.lower() not in ("of", "and", "the", "for")).upper()

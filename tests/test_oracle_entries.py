@@ -15,6 +15,7 @@ SCHOOL = "University of Applied Data and Engineering Studies"
     ("education", "Computer Science UADES Pune 12/2025", SCHOOL, True),   # Photon
     ("education", f"Computer Science {SCHOOL} (UADES) From No date provided to No date provided", SCHOOL, False),
     ("license", " Other Certification  Valid Through 10/01/2026", "", True),
+    ("license", "Unnamed License Valid Through 10/01/2026 Fields to fix: 1", "", True),
     ("license", "AWS Cloud Practitioner Valid Through 10/01/2028", "", False),
     ("education", "Class XII Some School 2021", SCHOOL, False),
 ])
