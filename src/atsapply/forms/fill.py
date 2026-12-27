@@ -1,0 +1,330 @@
+"""A whole form: every box in turn, job entries, sign-in, Next, and the stop before Submit (#444).
+
+``answer(question, type, options, box)`` is the only source of answers; nothing here makes one up. Submit is never
+pressed: ``run`` ends on it. Every stop carries a reason: unknown, no-option, no-answer, captcha, refused, sign-in."""
+from __future__ import annotations
+
+import re
+
+from .act import Hand, No
+from .page import Page, norm
+
+NEXT = re.compile(r"^\W*(next( step| page)?|continue( to .{0,30})?|proceed|save (and|&) (continue|next|proceed)|review( (my |your )?application)?)\W*$", re.I)
+SUBMIT = re.compile(r"^\W*(submit|send|finish|complete)\b.{0,40}$|^\W*(apply( now| for this (job|position|role))?|i'?m done)\W*$", re.I)
+SAVE = re.compile(r"^\W*(save|done|ok|add|save (and|&) close|save entry|update)\W*$", re.I)
+SIGNIN = re.compile(r"^\W*(sign ?in|log ?in|login|submit|continue|next)\W*$", re.I)
+CREATE = re.compile(r"^\W*(create( (an|a new|my|your))?( account| profile)?|sign ?up|register( now)?|new user\??.*)\W*$", re.I)
+KINDS = {"work": r"experience|employment|work history|career history|jobs?\b", "education": r"education|degree|school|academic|qualification"}
+
+
+def role(button: dict) -> str:
+    """What a button does, by its words: submit, next, save, create, add, or other. Decided here and nowhere else."""
+    t = button["text"] or button["label"]
+    if NEXT.match(t):
+        return "next"
+    if SUBMIT.match(t):
+        return "submit"
+    if CREATE.match(t):
+        return "create"
+    if re.match(r"^\W*add\b", t, re.I):
+        return "add"
+    if SAVE.match(t):
+        return "save"
+    if SIGNIN.match(t):
+        return "sign-in"
+    return "submit" if button["submits"] and not t else "other"
+
+
+def kind_of(b: dict) -> str:
+    """The word the answer rules know a box by."""
+    if b["kind"] == "tick":
+        return "checkbox"
+    if b["kind"] in ("choice", "checks"):
+        return "radio" if b["kind"] == "choice" else "checkbox-group"
+    if b["kind"] in ("list", "many"):
+        return "select" if b["how"] == "native" else "combobox"
+    if b["kind"] in ("file", "date"):
+        return b["kind"]
+    return "textarea" if b.get("long") else b["input"] or "text"
+
+
+class Form:
+    def __init__(self, page, answer, upload: str | None = None, home: tuple[str, ...] = (), jobs: dict[str, int] | None = None):
+        """``jobs``: how many entries of each kind there are to give ({"work": 2, "education": 1}); their boxes
+        are asked with box["section"] = "Work Experience 1" and so on. ``upload``: the path of the resume."""
+        self.p = Page(page)
+        self.hand, self.answer, self.upload, self.jobs = Hand(self.p, home), answer, upload, jobs or {}
+        self.rows: list[dict] = []
+        self.asked: dict = {}
+
+    def close(self) -> None:
+        self.p.close()
+
+    # -- one box
+    def one(self, b: dict, section: str = "") -> dict:
+        b["section"] = section
+        row = {"question": b["question"], "section": section, "kind": b["kind"], "type": kind_of(b), "required": b["must"], "held": b["held"], "options": [o["text"] for o in b.get("options") or []], "answer": None, "filled": False, "why": "", "key": b["key"], "page": 0}
+        self.rows.append(row)
+        try:
+            if b["kind"] == "file":
+                row["answer"] = self.answer(b["question"], "file", [], b) if self.upload is None else self.upload
+            else:
+                if b["kind"] == "list" and b["how"] != "native":
+                    row["options"] = self.hand.options(b)
+                    b = self.hand.again(b)
+                    if b.get("many"):
+                        row["kind"] = b["kind"] = "many"
+                row["answer"] = self.answer(b["question"], row["type"], row["options"], b)
+            if row["answer"] in (None, "", []):
+                row["why"] = "no-answer" if b["must"] and not b["held"] else ""
+                return row
+            if not b["question"]:
+                row["why"] = "unknown"
+                return row
+            row["why"] = self.hand.put(b, row["answer"])
+        except No as x:
+            row["why"] = str(x)
+        except Exception as x:  # noqa: BLE001 - one box never ends the page
+            row["why"], row["error"] = "unknown", (str(x).splitlines() or [type(x).__name__])[0][:160]
+        row["filled"] = not row["why"]
+        return row
+
+    # -- the boxes of a page
+    def page(self, most: int = 120) -> list[dict]:
+        """Every box now on the page, one at a time; what an answer brings up is taken in as well."""
+        start, done, given, waited = len(self.rows), set(), {}, 0
+        for w in self.p.gather("cover"):  # numbers, one per frame: closed below
+            self.uncover()
+            break
+        if self.jobs:
+            done |= self.entries()
+        for _ in range(most):
+            boxes = self.p.boxes()
+            b = next((x for x in boxes if x["key"] not in done), None)
+            if b is None:
+                if waited >= 2:
+                    break
+                waited += 1
+                self.p.nap(350)
+                self.p.quiet()
+                continue
+            waited = 0
+            done.add(b["key"])
+            same = (norm(b["question"]), b["kind"] if b["kind"] in ("file", "tick") else "")
+            if b["question"] and same in given and b["kind"] not in ("file",) and not b["held"]:
+                # asked twice, one answer: which of them it belongs to is a guess
+                self.rows.append({"question": b["question"], "section": "", "kind": b["kind"], "type": kind_of(b), "required": b["must"], "held": "", "options": [], "answer": None, "filled": False, "why": "unknown" if b["must"] else "", "key": b["key"], "page": 0, "twice": True})
+                continue
+            row = self.one(b)
+            if row["filled"]:
+                given[same] = True
+            self.mend(boxes, b)
+        self.last_look(start)
+        return self.rows[start:]
+
+    def uncover(self) -> None:
+        for _ in range(4):
+            hit = False
+            for f in self.p.frames():
+                for i in self.p.js(f, "S => S.cover()"):
+                    hit = self.p.click(f, i) or hit
+                    self.p.nap(350)
+                    break
+            if not hit:
+                return
+
+    def mend(self, before: list[dict], b: dict) -> None:
+        """An answer given earlier that this one changed is given again (once)."""
+        now = {x["key"]: x for x in self.p.boxes()}
+        for x in before:
+            n = now.get(x["key"])
+            if x["key"] == b["key"] or not n or n["held"] == x["held"] or not x["held"]:
+                continue
+            row = next((r for r in self.rows if r["key"] == x["key"] and r["filled"]), None)
+            if row and not row.get("again"):
+                row["again"] = True
+                row["why"] = self.hand.put(n, row["answer"])
+                row["filled"] = not row["why"]
+
+    def last_look(self, start: int) -> None:
+        """What was filled still stands at the end of the page, else once more, else it is not filled."""
+        self.p.nap(200)
+        now = {x["key"]: x for x in self.p.boxes()}
+        for r in self.rows[start:]:
+            b = now.get(r["key"])
+            if r["filled"] and b and b["kind"] != "file" and not b["held"] and r["answer"] not in (False, "no", "No") and b["how" if "how" in b else "kind"] != "press" and not (b["kind"] == "tick" and not r["answer"]):
+                r["why"] = self.hand.put(b, r["answer"])
+                r["filled"] = not r["why"]
+            elif r["why"] in ("no-answer",) and b and b["held"]:
+                r["why"] = ""
+
+    # -- jobs and degrees
+    def entries(self) -> set:
+        out: set = set()
+        for area in self.p.gather("entries"):
+            kind = next((k for k, w in KINDS.items() if re.search(w, area["title"] + " " + area["says"], re.I)), None)
+            n = self.jobs.get(kind or "", 0)
+            if not n:
+                continue
+            f, name = area["frame"], "Work Experience" if kind == "work" else "Education"
+            mine = lambda: [b for b in self.p.boxes() if b["frame"] == f and self.p.js(f, "(S, a, i) => S.inside(a, i)", area["area"], b["id"])]
+            for i in range(n):
+                was = mine()
+                groups = self.split(was)
+                if i >= len(groups):
+                    if not self.p.js(f, "(S, i) => !!S.el(i)", area["add"]) or not self.press_add(f, area, len(was), mine):
+                        self.rows.append({"question": f"{name} {i + 1}", "section": "", "kind": "entry", "type": "", "required": True, "held": "", "options": [], "answer": "", "filled": False, "why": "unknown", "key": ("entry", kind, i), "page": 0})
+                        break
+                    groups = self.split(mine())
+                k = min(i, len(groups) - 1)
+                start, done = len(self.rows), set()
+                for _ in range(40):
+                    g = self.split(mine())
+                    b = next((x for x in (g[k] if k < len(g) else []) if x["key"] not in done), None)
+                    if not b:
+                        break
+                    done.add(b["key"])
+                    self.one(b, f"{name} {i + 1}")
+                save = [x for x in self.p.gather("buttons") if x["frame"] == f and role(x) == "save" and self.p.js(f, "(S, a, i) => S.inside(a, i)", area["area"], x["id"])]
+                if len(save) == 1 and not any(r["why"] for r in self.rows[start:]):
+                    n0 = len(mine())
+                    self.p.click(f, save[0]["id"])
+                    for _ in range(30):
+                        self.p.nap(100)
+                        if len(mine()) < n0:
+                            break
+                    else:
+                        for r in self.rows[start:]:
+                            r["filled"], r["why"] = False, "refused"
+            out |= {b["key"] for b in mine()}
+        return out
+
+    def press_add(self, f, area: dict, n: int, mine) -> bool:
+        add = next((x["add"] for x in self.p.gather("entries") if x["frame"] == f and x["title"] == area["title"] and x["says"] == area["says"]), area["add"])
+        if not self.p.click(f, add):
+            return False
+        for _ in range(50):
+            self.p.nap(100)
+            if len(mine()) > n:
+                self.p.still(f, 1500)
+                return True
+        return False
+
+    @staticmethod
+    def split(boxes: list[dict]) -> list[list[dict]]:
+        """One group per entry: it starts anew where the first question comes again."""
+        out: list[list[dict]] = []
+        for b in boxes:
+            if not out or norm(b["question"]) == norm(out[0][0]["question"]):
+                out.append([])
+            out[-1].append(b)
+        return out
+
+    # -- sign-in
+    def gate(self) -> list[dict]:
+        return [b for b in self.p.boxes() if b["input"] == "password"]
+
+    def is_door(self) -> bool:
+        b = self.p.boxes()
+        words = [x for x in b if x["kind"] in ("text", "list") and x["input"] != "password"]
+        if any(x["input"] == "password" for x in b):
+            return True
+        go = [x for x in self.p.gather("buttons") if role(x) in ("sign-in", "next") and not x["link"]]
+        return len(b) == len(words) == 1 and bool(re.search(r"e-?mail|user ?name|user id", words[0]["question"], re.I)) and bool(go) and bool(re.search(r"sign ?in|log ?in", self.p.page.inner_text("body"), re.I))
+
+    def sign_in(self, email: str, password: str, known: bool = True, may_create: bool = False) -> str:
+        """"in", or why not. At most two passwords are ever sent: accounts get locked."""
+        sent = 0
+        for _ in range(6):
+            if not self.is_door():
+                return "in"
+            boxes, secret = self.p.boxes(), self.gate()
+            if not known and may_create and len(secret) < 2:
+                mk = [x for x in self.p.gather("buttons") if role(x) == "create"]
+                if mk:
+                    self.p.click(mk[0]["frame"], mk[0]["id"])
+                    self.p.nap(500)
+                    known = True
+                    continue
+            name = next((b for b in boxes if b["kind"] in ("text", "list") and b["input"] != "password" and re.search(r"e-?mail|user|login|account", b["question"], re.I)), None)
+            for b, v in [(name, email)] * bool(name) + [(s, password) for s in secret]:
+                if self.hand.put(b, v):
+                    return "sign-in"
+            if len(secret) > 1:
+                for b in self.p.boxes():
+                    if b["kind"] == "tick" and b["must"]:
+                        self.one(b)
+            if secret:
+                if sent >= 1:
+                    return "sign-in"
+                sent += 1
+            btn = [x for x in self.p.gather("buttons") if not x["off"] and (role(x) == "create" if len(secret) > 1 else role(x) in ("sign-in", "next", "submit"))]
+            btn.sort(key=lambda x: (x["link"], not x["submits"]))
+            if not btn:
+                return "sign-in"
+            f = btn[0]["frame"]
+            was = self.p.js(f, "S => { S.read(); return S.sign(); }")
+            self.p.click(f, btn[0]["id"])
+            for _ in range(60):
+                self.p.nap(100)
+                try:
+                    if self.p.js(self.p.page.main_frame if f.is_detached() else f, "S => { S.read(); return S.sign(); }") != was and not self.p.busy:
+                        break
+                except Exception:  # noqa: BLE001 - going to another page
+                    continue
+            self.p.nap(400)
+        return "sign-in"
+
+    # -- on to the last page
+    def run(self, login: dict | None = None, pages: int = 15) -> dict:
+        """Fills page after page and ends before Submit. {"filled", "stopped", "why", "rows", "at"}."""
+        why, n = "", 0
+        self.uncover()
+        if login and self.is_door():
+            got = self.sign_in(**login)
+            if got != "in":
+                return self.report("sign-in")
+        for n in range(pages):
+            rows = self.page()
+            for r in rows:
+                r["page"] = n
+            if self.p.captcha():
+                return self.report("captcha")
+            why = next((r["why"] for r in rows if r["why"]), "")
+            if not why and self.p.gather("orphans"):
+                why = "unknown"
+            if why:
+                break
+            go = [x for x in self.p.gather("buttons") if role(x) == "next" and not x["link"] and not x["window"]] or [x for x in self.p.gather("buttons") if role(x) == "next"]
+            if not go:
+                break
+            why = self.onward(go[-1])
+            if why:
+                break
+        return self.report(why)
+
+    def onward(self, go: dict) -> str:
+        was = {b["key"] for b in self.p.boxes()}
+        for turn in range(2):
+            go = next((x for x in self.p.gather("buttons") if x["text"] == go["text"]), go)
+            if go["off"]:
+                return "refused"
+            self.p.click(go["frame"], go["id"])
+            for _ in range(30):
+                self.p.nap(100)
+                now = {b["key"] for b in self.p.boxes()}
+                if now != was and not self.p.busy:
+                    self.p.nap(250)
+                    return ""
+            wrong = [b for b in self.p.boxes() if b["invalid"] or b["must"] and not b["held"]]
+            if turn or not wrong:
+                break
+            for b in wrong:  # once: the boxes it names are answered again
+                r = next((r for r in self.rows if r["key"] == b["key"] and r["answer"] not in (None, "", [])), None)
+                if r:
+                    r["why"] = self.hand.put(b, r["answer"])
+                    r["filled"] = not r["why"]
+        return "refused"
+
+    def report(self, why: str) -> dict:
+        return {"filled": [r for r in self.rows if r["filled"]], "stopped": bool(why), "why": why or None, "rows": self.rows}

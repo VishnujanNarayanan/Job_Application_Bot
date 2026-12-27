@@ -1,0 +1,647 @@
+"""One answer into one box, and the proof that the page holds it (#444).
+
+Each act ends in a look at the page. ``put`` returns "" when the page holds the answer, else why it does not:
+"no-option" (the list does not have it) or "unknown" (nothing we know of works, or the page cannot confirm it)."""
+from __future__ import annotations
+
+import re
+import time
+from datetime import date
+
+from .page import Page, norm
+
+MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+
+
+class No(Exception):
+    """Why a box was left."""
+
+
+def as_date(want) -> tuple[int, int, int | None] | None:
+    m = re.fullmatch(r"(\d{4})-(\d\d)(?:-(\d\d))?", str(want or "").strip())
+    return (int(m[1]), int(m[2]), int(m[3]) if m[3] else None) if m else None
+
+
+def same_option(text: str, want: str, home: tuple[str, ...] = ()) -> bool:
+    return norm(text) == norm(want)
+
+
+def choose(items: list[dict], want: str, home: tuple[str, ...] = ()) -> dict | None:
+    """The one option that is the answer: the same words; else, for a place, the one that adds only the
+    applicant's own state and country to it. Never the first, never one that merely contains it."""
+    live = [i for i in items if not i.get("off")]
+    hit = [i for i in live if norm(i["text"]) == norm(want)]
+    if hit:
+        return hit[0]
+    own = {norm(h) for h in home}
+    if own:
+        more = [i for i in live if (p := [x.strip() for x in norm(i["text"]).split(",")]) and len(p) > 1 and p[0] == norm(want).split(",")[0].strip() and all(x in own or x == norm(want) for x in p[1:])]
+        if len({norm(i["text"]) for i in more}) >= 1:
+            return max(more, key=lambda i: len(i["text"]))
+    return None
+
+
+class Hand:
+    def __init__(self, page: Page, home: tuple[str, ...] = ()):
+        self.p, self.home = page, home
+
+    # -- lists ------------------------------------------------------------------------------------------------------
+    def popup(self, b) -> dict:
+        return self.p.js(b["frame"], "(S, i) => S.popup(i)", b["id"])
+
+    def facts(self, b) -> dict | None:
+        return self.p.js(b["frame"], "(S, i) => S.facts(i)", b["id"])
+
+    def again(self, b) -> dict:
+        """The same box after the page drew it anew."""
+        if self.p.js(b["frame"], "(S, i) => !!S.el(i)", b["id"]):
+            return b
+        for _ in range(12):
+            for x in self.p.boxes():
+                if x["key"] == b["key"]:
+                    b.update(x)
+                    return b
+            self.p.nap(80)
+        raise No("unknown")
+
+    def wait(self, b, first: float = 900, most: float = 9000, need: bool = False) -> dict:
+        """What came up, once it stops changing."""
+        t0, was, same = time.time(), None, 0
+        while True:
+            got = self.popup(b)
+            now = (got["open"], got.get("kind"), tuple(i["text"] for i in got.get("items", [])), got.get("note"))
+            same = same + 1 if now == was else 0
+            was, ms = now, (time.time() - t0) * 1000
+            if got["open"] and not got["busy"] and same >= 2 and not (self.p.busy and ms < 3000) and not (need and got["kind"] == "note" and ms < first):
+                return got
+            if not got["open"] and ms > first and not self.p.busy or ms > most:
+                return got
+            self.p.nap(60)
+
+    def open(self, b) -> dict:
+        """Its list, opened by whatever opens it."""
+        f = b["frame"]
+        self.p.js(f, "S => S.mark()")
+        self.p.click(f, b["face"] if b["how"] != "drawn" else b["id"])
+        got = self.wait(b)
+        if got["open"]:
+            return got
+        b = self.again(b)
+        a = self.p.js(f, "(S, i) => S.arrow(i)", b["id"])
+        if a:
+            self.p.click(f, a)
+            if (got := self.wait(b))["open"]:
+                return got
+        self.p.focus(f, b["id"])
+        self.p.key("ArrowDown")
+        return self.wait(b)
+
+    def shut(self, b) -> None:
+        """Whatever is open goes away without a pick, and the box is left."""
+        f = b["frame"]
+        for way in ("Escape", "Escape", "aside", "Tab"):  # not Tab first: many lists take the marked option on it
+            got = self.popup(b) if self.p.js(f, "S => S.open.length") else {"open": False}
+            if not got["open"]:
+                break
+            if way == "aside":
+                self.p.page.mouse.click(3, 3)
+            elif way == "Escape":
+                if self.p.js(f, "(S, i) => !!S.el(i)", b["id"]):
+                    i = self.p.js(f, "(S, i) => S.typeInto(i)", b["id"]) or b["id"]
+                    self.p.focus(f, i)
+                self.p.key(way)
+            else:
+                self.p.key(way)
+            self.p.nap(220)
+        self.p.js(f, "S => S.leave()")
+
+    def all_options(self, b, got: dict, stop=None) -> tuple[list[dict], dict | None]:
+        """Every option, also those that are only drawn, or only fetched, when the list is scrolled.
+        ``stop``: leave off at the option that is wanted, in sight."""
+        seen: dict[str, dict] = {}
+        f, idle = b["frame"], 0
+        for turn in range(150):
+            for i in got["items"]:
+                seen.setdefault(norm(i["text"]), i)
+            if stop and (hit := choose(got["items"], stop, self.home)):
+                return list(seen.values()), hit
+            sc = got.get("scroll")
+            if not sc:
+                break
+            n = len(seen)
+            box = self.p.handle(f, sc["id"]).bounding_box() or {"height": 200}
+            self.p.wheel(f, sc["id"], max(40, box["height"] * 0.8))
+            self.p.nap(90)
+            self.p.quiet(2500)
+            got = self.wait(b, first=200)
+            if not got["open"]:
+                break
+            end = got.get("scroll") and got["scroll"]["top"] == sc["top"]
+            idle = idle + 1 if end and len(seen) == n and all(norm(i["text"]) in seen for i in got["items"]) else 0
+            if idle >= 2:
+                break
+            if idle:
+                self.p.nap(350)  # the next part may be on its way
+        return list(seen.values()), None
+
+    def options(self, b) -> list[str]:
+        """What a list offers. Empty when it offers nothing until something is typed."""
+        if b.get("options"):
+            return [o["text"] for o in b["options"]]
+        got = self.open(b)
+        items = self.all_options(b, got)[0] if got["open"] and got["kind"] == "options" else []
+        b["calendar"] = got.get("kind") == "calendar"
+        b["many"] = bool(got.get("many"))
+        self.shut(b)
+        return [i["text"] for i in items]
+
+    def shows(self, facts: dict, want: str, was: dict) -> bool:
+        """The box itself, or the words in or beside it, say the answer."""
+        w = norm(want)
+        if norm(facts["value"]) == w:
+            return True
+        said = [norm(x) for x in facts["shown"]]
+        if w in said or any(w in [y.strip() for y in re.split(r"[,;|•]", x)] for x in said + [norm(facts["value"])]):
+            return True
+        return False
+
+    def pick(self, b, want: str, many: bool = False) -> None:
+        """One option of a list, by its exact words; raises No."""
+        f, was = b["frame"], self.facts(self.again(b)) or {}
+        half = want[:-1] if len(want) > 3 else want
+        found = asked = False
+        for way in ("open", "type", "scroll", "keys"):
+            b = self.again(b)
+            got = self.popup(b) if way != "open" or many else {"open": False}
+            got = got if got["open"] else self.open(b)
+            if way == "open" and got["open"] and got["kind"] == "calendar":
+                raise No("calendar")
+            hit = choose(got["items"], want, self.home) if got["open"] else None
+            typed = False
+            if way == "open" and not hit:
+                continue
+            if way in ("type", "keys") and not hit:
+                i = got.get("search") if got["open"] else None
+                i = i or self.p.js(f, "(S, i) => S.typeInto(i)", b["id"])
+                if not i:
+                    continue
+                for text in ([half, want] if half != want else [want]):
+                    if not self.p.js(f, "(S, i) => S.el(i) === S.active()", i):
+                        self.p.focus(f, i)
+                    self.p.clear()
+                    self.p.type(text)
+                    typed = asked = True
+                    self.p.nap(120)
+                    got = self.wait(b, first=1300, need=True)
+                    hit = choose(got["items"], want, self.home) if got["open"] else None
+                    if not hit and got["open"] and got.get("scroll"):
+                        hit = self.all_options(b, got, want)[1]
+                    if hit:
+                        break
+            if way == "scroll" and not hit:
+                if asked and got["open"]:  # what was typed narrows the list
+                    i = got.get("search") or self.p.js(f, "(S, i) => S.typeInto(i)", b["id"])
+                    if i:
+                        self.p.focus(f, i)
+                        self.p.clear()
+                        got = self.wait(b)
+                        if not got["open"]:
+                            got = self.open(b)
+                if got["open"] and got["kind"] == "options":
+                    asked = True
+                    hit = self.all_options(b, got, want)[1]
+            if not hit:
+                continue
+            found = True
+            if way != "keys" or typed:
+                if many and hit["on"]:
+                    return
+                if way != "keys":
+                    for _ in range(3):  # a list can draw its options anew as it moves
+                        if self.p.click(f, hit["id"]):
+                            break
+                        self.p.nap(100)
+                        hit = choose(self.popup(b).get("items", []), want, self.home) or hit
+                    self.p.nap(90)
+                    self.p.quiet(1500)
+                    if self.taken(b, want, was, many, typed):
+                        return
+            # a list that listens to the keyboard only
+            got = self.popup(b)
+            if got["open"] and got["kind"] == "options" and choose(got["items"], want, self.home):
+                i = self.p.js(f, "(S, i) => S.typeInto(i)", b["id"]) or b["id"]
+                if not self.p.js(f, "(S, i) => { const a = S.active(), e = S.el(i); return !!a && !!e && (a === e || a.contains(e)); }", i) and not got.get("search"):
+                    self.p.focus(f, i)
+                for _ in range(min(120, len(got["items"]) + 2)):
+                    self.p.key("ArrowDown")
+                    self.p.nap(15)
+                    now = self.popup(b)
+                    on = next((x for x in now.get("items", []) if x["hl"]), None) or (now["items"][0] if len(now.get("items", [])) == 1 else None)
+                    if on and choose([on], want, self.home):
+                        self.p.key("Enter")
+                        self.p.nap(120)
+                        if self.taken(b, want, was, many):
+                            return
+                        break
+            self.shut(b)
+        self.shut(self.again(b))
+        self.wipe(b, was)
+        raise No("unknown" if found else "no-option" if asked or b.get("options") else "unknown")
+
+    def wipe(self, b, was: dict) -> None:
+        """Words typed to search and never picked are taken out again."""
+        now = self.facts(self.again(b))
+        i = self.p.js(b["frame"], "(S, i) => S.typeInto(i)", b["id"])
+        if now and i and now["value"] and now["value"] != was.get("value"):
+            self.p.focus(b["frame"], i)
+            self.p.clear()
+            self.p.key("Tab")
+            self.p.nap(100)
+
+    def taken(self, b, want: str, was: dict, many: bool, typed: bool = True) -> bool:
+        """After the pick: Done where the list has one, the list shut, the box left; does it hold the answer?"""
+        f, got = b["frame"], self.popup(self.again(b))
+        if many:
+            if got["open"]:
+                hit = choose(got["items"], want, self.home)
+                if hit and hit["on"]:
+                    return True
+            now = self.facts(b)
+            return bool(now) and self.shows(now, want, was)
+        if got["open"] and got.get("done"):
+            self.p.click(f, got["done"])
+            self.p.nap(120)
+        self.shut(self.again(b))
+        self.p.js(f, "() => 0")
+        now = self.facts(self.again(b))
+        if now and now["focus"]:
+            self.p.key("Tab")
+        self.p.nap(200)
+        now = self.facts(self.again(b))
+        if not now or now["invalid"]:
+            return False
+        if self.shows(now, want, was):
+            return True
+        # it shows a code or a shorter form of what was pressed: the pick is certain when the display changed with it and the list, opened again, marks it
+        text, old = norm(" ".join([now["value"], *now["shown"]])), norm(" ".join([was.get("value", ""), *was.get("shown", [])]))
+        if not text or text == old or re.fullmatch(r"\W*(please )?(select|choose|search).{0,20}", text):
+            return False
+        got = self.open(b)
+        marks = [i for i in got.get("items", []) if i["on"]]
+        hit = choose(got.get("items", []), want, self.home)
+        self.shut(self.again(b))
+        if marks:
+            return bool(hit and hit["on"])
+        dial = re.search(r"\+\s?(\d+)", want)
+        return bool((now["hidden"] != was.get("hidden") or not typed) and len(text) <= 5) or bool(dial and dial[1] in re.findall(r"\d+", text)) or norm(self.short(want)) == text
+
+    @staticmethod
+    def short(want: str) -> str:
+        return re.sub(r"\s*[(\[].*?[)\]]", "", want).strip()
+
+    def many(self, b, wants: list[str]) -> None:
+        f, was = b["frame"], self.facts(b) or {}
+        for w in wants:
+            self.pick(b, w, many=True)
+        got = self.popup(self.again(b))
+        if got["open"]:
+            extra = [i for i in got["items"] if i["on"] and not any(norm(i["text"]) == norm(w) for w in wants)]
+            for i in extra:
+                self.p.click(f, i["id"])
+                self.p.nap(80)
+            got = self.popup(b)
+            if got.get("done"):
+                self.p.click(f, got["done"])
+                self.p.nap(120)
+        self.shut(self.again(b))
+        self.p.nap(150)
+        now = self.facts(self.again(b))
+        if now and all(self.shows(now, w, was) for w in wants):
+            return
+        got = self.open(b)  # it may say only "2 selected"
+        on = {norm(i["text"]) for i in got.get("items", []) if i["on"]}
+        self.shut(self.again(b))
+        if on != {norm(w) for w in wants}:
+            raise No("unknown")
+
+    def native(self, b, wants: list[str]) -> None:
+        f, end = b["frame"], time.time() + 2.5
+        while True:  # its options can hang on the answer before
+            opts = b["options"]
+            hit = [choose([{"text": o["text"], "at": o["at"]} for o in opts], w, self.home) for w in wants]
+            if all(hit) or time.time() > end and not self.p.busy:
+                break
+            self.p.nap(120)
+            b.update(next((x for x in self.p.boxes() if x["key"] == b["key"]), b))
+        if not all(hit):
+            raise No("no-option")
+        self.p.handle(f, b["id"]).select_option(index=[h["at"] for h in hit], timeout=3000)
+        self.p.nap(80)
+        now = next((x for x in self.p.boxes() if x["key"] == b["key"]), None)
+        if not now or sorted(norm(h["text"]) for h in hit) != sorted(norm(x) for x in now["held"].split("; ")):
+            raise No("unknown")
+
+    # -- typing -------------------------------------------------------------------------------------------------------
+    def same_text(self, b, held: str, want: str) -> bool:
+        if b["input"] in ("tel", "number") or re.fullmatch(r"[\d\s().+,-]{6,}", want):
+            h, w = re.sub(r"[^\d.]", "", held), re.sub(r"[^\d.]", "", want)
+            return bool(h) and h.lstrip("0") == w.lstrip("0")
+        clean = lambda s: re.sub(r"\s+", " ", s.replace("\r", "")).strip()
+        return clean(held) == clean(want)
+
+    def text(self, b, want: str) -> None:
+        f = b["frame"]
+        if b.get("max") and len(want) > b["max"]:
+            raise No("no-option")  # it would be cut
+        for go in range(3):
+            b = self.again(b)
+            self.p.js(f, "S => S.mark()")
+            i = self.p.js(f, "(S, i) => S.typeInto(i)", b["id"]) or b["id"]
+            self.p.click(f, i) or self.p.focus(f, i)
+            self.p.nap(110)
+            b = self.again(b)  # some draw themselves anew when they are entered
+            i = self.p.js(f, "(S, i) => S.typeInto(i)", b["id"]) or b["id"]
+            if not self.p.js(f, "(S, i) => S.el(i) === S.active()", i):
+                self.p.focus(f, i)
+            self.p.clear()
+            self.p.type(want)
+            self.p.nap(60)
+            b = self.again(b)
+            got = self.popup(b)
+            if not b["long"] and b["input"] not in ("email", "tel", "number", "password", "url"):
+                got = self.wait(b, first=1300 if go else 330)  # suggestions come a moment after the last key
+                if got["open"] and got["kind"] == "options" or got.get("note"):  # it is a list after all
+                    b["kind"] = "list"
+                    self.p.clear()  # so that what stands there afterwards comes from the pick
+                    self.p.nap(80)
+                    self.shut(b)
+                    self.pick(b, want)
+                    return
+            self.p.key("Tab")
+            self.p.nap(130)
+            now = self.facts(self.again(b))
+            if now and self.same_text(b, now["value"], want):
+                if now["invalid"]:
+                    raise No("refused")
+                return
+            self.shut(self.again(b))
+        self.p.focus(f, b["id"])
+        raise No("unknown")
+
+    # -- ticks, round buttons, buttons ------------------------------------------------------------------------------------
+    def mine(self, b) -> dict | None:
+        return next((x for x in self.p.boxes() if x["key"] == b["key"]), None)
+
+    def tick(self, b, want: bool) -> None:
+        for _ in range(3):
+            now = self.mine(b)
+            if now and bool(now["held"]) == want:
+                return
+            if now:
+                self.p.click(now["frame"], now["face"])
+            self.p.nap(120)
+        raise No("unknown")
+
+    def choice(self, b, wants: list[str]) -> None:
+        have = {norm(o["text"]) for o in b["options"]}
+        if not all(norm(w) in have for w in wants):
+            raise No("no-option")
+        want = {norm(w) for w in wants}
+        lit = lambda x: self.p.js(b["frame"], "(S, l) => l.map(i => { const e = S.el(i); if (!e) return ''; const s = getComputedStyle(e); return [e.className, s.backgroundColor, s.borderColor, s.color, s.fontWeight, e.getAttribute('aria-pressed'), e.getAttribute('aria-checked'), e.getAttribute('aria-selected')].join('|'); })", [o["id"] for o in x["options"]])
+        for _ in range(3):
+            now = self.mine(b)
+            if not now:
+                raise No("unknown")
+            on = {norm(o["text"]) for o in now["options"] if o["on"]} or ({norm(now["held"])} if now["held"] and now["kind"] == "choice" else set())
+            if on == want:
+                return
+            wrong = [o for o in now["options"] if (norm(o["text"]) in want) != (norm(o["text"]) in on) and (now["kind"] == "checks" or norm(o["text"]) in want)]
+            was = lit(now)
+            for o in wrong:
+                self.p.click(now["frame"], o["face"])
+                self.p.nap(70)
+            self.p.nap(80)
+            after = self.mine(b)
+            if after and now["how"] == "press" and now["kind"] == "choice" and not any(o["on"] for o in after["options"]):
+                new = lit(after)  # the pressed one changed its looks and now differs from the others
+                k = next(i for i, o in enumerate(after["options"]) if norm(o["text"]) in want)
+                self.p.page.mouse.move(2, 2)
+                if new[k] != was[k] and new.count(new[k]) == 1:
+                    return
+        raise No("unknown")
+
+    # -- dates ----------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def order(text: str) -> str:
+        """Which of day, month and year comes first, by the box's own words: "dmy", "mdy", "ymd", or ""."""
+        m = re.search(r"\b(d{1,2}|m{1,4}|y{2,4})\s*[/.\-– ]\s*(d{1,2}|m{1,4}|y{2,4})(?:\s*[/.\-– ]\s*(d{1,2}|m{1,4}|y{2,4}))?\b", text or "", re.I)
+        return "".join(g[0].lower() for g in m.groups() if g) if m else ""
+
+    @staticmethod
+    def written(fmt: str, y: int, m: int, d: int | None) -> str:
+        def one(t: re.Match) -> str:
+            t = t[0]
+            k, n = t[0].lower(), len(t)
+            if k == "y":
+                return str(y) if n > 2 else f"{y % 100:02d}"
+            if k == "d":
+                return f"{d or 1:02d}" if n > 1 else str(d or 1)
+            return MONTHS[m - 1].capitalize() if n > 3 else MONTHS[m - 1][:3].capitalize() if n == 3 else f"{m:02d}" if n > 1 else str(m)
+        return re.sub(r"d+|m+|y+", one, re.search(r"[dmyDMY]{1,4}(?:\s*[/.\-– ]\s*[dmyDMY]{1,4}){1,2}", fmt)[0], flags=re.I)
+
+    def is_day(self, text: str, y: int, m: int, d: int | None, order: str = "") -> bool:
+        """The page's words mean this day and no other."""
+        t = norm(re.sub(r"[\u2066-\u2069\u200e\u200f]", "", text))
+        name = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b", t)
+        n = [int(x) for x in re.findall(r"\d+", t)]
+        if y not in n and y % 100 not in n:
+            return False
+        if name:
+            return name[1] == MONTHS[m - 1][:3] and (d is None or d in n)
+        if d is None:
+            return m in n
+        if m not in n or d not in n or len(n) < 3:
+            return False
+        if m == d or max(m, d) > 12:
+            return True
+        where = {"y": n.index(y) if y in n else 2}
+        rest = [x for i, x in enumerate(n[:3]) if i != where["y"]]
+        if where["y"] == 0:
+            return rest == [m, d]
+        order = order.replace("y", "")
+        return order in ("dm", "md") and rest == ([d, m] if order == "dm" else [m, d])
+
+    def date(self, b, want: str) -> None:
+        y, m, d = as_date(want) or (0, 0, None)
+        if not y:
+            raise No("unknown")
+        f = b["frame"]
+        if b["how"] == "native":
+            v = {"date": f"{y}-{m:02d}-{d or 1:02d}", "month": f"{y}-{m:02d}"}.get(b["input"])
+            if not v:
+                raise No("unknown")
+            self.p.handle(f, b["id"]).fill(v)
+            self.p.key("Tab")
+            self.p.nap(80)
+            if (self.facts(self.again(b)) or {}).get("value") != v:
+                raise No("unknown")
+            return
+        if b["how"] == "parts":
+            self.pieces(b, y, m, d)
+            return
+        fmt = b.get("format") or ""
+        order = self.order(fmt)
+        if b.get("typable") and order and (d is None or "d" in order):
+            text = self.written(fmt, y, m, d)
+            for go in range(2):
+                self.p.js(f, "S => S.mark()")
+                self.p.click(f, b["id"])
+                self.p.nap(140)
+                self.p.key("Control+A")
+                if go:  # a box that types by pieces starts at its first
+                    self.p.key("ArrowLeft")
+                    self.p.page.keyboard.type(re.sub(r"\W", "", text), delay=30)
+                else:
+                    self.p.page.keyboard.type(text, delay=20)
+                self.p.nap(80)
+                if self.popup(b)["open"]:
+                    self.p.key("Enter") if go else None
+                    self.shut(b)
+                else:
+                    self.p.key("Tab")
+                self.p.nap(200)
+                now = self.facts(self.again(b))
+                if now and self.is_day(now["value"], y, m, d, order) and not now["invalid"]:
+                    return
+        got = self.open(b)
+        if not got["open"] or got["kind"] != "calendar":
+            self.shut(self.again(b))
+            raise No("unknown")
+        if d is None:
+            self.shut(b)
+            raise No("unknown")
+        self.calendar(b, y, m, d)
+        self.shut(self.again(b))
+        self.p.nap(150)
+        now = self.facts(self.again(b))
+        text = " ".join([now["value"], *now["shown"]]) if now else ""
+        # the day itself was pressed under its own month: the text only has to fit it, in either order
+        if not now or now["invalid"] or not any(self.is_day(text, y, m, d, o) for o in ([order] if order else ["dm", "md"])):
+            raise No("unknown")
+
+    def calendar(self, b, y: int, m: int, d: int) -> None:
+        f = b["frame"]
+        for _ in range(420):
+            c = self.p.js(f, "S => S.calendar()")
+            if not c or not c["y"] or not c["m"]:
+                raise No("unknown")
+            gap = (y - c["y"]) * 12 + m - c["m"]
+            if not gap:
+                day = [x for x in c["days"] if x["d"] == d and not x["off"]]
+                if len(day) != 1:
+                    raise No("no-option")
+                self.p.click(f, day[0]["id"])
+                self.p.nap(150)
+                got = self.popup(b)
+                if got["open"] and got.get("done"):
+                    self.p.click(f, got["done"])
+                    self.p.nap(100)
+                return
+            if c["year"] and y != c["y"] and y in c["year"]["at"]:
+                self.p.handle(f, c["year"]["id"]).select_option(index=c["year"]["at"].index(y))
+            elif c["month"] and y == c["y"] and m in c["month"]["at"]:
+                self.p.handle(f, c["month"]["id"]).select_option(index=c["month"]["at"].index(m))
+            else:
+                go = (c["nextYear"] if gap > 0 else c["prevYear"]) if abs(gap) >= 12 else None
+                go = go or (c["next"] if gap > 0 else c["prev"])
+                if not go or not self.p.click(f, go):
+                    raise No("unknown")
+            for _ in range(12):
+                self.p.nap(20)
+                n = self.p.js(f, "S => S.calendar()")
+                if n and (n["y"], n["m"]) != (c["y"], c["m"]):
+                    break
+            else:
+                raise No("unknown")
+        raise No("unknown")
+
+    def pieces(self, b, y: int, m: int, d: int | None) -> None:
+        f, say = b["frame"], {"year": [str(y)], "month": [MONTHS[m - 1], MONTHS[m - 1][:3], f"{m:02d}", str(m)], "day": [f"{d:02d}", str(d)] if d else []}
+        for k, piece in b["parts"].items():
+            if not say[k]:
+                raise No("unknown")
+            if piece["type"] == "select":
+                e = self.p.handle(f, piece["id"])
+                opts = e.evaluate("e => [...e.options].map(o => o.text.trim().toLowerCase())")
+                at = next((opts.index(x) for x in say[k] if x in opts), None)
+                if at is None:
+                    raise No("no-option")
+                e.select_option(index=at)
+            elif piece["type"] == "drawn":
+                self.pick({**b, "id": piece["id"], "face": piece["id"], "how": "drawn", "kind": "list", "key": b["key"]}, say[k][0].capitalize())
+            else:
+                self.p.click(f, piece["id"])
+                self.p.page.keyboard.type({"year": str(y), "month": f"{m:02d}", "day": f"{d or 1:02d}"}[k], delay=30)
+            self.p.nap(60)
+        self.p.key("Tab")
+        self.p.nap(120)
+        for k, piece in b["parts"].items():
+            got = self.p.js(f, "(S, i) => { const e = S.el(i); return e ? (e.localName === 'select' ? e.selectedOptions[0].text : e.value !== undefined && e.localName === 'input' ? e.value : (e.getAttribute('aria-valuetext') || '') + ' | ' + e.innerText + ' | ' + (e.getAttribute('aria-valuenow') || '')) : ''; }", piece["id"])
+            if not any(norm(x).lstrip("0") in [norm(t).lstrip("0") for t in [got, *re.split(r"\s*\|\s*|\s+[-–]\s+", got)]] for x in say[k]):
+                raise No("unknown")
+
+    # -- files -------------------------------------------------------------------------------------------------------------------
+    def file(self, b, path: str) -> None:
+        from pathlib import Path
+        f = b["frame"]
+        self.p.handle(f, b["id"]).set_input_files(path)
+        self.p.nap(150)
+        self.p.quiet(15000)
+        name = Path(path).name
+        for _ in range(10):
+            now = self.facts(b) or {}
+            if name in (now.get("files") or []) or f.evaluate("n => document.body.innerText.includes(n)", name):
+                return
+            self.p.nap(300)
+        raise No("unknown")
+
+    # -- the one way in -------------------------------------------------------------------------------------------------------------
+    def holds(self, b, want) -> bool:
+        """The answer stands there already."""
+        w = [str(x) for x in want] if isinstance(want, list) else [str(want)]
+        if b["kind"] == "tick":
+            return False
+        if b["kind"] == "date" or as_date(want):
+            v = as_date(want)
+            return bool(v and b["held"]) and self.is_day(b["held"], *v, self.order(b.get("format") or ""))
+        if b["kind"] == "text":
+            return self.same_text(b, b["held"], w[0]) if b["held"] else False
+        dial = re.search(r"\+\s?(\d+)$", w[0])
+        if dial and b["question"] == "Phone country code":
+            return dial[1] in re.findall(r"\d+", b["held"])
+        return bool(b["held"]) and sorted(norm(x) for x in b["held"].split("; ")) == sorted(norm(x) for x in w)
+
+    def put(self, b, want) -> str:
+        k = b["kind"]
+        try:
+            if k == "file":
+                self.file(b, str(want))
+            elif self.holds(b, want):
+                pass
+            elif k == "tick":
+                self.tick(b, want if isinstance(want, bool) else norm(want) in ("yes", "true", "on"))
+            elif k in ("choice", "checks"):
+                self.choice(b, [str(w) for w in want] if isinstance(want, list) else [str(want)])
+            elif b["how"] == "native" and k in ("list", "many"):
+                self.native(b, [str(w) for w in want] if isinstance(want, list) else [str(want)])
+            elif k == "date" or as_date(want) and k in ("text", "list"):
+                self.date(b, str(want))
+            elif isinstance(want, list):
+                self.many(b, [str(w) for w in want])
+            elif k == "list" or b.get("readonly"):
+                self.pick(b, str(want))
+            else:
+                self.text(b, str(want))
+            return ""
+        except No as x:
+            return str(x)

@@ -1,0 +1,174 @@
+"""The page as the filler sees it: boxes, lists, buttons, through one reader (see.js), in every frame."""
+from __future__ import annotations
+
+import re
+import time
+from pathlib import Path
+
+_SEE = (Path(__file__).parent / "see.js").read_text()
+_CHALLENGE = re.compile(r"recaptcha|hcaptcha|turnstile|challenges\.cloudflare|arkoselabs|funcaptcha|geetest|datadome", re.I)
+
+
+def norm(text) -> str:
+    """Case, spaces and the kinds of quotes and dashes aside, nothing else: what makes two texts the same."""
+    s = str(text if text is not None else "").replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    return re.sub(r"\s+", " ", re.sub(r"[‐‑‒–—]", "-", s)).strip().lower()
+
+
+class Page:
+    def __init__(self, page):
+        self.page = getattr(page, "page", None) or page
+        self.busy: set = set()
+        for event, act in (("request", self._asked), ("requestfinished", self._told), ("requestfailed", self._told)):
+            self.page.on(event, act)
+
+    def _asked(self, r) -> None:
+        if r.resource_type in ("xhr", "fetch"):
+            self.busy.add(r)
+
+    def _told(self, r) -> None:
+        self.busy.discard(r)
+
+    def close(self) -> None:
+        for event, act in (("request", self._asked), ("requestfinished", self._told), ("requestfailed", self._told)):
+            self.page.remove_listener(event, act)
+
+    # -- looking
+    def js(self, frame, code: str, *args):
+        """``code`` is a function of (S, ...args)."""
+        for go in range(2):
+            try:
+                if not frame.evaluate("() => !!window.__see"):
+                    frame.evaluate(_SEE)
+                return frame.evaluate("a => (" + code + ")(window.__see, ...a)", list(args))
+            except Exception:
+                if go or frame.is_detached():
+                    raise
+                self.nap(300)  # the page was just going to another one
+
+    def frames(self) -> list:
+        out = []
+        for f in self.page.frames:
+            if f.is_detached() or _CHALLENGE.search(f.url or ""):
+                continue
+            if f != self.page.main_frame:
+                try:
+                    b = f.frame_element().bounding_box()
+                    if not b or b["width"] < 80 or b["height"] < 40 or not f.frame_element().is_visible():
+                        continue
+                except Exception:  # noqa: BLE001 - gone meanwhile
+                    continue
+            out.append(f)
+        return out
+
+    def boxes(self) -> list[dict]:
+        out = []
+        for f in self.frames():
+            try:
+                got = self.js(f, "S => S.read()")
+            except Exception:  # noqa: BLE001 - a frame that is no page
+                continue
+            seen: dict = {}
+            for b in got:
+                k = (norm(b["question"]), b["kind"])
+                seen[k] = seen.get(k, 0) + 1
+                out.append({**b, "frame": f, "key": (self.page.frames.index(f), *k, seen[k])})
+        return out
+
+    def gather(self, name: str) -> list[dict]:
+        """buttons / entries / orphans of every frame, each with its frame."""
+        out = []
+        for f in self.frames():
+            try:
+                out += [{**x, "frame": f} if isinstance(x, dict) else x for x in self.js(f, f"S => S.{name}()")]
+            except Exception:  # noqa: BLE001
+                continue
+        return out
+
+    def captcha(self) -> bool:
+        """A challenge for a person is on the page, not the badge that only watches."""
+        for f in self.page.frames:
+            u = f.url or ""
+            if not _CHALLENGE.search(u) and not re.search(r"captcha", self._title(f), re.I) or "size=invisible" in u:
+                continue
+            try:
+                b = f.frame_element().bounding_box()
+                if b and b["width"] > 120 and b["height"] > 50 and f.frame_element().is_visible() and "badge" not in str(f.frame_element().evaluate("e => (e.closest('[class*=badge]') || {}).className || ''")):
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        ask = re.compile(r"captcha|(enter|type) .{0,30}(characters|letters|text|code) .{0,30}(image|picture|shown|see)", re.I)
+        return any(b["kind"] == "text" and ask.search(b["question"]) for b in self.boxes())
+
+    def _title(self, f) -> str:
+        try:
+            return "" if f == self.page.main_frame else str(f.frame_element().get_attribute("title") or "")
+        except Exception:  # noqa: BLE001
+            return ""
+
+    # -- waiting
+    def nap(self, ms: float) -> None:
+        self.page.wait_for_timeout(ms)
+
+    def quiet(self, most: float = 3000) -> None:
+        """Until nothing asked of a server is open."""
+        end = time.time() + most / 1000
+        while self.busy and time.time() < end:
+            self.nap(50)
+
+    def still(self, frame, most: float = 2500, calm: int = 2) -> None:
+        """Until the boxes and the words stop changing."""
+        end, was, same = time.time() + most / 1000, None, 0
+        while time.time() < end:
+            now = self.js(frame, "S => { S.read(); return S.sign(); }")
+            same = same + 1 if now == was and not self.busy else 0
+            if same >= calm:
+                return
+            was = now
+            self.nap(80)
+
+    # -- acting: real mouse and keyboard only
+    def handle(self, frame, i):
+        return frame.evaluate_handle("i => window.__see.el(i)", i).as_element()
+
+    def click(self, frame, i) -> bool:
+        e = self.handle(frame, i)
+        if not e:
+            return False
+        try:
+            e.scroll_into_view_if_needed(timeout=1500)
+        except Exception:  # noqa: BLE001 - it moves, or it went
+            pass
+        at = self.js(frame, "(S, i) => S.point(i)", i)
+        try:
+            e.click(position=at, timeout=2500) if at else e.click(timeout=1500)
+            return True
+        except Exception:  # noqa: BLE001 - covered or gone
+            return False
+
+    def focus(self, frame, i) -> None:
+        e = self.handle(frame, i)
+        if e:
+            e.evaluate("e => e.focus({preventScroll: true})")
+
+    def key(self, k: str) -> None:
+        self.page.keyboard.press(k)
+
+    def type(self, text: str) -> None:
+        if len(text) > 60 or "\n" in text:
+            self.page.keyboard.insert_text(text)
+        else:
+            self.page.keyboard.type(text, delay=6)
+
+    def clear(self) -> None:
+        """Only where something stands: in an empty box these keys take away the last pick of a list."""
+        if self.page.evaluate("() => { let a = document.activeElement; while (a && (a.shadowRoot || a.contentDocument)) { const n = a.shadowRoot ? a.shadowRoot.activeElement : a.contentDocument.activeElement; if (!n) break; a = n; } return !a || a.localName === 'iframe' || !('value' in a) || a.value !== ''; }"):
+            self.key("Control+A")
+            self.key("Delete")
+
+    def wheel(self, frame, i, by: float) -> None:
+        e = self.handle(frame, i)
+        b = e and e.bounding_box()
+        if b:
+            self.page.mouse.move(b["x"] + b["width"] / 2, b["y"] + min(b["height"] / 2, 80))
+            self.page.mouse.wheel(0, by)
