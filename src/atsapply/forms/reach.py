@@ -23,9 +23,10 @@ def is_form(boxes: list[dict]) -> bool:
     real = [b for b in boxes if b["input"] != "search" and not re.search(r"\b(search|keyword|filter|sort|subscribe|newsletter|job alerts?|where|what)\b", b["question"], re.I)]
     if any(b["input"] == "password" for b in real):
         return False
-    if any(re.search(r"^\W*(sort(ed)? by|filter)\b|\bsearch (for )?(jobs?|location)", b["question"], re.I) for b in boxes):
-        return False  # a page to look for jobs
     name = lambda w: any(re.search(w, b["question"], re.I) or re.search(w, b["input"], re.I) for b in real)
+    whole = any(b["kind"] == "file" for b in real) and name(r"e-?mail") and name(r"name")  # an application, whatever the head of the site offers to look for
+    if not whole and any(re.search(r"^\W*(sort(ed)? by|filter)\b|\bsearch (for )?(jobs?|location)", b["question"], re.I) for b in boxes):
+        return False  # a page to look for jobs
     return len(real) >= 3 and (any(b["kind"] == "file" for b in real) or name(r"e-?mail") and name(r"name|phone|mobile")) or sum(b["kind"] != "tick" for b in real) >= 6 and name(r"e-?mail|\bname\b|phone|mobile")
 
 
