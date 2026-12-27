@@ -1057,7 +1057,7 @@ def run(dry_run: bool, log, *, atses=None, lists: Path | None = None) -> int:
                         job=job, parsed=parsed, result=result, gap_skills=built.gap_skills,
                         endpoint_base_url=resolve_endpoint_base_url(str(cfg.endpoint.base_url)),
                         title_alias=built.title_alias, siblings=[_opening(j) for j in group],
-                        matched_skills=built.matched_skills, resume_skills=built.resume_skills, **resume)
+                        matched_skills=built.matched_skills, **{"resume_skills": built.resume_skills, **resume})
                     if sent:
                         built.applied.telegram_message = sent
                         _safe_commit(session, log)

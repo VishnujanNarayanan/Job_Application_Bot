@@ -529,6 +529,8 @@ class StoredSelection(BaseModel):
     )
     built_at: str = Field(..., description="ISO-8601 timestamp.")
     cover_letter_text: str = ""
+    style: Literal["new", "older"] = Field(
+        "new", description="The résumé style chosen when the job was matched (src.resume_style, #435).")
     summary: list[str] = Field(
         default_factory=list,
         description="The professional summary (#376): the opening line, then its "

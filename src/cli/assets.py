@@ -59,7 +59,14 @@ def _asset_paths() -> list[tuple[Path, str]]:
         (_ROOT / "master_profile.json", f"{_PREFIX}/master_profile.json"),
         (_ROOT / template, f"{_PREFIX}/{template.name}"),
         (_ROOT / _REGISTRY_LOCAL, f"{_PREFIX}/{_REGISTRY_LOCAL.name}"),
+        *((_ROOT / p, f"{_PREFIX}/{p.name}") for p in _older_style()),
     ]
+
+
+def _older_style() -> list[Path]:
+    """The older résumé style's profile and template (#435), where it is switched on."""
+    older = settings.get("older_style")
+    return [Path("master_profile_older.json"), Path(str(older.config.endpoint.template_path))] if older else []
 
 
 #: Registry entries for terms only in the operator's skills pool (#188). Optional
@@ -156,7 +163,7 @@ def pull() -> int:
             log.info("asset_pulled", key=key, path=str(path), bytes=path.stat().st_size)
             print(f"pulled s3://{bucket}/{key} -> {path}")
         except Exception as exc:
-            if path.name in _OPTIONAL:
+            if path.name in _OPTIONAL or path.name in {p.name for p in _older_style()}:
                 log.warning("optional_asset_missing", key=key, error=str(exc)[:160])
                 print(f"skipped optional s3://{bucket}/{key}: {exc}", file=sys.stderr)
                 continue

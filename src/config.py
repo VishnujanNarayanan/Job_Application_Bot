@@ -126,12 +126,27 @@ class Section:
         return f"Section({sorted(self._data)})"
 
 
+def older_style() -> bool:
+    """This process builds résumés of the older style (``older_style`` in config.yaml; src.resume_style)."""
+    return os.environ.get("JOBBOT_RESUME_STYLE") == "older"
+
+
+def _merged(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for key, value in over.items():
+        out[key] = _merged(out[key], value) if isinstance(value, dict) and isinstance(out.get(key), dict) else value
+    return out
+
+
 class Settings(Section):
     """Top-level settings plus operator-identity helpers."""
 
     def __init__(self, path: Path = _CONFIG_PATH) -> None:
         with open(path) as f:
             data = yaml.safe_load(f) or {}
+        older = data.get("older_style") or {}
+        if older_style():
+            data = _merged(data, older.get("config") or {})
         super().__init__(_expand_env(data))
         self._validate()
 

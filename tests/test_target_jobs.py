@@ -9,7 +9,7 @@ import pytest
 
 from src.autoapply import run
 from src.config import settings
-from src.target_jobs import kind
+from src.target_jobs import kind, near
 
 DATA = "You will build data pipelines with Apache Spark, Airflow, Snowflake, dbt and Kafka. " * 5
 WEB = ("Build web applications with React, TypeScript, Angular, Java, Spring Boot, Hibernate, MySQL, Redis, "
@@ -39,6 +39,22 @@ def test_the_kind_of_job(title, advert, expected) -> None:
     assert kind(title, advert, settings.target_jobs) == expected
 
 
+PARTLY = ("Build API integrations, webhooks and data pipelines. Strong JavaScript, TypeScript and Node.js, REST APIs, "
+          "JSON, SQL, PostgreSQL, BigQuery, Python, HTML, CSS, Git, React and Next.js. Good to have: HubSpot, Braze, Salesforce, Docker, Jest, dbt, Google Cloud. ") * 2
+
+
+@pytest.mark.parametrize("title,advert,close", [
+    ("Full Stack Engineer", WEB, True), ("Sr. Fullstack .NET Developer", PHP, True),   # fine too (operator, 2026-12-27)
+    ("Forward Deployed Engineer", PARTLY, True),      # just short of the data share
+    ("Web Engineer", WEB, False),
+    ("Technical Presales Manager", DATA, False),
+    ("ERP Executive", "Handle ERP entries, invoices and Excel reports for the office team. " * 8, False),
+])
+def test_close_enough_to_apply_to_with_the_older_resume(title, advert, close) -> None:
+    assert kind(title, advert, settings.target_jobs) is None
+    assert near(title, advert, settings.target_jobs) is close
+
+
 def test_the_others_are_recorded_once_and_the_match_says_why(monkeypatch, tmp_path) -> None:
     import contextlib
 
@@ -56,7 +72,7 @@ def test_the_others_are_recorded_once_and_the_match_says_why(monkeypatch, tmp_pa
         def all(self):
             return list(adverts.items())
     monkeypatch.setattr("src.state.db.session_scope", lambda: contextlib.nullcontext(Rows()))
-    jobs = [{"job_id": "a", "role": "Engineer"}, {"job_id": "b", "role": "Full Stack Engineer"}]
+    jobs = [{"job_id": "a", "role": "Engineer"}, {"job_id": "b", "role": "Web Engineer"}]
     state: dict = {"tried": {}}
     assert [(j["job_id"], j["kind"]) for j in run.only_targets(jobs, state)] == [("a", "data")]
     assert state["tried"]["b"]["status"] == "not_target" and told[0][0] == "b" and told[0][2] is None

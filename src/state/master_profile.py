@@ -846,6 +846,23 @@ def _unpack(text: str | None) -> list[float] | None:
     return None if text is None else np.frombuffer(base64.b64decode(text), dtype=np.float32).tolist()
 
 
+def _older_rows(session: Session, profile: MasterProfile, json_path: Path) -> tuple[list, list]:
+    """The rows of the older style's profile: its bullets were switched off, never deleted, and their text and
+    embeddings are as they were. Kept on disk like the active ones (:func:`_active_rows`), under the file's hash."""
+    path = _ROWS_CACHE_DIR / f"older_rows_{hashlib.sha256(json_path.read_bytes()).hexdigest()[:16]}.json"
+    if path.exists() and (kept := _read_rows(path)):
+        return kept
+    ids = [d.id for d in desired_bullets(profile)]
+    bullets = list(session.scalars(select(MasterBullets).where(MasterBullets.bullet_id.in_(ids))).all())
+    aliases = list(session.scalars(select(MasterTitleAliases).where(
+        MasterTitleAliases.id.in_(list(desired_aliases(profile))))).all())
+    if len(bullets) < len(ids):
+        log.warning("older_style_bullets_missing", missing=len(ids) - len(bullets))
+    else:
+        _keep_rows(path, bullets, aliases)
+    return bullets, aliases
+
+
 def _active_rows(session: Session) -> tuple[list, list]:
     """The active bullet and title-alias rows, with their embeddings.
 
@@ -862,31 +879,40 @@ def _active_rows(session: Session) -> tuple[list, list]:
         tag = hashlib.sha256(f"{sha}|{done}".encode()).hexdigest()[:16]
         path = _ROWS_CACHE_DIR / f"profile_rows_{tag}.json"
         if path.exists():
-            try:
-                data = json.loads(path.read_text())
-                return ([MasterBullets(**{**d, "embedding": _unpack(d["embedding"])}) for d in data["bullets"]],
-                        [MasterTitleAliases(**{**d, "embedding": _unpack(d["embedding"])})
-                         for d in data["aliases"]])
-            except Exception as exc:  # noqa: BLE001 - a bad cache file is just a miss
-                log.warning("profile_rows_cache_unreadable", path=str(path), error=str(exc))
+            if kept := _read_rows(path):
+                return kept
     bullets = session.scalars(select(MasterBullets).where(MasterBullets.is_active.is_(True))).all()
     aliases = session.scalars(select(MasterTitleAliases).where(MasterTitleAliases.is_active.is_(True))).all()
     if path is not None:
-        try:
-            _ROWS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-            for old in _ROWS_CACHE_DIR.glob("profile_rows_*.json"):
-                old.unlink(missing_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({
-                "bullets": [{**{f: getattr(b, f) for f in _BULLET_FIELDS}, "embedding": _pack(b.embedding)}
-                            for b in bullets],
-                "aliases": [{**{f: getattr(a, f) for f in _ALIAS_FIELDS}, "embedding": _pack(a.embedding)}
-                            for a in aliases],
-            }))
-            tmp.replace(path)
-        except OSError as exc:
-            log.warning("profile_rows_cache_unwritable", path=str(path), error=str(exc))
+        for old in _ROWS_CACHE_DIR.glob("profile_rows_*.json"):
+            old.unlink(missing_ok=True)
+        _keep_rows(path, bullets, aliases)
     return list(bullets), list(aliases)
+
+
+def _read_rows(path: Path) -> tuple[list, list] | None:
+    try:
+        data = json.loads(path.read_text())
+        return ([MasterBullets(**{**d, "embedding": _unpack(d["embedding"])}) for d in data["bullets"]],
+                [MasterTitleAliases(**{**d, "embedding": _unpack(d["embedding"])}) for d in data["aliases"]])
+    except Exception as exc:  # noqa: BLE001 - a bad cache file is just a miss
+        log.warning("profile_rows_cache_unreadable", path=str(path), error=str(exc))
+        return None
+
+
+def _keep_rows(path: Path, bullets, aliases) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps({
+            "bullets": [{**{f: getattr(b, f) for f in _BULLET_FIELDS}, "embedding": _pack(b.embedding)}
+                        for b in bullets],
+            "aliases": [{**{f: getattr(a, f) for f in _ALIAS_FIELDS}, "embedding": _pack(a.embedding)}
+                        for a in aliases],
+        }))
+        tmp.replace(path)
+    except OSError as exc:
+        log.warning("profile_rows_cache_unwritable", path=str(path), error=str(exc))
 
 
 def _vec(value: Any) -> Vector:
@@ -904,14 +930,18 @@ def load_profile(session: Session, *, json_path: Path | None = None) -> Profile:
     from selection without ever being deleted — and any older ``selection_json``
     that references it still resolves against the JSON structure.
     """
-    path = json_path or _JSON_PATH
+    from src.config import older_style
+    from src.resume_style import profile_json
+
+    older = json_path is None and older_style()
+    path = json_path or (profile_json() if older else _JSON_PATH)
     if not path.exists():
         raise MasterProfileError(
             f"{path.name} not found — run `python -m src.cli.reparse` first"
         )
     profile = MasterProfile.model_validate(json.loads(path.read_text()))
 
-    bullet_rows, alias_rows = _active_rows(session)
+    bullet_rows, alias_rows = _older_rows(session, profile, path) if older else _active_rows(session)
     rows: dict[str, MasterBullets] = {}
     skills: list[SkillCand] = []
     for b in bullet_rows:

@@ -1112,6 +1112,32 @@ target_jobs:
   data_share: 0.15     # ... and this share of all
   cloud_skills: 8      # or this many data, DevOps and cloud skills ...
   cloud_share: 0.4     # ... and this share
+  # Close enough to apply to, with the older résumé style (operator, 2026-12-27); asked after the above.
+  near:
+    titles: ['\bfull[ -]?stack\b']   # always
+    named_skills: 3    # a DevOps / AI / Python title whose advert names at least this many data or cloud skills
+    data_skills: 3
+    data_share: 0.1
+    cloud_skills: 8    # and Python
+    cloud_share: 0.25
+
+# ---------------------------------------------------------------------------
+# The older résumé style (#435; operator, 2026-12-27): every matched job that is not on target gets the page and the
+# bullets from before the 2026-12-22 redesign, built in its own process with these settings over the ones above.
+# Its profile (master_profile_older.json) and template are personal: moved with `python -m src.cli.assets push`.
+# ---------------------------------------------------------------------------
+older_style:
+  enabled: true
+  config:
+    selection:
+      max_entries: 6
+      grouped_lines: {max_lines: 4, lead_entries: 2}
+      bullets: {position_caps: []}
+      summary: {enabled: false}
+    builder: {template_path: "resumes/templates/headless_v1.docx"}
+    endpoint:
+      template_path: "resumes/templates/headless_v1.docx"
+      render: {layout: single, bold_jd_keywords: true}
 
 # ---------------------------------------------------------------------------
 # LinkedIn Easy Apply bot (src/autoapply). Runs only while the laptop is on:
