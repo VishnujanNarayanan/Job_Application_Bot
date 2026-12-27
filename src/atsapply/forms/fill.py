@@ -121,7 +121,7 @@ class Form:
             return False
         same = [x for x in boxes if x["frame"] == b["frame"] and norm(x["question"]) == norm(b["question"])]
         over = [self.p.js(x["frame"], "(S, i) => S.above(i)", x["id"]) or "" for x in same]
-        other = r"employ|compan|organi[sz]ation|school|universit|college|educat|experience|work history|referen|referr|referee|emergency|relative|spouse|partner|parent|guardian|manager|supervisor|friend|family|next of kin"
+        other = r"\b(employ|compan|organi[sz]ation|school|universit|college|educat|experience|work history|referen|referr|referee|emergency|relative|spouse|partner|parent|guardian|manager|supervisor|friend|family|next of kin)"
         return not any(re.search(other, t, re.I) for t in over)
 
     # -- the boxes of a page

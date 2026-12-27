@@ -609,11 +609,12 @@ class Hand:
     def calendar(self, b, y: int, m: int, d: int) -> None:
         f = b["frame"]
         c = self.p.js(f, "S => S.calendar()")
-        if c and c["y"] and abs(y - c["y"]) > 1 and not c["year"] and not c["nextYear"]:
+        if c and c["y"] and abs(y - c["y"]) > 1 and not c["year"] and not c["nextYear"] and not c.get("yearBox"):
             self.leap(b, y, m)
             if not self.p.js(f, "S => S.calendar()"):  # stuck among years or months: from the start, month by month
                 self.shut(self.again(b))
                 self.open(b)
+        typed = False
         for _ in range(420):
             c = self.p.js(f, "S => S.calendar()")
             if not c or not c["y"] or not c["m"]:
@@ -632,6 +633,11 @@ class Hand:
                 return
             if c["year"] and y != c["y"] and y in c["year"]["at"]:
                 self.p.handle(f, c["year"]["id"]).select_option(index=c["year"]["at"].index(y))
+            elif c.get("yearBox") and y != c["y"] and not typed:
+                typed = True  # once: some let nobody go past a certain year
+                self.p.click(f, c["yearBox"])
+                self.p.clear()
+                self.p.page.keyboard.type(str(y), delay=30)
             elif c["month"] and y == c["y"] and m in c["month"]["at"]:
                 self.p.handle(f, c["month"]["id"]).select_option(index=c["month"]["at"].index(m))
             else:

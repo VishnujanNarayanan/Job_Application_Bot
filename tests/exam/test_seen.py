@@ -461,11 +461,35 @@ def test_a_tick_that_lies_unseen_on_its_label(page):
     f.close()
 
 
-@pytest.mark.parametrize("head,second", [("My information", "Kochi"), ("Emergency contact", ""), ("Previous employer", "")])
+@pytest.mark.parametrize("head,second", [("My information", "Kochi"), ("Emergency contact", ""), ("Previous employer", ""), ("Preferred name", "Kochi")])
 def test_the_same_question_twice_is_answered_twice_only_for_the_person(page, head, second):
     from src.atsapply.forms.fill import Form
     page.set_content(f"<!doctype html><form><h2>Contact information</h2><label>City <input id=a></label><h2>{head}</h2><label>City <input id=b></label></form>")
     f = Form(page, lambda *a: "Kochi")
     f.page()
     assert page.evaluate("b.value") == second and page.evaluate("a.value") == ("Kochi" if second else "")
+    f.close()
+
+
+def test_an_announcement_while_one_types_is_no_list(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><form><label>First name <input id=c></label></form><div id=a style='display:none;position:fixed;right:20px;bottom:20px;width:260px'><div style='cursor:pointer'>Just announced</div><div style='cursor:pointer'>Book an appointment</div><div style='cursor:pointer'>Better together</div></div><script>c.oninput = () => a.style.display = 'block';</script>""")
+    f = Form(page, lambda *a: "Asha")
+    f.page()
+    assert page.evaluate("c.value") == "Asha" and f.rows[0]["filled"] and f.rows[0]["kind"] == "text"
+    f.close()
+
+
+@pytest.mark.parametrize("open_", [False, True])
+def test_a_calendar_with_a_year_to_type(page, open_):
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><form><label>Date of birth <input id=c readonly></label></form><div id=p style='display:none;position:absolute;top:60px'><select id=s></select><input id=u type=number><div id=g></div></div><script>
+let m = 11, y = 2026; const N = ['January','February','March','April','May','June','July','August','September','October','November','December']; s.innerHTML = N.map(x => `<option>${x}</option>`).join('');
+const draw = () => { s.selectedIndex = m; u.value = y; const k = new Date(y, m + 1, 0).getDate(); let t = '<table><tr>'; for (let d = 1; d <= k; d++) t += `<td role=button onclick="c.value='${m + 1}/${d}/${y}';p.style.display='none'">${d}</td>` + (d % 7 ? '' : '</tr><tr>'); g.innerHTML = t + '</tr></table>'; };
+s.onchange = () => { m = s.selectedIndex; draw(); }; u.onkeyup = () => { if (u.value.length == 4) { y = +u.value; draw(); } }; c.onclick = () => { draw(); p.style.display = 'block'; };</script>""")
+    if open_:
+        page.evaluate("c.onfocus = c.onclick; c.focus()")
+    f = Form(page, lambda *a: "2000-05-09" if "birth" in a[0] else None)
+    f.page()
+    assert page.evaluate("c.value") == "5/9/2000" and f.rows[0]["filled"]
     f.close()
