@@ -2924,8 +2924,6 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
              "type": d.get("type") or "", "section": d.get("section") or "",
              "company": job.get("company"), "jobs": [job["job_id"]]}
         k = drafts.kind(q)
-        if k == "essay":
-            continue  # the operator's own words (bullets)
         if d.get("doubt") and d.get("answer") not in (None, "", []):
             done.append(d)
             log.info("atsapply_doubt_kept", job_id=job["job_id"], question=question[:120], answer=str(d["answer"])[:80])
