@@ -43,4 +43,20 @@ DATES = {
     "litepicker": _lib([], ["litepicker@2.0.12/dist/litepicker.js"], INP, "new Litepicker({element:document.getElementById('s')})"),
 }
 #: Built on these; every other one is unseen until the filler is done.
-BUILT_ON = {"select2", "react-select", "own divs, no roles", "flatpickr", "react-datepicker"}
+BUILT_ON = set(LISTS) | set(DATES)
+AC = "https://esm.sh/antd@5.20.0?bundle-deps&deps=react@18.3.1,react-dom@18.3.1"
+VUE = "<form style='padding:20px'><div><p>QQ</p><div id=r></div></div></form>"
+LISTS |= {
+    "antd": _react(f"import {{Select}} from '{AC}'", f"h(Select,{{options:{OL},style:{{width:300}},placeholder:'Select'}})"),
+    "element-plus": _lib(["element-plus@2.8.0/dist/index.css"], ["vue@3.4.38/dist/vue.global.prod.js", "element-plus@2.8.0/dist/index.full.min.js"], "<div><p>QQ</p><div id=r></div></div>", f"Vue.createApp({{data:()=>({{v:'',o:{OL}}}),template:'<el-select v-model=\"v\" style=\"width:300px\"><el-option v-for=\"x in o\" :key=\"x.value\" :label=\"x.label\" :value=\"x.value\"/></el-select>'}}).use(ElementPlus).mount('#r')"),
+    "selectize": _lib(["@selectize/selectize@0.15.2/dist/css/selectize.default.css"], [JQ, "@selectize/selectize@0.15.2/dist/js/selectize.min.js"], SEL, "$('#s').selectize()"),
+    "nice-select2": _lib(["nice-select2@2.2.0/dist/css/nice-select2.css"], ["nice-select2@2.2.0/dist/js/nice-select2.js"], SEL, "NiceSelect.bind(document.getElementById('s'))"),
+    "bootstrap-select": _lib(["bootstrap@4.6.2/dist/css/bootstrap.min.css", "bootstrap-select@1.13.18/dist/css/bootstrap-select.min.css"], [JQ, "bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js", "bootstrap-select@1.13.18/dist/js/bootstrap-select.min.js"], SEL, "$('#s').selectpicker()"),
+    "vue-multiselect": _lib(["vue-multiselect@3.0.0/dist/vue-multiselect.css"], ["vue@3.4.38/dist/vue.global.prod.js", "vue-multiselect@3.0.0/dist/vue-multiselect.umd.min.js"], "<div><p>QQ</p><div id=r></div></div>", f"const V=window['vue-multiselect'];Vue.createApp({{components:{{M:V.default||V}},data:()=>({{v:null,o:{OL}}}),template:'<M v-model=\"v\" :options=\"o\" label=\"label\" track-by=\"value\"/>'}}).mount('#r')"),
+}
+DATES |= {
+    "antd-date": _react(f"import {{DatePicker}} from '{AC}'", "h(DatePicker)"),
+    "element-plus-date": _lib(["element-plus@2.8.0/dist/index.css"], ["vue@3.4.38/dist/vue.global.prod.js", "element-plus@2.8.0/dist/index.full.min.js"], "<div><p>QQ</p><div id=r></div></div>", "Vue.createApp({data:()=>({v:''}),template:'<el-date-picker v-model=\"v\" type=\"date\"/>'}).use(ElementPlus).mount('#r')"),
+    "tempus-dominus": _lib(["@eonasdan/tempus-dominus@6.9.4/dist/css/tempus-dominus.min.css"], ["@popperjs/core@2.11.8/dist/umd/popper.min.js", "@eonasdan/tempus-dominus@6.9.4/dist/js/tempus-dominus.min.js"], INP, "new tempusDominus.TempusDominus(document.getElementById('s'),{display:{components:{clock:false}}})"),
+}
+BUILT_ON -= {"antd", "antd-date"}

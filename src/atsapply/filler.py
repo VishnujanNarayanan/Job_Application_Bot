@@ -19,7 +19,10 @@ log = structlog.get_logger(__name__)
 _JS = r"""(() => { if (window.__jf) return; const J = window.__jf = {}; let seen = new WeakSet(), marks = 0; const asked = {};
 const all = (r = document, out = []) => { for (const e of r.querySelectorAll('*')) { out.push(e); if (e.shadowRoot) all(e.shadowRoot, out); } return out; };
 const up = (e) => e.parentElement || (e.getRootNode().host || null);
-const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 1 && b.height > 1 && (!e.checkVisibility || e.checkVisibility({opacityProperty: true, visibilityProperty: true})); };
+let cut = new Map();
+// Hidden by being cut away, itself or by what holds it: there for the page's program, not for the eye.
+const clipped = (e) => { if (!e) return false; if (!cut.has(e)) { const s = getComputedStyle(e); cut.set(e, (s.clip !== 'auto' && /^rect\((0(px)?|1px)[, ]+(0(px)?|1px)[, ]+(0(px)?|1px)[, ]+(0(px)?|1px)\)$/.test(s.clip) && s.position !== 'static') || /^inset\((50|100)%/.test(s.clipPath) || clipped(up(e))); } return cut.get(e); };
+const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 1 && b.height > 1 && (!e.checkVisibility || e.checkVisibility({opacityProperty: true, visibilityProperty: true})) && !clipped(e); };
 const tx = (e) => ((e && (e.innerText ?? e.textContent)) || '').replace(/\s+/g, ' ').trim();
 const mark = (e) => { if (!e.hasAttribute('data-jf')) e.setAttribute('data-jf', String(++marks)); return e.getAttribute('data-jf'); };
 const byIds = (e, a) => (e.getAttribute(a) || '').split(/\s+/).filter(Boolean).map((i) => { const x = e.getRootNode().getElementById ? e.getRootNode().getElementById(i) : null; return x && x !== e && !x.contains(e) && !e.contains(x) ? tx(x) : ''; }).filter(Boolean).join(' ');
@@ -27,10 +30,12 @@ const NAT = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not(
 const ROLE = '[role=combobox],[role=radio],[role=checkbox],[role=switch],[role=textbox],[role=spinbutton],[role=listbox],[contenteditable=true],[aria-haspopup]:not(a)';
 const ASK = /^(-+ ?)?(please )?(select|choose|pick|search|type|start typing)\b|^-+$|^\W*(dd|mm|yyyy)\b/i;
 // A box's own "Select..." is no question.
-const HINT = /^\W*((please )?(select|choose|pick|search|type)( (one|an?|your|the|from|here|to|option|item|value|date|answer|list|search))*|dd\W*mm\W*yyyy|mm\W*dd\W*yyyy|yyyy\W*mm\W*dd)?\W*$/i;
+const HINT = /^\W*((please )?(select|choose|pick|search|type)( (one|an?|your|the|from|here|to|option|item|value|date|answer|list|search))*|dd\W*mm\W*yyyy|mm\W*dd\W*yyyy|yyyy\W*mm\W*dd|combo ?box|drop ?down|list ?box|(open|toggle)( menu)?|(date|calendar)( ?picker)?)?\W*$/i;
 const FURN = 'nav,header,footer,[role=navigation],[role=banner],[role=contentinfo],[role=dialog][aria-label*=cookie i]';
 const isBox = (e) => { if (e.matches(NAT) || e.matches(ROLE)) return true;
-  if (e.matches('a,label,option,li,form,body') || !tx(e) || tx(e).length > 80) return false;
+  if (e.matches('label,option,li,form,body')) return false;
+  if (e.tabIndex >= 0 && !e.matches('a[href],button') && [...e.querySelectorAll('select,input')].some((x) => !choice(x) && x.type !== 'file') && ![...e.querySelectorAll(NAT + ',' + ROLE)].some((x) => vis(x) && x.tagName !== 'SELECT')) return true;
+  if (!tx(e) || tx(e).length > 80) return false;
   const own = e.tabIndex >= 0 || (getComputedStyle(e).cursor === 'pointer' && up(e) && getComputedStyle(up(e)).cursor !== 'pointer');
   return own && ASK.test(tx(e)); };
 const choice = (e) => ['radio', 'checkbox'].includes(e.type) || ['radio', 'checkbox', 'switch'].includes(e.getAttribute('role'));
@@ -40,7 +45,7 @@ const aboves = (e, stop) => { for (let n = e, i = 0; n && i < 7; n = up(n), i++)
     if (p.matches('script,style')) continue; if ([...p.querySelectorAll(NAT + ',' + ROLE)].some((x) => vis(x)) || (p.matches(NAT) && vis(p))) return ''; const t = tx(p); if (t && !HINT.test(t)) return t.slice(0, 600); }
     const own = up(n) && [...up(n).childNodes].filter((c) => c.nodeType === 3 && (c.compareDocumentPosition(n) & 4)).map((c) => c.textContent).join(' ').replace(/\s+/g, ' ').trim(); if (own && !HINT.test(own)) return own.slice(0, 600); if (stop && n === stop) break; } return ''; };
 const hiddenTwin = (e) => { for (let n = e, i = 0; n && i < 4; n = up(n), i++) for (const s of [n.previousElementSibling, n.nextElementSibling, ...n.querySelectorAll('select,input')]) if (s && s !== e && s.matches('select,input') && !vis(s) && s.labels && s.labels.length) return tx(s.labels[0]); return ''; };
-const labelled = (e) => byIds(e, 'aria-labelledby') || (e.labels && e.labels.length ? [...e.labels].map(tx).filter(Boolean).join(' ') : '') || (e.getAttribute('aria-label') || '').trim();
+const labelled = (e) => [byIds(e, 'aria-labelledby'), e.labels && e.labels.length ? [...e.labels].map(tx).filter(Boolean).join(' ') : '', (e.getAttribute('aria-label') || '').trim()].find((s) => s && !HINT.test(s)) || '';
 const groupOf = (e) => { for (let n = up(e), i = 0; n && i < 8; n = up(n), i++) if (n.matches('fieldset,[role=radiogroup],[role=group]')) return n;
   const same = (x) => x.name && x.name === e.name && x.type === e.type; let n = e; if (e.name) while (up(n) && !(all(n).filter(same).length > 1 && all(n).filter(same).length === all(document).filter(same).length)) n = up(n);
   if (n !== e && up(n)) return n; for (n = up(e); n && n !== document.body; n = up(n)) if (all(n).filter((x) => x !== e && choice(x) && (x.type || x.getAttribute('role')) === (e.type || e.getAttribute('role'))).length) return n; return up(e); };
@@ -48,7 +53,7 @@ const groupName = (g) => { const l = g.querySelector(':scope > legend'); return 
 const optText = (e) => { const l = labelled(e) || tx(e); if (l) return l; const n = e.nextSibling; return ((n && n.textContent) || '').replace(/\s+/g, ' ').trim() || tx(up(e)); };
 const trap = (e) => e.tabIndex < 0 && e.getAttribute('aria-hidden') === 'true' && !choice(e) || (() => { const b = e.getBoundingClientRect(); return b.right < 0 || b.bottom + scrollY < 0; })();
 const region = (e) => { let n = e; for (let i = 0; i < 4 && up(n); i++) { const p = up(n); if (p.matches('form,body,fieldset') || [...p.querySelectorAll(NAT + ',' + ROLE)].some((x) => x !== e && !e.contains(x) && !x.contains(e) && vis(x) && !n.contains(x)) || [...p.children].some((c) => c !== n && c.matches('label,legend') && vis(c)) || (asked[e.getAttribute('data-jf')] && tx(p).includes(asked[e.getAttribute('data-jf')]) && !tx(n).includes(asked[e.getAttribute('data-jf')]))) break; n = p; } return n; };
-J.read = () => { const out = [], groups = new Map(), took = [];
+J.read = () => { cut = new Map(); const out = [], groups = new Map(), took = [];
   for (const e of all()) { if (!isBox(e) || e.disabled || e.getAttribute('aria-disabled') === 'true' || e.closest(FURN)) continue; const s = seenAs(e); if (!s || trap(e)) continue;
     if (took.some((t) => t.contains(e)) && !choice(e)) continue;
     if (choice(e)) { const g = groupOf(e); if (!groups.has(g)) { const o = {id: mark(g), kind: 'choice', els: [], options: [], checked: []}; groups.set(g, o); out.push([g, o]); }
@@ -63,15 +68,15 @@ const get = J.get = (id) => all().find((e) => e.getAttribute('data-jf') === id) 
 J.shown = (id) => { const e = get(id); if (!e) return ''; if (e.tagName === 'SELECT') return [...e.selectedOptions].map(tx).join('; ');
   const r = region(e), val = 'value' in e && e.tagName !== 'BUTTON' ? e.value || '' : '', said = r.cloneNode ? [...all(r)].filter((x) => vis(x) && !x.children.length && !x.closest('[role=option],[role=listbox],label')).map(tx) : [];
   if (!all(r).length) said.push(tx(r)); return [val, ...said].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(); };
-J.remember = () => { seen = new WeakSet(all().filter(vis)); };
+J.remember = () => { cut = new Map(); seen = new WeakSet(all().filter(vis)); };
 const MON = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
-J.fresh = (id) => { const box = id && get(id), own = box && region(box);
-  const f = all().filter((e) => !seen.has(e) && vis(e) && !(box && box.contains(e))); if (!f.length) return {kind: 'none', n: 0};
+J.fresh = (id) => { cut = new Map(); const box = id && get(id), own = box && region(box);
+  const f = all().filter((e) => !seen.has(e) && vis(e) && e !== box); if (!f.length) return {kind: 'none', n: 0};
   const set = new Set(f), leaf = f.filter((e) => ![...e.children].some((c) => set.has(c) && tx(c)));
   const days = leaf.filter((e) => /^\d{1,2}$/.test(tx(e))), nums = new Set(days.map((e) => +tx(e)));
   if (days.length >= 28 && Array.from({length: 28}, (_, i) => i + 1).every((d) => nums.has(d))) { let pop = days[0]; while (up(pop) && !days.every((d) => pop.contains(d))) pop = up(pop);
     for (let i = 0; i < 4 && up(pop) && !J.month(pop) && up(pop) !== document.body; i++) pop = up(pop);
-    while (up(pop) && set.has(up(pop)) && !(box && up(pop).contains(box))) pop = up(pop);  // its arrows can lie beside the month
+    while (up(pop) && set.has(up(pop)) && up(pop) !== box && !(box && up(pop).contains(box))) pop = up(pop);  // its arrows can lie beside the month
     if (J.month(pop)) return {kind: 'calendar', id: mark(pop), n: days.length}; }
   let items = f.filter((e) => e.matches('[role=option],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=treeitem],option') && tx(e));
   if (!items.length) { const by = new Map(); for (const e of f) { const p = up(e), t = tx(e); if (!p || !t || t.length > 200) continue; if (!by.has(p)) by.set(p, []); by.get(p).push(e); }
@@ -80,8 +85,8 @@ J.fresh = (id) => { const box = id && get(id), own = box && region(box);
 J.month = (pop) => { const parts = [...all(pop)].filter((e) => vis(e) || e.tagName === 'OPTION'), said = []; for (const e of all(pop)) { if (e.tagName === 'SELECT' && vis(e)) said.push(tx(e.selectedOptions[0])); else if (e.tagName === 'INPUT' && vis(e)) said.push(e.value); else if (vis(e) && !e.closest('select')) for (const c of e.childNodes) if (c.nodeType === 3) said.push(c.textContent); }
   const t = said.join(' ').replace(/\s+/g, ' '), m = t.match(new RegExp('\\b(' + MON + ')[a-z]*\\b', 'i')), y = t.match(/\b(19|20)\d\d\b/); return m && y ? [+y[0], MON.split('|').indexOf(m[1].toLowerCase()) + 1] : null; };
 J.monthOf = (id) => { const p = get(id); return p ? J.month(p) : null; };
-J.steps = (id) => { const p = get(id); return p ? all(p).filter((e) => vis(e) && (e.matches('button,a,[role=button],[tabindex]') || getComputedStyle(e).cursor === 'pointer') && !/^\d+$/.test(tx(e)) && !/today|clear|now|^ok$|apply|cancel/i.test(tx(e))
-  && !all(e).some((c) => /^\d{1,2}$/.test(tx(c)))).filter((e, i, l) => !l.some((o) => o !== e && o.contains(e))).map(mark) : []; };
+J.steps = (id) => { cut = new Map(); const n = {}, p = get(id); return p ? all(p).filter((e) => vis(e) && !e.matches('select,input') && (e.matches('button,a,[role=button],[tabindex]') || getComputedStyle(e).cursor === 'pointer') && !/^\d+$/.test(tx(e)) && !/today|clear|now|^ok$|apply|cancel/i.test(tx(e)) && !new RegExp('\\b(' + MON + ')[a-z]*\\W+(19|20)\\d\\d', 'i').test(tx(e))
+  && !all(e).some((c) => /^\d{1,2}$/.test(tx(c)))).filter((e, i, l) => !l.some((o) => o !== e && o.contains(e))).map((e) => { const s = [e.tagName, e.getAttribute('class'), e.getAttribute('aria-label') || e.title || tx(e)].join('|'); n[s] = (n[s] || 0) + 1; return {id: mark(e), sig: s + '|' + n[s]}; }) : []; };
 J.selects = (id) => { const p = get(id); return p ? all(p).filter((e) => e.tagName === 'SELECT' && vis(e)).map((e) => ({id: mark(e), options: [...e.options].map(tx)})) : []; };
 J.day = (id, d) => { const p = get(id); if (!p) return null; const set = all(p).filter((e) => vis(e) && /^\d{1,2}$/.test(tx(e)) && ![...e.children].some((c) => tx(c) === tx(e))); let on = false;
   for (const e of set) { const n = +tx(e); if (n === 1) { if (on) break; on = true; } if (on && n === d) return mark(e); } return null; };
@@ -114,7 +119,7 @@ def _press(page, mark: str) -> None:
         el.scroll_into_view_if_needed(timeout=1500)
         el.click(timeout=2000)
     except Exception:  # noqa: BLE001 - something of the widget's own lies over it: pressed where it is drawn
-        box = el.bounding_box()
+        box = el.bounding_box(timeout=1000) if el.count() else None
         if box:
             page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
 
@@ -228,52 +233,65 @@ def _order(page, mark: str) -> str | None:
 
 
 def _calendar(page, mark: str, pop: str, d: date) -> bool:
-    """To the month by the calendar's own controls (which way each one moves is tried, not known), then the day."""
+    """To the month by the calendar's own controls (which way each one moves is tried, not known), then
+    the day. Many draw themselves anew at every press, so a control is known by its looks, not its mark."""
     want = d.year * 12 + d.month - 1
 
+    def here() -> str:
+        if not _js(page, "([p]) => !!window.__jf.get(p)", pop):
+            got = _js(page, "([m]) => window.__jf.fresh(m)", mark)
+            return got["id"] if got["kind"] == "calendar" else pop
+        return pop
+
     def at():
-        m = _js(page, "([p]) => window.__jf.monthOf(p)", pop)
+        m = _js(page, "([p]) => window.__jf.monthOf(p)", here())
         return m[0] * 12 + m[1] - 1 if m else None
 
-    for s in _js(page, "([p]) => window.__jf.selects(p)", pop):
-        names = [norm(o) for o in s["options"]]
+    def steps():
+        return _js(page, "([p]) => window.__jf.steps(p)", here())
+
+    def press(sig: str, was) -> int | None:
+        there = next((s["id"] for s in steps() if s["sig"] == sig), None)
+        if there is None:
+            return was
+        _press(page, there)
+        for _ in range(12):
+            if at() != was:
+                break
+            time.sleep(0.05)
+        return at()
+
+    for n in range(len(_js(page, "([p]) => window.__jf.selects(p)", here()))):
+        lists = _js(page, "([p]) => window.__jf.selects(p)", here())
+        names = [norm(o) for o in lists[n]["options"]] if n < len(lists) else []
         if str(d.year) in names:
-            _at(page, s["id"]).select_option(index=names.index(str(d.year)))
+            _at(page, lists[n]["id"]).select_option(index=names.index(str(d.year)), timeout=2000)
         elif len(names) == 12:
-            _at(page, s["id"]).select_option(index=d.month - 1)
+            _at(page, lists[n]["id"]).select_option(index=d.month - 1, timeout=2000)
         time.sleep(0.2)
     moves: dict[str, int] = {}
+    tried: set[str] = set()
     now = at()
-    if now is not None and now != want:
-        for b in _js(page, "([p]) => window.__jf.steps(p)", pop)[:8]:
-            before = at()
-            _press(page, b)
-            time.sleep(0.35)
-            after = at()
-            if before is None or after is None:
-                break
-            if after != before:
-                moves[b] = after - before
-            if {1, -1} <= set(moves.values()) and (abs(want - after) < 24 or 12 in moves.values()):
-                break
+    while now is not None and now != want and len(tried) < 12:  # pointing at one can reveal others
+        sig = next((s["sig"] for s in steps() if s["sig"] not in tried), None)
+        if sig is None:
+            break
+        tried.add(sig)
+        after = press(sig, now)
+        if after is not None and after != now:
+            moves[sig] = after - now
+        now = after
     for _ in range(400):
         now = at()
         if now is None or now == want:
             break
-        fit = [b for b, n in moves.items() if n * (want - now) > 0 and abs(n) <= abs(want - now)]
-        if not fit:
-            break
-        _press(page, max(fit, key=lambda b: abs(moves[b])))
-        for _ in range(12):
-            time.sleep(0.05)
-            if at() != now:
-                break
-        else:
+        fit = [s for s, by in moves.items() if by * (want - now) > 0 and abs(by) <= abs(want - now)]
+        if not fit or press(max(fit, key=lambda s: abs(moves[s])), now) == now:
             break
     if at() != want:
         return False
     time.sleep(0.3)  # a month that slides in
-    cell = _js(page, "([p, n]) => window.__jf.day(p, n)", pop, d.day)
+    cell = _js(page, "([p, n]) => window.__jf.day(p, n)", here(), d.day)
     if cell is None:
         return False
     _press(page, cell)
