@@ -388,7 +388,7 @@ class Hand:
     def same_text(self, b, held: str, want: str) -> bool:
         if b["input"] in ("tel", "number") or re.fullmatch(r"[\d\s().+,-]{6,}", want):
             h, w = re.sub(r"[^\d.]", "", held), re.sub(r"[^\d.]", "", want)
-            if b["input"] == "tel" and len(h) != len(w) and min(len(h), len(w)) >= 7:
+            if (b["input"] == "tel" or want.strip().startswith("+")) and len(h) != len(w) and min(len(h), len(w)) >= 7:
                 long, short = (held, w) if len(h) > len(w) else (want, h)  # one of them has the country's code in front
                 return long.strip().startswith("+") and re.sub(r"\D", "", long).endswith(short) and abs(len(h) - len(w)) <= 3
             return bool(h) and h.lstrip("0") == w.lstrip("0")
@@ -651,16 +651,18 @@ class Hand:
         self.p.handle(f, b["id"]).set_input_files(path)
         self.p.nap(150)
         self.p.quiet(15000)
-        asked = False
+        for _ in range(8):  # some ask for a yes to the privacy notice first, in a window over the form
+            if yes := self.p.js(f, "S => S.consent()"):
+                self.p.click(f, yes)
+                self.p.nap(300)
+                self.p.quiet(15000)
+                break
+            self.p.nap(150)
         name, stem = Path(path).name, Path(path).stem[:14]  # a long name is shown cut short
         for _ in range(10):
             now = self.facts(b) or {}
             if name in (now.get("files") or []) or self.p.js(f, "(S, n) => S.says(n)", stem if len(stem) > 9 else name):
                 return
-            if not asked and (yes := self.p.js(f, "S => S.consent()")):  # the upload waits for a yes to the privacy notice
-                asked = True
-                self.p.click(f, yes)
-                self.p.quiet(15000)
             self.p.nap(300)
         raise No("unknown")
 

@@ -36,12 +36,19 @@ SEEN = {
 
 
 @pytest.fixture(scope="module")
-def page():
+def browser_():
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         b = launch(p)
-        yield b.new_page()
+        yield b
         b.close()
+
+
+@pytest.fixture
+def page(browser_):
+    g = browser_.new_page()  # its own for each test: names one page gives stay in its window
+    yield g
+    g.close()
 
 
 @pytest.mark.parametrize("name", SEEN)
@@ -252,3 +259,31 @@ def test_a_box_that_takes_the_name_of_its_answer_is_not_asked_again(page):
     f.page()
     assert set(asked) == {"Country"} and [(r["question"], r["filled"]) for r in f.rows] == [("Country", True)]
     f.close()
+
+
+def test_a_tick_that_lies_under_its_own_label(page):
+    from src.atsapply.forms.fill import Form
+    row = "<span style='position:relative;display:inline-block;width:200px;height:50px'><input type=%s name=%s id=%s style='position:absolute;inset:0;width:200px;height:50px;margin:0'><label for=%s style='position:absolute;inset:0;background:#fff'>%s</label></span>"
+    page.set_content("<!doctype html><form><fieldset><legend>Are you 18?</legend>" + row % ("radio", "a", "y", "y", "Yes") + row % ("radio", "a", "n", "n", "No") + "</fieldset><p>" + row % ("checkbox", "t", "t", "t", "I agree to the <a href='/terms'>terms</a>") + "</p></form>")
+    f = Form(page, lambda q, k, *a: "No" if "18" in q else True)
+    f.page()
+    assert page.evaluate("[y.checked, n.checked, t.checked]") == [False, True, True] and all(r["filled"] for r in f.rows)
+    f.close()
+
+
+def test_the_privacy_window_that_comes_after_the_name_is_shown(page, tmp_path):
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content("""<!doctype html><form><label>Resume <input type=file id=f></label><p id=n></p><label>City <input id=c></label></form><script>
+f.onchange = () => { n.textContent = f.files[0].name; setTimeout(() => { const d = document.createElement('div'); d.setAttribute('role', 'dialog'); d.style = 'position:fixed;inset:0;background:#fff'; d.innerHTML = '<p>Please confirm you agree to the Privacy Policy.</p><button>Cancel</button><button>Confirm</button>'; document.body.append(d); d.lastChild.onclick = () => d.remove(); }, 500); };</script>""")
+    f = Form(page, lambda *a: "Kochi", upload=str(cv))
+    f.page()
+    assert not page.query_selector("[role=dialog]") and page.evaluate("c.value") == "Kochi" and all(r["filled"] for r in f.rows)
+    f.close()
+
+
+def test_a_number_that_lost_its_countrys_code_in_a_plain_line(page):
+    from src.atsapply.forms.act import Hand
+    h = Hand.__new__(Hand)
+    assert h.same_text({"input": "text"}, "9876543210", "+919876543210") and not h.same_text({"input": "text"}, "9876543211", "+919876543210")

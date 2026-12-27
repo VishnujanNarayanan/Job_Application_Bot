@@ -167,6 +167,8 @@ class Page:
         except Exception:  # noqa: BLE001 - it moves, or it went
             pass
         at = self.js(frame, "(S, i) => S.point(i)", i)
+        if not at and (over := self.js(frame, "(S, i) => S.over(i)", i)):
+            e, at = self.handle(frame, over), self.js(frame, "(S, i) => S.point(i)", over)
         try:
             e.click(position=at, timeout=2500) if at else e.click(timeout=1500)
             return True
