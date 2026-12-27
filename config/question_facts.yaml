@@ -1,0 +1,114 @@
+# What an application form can ask about the applicant (#443). The AI picks one of these for a question; code then
+# answers it from the saved facts. `yes`: a statement; the question's own Yes means it (or its opposite).
+# `value`: something written out or picked from a list. `special`: answered by its own rule, not by a fact.
+"yes":
+  citizenship: is a citizen or national of the named place, or holds its passport
+  lives_in: lives in or is located in the named place now
+  permanent_resident: is a permanent resident of the named place
+  work_right: may legally work in the named place (the job's country when none is named)
+  sponsorship: needs a visa or sponsorship to work, now or later
+  past_visa: has held a work visa before
+  sanctioned_places: is located in, a citizen of or resident in a sanctioned place (Cuba, Iran, North Korea, Syria, Crimea ...)
+  willing_to_relocate: is willing to relocate or to work at the job's location
+  hybrid_office: is willing to work from the office, some or all days
+  remote_ok: is willing to work remotely, and has the place and equipment for it
+  shifts: is willing to work the named shift, hours or on-call duty
+  travel: is willing to travel within the country for work
+  travel_abroad: is willing to travel abroad for work
+  start_immediately: can join at once or within the named time
+  notice_buyout: the notice period can be bought out
+  currently_employed: is employed now
+  serving_notice: has already resigned and is serving the notice period now
+  degree_completed: has finished the named degree
+  still_studying: is a student now
+  computer_science_degree: has a degree in computer science, engineering or a related field
+  backlogs_any: has failed subjects still open
+  adult: is at least 18, or at least the named age
+  skill: has experience with, knows or has done the named technology, task or kind of work
+  minimum_qualifications: meets the job's stated requirements
+  employed_here: works or has worked for the company applied to or its group, in any form, or for the named company
+  applied_here: applied to, or was interviewed by, this company before
+  referred: was referred by an employee
+  relatives: has a relative or close relationship with someone at the company, its partners, auditors or competitors
+  government: holds or held a government or public position, or is close to someone who does
+  outside_work: has another job, business, directorship or investment that could conflict
+  non_compete: is bound by a non-compete or other agreement that limits taking the job
+  bond: has a service bond with an employer
+  dismissed: was dismissed or asked to resign
+  criminal_record: has a conviction, a pending case or a regulator's or disciplinary action
+  bankruptcy: has been bankrupt or in financial default
+  background_check: agrees to a background, reference, drug or medical check
+  disability: has a disability
+  medical_history: has a medical condition that matters for the job
+  accommodation: needs an accommodation or adjustment
+  veteran: served in the military, or is a veteran
+  other_offers: has other offers or interviews
+  salary_ok: accepts the named pay, or the pay is negotiable
+  overseas_citizen: is an Overseas Citizen (OCI, PIO) or holds a foreign passport
+  identity_card: holds the named identity document (PAN, Aadhaar, home passport, driving licence)
+  details_match_id: name and details match the identity document
+  licence: holds the named professional licence or certification
+value:
+  first_name: first or given name
+  middle_name: middle name
+  last_name: last or family name
+  full_name: full name, also as a signature
+  preferred_name: preferred name
+  title: Mr, Ms ...
+  email: email address
+  phone: phone number
+  address: street address
+  city: city lived in
+  state: state or region lived in
+  country: country lived in
+  postal_code: postal or PIN code
+  location: city and country lived in
+  date_of_birth: date of birth, or its day, month or year
+  age: age or age band
+  place_of_birth: place of birth
+  nationality: nationality or citizenship, picked or written
+  gender: gender or sex
+  pronouns: pronouns
+  race: race or ethnicity
+  sexual_orientation: sexual orientation, LGBTQ+
+  marital_status: marital status
+  father_name: father's name
+  blood_group: blood group
+  linkedin: LinkedIn address
+  github: GitHub address
+  portfolio: website or portfolio address
+  other_account: another site's account or username
+  current_pay: current pay
+  current_fixed_pay: the fixed part of the current pay
+  current_variable_pay: the variable part of the current pay, bonus or stock
+  expected_pay: expected pay
+  notice_days: notice period
+  start_date: date available to start
+  last_working_day: last working day
+  years_total: years of work experience overall
+  years_skill: years of experience with the named technology or work
+  self_rating: own rating of the named skill
+  current_company: current or last employer
+  current_title: current or last job title
+  employment_dates: start or end of a job
+  reason_for_leaving: reason for leaving a job
+  degree: degree or highest education
+  field_of_study: subject studied
+  university: university or school
+  graduation_date: when the degree was or will be finished
+  marks: marks, percentage or GPA
+  languages: languages, or level in the named language
+  work_mode: preferred work mode
+  preferred_location: preferred place of work
+  how_heard: where the job was found
+  national_id_number: number of the named identity document
+  contact_method: preferred way to be contacted
+special:
+  consent: agreement needed to apply (privacy, terms, true information, data processing)
+  marketing: optional alerts, newsletters, texts, talent pools, following the company's page
+  essay: something to describe or explain in own words, or a message to the employer
+  details_if_yes: details asked only after a Yes (or other answer) to another question
+  is_a_bot: whether a person or an AI is filling in this application
+  option_only: only one choice's text, not a question
+  not_a_question: a heading, a search box, a button or page text
+  other: a real question that none of these fits
