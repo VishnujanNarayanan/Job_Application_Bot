@@ -23,7 +23,7 @@ const EMPTY = /^\W*no (answer|selection)\W*$|^\W*(please )?make a (selection|cho
 const PLAIN = /^\W*(please )?(select|choose|pick|search|type|enter|open|toggle|clear|show|option|value|answer|text|combobox|dropdown|list ?box|input|field)( (an?|the|your|one|here|to search|option|options|answer|value|menu|list|item|flyout))*\W*$/i;
 const NOTE = /^\W*(no (results|options|matches|matching|data|records|items|suggestions|entries)|nothing found|not found|start typing|type (to|at|in|a)|keep typing|(please )?enter .{0,20}(character|letter)|loading|searching|please wait)/i, BUSY = /^\W*(loading|searching|please wait|fetching)/i;
 const LEAVE = /validation purposes|should be left (unchanged|blank|empty)|leave (this|it)?.{0,20}(blank|empty)|do not (fill|enter)|honey ?pot|if you are (a )?human/i;
-const ACT = /^\W*(submit|send|apply|next|back|previous|continue|proceed|save|cancel|close|done|ok|add|remove|delete|edit|upload|attach|browse|drop|sign|log|create|clear|reset|learn|read|show|view|share|search|menu|help|accept all|reject all|deny|print|replace|paste|write|enter manually|dropbox|google drive|from )\b/i;
+const ACT = /^\W*(submit|send|apply|next|back|previous|continue|proceed|save|cancel|close|done|ok|add|remove|delete|edit|upload|attach|browse|drop|sign|log|create|clear|reset|learn|read|show|view|share|search|menu|help|(select|choose) (a |your |the )?(files?|documents?|photos?|images?)|accept all|reject all|deny|print|replace|paste|write|enter manually|dropbox|google drive|from )\b/i;
 
 // ---- the text of a thing, without what stands in its boxes --------------------------------------------------------
 const SKIP = /^(script|style|noscript|template|svg|option|textarea|input|select)$/;
