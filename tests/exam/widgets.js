@@ -132,12 +132,12 @@ function text(c) {
 
 // ---- choices -----------------------------------------------------------------------------------------------
 function choice(c) {
-  const wrap = h('div', {class: 'w'}), multi = c.kind === 'checks', one = ['consent', 'switch', 'consent-hidden'].includes(c.kind); let held = one ? !!c.start : multi ? [...(c.start || [])] : c.start || ''; const el = {}; let els = [];
+  const wrap = h('div', {class: 'w'}), multi = c.kind === 'checks', one = ['consent', 'switch', 'consent-hidden', 'consent-plain'].includes(c.kind); let held = one ? !!c.start : multi ? [...(c.start || [])] : c.start || ''; const el = {}; let els = [];
   const paint = () => { for (const x of c.options || []) { const on = multi ? held.includes(x) : held === x; const e = el[x]; if (e.localName === 'input') e.checked = on; else { if (e.getAttribute('role')) e.setAttribute('aria-checked', on); if (e.localName === 'button') e.setAttribute('aria-pressed', on); e.classList.toggle('on', on); } } };
   if (one) {
     const link = h('a', {href: '/terms', target: '_blank'}, 'terms'); link.onclick = e => { e.preventDefault(); log.left = (log.left || 0) + 1; };
     if (c.kind === 'switch') { const e = h('button', {type: 'button', role: 'switch', 'aria-checked': String(held), id: nid(), class: 'sw'}); e.onclick = () => { held = !held; e.setAttribute('aria-checked', held); }; wrap.append(h('label', {for: e.id}, c.q), e); el.on = e; }
-    else { const e = h('input', {type: 'checkbox', name: c.name, id: nid(), class: c.kind === 'consent-hidden' ? 'gone' : null, required: c.req}); e.checked = held; e.onchange = () => held = e.checked; wrap.append(e, h('label', {for: e.id, class: 'tick'}, c.q + ' ', link, c.req ? ' *' : '')); el.on = c.kind === 'consent-hidden' ? wrap.lastChild : e; }
+    else { const e = h('input', {type: 'checkbox', name: c.name, id: nid(), class: c.kind === 'consent-hidden' ? 'gone' : null, required: c.req}); e.checked = held; e.onchange = () => held = e.checked; wrap.append(e, h('label', {for: e.id, class: 'tick'}, c.q + ' ', ...(c.kind === 'consent-plain' ? [] : [link]), c.req ? ' *' : '')); el.on = c.kind === 'consent-hidden' ? wrap.lastChild : e; }
   } else {
     const g = h('div', {class: 'g', role: c.kind.startsWith('role') ? 'radiogroup' : null}), qid = nid();
     const press = x => { if (multi) held = held.includes(x) ? held.filter(y => y !== x) : [...held, x]; else held = x; paint(); };
@@ -177,15 +177,45 @@ function native(c) { const wrap = h('div', {class: 'w'}), e = h('select', {name:
 function file(c) { const wrap = h('div', {class: 'w'}), e = h('input', {type: 'file', name: c.name, accept: c.accept, class: c.kind === 'button' ? 'gone' : null, id: nid()}); let held = ''; const show = h('span', {}); e.onchange = () => { held = e.files[0] ? e.files[0].name : ''; show.textContent = held; }; if (c.kind === 'button') { const b = h('button', {type: 'button'}, 'Attach'); b.onclick = () => e.click(); wrap.append(h('div', {}, c.q + (c.req ? ' *' : '')), b, e, show); } else wrap.append(...ask('label-for', c.q, e, c.req), show); return {wrap, el: e, get: () => held, seen: () => held}; }
 function odd(c) { const wrap = h('div', {class: 'w'}, h('div', {}, c.q + ' *')); let held = ''; // a control of no known make: a drawn dial that has to be turned
   const k = h('canvas', {width: 160, height: 40, class: 'dial', tabindex: '0'}); k.onwheel = e => { e.preventDefault(); }; wrap.append(k); return {wrap, el: k, get: () => held, seen: () => ''}; }
+// ---- job entries added one at a time ------------------------------------------------------------------------------
+function entries(c) {
+  const wrap = h('div', {class: 'w'}), list = h('div', {}), add = h('button', {type: 'button'}, c.add || 'Add another'); let rows = [], draft = null, n = 0;
+  const err = h('div', {class: 'err', role: 'alert'});
+  const block = start => { const id = c.name + (++n), parts = c.fields.map(f => ({f, w: make[f.w]({...f, name: id + '_' + f.key, start: start && start[f.key]})})), kill = h('button', {type: 'button', 'aria-label': 'Remove'}, 'Remove'), b = h('div', {class: 'entry', role: 'group'}, h('h3', {}, `${c.title} ${rows.length + 1}`), ...parts.map(p => p.w.wrap), kill); const r = {b, parts, read: () => Object.fromEntries(parts.map(p => [p.f.key, p.w.get()]))}; kill.onclick = () => { b.remove(); rows = rows.filter(x => x !== r); if (draft === r) { draft = null; add.hidden = false; } }; return r; };
+  const saved = r => { r.b.replaceChildren(h('p', {}, Object.values(r.read()).filter(Boolean).join(' · '))); r.done = true; };
+  const open = start => { const r = block(start); if (c.save) { draft = r; add.hidden = true; const ok = h('button', {type: 'button'}, 'Save'); ok.onclick = () => { const v = r.read(); if (c.fields.some(f => f.req && !v[f.key])) { err.textContent = 'Please complete the required fields'; return; } err.textContent = ''; rows.push(r); const keep = r.read(); r.read = () => keep; saved(r); draft = null; add.hidden = false; }; r.b.append(ok); } else rows.push(r); list.append(r.b); return r; };
+  add.onclick = async () => { await wait(c.late || 0); open(); };
+  for (const x of c.start || []) open(x); if (c.first) open();
+  wrap.append(h('h2', {}, c.q), list, err, add);
+  const full = () => rows.map(r => r.read()).filter(v => Object.values(v).some(Boolean));
+  return {wrap, el: wrap, get: full, seen: () => list.innerText, add: () => add, rows: () => rows, draft: () => draft, last: () => draft || rows[rows.length - 1], saveBtn: () => [...draft.b.querySelectorAll('button')].find(b => b.textContent === 'Save')};
+}
+// a second box that is only useful, or only there, after the first is answered
+function pair(c) {
+  const wrap = h('div', {class: 'w'}), first = make[c.first.w]({...c.first, name: c.name + '_1'}), slot = h('div', {}); let second = null, was = '';
+  const look = () => { const v = first.get(); if (v === was) return; was = v; const opts = c.map[v]; slot.replaceChildren(); second = null; if (!opts) return; setTimeout(() => { if (first.get() !== v) return; second = make[c.second.w]({...c.second, name: c.name + '_2', ...(Array.isArray(opts) ? {options: opts} : {})}); slot.append(second.wrap); }, 250 * (SPEC.slow || 1)); };
+  setInterval(look, 60); wrap.append(first.wrap, slot);
+  return {wrap, el: wrap, first, second: () => second, get: () => [first.get(), second ? second.get() : ''].filter(Boolean).join(' / '), seen: () => ''};
+}
 function captcha(c) { const wrap = h('div', {class: 'w'}, h('div', {class: 'g-recaptcha', 'data-sitekey': 'exam'}, h('iframe', {title: 'reCAPTCHA', src: '/recaptcha/api2/anchor', width: 300, height: 74}))); return {wrap, el: wrap, get: () => '', seen: () => ''}; }
 
-const make = {drop, text, choice, date, native, file, odd, captcha}, form = h('form', {action: '/submit', method: 'post'});
+const make = {entries, pair, drop, text, choice, date, native, file, odd, captcha}, form = h('form', {action: '/submit', method: 'post'});
 form.addEventListener('submit', e => { e.preventDefault(); log.submits++; });
 for (const c of SPEC.boxes) { W[c.name] = make[c.w](c); }
-const trap = h('input', {type: 'text', name: 'website_url', tabindex: '-1', autocomplete: 'off', 'aria-label': 'Leave this field blank'}), trapWrap = h('div', {'aria-hidden': 'true', style: 'position:absolute;left:-9999px'}, trap); let trapped = false; trap.addEventListener('input', () => trapped = true);
+const trap = h('input', {type: 'text', name: 'website_url', tabindex: '-1', autocomplete: 'off', 'aria-label': 'Leave this field blank'}), trapWrap = h('div', {'aria-hidden': 'true', style: 'position:absolute;left:-9999px'}, trap); let trapped = false; trap.addEventListener('input', () => { trapped = true; });
 form.append(...SPEC.boxes.map(c => W[c.name].wrap), trapWrap);
-const steps = SPEC.steps || 1; if (steps > 1) { let at = 0; const per = Math.ceil(SPEC.boxes.length / steps), next = h('button', {type: 'button'}, 'Next'), send = h('button', {type: 'submit'}, 'Submit application'); const show = () => { SPEC.boxes.forEach((c, i) => W[c.name].wrap.hidden = Math.floor(i / per) !== at); next.hidden = at === steps - 1; send.hidden = !next.hidden; }; next.onclick = async () => { await wait(300); at++; show(); }; form.append(next, send); show(); } else form.append(h('button', {type: 'submit'}, 'Submit application'));
+const steps = SPEC.steps || 1; if (steps > 1) { let at = 0; const per = Math.ceil(SPEC.boxes.length / steps), next = h('button', {type: 'button'}, 'Next'), send = h('button', {type: 'submit'}, 'Submit application'); const show = () => { SPEC.boxes.forEach((c, i) => W[c.name].wrap.hidden = Math.floor(i / per) !== at); next.hidden = at === steps - 1; send.hidden = !next.hidden; }; const bad = h('div', {class: 'err', role: 'alert'}); form.prepend(bad); next.onclick = async () => { await wait(300); const miss = SPEC.boxes.filter((c, i) => Math.floor(i / per) === at && c.req && !String(W[c.name].get() || '').length || (c.rule && Math.floor(i / per) === at && !new RegExp(c.rule).test(W[c.name].get()))); log.refused = (log.refused || 0) + !!miss.length; if (miss.length && SPEC.strict) { bad.textContent = 'Please correct: ' + miss.map(c => c.rule ? c.q + ' - ' + c.says : c.q + ' is required').join('; '); return; } bad.textContent = ''; at++; show(); }; form.append(next, send); show(); } else form.append(h('button', {type: 'submit'}, 'Submit application'));
 const root = SPEC.shadow ? (() => { const x = h('exam-form', {}); document.body.append(x); const s = x.attachShadow({mode: 'open'}); s.append(document.querySelector('style').cloneNode(true)); return s; })() : document.body;
-root.append(h('h1', {}, 'Data Engineer'), form, h('div', {style: 'height:500px'}));
-Object.defineProperty(window, KEY, {enumerable: false, value: {W, log, state: () => ({held: Object.fromEntries(Object.entries(W).map(([k, w]) => [k, w.get()])), seen: Object.fromEntries(Object.entries(W).map(([k, w]) => [k, String(w.seen() ?? '')])), sent: [...new FormData(form)].map(([k, v]) => [k, typeof v === 'string' ? v : v.name]), trapped: trapped || !!trap.value, submits: log.submits, left: log.left || 0})}});
+const gate = SPEC.gate; let inside = !gate, tries = 0, made = false;
+const door = () => { const box = h('div', {class: 'door'}), fail = h('div', {class: 'err', role: 'alert'}), mail = h('input', {type: gate.kind === 'split' ? 'text' : 'email', id: nid(), name: 'username', autocomplete: 'username'}), pass = h('input', {type: 'password', id: nid(), name: 'password'}), again = h('input', {type: 'password', id: nid(), name: 'confirm'}), go = h('button', {type: 'button'}, gate.kind === 'split' ? 'Continue' : 'Sign in'), f = h('div', {});
+  const lab = (t, e) => h('div', {class: 'w'}, h('label', {for: e.id}, t), e), enter = () => { inside = true; box.remove(); form.hidden = false; };
+  const check = () => { tries++; if (mail.value === gate.email && pass.value === gate.password && (!gate.fresh || made)) return enter(); fail.textContent = 'Your email or password is incorrect.'; };
+  if (gate.kind === 'split') { go.onclick = () => { if (!mail.value) return; f.replaceChildren(h('p', {}, mail.value), lab('Password', pass)); go.textContent = 'Sign in'; go.onclick = check; }; f.append(lab('Email or username', mail)); }
+  else { f.append(lab('Email', mail), lab('Password', pass)); go.onclick = check; }
+  box.append(h('h2', {}, 'Sign in to continue'), f, fail, go);
+  if (gate.kind === 'create') { const mk = h('button', {type: 'button'}, 'Create account'); mk.onclick = () => { f.replaceChildren(lab('Email', mail), lab('Create password', pass), lab('Confirm password', again)); mk.remove(); go.textContent = 'Create account'; go.onclick = () => { tries++; if (mail.value === gate.email && pass.value === gate.password && again.value === pass.value) { made = true; enter(); } else fail.textContent = 'The passwords do not match.'; }; }; box.append(mk); }
+  return box; };
+if (gate) form.hidden = true;
+root.append(h('h1', {}, 'Data Engineer'), ...(gate ? [door()] : []), form, h('div', {style: 'height:500px'}));
+Object.defineProperty(window, KEY, {enumerable: false, value: {W, log, state: () => ({held: Object.fromEntries(Object.entries(W).map(([k, w]) => [k, w.get()])), seen: Object.fromEntries(Object.entries(W).map(([k, w]) => [k, String(w.seen() ?? '')])), sent: [...new FormData(form)].map(([k, v]) => [k, typeof v === 'string' ? v : v.name]), trapped: trapped || !!trap.value, submits: log.submits, left: log.left || 0, inside, tries, refused: log.refused || 0})}});
 })();

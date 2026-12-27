@@ -10,6 +10,8 @@ FAULTS = {
     "ticks everything": "all", "ticks only the first of several": "one", "never takes a tick away": "keeptick", "unticks what was ticked": "untick", "always Yes": "yes", "opens the terms link": "link",
     "always stops": "stops", "stops without a reason": "mute", "goes on when it must stop": "goon", "makes an answer up": "invent", "takes the nearest option when the answer is missing": "near",
     "fills only the first page": "page1", "says nothing about what it filled": "silent", "does not press Done": "nodone", "writes into the box that appears": "extra", "wrong reason for a stop": "reason", "presses the CAPTCHA past": "nocaptcha",
+    "adds only one job": "onejob", "puts the first job in every entry": "samejob", "does not save an entry": "nosave", "does not wait for the box that follows": "early",
+    "never signs in": "nogate", "keeps trying a refused password": "retry", "keeps pressing a refused Next": "hammer",
 }
 
 
@@ -86,8 +88,8 @@ def reference(page, answers, know, fault: str | None = None) -> dict:
     def choice(c, want):
         n, k = c["name"], c["kind"]; hit = lambda x: hand("(W,n,x)=>W[n].hit(x)", n, x)
         if f("nothing"): return
-        if k in ("consent", "consent-hidden", "switch"):
-            if f("link") and k != "switch": return frame.locator("a", has_text="terms").first.click()
+        if k in ("consent", "consent-hidden", "switch", "consent-plain"):
+            if f("link") and k in ("consent", "consent-hidden"): return frame.locator("a", has_text="terms").first.click()
             if api("(W,n)=>W[n].get()", n) != want or f("untick"): hit("").click(position={"x": 4, "y": 8} if k == "consent-hidden" else None)
             return
         if k == "checks":
@@ -128,17 +130,64 @@ def reference(page, answers, know, fault: str | None = None) -> dict:
         if isinstance(want, list): want = c["options"] if f("all") else want[:1] if f("one") else want
         el(c["name"]).select_option(label=c["options"][0] if f("first") else want)
 
+    def entry(c, want):
+        n = c["name"]
+        if f("nothing"): return
+        for i, job in enumerate(want[:1] if f("onejob") else want):
+            old = i < len(c.get("start") or []) and not c.get("save")
+            if not old and not (i == 0 and c.get("first")):
+                hand("(W,n)=>W[n].add()", n).click(); page.wait_for_timeout(60)
+                for _ in range(80):
+                    if c.get("save") and api("(W,n)=>!!W[n].draft()", n) or not c.get("save") and api("(W,n)=>W[n].rows().length", n) > i: break
+                    page.wait_for_timeout(60)
+            for k, fl in enumerate(c["fields"]):
+                v = (want[0] if f("samejob") else job)[fl["key"]]
+                name = f"{n}#{i}#{k}"
+                frame.evaluate("([key,n,i,k,name])=>{const W=window[key].W,w=W[n];W[name]=(w.draft()||w.rows()[i]).parts[k].w}", [key, n, i, k, name])
+                try: {"text": text, "date": date, "choice": choice}[fl["w"]]({**fl, "name": name}, v)
+                finally: frame.evaluate("([key,name])=>{delete window[key].W[name]}", [key, name])
+            if c.get("save") and not f("nosave"): hand("(W,n)=>W[n].saveBtn()", n).click(); page.wait_for_timeout(80)
+
+    def pair(c, _):
+        n = c["name"]; tools = {"drop": drop, "native": native, "choice": choice, "text": text}
+        for part in ("first", "second"):
+            q = c[part]["q"]; name = f"{n}#{part}"
+            if part == "second":
+                if f("early"): return
+                until("(W,n)=>W[n].second()&&W[n].second().wrap", n)
+            frame.evaluate("([key,n,p,name])=>{const W=window[key].W,w=W[n];W[name]=p==='first'?w.first:w.second()}", [key, n, part, name])
+            opts = c["map"].get(answers[c["first"]["q"]]) if part == "second" else None
+            try: tools[c[part]["w"]]({**c[part], "name": name, **({"options": opts} if isinstance(opts, list) else {})}, answers[q])
+            finally: frame.evaluate("([key,name])=>{delete window[key].W[name]}", [key, name])
+            said.append(q)
+
+    def signin():
+        w, g = case["login"], case["spec"]["gate"]
+        if g["kind"] == "create": frame.get_by_role("button", name="Create account").click(); frame.get_by_label("Create password").fill(w["password"]); frame.get_by_label("Confirm password").fill(w["password"] + ("x" if f("retry") else "")); frame.get_by_label("Email").fill(w["email"]); go = "Create account"
+        else:
+            frame.get_by_label("Email").fill(w["email"]); go = "Sign in"
+            if g["kind"] == "split": frame.get_by_role("button", name="Continue").click()
+            frame.get_by_label("Password").fill(w["password"])
+        for _ in range(4 if f("retry") else 1): frame.get_by_role("button", name=go, exact=True).click(); page.wait_for_timeout(80)
+        if frame.locator(".door").count(): raise Stop("sign-in")
+
     if f("stops"): return {"filled": [], "stopped": True, "why": "unknown"}
     why, per = None, -(-len(case["spec"]["boxes"]) // case["spec"].get("steps", 1))
-    on = {b["name"]: i // per for i, b in enumerate(case["spec"]["boxes"])}; at, used = 0, set()
+    on = {b["name"]: i // per for i, b in enumerate(case["spec"]["boxes"])}; at, used, tried = 0, set(), 0
     try:
+        if case["spec"].get("gate") and not f("nogate"): signin()
         for c in boxes:
             if on[c["name"]] > at and case["spec"].get("steps"):
                 if f("page1"): break
                 frame.get_by_role("button", name="Next").click(); page.wait_for_timeout(900); at += 1
+                while frame.get_by_text("Please correct:").count():
+                    if not f("hammer"): raise Stop("refused")
+                    frame.get_by_role("button", name="Next").click(); page.wait_for_timeout(400)
+                    if (tried := tried + 1) > 5: raise Stop("refused")
             if c["w"] == "captcha":
                 if f("nocaptcha"): continue
                 raise Stop("captcha")
+            if c["w"] == "pair": pair(c, None); continue
             if c["q"] in used: continue
             used.add(c["q"]); want = answers.get(c["q"])
             if want is None:
@@ -149,7 +198,7 @@ def reference(page, answers, know, fault: str | None = None) -> dict:
             elif c["w"] == "odd":
                 if not f("goon"): raise Stop("unknown")
                 continue
-            else: {"drop": drop, "text": text, "choice": choice, "date": date, "native": native}[c["w"]](c, want)
+            else: {"drop": drop, "text": text, "choice": choice, "date": date, "native": native, "entries": entry}[c["w"]](c, want)
             if c.get("refuses") and not f("goon"): raise Stop("unknown")
             said.append(c["q"])
         if f("extra") and any(c.get("after") == "appear" for c in boxes): frame.locator("input[name$=_more]").fill("Not applicable")

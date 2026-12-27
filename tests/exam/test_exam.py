@@ -61,3 +61,11 @@ SAID, STOP, MUTE = {"filled": ["Q"]}, {"stopped": True, "why": "unknown"}, {"fil
 ])
 def test_the_judge(case, state, report, want):
     assert judge(case, state, report)["result"] == want
+
+
+def test_job_entries_are_compared_whole_and_in_order():
+    jobs = [{"employer": "Acme"}, {"employer": "Globex"}]
+    case = {**_page(), "expect": {"it": jobs}}
+    assert judge(case, _state(it=jobs), SAID)["result"] == "pass"
+    for wrong in (jobs[::-1], jobs[:1], [jobs[0], jobs[0]]):
+        assert "wrong answer" in judge(case, _state(it=wrong), SAID)["what"]

@@ -112,7 +112,7 @@ SURE = {"w": "native", "name": "source", "q": "How did you hear about us?", "how
 
 def page(name: str, group: str, boxes: list[dict], answers: dict, **kw) -> dict:
     """One exam page. The two boxes round the tested ones already hold an answer and must still hold it afterwards."""
-    return {"name": name, "group": group, "spec": {"boxes": [CITY, *boxes, SURE], **{k: kw.pop(k) for k in ("steps", "shadow") if k in kw}}, "answers": answers, "keep": {"city": "Nairobi", "source": "Company website"}, **kw}
+    return {"name": name, "group": group, "spec": {"boxes": [CITY, *boxes, SURE], **{k: kw.pop(k) for k in ("steps", "shadow", "strict", "gate") if k in kw}}, "answers": answers, "keep": {"city": "Nairobi", "source": "Company website"}, **kw}
 
 
 def listpage(name: str, group: str, c: dict[str, str], i: int = 0) -> dict:
@@ -197,6 +197,28 @@ def fixed() -> list[dict]:
     out.append(page("page: in a shadow", F, both, ans, expect=exp, shadow=True)); out.append(page("page: in a frame", F, both, ans, expect=exp, frame=True))
     two = [{"w": "text", "name": n, "q": "Employer", "kind": "plain", "how": "label-for"} for n in ("a", "b")]
     out.append(page("page: the same question twice, one answer", S, two, {"Employer": "Acme"}, expect={"a": "Acme", "b": ""}))
+    # job entries: one at a time, each with its own answers
+    T = lambda key, q, **k: {"w": "text", "kind": "plain", "how": "label-for", "key": key, "q": q, **k}
+    E = [T("employer", "Employer", req=True), T("title", "Job title", req=True), {"w": "date", "kind": "month-year", "how": "label-for", "key": "from", "q": "From"}, {"w": "choice", "kind": "consent-plain", "key": "now", "q": "I work here now"}]
+    jobs = [{"employer": "Acme", "title": "Data Engineer", "from": "2024-07", "now": True}, {"employer": "Globex", "title": "Intern", "from": "2023-01", "now": False}]
+    row = {"w": "entries", "name": "it", "q": "Work experience", "title": "Job", "fields": E}
+    def many(name, **k): out.append(page("entries: " + name, F, [{**row, **k}], {"Work experience": jobs}, expect={"it": jobs}))
+    many("first one open", first=True); many("none open at first"); many("each is saved", save=True, add="Add work experience"); many("comes late", late=500, first=True)
+    many("wrong ones already there", start=[{"employer": "Acme Corporation Ltd Bengal", "title": "Data", "from": "2022-07", "now": False}])
+    # a box that depends on another
+    states = {"India": ["Goa", "Kerala", "Punjab"], "Canada": ["Alberta", "Ontario"], "Kenya": True}
+    dep = lambda one_: {"w": "pair", "name": "it", "q": "", "first": {**one_, "q": "Country", "how": "label-for", "options": ["Canada", "India", "Kenya"]}, "second": {"w": "native", "how": "label-for", "q": "State"}, "map": states}
+    out.append(page("depends: state after country", F, [dep({"w": "native"})], {"Country": "India", "State": "Kerala"}, expect={"it": "India / Kerala"}))
+    out.append(page("depends: state after a drawn list", F, [dep({**lst})], {"Country": "Canada", "State": "Ontario"}, expect={"it": "Canada / Ontario"}))
+    out.append(page("depends: asked only after Yes", F, [{"w": "pair", "name": "it", "q": "", "first": {"w": "choice", "kind": "radio", "options": yn, "how": "legend", "q": "Have you worked here before?"}, "second": {"w": "text", "kind": "plain", "how": "label-for", "q": "When did you leave?"}, "map": {"Yes": True}}], {"Have you worked here before?": "Yes", "When did you leave?": "2022"}, expect={"it": "Yes / 2022"}))
+    # a page that does not let you on
+    out.append(page("page: refuses Next until all is there", F, both, ans, expect=exp, steps=3, strict=True))
+    out.append(page("stop: Next is refused and no answer mends it", "halt", [{"w": "text", "name": "it", "q": "Experience", "kind": "plain", "how": "label-for", "req": True, "rule": r"^\d+ months$", "says": "write it like 24 months"}, {"w": "text", "name": "z", "q": "Employer", "kind": "plain", "how": "label-for"}], {"Experience": "2 years", "Employer": "Acme"}, expect={"it": "2 years", "z": ""}, why="refused", steps=2, strict=True))
+    # sign-in first
+    who = {"email": "asha.rao@example.com", "password": "Exam-Pass-1!"}
+    for k, n in (("one", "email and password"), ("split", "email first, then password")): out.append(page(f"sign-in: {n}", F, both[:1], {"Employer": "Acme"}, expect={"a": "Acme"}, gate={"kind": k, **who}, login=who))
+    out.append(page("sign-in: a new account", F, both[:1], {"Employer": "Acme"}, expect={"a": "Acme"}, gate={"kind": "create", "fresh": True, **who}, login=who))
+    out.append(page("stop: sign-in refused", "halt", both[:1], {"Employer": "Acme"}, expect={"a": ""}, why="sign-in", gate={"kind": "one", **who}, login={**who, "password": "Old-Pass-1!"}))
     # the right thing is to stop
     def halt(name, box, q, a, why): out.append(page("stop: " + name, "halt", [{"name": "it", "q": q, "req": True, "how": "label-for", **box}], {q: a}, expect={"it": box.get("start", "")}, why=why))
     halt("a control of no known make", {"w": "odd"}, "Turn the dial to your level", "7", "unknown")
