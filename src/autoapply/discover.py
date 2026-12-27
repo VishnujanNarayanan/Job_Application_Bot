@@ -122,8 +122,9 @@ def to_row(card: dict[str, Any], posting_html: str | None) -> dict[str, Any]:
 
 
 def discover(page, term: str, location: str | None, seconds: int | None, *, max_jobs: int = 40,
-             log: Callable[..., Any] | None = None) -> list[dict[str, Any]]:
-    """The last ``seconds`` of Easy Apply postings for ``term``, read in the given Edge tab."""
+             log: Callable[..., Any] | None = None, skip: set[str] | None = None) -> list[dict[str, Any]]:
+    """The last ``seconds`` of Easy Apply postings for ``term``, read in the given Edge tab. The jobs in
+    ``skip`` (bare LinkedIn ids) are not opened."""
     cards: list[dict[str, Any]] = []
     seen: set[str] = set()
     for start in range(0, max_jobs, PAGE_SIZE):
@@ -132,7 +133,7 @@ def discover(page, term: str, location: str | None, seconds: int | None, *, max_
         status = resp.status if resp else None
         new = [c for c in parse_cards(page.content()) if c["id"] not in seen] if status == 200 else []
         if log:
-            log("autoapply_discover_page", start=start, status=status, cards=len(new))
+            log("autoapply_discover_page", term=term, start=start, status=status, cards=len(new))
         if not new:
             break
         seen.update(c["id"] for c in new)
@@ -141,7 +142,7 @@ def discover(page, term: str, location: str | None, seconds: int | None, *, max_
             break
         time.sleep(random.uniform(1.0, 2.0))
     rows = []
-    for card in cards[:max_jobs]:
+    for card in [c for c in cards[:max_jobs] if c["id"].removeprefix("li-") not in (skip or ())]:
         html = None
         try:
             resp = page.goto(POSTING.format(card["id"]), wait_until="domcontentloaded", timeout=40000)

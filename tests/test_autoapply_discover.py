@@ -177,3 +177,38 @@ def test_the_bot_works_in_the_open_tab_and_never_opens_another(monkeypatch) -> N
     tab = type("P", (), {"is_closed": lambda self: False})()
     ctx = type("Ctx", (), {"pages": [tab], "new_page": lambda self: made.append(1)})()
     assert edge.new_tab(ctx) is tab and made == []
+
+
+def test_a_fresh_run_searches_a_second_role_and_opens_no_job_twice(monkeypatch, tmp_path) -> None:
+    import contextlib  # noqa: F401
+    from src.autoapply import edge
+
+    calls = []
+
+    def fake(page, term, location, seconds, **kw):
+        calls.append((term, seconds, kw.get("skip")))
+        return [{"id": f"li-1000000{len(calls)}"}]
+    monkeypatch.setattr(discover, "discover", fake)
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    monkeypatch.setattr(edge, "new_tab", lambda ctx: object())
+    monkeypatch.setattr(edge, "release", lambda page: None)
+    found = run.find_jobs(None, "fresh", 3600, ("cloud engineer", 7200), {"20000001"})
+    assert [r["id"] for r in json.loads(found.read_text())] == ["li-10000001", "li-10000002"]
+    assert calls == [("data engineer", 3600, None), ("cloud engineer", 7200, {"10000001", "20000001"})]
+
+
+def test_skipped_jobs_are_not_opened(monkeypatch) -> None:
+    import types
+
+    opened = []
+
+    class Page:
+        def goto(self, url, **kw):
+            opened.append(url)
+            return types.SimpleNamespace(status=200, url=url)
+
+        def content(self):
+            return LIST if "seeMore" in opened[-1] else POSTING
+    monkeypatch.setattr(discover.time, "sleep", lambda s: None)
+    rows = discover.discover(Page(), "x", None, 3600, skip={"4495381210"})
+    assert [r["id"] for r in rows] == ["li-4494256245"] and not any("4495381210" in u for u in opened)

@@ -124,7 +124,8 @@ def _run_cfg(monkeypatch, **over):
 def test_a_run_on_a_break_does_nothing(state_file, monkeypatch) -> None:
     _run_cfg(monkeypatch, enabled=True, dry_run=False)
     monkeypatch.setattr(run, "in_window", lambda at=None: True)
-    now = run.now_local()
+    now = datetime(2026, 12, 7, 14, 0, tzinfo=IST)  # the day's last minute is after its end
+    monkeypatch.setattr(run, "now_local", lambda: now)
     day = now.strftime("%Y-%m-%d")
     m = now.hour * 60 + now.minute
     a, b = max(m - 5, 0), min(m + 30, 23 * 60 + 59)   # a break around now, at any hour the test runs
@@ -137,6 +138,7 @@ def test_a_run_on_a_break_does_nothing(state_file, monkeypatch) -> None:
 def test_the_days_cap_comes_from_the_plan(state_file, monkeypatch) -> None:
     _run_cfg(monkeypatch, enabled=True, dry_run=False, max_per_day=30)
     monkeypatch.setattr(run, "in_window", lambda at=None: True)
+    monkeypatch.setattr(run, "now_local", lambda: datetime(2026, 12, 7, 14, 0, tzinfo=IST))
     day = run.now_local().strftime("%Y-%m-%d")
     run.save_state({"tried": {}, "days": {day: {"applied": 23}},
                     "plans": {day: {"day": day, "kind": "normal", "start": "00:00", "end": "23:59",
@@ -194,3 +196,16 @@ def test_status_survives_old_records_without_a_time(monkeypatch, capsys):
     assert cli._status() == 0
     out = capsys.readouterr().out
     assert "Y" in out and "X" in out
+
+
+def test_the_other_target_roles_take_turns_and_each_looks_back_to_its_own_last_search() -> None:
+    """Only "data engineer" was searched, and other kinds of job filled the day (#434)."""
+    c = {"fresh_terms": ["devops engineer", "cloud engineer"], "fresh_terms_max_window_minutes": 960, "fresh_margin_minutes": 10}
+    now, state = datetime(2026, 12, 1, 10, 0, tzinfo=IST), {}
+    assert rhythm.next_term(state, now, c) == ("devops engineer", 240 * 60)
+    rhythm.term_searched(state, "devops engineer", now)
+    assert rhythm.next_term(state, now + timedelta(hours=1), c)[0] == "cloud engineer"
+    rhythm.term_searched(state, "cloud engineer", now + timedelta(hours=1))
+    assert rhythm.next_term(state, now + timedelta(hours=2), c) == ("devops engineer", (120 + 10) * 60)
+    assert rhythm.next_term(state, now + timedelta(days=3), c) == ("devops engineer", 960 * 60)
+    assert rhythm.next_term(state, now, {}) is None
