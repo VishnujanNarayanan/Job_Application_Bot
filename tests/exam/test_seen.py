@@ -497,3 +497,14 @@ s.onchange = () => { m = s.selectedIndex; draw(); }; u.onkeyup = () => { if (u.v
     f.page()
     assert page.evaluate("c.value") == "5/9/2000" and f.rows[0]["filled"]
     f.close()
+
+
+def test_a_box_scrolled_away_inside_a_window_is_still_there(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><body style='margin:0'><div style='position:fixed;inset:0;overflow:auto'><form><label>First name <input id=a></label><div style='height:2500px'></div><label>City <input id=b></label></form></div>")
+    f = Form(page, lambda *a: "Asha")
+    f.page()
+    page.evaluate("b.scrollIntoView()")
+    f.settle(0)
+    assert [(r["question"], r["filled"], r["why"]) for r in f.rows] == [("First name", True, ""), ("City", True, "")]
+    f.close()

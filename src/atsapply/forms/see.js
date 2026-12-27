@@ -11,7 +11,9 @@ const holds = (a, b) => { for (let x = b; x; x = up(x)) if (x === a) return true
 const near = (e, css) => { for (let x = e; x; x = up(x)) if (x.matches && x.matches(css)) return x; return null; };
 const flat = s => String(s || '').replace(/[\u200b\u200c\u200d\u00ad\ufeff]/g, '').replace(/\s+/g, ' ').trim();
 const box = e => e.getBoundingClientRect();
-const drawn = e => { if (!e.checkVisibility || !e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true, opacityProperty: true, visibilityProperty: true})) return false; const r = box(e); return r.width > 1 && r.height > 1 && r.right + scrollX > 0 && r.bottom + scrollY > 0; };
+const drawn = e => { if (!e.checkVisibility || !e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true, opacityProperty: true, visibilityProperty: true})) return false; const r = box(e); if (r.width <= 1 || r.height <= 1) return false; let x = r.right + scrollX, y = r.bottom + scrollY;
+  if (x <= 0 || y <= 0) for (let p = up(e); p && p !== document.body && p !== document.documentElement; p = up(p)) { x += Math.max(0, p.scrollLeft); y += Math.max(0, p.scrollTop); }  // scrolled away within a part of the page is still there
+  return x > 0 && y > 0; };
 const away = e => !!near(e, '[aria-hidden=true],[inert]');
 const at = (e, k) => e.getAttribute(k) || '';
 const role = e => at(e, 'role').split(' ')[0];
