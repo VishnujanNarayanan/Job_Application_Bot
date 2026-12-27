@@ -141,6 +141,7 @@ REAL: dict[str, dict] = {
     "several answers as chips": dict(extra="multi", show="chip", holds="hidden"),
     "several answers with ticks and Done": dict(box="button", extra="multi", pick="confirm", show="inside", unpicked=NA, how="labelledby"),
     "long list drawn in parts": dict(box="button", extra="virtual", show="inside", where="body", unpicked=NA, how="labelledby"),
+    "only the three nearest, asked for once typing stops": dict(mark="none", open="typing", extra="best", list="div", load="typing-server", holds="hidden", unpicked="stays"),
     "long list, more comes at its end": dict(box="button", extra="more", show="inside", where="body", unpicked=NA, how="labelledby"),
     "long list, more comes at its end, searchable": dict(extra="more", holds="hidden"),
     "only an option wholly in sight can be picked": dict(box="button", extra="inview", show="inside", unpicked=NA, how="labelledby"),

@@ -91,19 +91,21 @@ function order(a, b) { // also across shadow roots
 
 // ---- what a box asks --------------------------------------------------------------------------------------------------
 const faces = () => C.flatMap(c => [c.el, c.face]).filter(Boolean);
+const PICKS = /^\W*(or )?(choose|select|browse|upload|attach|drag|drop|click|no file)\b(?!.{0,60}\b(resume|résumé|cv|cover|letter|photo|picture|image|certificate|transcript|portfolio|document|id|passport)\b).{0,60}$/i;  // how to give a file
+const RULES = /^\W*((accepted|supported|allowed|valid|permitted)\b.{0,25}\b(files?|formats?|types?|extensions?)|max(imum)?\b.{0,12}\bsize|\(?(pdf|docx?)\b)/i;  // what a file box takes, not what it asks for
 function before(els, parts) { // the words just before it, in the smallest piece of the page that has any
-  const set = new Set(els), first = els[0], own = els.length > 1 ? new Set(els.flatMap(e => [...(e.labels || []), near(e, 'label')]).filter(Boolean)) : new Set(), said = els.length > 1 ? new Set(els.map(e => optionName({el: e}))) : new Set(); let x = first; S.heading = false; const others = C.filter(c => !set.has(c.el) && !(parts && parts.has(c.el)));
+  const set = new Set(els), first = els[0], marks = els.length > 1 || /^(checkbox|radio)$/.test(first.type || role(first)), own = marks ? new Set(els.flatMap(e => [...(e.labels || []), near(e, 'label')]).filter(Boolean)) : new Set(), said = marks ? new Set(els.map(e => optionName({el: e}))) : new Set(); let x = first; S.heading = false; const others = C.filter(c => !set.has(c.el) && !(parts && parts.has(c.el)));
   for (let k = 0; x && k < (els.length > 1 ? 13 : 9); k++, x = up(x)) {
     const p = up(x); if (!p || /^(body|html)$/.test(p.localName) && k > 6) break;
     const kids = [...((p.shadowRoot && holds(p.shadowRoot.host, x) && x.getRootNode() === p.shadowRoot) ? p.shadowRoot : p).childNodes], n = kids.indexOf(x); let t = [];
     for (let i = n - 1; i >= 0; i--) {
       const s = kids[i]; if (s.nodeType === 1 && others.some(c => holds(s, c.el))) return flat(t.reverse().join(' '));
       if (s.nodeType === 1 && (s.matches('[role=alert],[aria-live],button,[role=button],[role=status]') || S.open.includes(s))) continue;
-      const w = flat(words(s, e => e.matches('button,[role=button],[role=alert]') || els.includes(e) || own.has(e)).join('')); if (w && !/^\W+$/.test(w) && !said.has(w)) { t.push(w); if (s.nodeType === 1 && (/^h[1-3]$/.test(s.localName) || s.querySelector('h1,h2'))) S.heading = true; if (s.nodeType === 1 && w.length > 2 && (/^(label|legend|h[1-6]|strong|b|dt|th)$/.test(s.localName) || s.children.length === 1 && /^(label|h[1-6]|strong|b)$/.test(s.children[0].localName))) break; }
+      const w = flat(words(s, e => e.matches('button,[role=button],[role=alert]') || els.includes(e) || own.has(e)).join('')); if (w && !/^\W+$/.test(w) && !said.has(w) && !(first.type === 'file' && (RULES.test(w) || PICKS.test(w)))) { t.push(w); if (s.nodeType === 1 && (/^h[1-3]$/.test(s.localName) || s.querySelector('h1,h2'))) S.heading = true; if (s.nodeType === 1 && w.length > 2 && (/^(label|legend|h[1-6]|strong|b|dt|th)$/.test(s.localName) || s.children.length === 1 && /^(label|h[1-6]|strong|b)$/.test(s.children[0].localName))) break; }
     }
     if (t.length) return flat(t.reverse().join(' '));
     if (kids.slice(0, n).some(s => s.nodeType === 1 && others.some(c => holds(s, c.el)))) return '';
-    const l = kids.slice(n + 1).find(s => s.nodeType === 1 && s.localName === 'label' && !others.some(c => holds(s, c.el))); if (l && els.length === 1) return text(l);
+    const l = kids.slice(n + 1).find(s => s.nodeType === 1 && s.localName === 'label' && !own.has(s) && !others.some(c => holds(s, c.el))); if (l && els.length === 1) return text(l);
     if (p.localName === 'fieldset' || role(p) === 'group') { const g = named(p); if (g) return g; }
   }
   return '';
@@ -120,8 +122,8 @@ function asks(c) {
   const e = c.el, own = c.type === 'drawn' ? flat(e.innerText) : ''; let n = named(e, own);
   if (own && n.length > own.length && n.endsWith(own) && !EMPTY.test(own)) n = flat(n.slice(0, -own.length));
   const hint1 = h => PLAIN.test(h) || EMPTY.test(h) && !/^\W*(select|choose|enter|type)( (your|an?|the))? [a-z]/i.test(h) ? '' : flat(h.replace(/^\W*(please )?(select|choose|enter|type)( (your|an?|the))? /i, ''));
-  for (const f of [() => n, () => c.face !== e && c.face && c.type !== 'file' ? named(c.face) : '', () => c.type === 'file' ? '' : outside(e, c.face), () => { const t = before([e]); return S.heading && hint1(flat(at(e, 'placeholder'))) ? '' : t; }, () => hint1(flat(at(e, 'placeholder') || at(e, 'aria-placeholder') || at(e, 'title'))), () => e.localName === 'select' && e.options[0] ? hint1(flat(e.options[0].text)) : c.type === 'drawn' ? hint1(own) : '', () => c.type === 'file' && c.face ? text(c.face) : '']) { const t = f(); if (bare(t || '')) return t; }
-  return '';
+  for (const f of [() => n, () => c.face !== e && c.face && c.type !== 'file' ? named(c.face) : '', () => c.type === 'file' ? '' : outside(e, c.face), () => { const t = before([e]); return S.heading && hint1(flat(at(e, 'placeholder'))) ? '' : t; }, () => hint1(flat(at(e, 'placeholder') || at(e, 'aria-placeholder') || at(e, 'title'))), () => e.localName === 'select' && e.options[0] ? hint1(flat(e.options[0].text)) : c.type === 'drawn' ? hint1(own) : '', () => c.type === 'file' && c.face ? text(c.face) : '']) { const t = f(); if (bare(t || '') && !(c.type === 'file' && (RULES.test(t) || PICKS.test(t)))) return t; }
+  return c.type === 'file' ? flat(n || (c.face ? text(c.face) : '')) : '';
 }
 const MUST = /\*|\(required\)|\brequired\b\W*$|✱|＊/i;
 const bare = q => flat(q.replace(/[*✱＊]+/g, ' ').replace(/\(?\brequired\b\)?\W*$/i, '').replace(/\s*:\s*$/, ''));
@@ -177,13 +179,14 @@ S.read = () => {
     if (c.type === 'press') { const raw = named(c.p) || before(c.all); if (!raw) continue; const st = c.all.map(lit), odd = c.all.filter((x, i) => at(x, 'aria-pressed') === 'true' || at(x, 'aria-checked') === 'true' || st.filter(s => s === st[i]).length === 1 && c.all.length > 2 || false);
       add(c, {kind: 'choice', how: 'press', raw, options: c.all.map(x => ({id: id(x), face: id(x), text: flat(x.innerText), on: at(x, 'aria-pressed') === 'true'})), held: odd.length === 1 ? flat(odd[0].innerText) : ''}); continue; }
     if (c.type === 'radio' || c.type === 'check') {
-      const g = groupOf(c); g.forEach(x => done.add(x)); const els = g.map(x => x.el);
-      if (c.type === 'check' && g.length === 1) { add(c, {kind: 'tick', raw: optionName(c), held: ticked(c) ? 'yes' : '', about: before([e])}); continue; }
+      let g = groupOf(c); if (c.type === 'check' && g.length > 1 && !before(g.map(x => x.el)) && !g.some((x, i) => i === 0 && (named(near(up(x.el), '[role=group],fieldset') || document.createElement('i'))))) g = [c];  // no question over them: each is one of its own
+      g.forEach(x => done.add(x)); const els = g.map(x => x.el);
+      if (c.type === 'check' && g.length === 1) { add(c, {kind: 'tick', raw: /^\W*(yes|ok|i (agree|accept|consent|confirm|acknowledge)|agree|accept|confirm(ed)?|agreed|true)\W*$/i.test(bare(optionName(c))) && bare(before([e])) ? before([e]) + ' ' + optionName(c) : optionName(c), held: ticked(c) ? 'yes' : '', about: before([e])}); continue; }
       let r = els[0]; while (r && !els.every(x => holds(r, x))) r = up(r); let raw = ''; for (let x = r; x && !raw && x !== document.body && only(x, new Set(els)); x = up(x)) raw = named(x); raw = raw || before(els);
       const nm = optionNames(g), o = g.map((x, k) => ({id: id(x.el), face: id(x.face), text: nm[k], on: ticked(x)}));
       add(c, {kind: c.type === 'check' ? 'checks' : 'choice', how: 'tick', raw, must: els.some(x => x.required || at(x, 'aria-required') === 'true') || !!near(e, '[role=radiogroup][aria-required=true],[role=group][aria-required=true]'), options: o, held: o.filter(x => x.on).map(x => x.text).join('; ')}); continue;
     }
-    if (c.type === 'file') { add(c, {kind: 'file', raw: asks(c), held: e.files && e.files.length ? e.files[0].name : '', accept: at(e, 'accept')}); continue; }
+    if (c.type === 'file') { add(c, {kind: 'file', raw: asks(c), held: e.files && e.files.length ? e.files[0].name : '', dom: at(e, 'name') || at(e, 'id'), accept: at(e, 'accept')}); continue; }
     if (c.type === 'select') { const chosen = [...e.selectedOptions].filter(o => o.value !== '' && !EMPTY.test(o.text)); add(c, {kind: e.multiple ? 'many' : 'list', how: 'native', raw: asks(c), options: [...e.options].filter(o => !o.disabled && flat(o.text) && !(o.value === '' && EMPTY.test(o.text)) && !(o.index === 0 && /^\W*(select|choose|please|-)/i.test(o.text))).map(o => ({at: o.index, text: flat(o.text)})), held: chosen.map(o => flat(o.text)).join('; ')}); continue; }
     if (c.type === 'standing') { add(c, {kind: at(e, 'aria-multiselectable') === 'true' ? 'checks' : 'choice', how: 'press', raw: asks(c), options: [...e.querySelectorAll('[role=option]')].filter(drawn).map(o => ({id: id(o), face: id(o), text: text(o), on: at(o, 'aria-selected') === 'true'})), held: [...e.querySelectorAll('[role=option][aria-selected=true]')].map(o => text(o)).join('; ')}); continue; }
     if (c.type === 'drawn') { // a helper beside a box that has its own question ("Pick a date" by a date box) is no question
@@ -222,6 +225,12 @@ S.point = i => { const e = S.el(i); if (!e) return null; e.scrollIntoView({block
 let was = new WeakSet(), wasLit = new WeakMap();
 S.mark = () => { was = new WeakSet(deep().filter(e => drawn(e))); S.open = []; };
 S.leave = () => { S.open = []; };
+S.lure = i => { // a plain box that may yet turn out to be a list: something beside it waits to hold or show a pick
+  const e = S.el(i); if (!e) return false; const w = /auto.?(complete|suggest)|type.?ahead|suggest|look.?up|drop.?down|combo|listbox|result/i;
+  if (/^(off|nope|none|false|new-password)$/i.test(at(e, 'autocomplete')) || w.test(e.className + ' ' + e.id) || at(e, 'aria-controls') || at(e, 'aria-owns')) return true;
+  for (let x = up(e), k = 0; x && k < 3 && !C.some(c => c.el !== e && holds(x, c.el)); x = up(x), k++) if ([...x.querySelectorAll('input[type=hidden],div,ul')].some(y => !holds(y, e) && (y.localName === 'input' || !drawn(y) && w.test(y.className + ' ' + y.id)))) return true;
+  return false; };
+S.says = t => text(document.body).includes(t);
 S.fresh = () => { const n = deep().filter(x => drawn(x) && !was.has(x)), set = new Set(n); return n.filter(x => !set.has(up(x))); };  // all that came up, for a person who looks into a failure
 const SEARCH = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]),[contenteditable=true]';
 function rowsOf(root) {

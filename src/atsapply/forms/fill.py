@@ -5,6 +5,7 @@ pressed: ``run`` ends on it. Every stop carries a reason: unknown, no-option, no
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from .act import Hand, No
 from .page import Page, norm
@@ -132,6 +133,8 @@ class Form:
                 continue
             waited = 0
             done.add(b["key"])
+            if b["kind"] == "file" and any(r["kind"] == "file" and r["filled"] and Path(str(r["answer"])).name in (b["held"], b["question"]) for r in self.rows):
+                continue  # the box that was just filled, drawn anew under the file's name
             same = (norm(b["question"]),)
             if b["question"] and b["kind"] == "text" and [norm(x["question"]) for x in boxes if x["kind"] == "text" and x["frame"] == b["frame"]].count(same[0]) > 1 and self.answer(b["question"], kind_of(b), [], b) not in (None, "", []) and not b["held"]:
                 # asked twice, one answer: which of them it belongs to is a guess

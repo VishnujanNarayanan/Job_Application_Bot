@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
 from pathlib import Path
 
 _SEE = (Path(__file__).parent / "see.js").read_text()
@@ -10,8 +11,9 @@ _CHALLENGE = re.compile(r"recaptcha|hcaptcha|turnstile|challenges\.cloudflare|ar
 
 
 def norm(text) -> str:
-    """Case, spaces, little pictures and the kinds of quotes and dashes aside, nothing else: what makes two texts the same."""
+    """Case, spaces, accents, little pictures and the kinds of quotes and dashes aside, nothing else: what makes two texts the same."""
     s = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200B-\u200F]", "", str(text if text is not None else "")).replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    s = "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c)) if not s.isascii() else s
     return re.sub(r"\s+", " ", re.sub(r"[‐‑‒–—]", "-", s)).strip().lower()
 
 
@@ -70,7 +72,7 @@ class Page:
                 continue
             seen: dict = {}
             for b in got:
-                k = (norm(b["question"]), b["kind"])
+                k = (b.get("dom") or norm(b["question"]), b["kind"])  # what a file box is called changes with the file in it
                 seen[k] = seen.get(k, 0) + 1
                 out.append({**b, "frame": f, "key": (self.page.frames.index(f), *k, seen[k])})
         return out

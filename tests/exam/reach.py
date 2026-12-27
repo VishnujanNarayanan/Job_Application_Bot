@@ -14,6 +14,7 @@ SITES: dict[str, tuple[dict[str, str], str]] = {
     "a link to a new tab": ({"/": JOB + "<a href=/f target=_blank>Apply for this job</a>", "/f": FORM}, "form"),
     "a button that opens the form below": ({"/": JOB + f"<button onclick='f.hidden=false;this.remove()'>Apply</button><div id=f hidden>{FORM}</div>"}, "form"),
     "a tab called Application": ({"/": JOB + f"<div role=tablist><button role=tab {NO}>Overview</button><button role=tab onclick='f.hidden=false'>Application</button></div><div id=f hidden>{FORM}</div>"}, "form"),
+    "a tab whose form is drawn late": ({"/": JOB + f"<div role=tablist><button role=tab {NO}>Overview</button><button role=tab onclick=\"setTimeout(()=>x.innerHTML=f.innerHTML,2500)\">Application</button></div><div id=x></div><template id=f>{FORM}</template>"}, "form"),
     "a link styled as a tab": ({"/": JOB + "<a href=/f>Application</a>", "/f": FORM}, "form"),
     "with LinkedIn beside it": ({"/": JOB + f"<button {NO}>Apply with LinkedIn</button><button {NO}>Apply with Indeed</button><a href=/f>Apply</a>", "/f": FORM}, "form"),
     "a choice: by hand": ({"/": JOB + "<a href=/c>Apply</a>", "/c": f"<h2>Start your application</h2><button {NO}>Autofill with Resume</button><button onclick=\"location='/f'\">Apply Manually</button><button {NO}>Use My Last Application</button>", "/f": FORM}, "form"),

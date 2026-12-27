@@ -49,6 +49,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
 
     signed = False
     tried: set = set()
+    fresh = lambda found: [b for b in found if (page.url, b["text"], b["href"]) not in tried]
     for _ in range(turns):
         f = Form(page, lambda *a: None)
         p: Page = f.p
@@ -57,7 +58,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             for wait in range(24):  # pages that draw themselves late
                 try:
                     boxes = p.boxes()
-                    if is_form(boxes) or f.gate() or ways(p.gather("buttons")):
+                    if is_form(boxes) or f.gate() or fresh(ways(p.gather("buttons"))):
                         break
                     if wait > 6 and CLOSED.search(page.inner_text("body")[:6000]):
                         break
@@ -88,7 +89,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                 return page, "captcha"
             if BLOCKED.search(text) and len(text) < 2500:
                 return page, "blocked"
-            go = [b for b in ways(p.gather("buttons")) if (page.url, b["text"], b["href"]) not in tried]
+            go = fresh(ways(p.gather("buttons")))
             if not go:
                 path = lambda u: re.sub(r"^https?://[^/]+|[?#].*$", "", u).strip("/")
                 front = link and len(path(link)) > 8 and len(path(page.url)) < 4

@@ -68,15 +68,15 @@ class Hand:
             self.p.nap(80)
         raise No("unknown")
 
-    def wait(self, b, first: float = 900, most: float = 9000, need: bool = False) -> dict:
-        """What came up, once it stops changing."""
+    def wait(self, b, first: float = 900, most: float = 9000, need: str | None = None) -> dict:
+        """What came up, once it stops changing. need: the note that stood there before the typing; it is no answer to it."""
         t0, was, same = time.time(), None, 0
         while True:
             got = self.popup(b)
             now = (got["open"], got.get("kind"), tuple(i["text"] for i in got.get("items", [])), got.get("note"))
             same = same + 1 if now == was else 0
             was, ms = now, (time.time() - t0) * 1000
-            if got["open"] and not got["busy"] and same >= 2 and not (self.p.busy and ms < 3000) and not (need and got["kind"] == "note" and ms < first):
+            if got["open"] and not got["busy"] and same >= 2 and not (self.p.busy and ms < 3000) and not (need is not None and got["kind"] == "note" and got["note"] == need and ms < first):
                 return got
             if not got["open"] and ms > first and not self.p.busy or ms > most:
                 return got
@@ -206,7 +206,14 @@ class Hand:
                     self.p.type(text)
                     typed = asked = wrote = True
                     self.p.nap(120)
-                    got = self.wait(b, first=1300, need=True)
+                    note = got.get("note") or ""
+                    old = [x["text"] for x in got.get("items", [])] if text == want and got["open"] else []
+                    got = self.wait(b, first=3000, need=note)
+                    for _ in range(25):  # still what fewer letters found: a far-off list answers late
+                        if not old or [x["text"] for x in got.get("items", [])] != old or choose(got["items"], want, self.home):
+                            break
+                        self.p.nap(100)
+                        got = self.wait(b, first=3000, need=note)
                     hit = choose(got["items"], want, self.home) if got["open"] else None
                     if not hit and got["open"] and got.get("scroll"):
                         hit = self.all_options(b, got, want)[1]
@@ -387,7 +394,7 @@ class Hand:
             b = self.again(b)
             got = self.popup(b)
             if not b["long"] and b["input"] not in ("email", "tel", "number", "password", "url"):
-                got = self.wait(b, first=1300 if go else 330)  # suggestions come a moment after the last key
+                got = self.wait(b, first=2800 if self.p.js(f, "(S, i) => S.lure(i)", b["id"]) else 1000)  # suggestions come a moment after the last key; some ask only when the typing has stopped
                 if got["open"] and got["kind"] == "options" or got.get("note"):  # it is a list after all
                     b["kind"] = "list"
                     self.listed.add(tuple(b["key"]))
@@ -616,10 +623,10 @@ class Hand:
         self.p.handle(f, b["id"]).set_input_files(path)
         self.p.nap(150)
         self.p.quiet(15000)
-        name = Path(path).name
+        name, stem = Path(path).name, Path(path).stem[:14]  # a long name is shown cut short
         for _ in range(10):
             now = self.facts(b) or {}
-            if name in (now.get("files") or []) or f.evaluate("n => document.body.innerText.includes(n)", name):
+            if name in (now.get("files") or []) or self.p.js(f, "(S, n) => S.says(n)", stem if len(stem) > 9 else name):
                 return
             self.p.nap(300)
         raise No("unknown")

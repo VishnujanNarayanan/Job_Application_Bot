@@ -84,9 +84,10 @@ function drop(c) {
     }
     const p = st.pop, note = t => { p.body.replaceChildren(h('div', {class: 'note'}, t)); st.shown = []; };
     if (needsText && !q.trim()) return note('Start typing to search');
+    if (c.extra === 'best') { await wait(600); if (my !== st.seq) return; }  // asks only once the typing has stopped; till then the old ones stay
     if (c.load !== 'once' && c.load !== 'typing') { note('Loading...'); if (c.load.endsWith('server')) await fetch('/options?q=' + encodeURIComponent(q)).catch(() => {}); await wait(c.load === 'late' ? 350 : 500); }
     if (my !== st.seq || st.pop !== p) return;
-    const list = c.options.filter(o => o.toLowerCase().includes(q.trim().toLowerCase())); st.shown = list; st.hl = -1;
+    let list = c.options.filter(o => o.toLowerCase().includes(q.trim().toLowerCase())); if (c.extra === 'best') list = [...list].sort((a, b) => Math.abs(a.length - q.trim().length) - Math.abs(b.length - q.trim().length)).slice(0, 3);  /* the three nearest */ st.shown = list; st.hl = -1;
     if (!list.length) return note('No results found');
     rows(p, list);
   }
