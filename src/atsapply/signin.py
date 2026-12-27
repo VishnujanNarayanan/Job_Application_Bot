@@ -26,6 +26,10 @@ VERIFY = re.compile(r"verify your (email|account)|verification (email|link|code)
 EXISTS = re.compile(r"already (exists|in use|registered|taken|have an account)", re.I)
 
 
+#: The site's own refusal for want of a CAPTCHA, which it had not shown until then (Darwinbox, 2026-12-27).
+_CHALLENGE = re.compile(r"\b(perform|complete|solve|verify|invalid|missing|fill)\b.{0,25}\bcaptcha\b|\bcaptcha\b.{0,30}\b(required|failed|invalid|missing)\b", re.I)
+
+
 def _passwords(page) -> list:
     return [b for b in page.locator("input[type=password]").all() if b.is_visible()]
 
@@ -87,7 +91,9 @@ def sign_in(page, email: str, password: str, *, known: bool, answer, captcha, ma
         _settle(page)
         if VERIFY.search(_text(page)):
             return "verify"
-        return "refused" if _passwords(page) else "in"
+        if not _passwords(page):
+            return "in"
+        return "captcha" if _CHALLENGE.search(_text(page)) else "refused"
     if not may_create:
         return "login"
     if len(boxes) < 2:
@@ -125,5 +131,5 @@ def sign_in(page, email: str, password: str, *, known: bool, answer, captcha, ma
         return "verify"
     if _passwords(page):
         log.info("signin_not_made", moved=page.url != before, wrong=bool(WRONG.search(said)))
-        return "refused"
+        return "captcha" if _CHALLENGE.search(said) else "refused"
     return "made"
