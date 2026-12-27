@@ -80,21 +80,18 @@ def test_norm():
     assert norm("Ernākulam  – “x”") == 'ernakulam - "x"'
 
 
-def test_a_line_kept_open_and_a_frame_that_never_loads_do_not_hold_it_up():
+def test_a_line_kept_open_and_a_frame_that_never_loads_do_not_hold_it_up(page):
     import time
-    from playwright.sync_api import sync_playwright
     from src.atsapply.forms.fill import Form
     html = "<!doctype html><form>" + "".join(f"<label>{q} <input name={q}></label>" for q in ("One", "Two", "Three")) + "</form><iframe src=/never width=300 height=200></iframe><script>fetch('/never2')</script>"
-    with sync_playwright() as p:
-        b = launch(p)
-        page = b.new_page()
-        page.route("**/*", lambda r: None if "never" in r.request.url else r.fulfill(status=200, content_type="text/html", body=html))
-        page.goto("http://t.test/", wait_until="commit")
-        page.wait_for_selector("[name=Three]")
-        f, t = Form(page, lambda q, k, o, x: "answer"), time.time()
-        f.page()
-        assert [r["filled"] for r in f.rows] == [True] * 3 and time.time() - t < 14
-        b.close()
+    page = page.context.browser.new_page()
+    page.route("**/*", lambda r: None if "never" in r.request.url else r.fulfill(status=200, content_type="text/html", body=html))
+    page.goto("http://t.test/", wait_until="commit")
+    page.wait_for_selector("[name=Three]")
+    f, t = Form(page, lambda q, k, o, x: "answer"), time.time()
+    f.page()
+    assert [r["filled"] for r in f.rows] == [True] * 3 and time.time() - t < 14
+    page.close()
 
 
 def test_what_vanished_is_not_filled(page):
