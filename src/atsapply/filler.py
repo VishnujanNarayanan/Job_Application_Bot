@@ -80,7 +80,7 @@ const rowOf = (p) => { const k = [...p.children].map((c) => pressable(c) ? c : c
   return k.length > 1 && k.length <= 40 && k.length === [...p.children].filter(vis).length && new Set(w).size === k.length && w.every((x) => x && x.length < 90 && !LEAD.test(x) && (scale(w) || !/^\W*\d{1,2}\W*$/.test(x))) ? k : null; };
 const toolOf = (e, pair) => { if (e.matches('input,select,textarea')) return null; for (let n = up(e), i = 0; n && i < 4; n = up(n), i++) { const x = [...all(n)].filter((c) => c.matches('input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([type=file]),textarea') && vis(c)); if (x.length) return (x.length === 1 || (pair && x.length === 2 && e.hasAttribute('aria-haspopup'))) && !e.contains(x[0]) ? x[0] : null; } return null; };
 // The page's own hidden tick beside the one that is drawn: one option, not two.
-const doubled = (e) => { if (!e.matches('input') || vis(e)) return false; for (let n = up(e), i = 0; n && i < 2; n = up(n), i++) { const x = all(n).filter((c) => c !== e && choice(c)); if (x.length) return x.length === 1 && !x[0].matches('input') && vis(x[0]); } return false; };
+const doubled = (e) => { if (!e.matches('input')) return false; if (up(e) && up(e).closest('[role=checkbox],[role=radio],[role=switch]')) return true; if (vis(e)) return false; for (let n = up(e), i = 0; n && i < 2; n = up(n), i++) { const x = all(n).filter((c) => c !== e && choice(c)); if (x.length) return x.length === 1 && !x[0].matches('input') && vis(x[0]); } return false; };
 // What a file box is for stands anywhere around it, up to the next one.
 const fileFor = (e) => { let said = ''; for (let n = up(e), i = 0; n && i < 7; n = up(n), i++) { if (all(n).some((c) => c !== e && c.matches(NAT))) break; const w = wd(n); if (w && w.length < 400) said = w; } return said || aboves(e); };
 // The search box inside a list that another control opens belongs to that control, not a question of its own.
@@ -88,7 +88,7 @@ const inPopup = (e) => { if (!e.matches('input')) return false; for (let n = up(
 // The flag beside a phone number: a list of its own, though a button next to a box.
 const dial = (e) => e.matches('[aria-haspopup]') && /\b(country|dial(ling|ing)?|calling)\b/i.test((e.getAttribute('aria-label') || '') + ' ' + (e.title || ''));
 const GIVE = /\b(upload|attach|browse|choose|select|add)\b.{0,20}\b(resume|r\u00e9sum\u00e9|cv|file|document)\b|\b(drop|drag)\b.{0,40}\b(here|resume|r\u00e9sum\u00e9|cv|files?)\b/i, NOTGIVE = /\b(autofill|auto-fill|parse|linkedin|google|dropbox|onedrive|seek|indeed)\b/i;
-const frontOfFile = (e) => { if (!e.matches('input:not([type=file])')) return false; for (let n = up(e), i = 0; n && i < 4; n = up(n), i++) { const x = all(n).filter((c) => c.matches(NAT) && !choice(c)); if (x.some((c) => c.type === 'file')) return x.filter((c) => c.type !== 'file').length === 1; if (x.length > 1) return false; } return false; };
+const frontOfFile = (e) => { if (!e.matches('input:not([type=file])')) return false; for (let n = up(e), i = 0; n && i < 4; n = up(n), i++) { const x = all(n).filter((c) => c.matches(NAT) && !choice(c)); if (x.some((c) => c.type === 'file')) return x.filter((c) => c.type !== 'file').length === 1 || (e.readOnly && /\bno file\b|\bchoose\b.{0,12}\bfile\b/i.test(tx(n))); if (x.length > 1) return false; } return false; };
 // Words that belong to a box alone, however far around it they stand: "MM/DD/YYYY" under it.
 J.around = (id) => { const e = get(id); let said = e ? byIds(e, 'aria-describedby') : ''; for (let n = e && up(e), i = 0; n && i < 7 && n !== document.body; n = up(n), i++) { if (all(n).filter((c) => c !== e && c.matches(NAT) && vis(c)).length > 1 || tx(n).length > 250) break; said = said + ' ' + tx(n); } return said; };
 J.opener = (id) => { const e = get(id); for (let n = e && up(e), i = 0; n && i < 4; n = up(n), i++) { const b = all(n).filter((c) => c !== e && !e.contains(c) && vis(c) && (pressable(c) || c.matches('button[aria-haspopup],[role=button][aria-haspopup]')) && !LEAD.test(tx(c))); if (b.length) return b.length <= 2 && toolOf(b[0]) === e ? mark(b[0]) : null; } return null; };
@@ -240,7 +240,14 @@ def keep_drawing(page) -> None:
     top = _top(page)
     try:
         cdp = top.context.new_cdp_session(top)
-        cdp.on("Page.screencastFrame", lambda f: cdp.send("Page.screencastFrameAck", {"sessionId": f["sessionId"]}))
+
+        def drawn(frame) -> None:
+            try:
+                cdp.send("Page.screencastFrameAck", {"sessionId": frame["sessionId"]})
+            except Exception:  # noqa: BLE001 - the page is closing: an error here leaves the program hanging
+                pass
+
+        cdp.on("Page.screencastFrame", drawn)
         cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 1, "maxWidth": 64, "maxHeight": 64})
     except Exception as exc:  # noqa: BLE001 - only slower without it
         log.info("filler_draws_slowly", error=str(exc)[:120])
@@ -441,7 +448,9 @@ def _pick(page, mark: str, got: dict, want: str, box: dict | None = None, more: 
         return True
     # Shown in short: "+91 IN - India" chosen, "+91" in the box. New there, and nothing but words of the option.
     now, words = norm(_js(page, "([m]) => window.__jf.shown(m)", mark)), norm(hit["text"]).split()
-    if bool(now) and now != was and all(w in words for w in now.split()):
+    # The same as before only when no other option could be shown so: it was the answer already.
+    alone = not any(set(now.split()) <= set(norm(i["text"]).split()) for i in got["items"] if i["text"] != hit["text"])
+    if bool(now) and (now != was or alone) and all(w in words for w in now.split()):
         return True
     if box is not None and now == was:
         deeper = _js(page, "([m]) => window.__jf.fresh(m)", mark)
@@ -734,6 +743,8 @@ _PLACE_ASK = re.compile(r"\b(city|town|location|where (are|do) you (live|based|l
 def fill(page, box: dict, want) -> bool:
     """``want`` (one answer, or a list of them) into this box; True only when the box then shows it.
     A try that fails leaves no other answer behind in a box that can be emptied."""
+    if box["kind"] == "box" and isinstance(want, str) and norm(want) and norm(want) == norm(_js(page, "([m]) => window.__jf.shown(m)", box["id"])):
+        return True  # holds it already
     typed = box["kind"] == "box" and _at(page, box["id"]).evaluate("e => 'value' in e && e.tagName !== 'BUTTON'")
     was = _at(page, box["id"]).input_value() if typed else None
     if _fill(page, box, want):
