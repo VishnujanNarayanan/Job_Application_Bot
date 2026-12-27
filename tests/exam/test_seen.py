@@ -458,3 +458,13 @@ def test_a_tick_that_lies_unseen_on_its_label(page):
     f.page()
     assert page.evaluate("c.checked") and f.rows[0]["filled"]
     f.close()
+
+
+@pytest.mark.parametrize("head,second", [("My information", "Kochi"), ("Emergency contact", ""), ("Previous employer", "")])
+def test_the_same_question_twice_is_answered_twice_only_for_the_person(page, head, second):
+    from src.atsapply.forms.fill import Form
+    page.set_content(f"<!doctype html><form><h2>Contact information</h2><label>City <input id=a></label><h2>{head}</h2><label>City <input id=b></label></form>")
+    f = Form(page, lambda *a: "Kochi")
+    f.page()
+    assert page.evaluate("b.value") == second and page.evaluate("a.value") == ("Kochi" if second else "")
+    f.close()

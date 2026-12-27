@@ -115,6 +115,15 @@ class Form:
             return False
         return not any(cv.search(x["question"]) for x in files) and files[0]["key"] == b["key"]
 
+    def of_the_person(self, b: dict, boxes: list[dict]) -> bool:
+        """Asked twice, but both times about the one who applies: the same answer is right in both."""
+        if not re.fullmatch(r"((first|last|full|middle|given|family|legal|your)\s+)*(name|surname)|e-?mail( address| id)?|((mobile|phone|contact|cell)\s*)+(number|no)?|city|town|state|province|country|(zip|postal|pin)\s*(code)?|postcode|(home |street |current )?address( line)?( 1)?", norm(b["question"])):
+            return False
+        same = [x for x in boxes if x["frame"] == b["frame"] and norm(x["question"]) == norm(b["question"])]
+        over = [self.p.js(x["frame"], "(S, i) => S.above(i)", x["id"]) or "" for x in same]
+        other = r"employ|compan|organi[sz]ation|school|universit|college|educat|experience|work history|referen|referr|referee|emergency|relative|spouse|partner|parent|guardian|manager|supervisor|friend|family|next of kin"
+        return not any(re.search(other, t, re.I) for t in over)
+
     # -- the boxes of a page
     def page(self, most: int = 120) -> list[dict]:
         """Every box now on the page, one at a time; what an answer brings up is taken in as well."""
@@ -149,7 +158,7 @@ class Form:
             if b["kind"] == "file" and any(r["kind"] == "file" and r["filled"] and Path(str(r["answer"])).name in (b["held"], b["question"]) for r in self.rows):
                 continue  # the box that was just filled, drawn anew under the file's name
             same = (norm(b["question"]),)
-            if b["question"] and b["kind"] == "text" and [norm(x["question"]) for x in boxes if x["kind"] == "text" and x["frame"] == b["frame"]].count(same[0]) > 1 and self.answer(b["question"], kind_of(b), [], b) not in (None, "", []) and not b["held"]:
+            if b["question"] and b["kind"] == "text" and [norm(x["question"]) for x in boxes if x["kind"] == "text" and x["frame"] == b["frame"]].count(same[0]) > 1 and self.answer(b["question"], kind_of(b), [], b) not in (None, "", []) and not b["held"] and not self.of_the_person(b, boxes):
                 # asked twice, one answer: which of them it belongs to is a guess
                 self.rows.append({"question": b["question"], "section": "", "kind": b["kind"], "type": kind_of(b), "required": b["must"], "held": "", "options": [], "answer": None, "filled": False, "why": "unknown", "key": b["key"], "page": 0, "twice": True})
                 continue

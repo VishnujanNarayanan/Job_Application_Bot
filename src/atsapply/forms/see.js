@@ -283,6 +283,7 @@ S.cancel = () => { // the way out of a window that came up and was not agreed to
     const no = [w, ...deep(w)].filter(x => (x.localName === 'button' || role(x) === 'button') && drawn(x) && !x.disabled), pick = no.find(x => /^\W*(cancel|no|not now|decline|disagree|i (do not|don.t) agree)\W*$/i.test(flat(x.innerText))) || no.find(x => /^\W*(close|dismiss|x|×)\W*$/i.test(flat(x.innerText) || at(x, 'aria-label'))); if (pick) return id(pick); }
   return null; };
 S.loads = () => deep().some(e => (e.localName === 'progress' || role(e) === 'progressbar' || /(^|[\s_-])(progress-?bar|uploading|spinner)([\s_-]|$)/i.test(at(e, 'class'))) && !was.has(e) && drawn(e));  // something came up that shows work going on
+S.above = i => { const e = S.el(i); if (!e) return ''; const h = deep().filter(x => /^(h[1-6]|legend)$/.test(x.localName) || role(x) === 'heading').filter(x => flat(x.innerText) && order(x, e) < 0); return h.slice(-2).map(x => text(x)).join(' | '); };  // the headings a box stands under
 S.says = t => text(document.body).includes(t) || deep().some(e => e.localName === 'input' && e.readOnly && drawn(e) && e.value.includes(t));
 S.fresh = () => { const n = deep().filter(x => drawn(x) && !was.has(x)), set = new Set(n); return n.filter(x => !set.has(up(x))); };  // all that came up, for a person who looks into a failure
 const SEARCH = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]),[contenteditable=true]';
