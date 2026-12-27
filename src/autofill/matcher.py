@@ -2809,12 +2809,20 @@ _SOMEBODY_ELSE = re.compile(r"\b(supervisors?|managers?|references?|referees?|re
 _OWN_CONTACT = {"full_name", "first_name", "last_name", "preferred_name", "email", "phone"}
 
 
+_LINK_FACTS = {"portfolio", "github", "linkedin", "website"}
+#: To be told in words; "tell us your GitHub link" is still only the link.
+_TELL_IN_WORDS = re.compile(r"^(please |kindly |briefly )*(tell (us|me)|describe|explain|walk (us|me))\b(?! (your|the) (\w+ ){0,3}(link|url|profile|website|handle)\b)")
+_FOUND_JOB = re.compile(r"^(where|how) (did|do|have) you (\w+ )?(find|found|hear|heard|learn|see|come across|discover|get to know)\b")
+
+
 def _fact_fits(f: dict[str, Any], key: str) -> bool:
     """Whether a box to type in asks for the fact ``key`` at all. A word of the question had been enough:
     the phone number went to "have you built iOS and Android (mobile) apps?", the employer to "what motivates
     you to choose this company?", the field of study to "have you led major incidents?"."""
     if key in _OWN_CONTACT and _SOMEBODY_ELSE.search(norm(question_text(f))):
         return False
+    if key in _LINK_FACTS and not f.get("options") and any(_TELL_IN_WORDS.match(s) for s, _ in _sentences(question_text(f))[:2]):
+        return False  # "Tell us about a system you built. ... Share a GitHub link if available": the link alone is no answer (ClanX, 2026-12-27)
     if key not in _BARE_FACTS or f.get("options") or (f.get("type") or "text") not in ("text", "textarea", "search", ""):
         return True
     n = norm(question_text(f))
@@ -2868,6 +2876,9 @@ def _asked_for(f: dict[str, Any], key: str | None, names: tuple[str, ...] = ()) 
     if key == "salary_currency" and not f.get("options") and _PAY.search(n) and _AMOUNT_WITH_CURRENCY.search(n) \
             and not _WHICH_CURRENCY.search(n):
         return "current_ctc" if pay_side(n) == "current" else "expected_ctc"
+    # "Where did you find this job? ... If someone referred you, mention their name": where, not who (ClanX, 2026-12-27).
+    if key in ("referrer_name", "referred", None) and _FOUND_JOB.match(n) and re.search(r"\b(job|role|position|opening|opportunity|vacancy|us)\b", n):
+        key = "how_heard"
     # "What is your CTC? Please mention variable pay also": the pay, not its variable part.
     first = _sentences(question_text(f))
     if len(first) > 1 and first[0][1] and (_WHAT_IS_SALARY.match(first[0][0]) or re.match(r"what is your (current|total|expected) (annual )?(ctc|salary|compensation|package)$", first[0][0])) \
