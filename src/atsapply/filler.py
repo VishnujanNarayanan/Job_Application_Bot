@@ -76,6 +76,9 @@ const inPopup = (e) => { if (!e.matches('input')) return false; for (let n = up(
 const dial = (e) => e.matches('[aria-haspopup]') && /\b(country|dial(ling|ing)?|calling)\b/i.test((e.getAttribute('aria-label') || '') + ' ' + (e.title || ''));
 const frontOfFile = (e) => { if (!e.matches('input:not([type=file])')) return false; for (let n = up(e), i = 0; n && i < 4; n = up(n), i++) { const x = all(n).filter((c) => c.matches(NAT) && !choice(c)); if (x.some((c) => c.type === 'file')) return x.filter((c) => c.type !== 'file').length === 1; if (x.length > 1) return false; } return false; };
 J.opener = (id) => { const e = get(id); for (let n = e && up(e), i = 0; n && i < 4; n = up(n), i++) { const b = all(n).filter((c) => c !== e && !e.contains(c) && vis(c) && pressable(c) && !LEAD.test(tx(c))); if (b.length) return b.length <= 2 && toolOf(b[0]) === e ? mark(b[0]) : null; } return null; };
+// It says it offers suggestions while one types.
+J.suggests = (id) => { const e = get(id); if (!e) return false; if (/^(list|both)$/.test(e.getAttribute('aria-autocomplete') || '') || e.matches('[role=combobox],[aria-haspopup=listbox]')) return true;
+  for (let n = e, i = 0; n && i < 5; n = up(n), i++) if (/autocomplete|typeahead|autosuggest/i.test(n.tagName + ' ' + (typeof n.className === 'string' ? n.className : ''))) return true; return false; };
 J.look = (id) => { const e = get(id); if (!e) return ''; const s = getComputedStyle(e); return [e.className, e.getAttribute('aria-pressed'), e.getAttribute('aria-checked'), e.getAttribute('aria-selected'), e.getAttribute('data-state'), s.backgroundColor, s.borderColor, s.color, s.fontWeight].join('|'); };
 J.read = () => { cut = new Map(); const out = [], groups = new Map(), took = [];
   for (const e of all()) { if (!isBox(e) || e.disabled || e.getAttribute('aria-disabled') === 'true' || e.closest(FURN)) continue; const s = seenAs(e); if (!s || trap(e)) continue;
@@ -188,7 +191,7 @@ def _press(page, mark: str) -> None:
             _top(page).mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
 
 
-def _appeared(page, mark: str, wait_s: float = 1.5) -> dict:
+def _appeared(page, mark: str, wait_s: float = 1.5, none_s: float = 0.7) -> dict:
     """What is on the screen since ``remember``, once it has stopped changing."""
     start, last = time.monotonic(), None
     while time.monotonic() < start + wait_s:
@@ -196,7 +199,7 @@ def _appeared(page, mark: str, wait_s: float = 1.5) -> dict:
         if now["kind"] in ("list", "calendar") and last and (now["kind"], now["n"]) == (last["kind"], last["n"]):
             return now
         last = now
-        if now["kind"] == "none" and time.monotonic() > start + 0.7:
+        if now["kind"] == "none" and time.monotonic() > start + none_s:
             break
         _nap(page, 0.12)
     return last or {"kind": "none", "n": 0}
@@ -453,6 +456,9 @@ def _fill_date(page, box: dict, d: date) -> bool:
     return False
 
 
+_PLACE_ASK = re.compile(r"\b(city|town|location|where (are|do) you (live|based|located))\b", re.I)
+
+
 def fill(page, box: dict, want) -> bool:
     """``want`` (one answer, or a list of them) into this box; True only when the box then shows it.
     A try that fails leaves no other answer behind in a box that can be emptied."""
@@ -510,13 +516,17 @@ def _fill(page, box: dict, want) -> bool:
             ok = _pick(page, mark, got, w)
         else:
             ok = False
-            for keys in (False, True):
+            # Suggestions can come from the site's server, seconds later: words typed where one had to be
+            # picked look right and leave Next greyed out (Nagarro's City, 2026-12-27).
+            offers = box.get("type") not in _PLAIN and (_js(page, "([m]) => window.__jf.suggests(m)", mark)
+                                                         or bool(_PLACE_ASK.search(box["question"])))
+            for keys in ((True, False) if offers else (False, True)):
                 _js(page, "() => window.__jf.remember()")
                 try:
                     _type(page, mark, w, keys)
                 except Exception:  # noqa: BLE001 - it does not take text this way
                     continue
-                got = _appeared(page, mark, 0.7)
+                got = _appeared(page, mark, 5, 5) if offers and keys else _appeared(page, mark, 0.7)
                 if got["kind"] == "list":  # suggestions: one of them is the answer, not the typed words
                     ok = _pick(page, mark, got, w)
                 else:

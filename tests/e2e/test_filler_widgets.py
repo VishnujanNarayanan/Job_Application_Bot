@@ -1,5 +1,6 @@
 """The universal filler on real dropdown and calendar libraries (#444): each answer goes in and is read back."""
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -27,7 +28,9 @@ def browser():
 
 
 def _open(browser, html):
-    page = browser.new_page()
+    context = browser.new_context()
+    libs.cached(context, Path(tempfile.gettempdir()) / "jab-widget-libs")
+    page = context.new_page()
     page.set_default_timeout(4000)
     page.set_content("<!doctype html><body>" + html, wait_until="load", timeout=25000)
     end = time.monotonic() + 10
@@ -107,4 +110,13 @@ def test_the_flag_beside_a_phone_number(browser, version):
     rows = filler.fill_page(page, lambda q, t, o, b: next(x for x in o if x.startswith("India")) if o else "98765 43210")
     assert [r["filled"] for r in rows] == [True, True]
     assert page.evaluate("() => tel.getSelectedCountryData().iso2") == "in"
+    page.close()
+
+
+def test_suggestions_that_come_late_are_waited_for(browser):
+    """Typed words where a suggestion had to be picked look right and leave Next greyed out (Nagarro)."""
+    page = _open(browser, """<label for=c>City *</label><input id=c autocomplete=off required><div id=l></div><button id=n disabled>Next</button><script>
+c.onkeyup=()=>{clearTimeout(window.t);n.disabled=true;window.t=setTimeout(()=>{l.innerHTML='';for(const x of ['Kochi, Kerala, India','Kochi, Shikoku, Japan']){const d=document.createElement('div');d.textContent=x;d.style.cursor='pointer';d.onclick=()=>{c.value=x;l.innerHTML='';n.disabled=false};l.append(d)}},2500)}</script>""")
+    filler.fill_page(page, lambda *a: "Kochi", home=("Kerala", "India"))
+    assert page.input_value("#c") == "Kochi, Kerala, India" and page.is_enabled("#n")
     page.close()
