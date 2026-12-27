@@ -1,5 +1,6 @@
 # What an application form can ask about the applicant (#443). The AI picks one of these for a question; code then
-# answers it from the saved facts. `yes`: a statement; the question's own Yes means it (or its opposite).
+# answers it from the saved facts. One fact is one thing: two things joined by "or" are answered wrongly together.
+# `yes`: a statement; the question's own Yes means it (or its opposite).
 # `value`: something written out or picked from a list. `special`: answered by its own rule, not by a fact.
 "yes":
   citizenship: is a citizen or national of the named place, or holds its passport
@@ -30,19 +31,26 @@
   applied_here: applied to, or was interviewed by, this company before
   referred: was referred by an employee
   relatives: has a relative or close relationship with someone at the company, its partners, auditors or competitors
-  government: holds or held a government or public position, or is close to someone who does
-  outside_work: has another job, business, directorship or investment that could conflict
+  government: holds or held a government or public position
+  government_relative: is a relative or close associate of someone in a government or public position
+  outside_work: has another job or runs a business besides the main job
+  directorship: sits on a company's board or is a director
+  conflicting_investment: owns or has invested in a company that does business with the employer
   non_compete: is bound by a non-compete or other agreement that limits taking the job
   bond: has a service bond with an employer
   dismissed: was dismissed or asked to resign
-  criminal_record: has a conviction, a pending case or a regulator's or disciplinary action
+  criminal_record: has been convicted of a crime
+  pending_case: has a court case or criminal charge open now
+  regulator_action: was investigated or disciplined by a regulator or professional body
   bankruptcy: has been bankrupt or in financial default
-  background_check: agrees to a background, reference, drug or medical check
+  background_check: agrees to a background or reference check
+  drug_test: agrees to a drug or medical test
   disability: has a disability
   medical_history: has a medical condition that matters for the job
   accommodation: needs an accommodation or adjustment
   veteran: served in the military, or is a veteran
-  other_offers: has other offers or interviews
+  other_offers: has a job offer from another company
+  other_interviews: is interviewing with other companies
   salary_ok: accepts the named pay, or the pay is negotiable
   overseas_citizen: is an Overseas Citizen (OCI, PIO) or holds a foreign passport
   identity_card: holds the named identity document (PAN, Aadhaar, home passport, driving licence)

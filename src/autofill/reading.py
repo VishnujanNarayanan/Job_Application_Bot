@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Literal
 
 import yaml
 from pydantic import BaseModel, Field
@@ -25,6 +25,8 @@ Empty when it names none ("this country", "the job's location").
 other_than: true when it asks about any place OTHER than those named.
 opposite: true when answering Yes would mean the fact's statement is FALSE ("Can you work without sponsorship?", \
 "Are you under 18?", "Are you free of any non-compete?").
+enough: true only when knowing that one fact, exactly as it is described below, settles the answer. false when it is merely \
+the nearest one, or the question is about something the list does not have: someone with the fact could still answer either way.
 asks: yes_no when Yes or No answers it; which when it wants one or more named things ("Which tools have you used?"); \
 amount for a number, sum or date; words for anything written out.
 number, unit: a number the question sets as a limit, and its unit (years, days, months, percent, age).
@@ -39,6 +41,7 @@ Facts:
 class Label(BaseModel):
     n: int
     fact: str
+    enough: bool = False
     asks: str = "yes_no"
     places: list[str] = Field(default_factory=list)
     other_than: bool = False
@@ -87,12 +90,59 @@ def read(rows: list[tuple[str, str, list[str]]]) -> list[Label | None]:
     return [x if (x := got.get(i)) and kind_of(x.fact) else None for i in range(1, len(rows) + 1)]
 
 
+_CHECK = """Each item has a statement about a job applicant and a question from a form. You know NOTHING else about the \
+applicant. For each item, with its number as n:
+if_true: suppose you know for certain the statement IS true. The honest answer to the question: yes, no, or cannot_tell.
+if_false: suppose you know for certain the statement is NOT true, its exact opposite holds ("is NOT a citizen of India", \
+"does NOT need a visa"). The honest answer to the question: yes, no, or cannot_tell. This is a known fact, not missing information.
+Say cannot_tell whenever the statement is about a different matter, even a close one: someone never convicted of a crime \
+may still have been bankrupt; someone who may work in a country may never have held a visa."""
+
+
+class Follows(BaseModel):
+    n: int
+    if_true: Literal["yes", "no", "cannot_tell"]
+    if_false: Literal["yes", "no", "cannot_tell"]
+
+
+class Checks(BaseModel):
+    items: list[Follows]
+
+
+def statement(label: Label) -> str:
+    """The label's fact as a full statement, with the places and the subject the question names."""
+    says = "The applicant " + catalog()["yes"][label.fact]
+    if label.places:
+        says += f" [the place: {'anywhere other than ' if label.other_than else ''}{' or '.join(label.places)}]"
+    if label.subject:
+        says += f" [named: {label.subject}]"
+    return says + (f" [limit: {label.number:g} {label.unit}]" if label.number is not None else "")
+
+
+def check(questions: list[str], labels: list[Label | None]) -> list[Label | None]:
+    """The labels whose fact really decides the question. Asked apart from the reading, without its choice being
+    named: a fact missing from the list was otherwise forced onto the nearest one (7 of 16, 2026-12-27)."""
+    from src.llm.client import complete
+
+    at = [i for i, x in enumerate(labels) if x and kind_of(x.fact) == "yes" and x.asks == "yes_no"]
+    if not at:
+        return labels
+    asked = "\n".join(f"{n}. STATEMENT: {statement(labels[i])}\n   QUESTION: {questions[i][:500]}" for n, i in enumerate(at, 1))
+    said = {x.n: x for x in complete(Checks, asked, system=_CHECK).items}
+    out = list(labels)
+    for n, i in enumerate(at, 1):
+        got = said.get(n)
+        fits = got and {got.if_true, got.if_false} == {"yes", "no"} and (got.if_true == "no") == labels[i].opposite
+        out[i] = labels[i].model_copy(update={"enough": bool(fits)})
+    return out
+
+
 def truth(label: Label, facts: dict[str, Any]) -> bool | None:
     """Whether the question's own answer is Yes. None: not a Yes / No fact, or not known: asked, never guessed.
 
     ``facts``: each Yes / No fact's saved value; ``citizenship``, ``lives_in``, ``permanent_resident`` and
     ``work_right`` hold the places it is true for, lower case; ``job_country`` the job's."""
-    if kind_of(label.fact) != "yes" or label.asks != "yes_no":
+    if kind_of(label.fact) != "yes" or label.asks != "yes_no" or not label.enough:
         return None
     held = facts.get(label.fact)
     if label.fact in ("citizenship", "lives_in", "permanent_resident", "work_right", "sponsorship"):
@@ -110,6 +160,12 @@ def truth(label: Label, facts: dict[str, Any]) -> bool | None:
     elif label.fact == "start_immediately" and label.number is not None and facts.get("notice_days") is not None:
         days = label.number * {"month": 30, "week": 7}.get(label.unit.rstrip("s").lower(), 1)
         value = bool(held) or facts["notice_days"] <= days
+    elif label.fact in ("identity_card", "licence"):
+        # The one named, looked up: "holds the named document" said Yes for any document at all.
+        words = set(re.findall(r"[a-z]+", label.subject.lower()))
+        value = next((bool(v) for name, v in (held or {}).items() if set(name.split()) <= words), None)
+        if value is None:
+            return None
     elif held is None:
         return None
     else:
