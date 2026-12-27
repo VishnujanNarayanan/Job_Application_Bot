@@ -101,3 +101,12 @@ def test_what_vanished_is_not_filled(page):
     f.page()
     assert not any(r["filled"] for r in f.rows)
     f.close()
+
+
+def test_a_box_the_page_resets_is_not_filled(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><form><label>Phone number <input type=tel value='+91' oninput=\"clearTimeout(window.t);window.t=setTimeout(()=>this.value='+91',600)\"></label><label>City <input></label></form>")
+    f = Form(page, lambda q, k, o, x: "9876543210" if "Phone" in q else "Kochi")
+    f.page()
+    assert [(r["question"], r["filled"]) for r in f.rows if r["question"] == "Phone number"] == [("Phone number", False)]
+    f.close()

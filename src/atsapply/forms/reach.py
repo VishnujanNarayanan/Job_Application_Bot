@@ -26,7 +26,7 @@ def is_form(boxes: list[dict]) -> bool:
     if any(re.search(r"^\W*(sort(ed)? by|filter)\b|\bsearch (for )?(jobs?|location)", b["question"], re.I) for b in boxes):
         return False  # a page to look for jobs
     name = lambda w: any(re.search(w, b["question"], re.I) or re.search(w, b["input"], re.I) for b in real)
-    return len(real) >= 3 and (any(b["kind"] == "file" for b in real) or name(r"e-?mail") and name(r"name|phone|mobile")) or len(real) >= 6
+    return len(real) >= 3 and (any(b["kind"] == "file" for b in real) or name(r"e-?mail") and name(r"name|phone|mobile")) or sum(b["kind"] != "tick" for b in real) >= 6 and name(r"e-?mail|\bname\b|phone|mobile")
 
 
 def ways(buttons: list[dict]) -> list[dict]:
@@ -51,8 +51,17 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
 
     last, opened = "", set()
     signed, known = False, list(page.context.pages)
-    tried: set = set()
-    fresh = lambda found: [b for b in found if (page.url, b["text"], b["href"]) not in tried]
+    tried: list = []
+    def fresh(found: list[dict]) -> list[dict]:
+        """Those not pressed yet: of two that look the same the second, when the first did nothing."""
+        seen, out = [], []
+        for b in found:
+            k = (page.url, b["text"], b["href"])
+            seen.append(k)
+            if seen.count(k) > tried.count(k):
+                out.append(b)
+        return out
+
     for _ in range(turns):
         f, here = Form(page, lambda *a: None), page.url
         p: Page = f.p
@@ -121,7 +130,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                 front = link and len(path(link)) > 8 and len(path(page.url)) < 4
                 return page, "lost" if tried else "closed" if front else "no-apply"
             b = go[0]
-            tried.add((page.url, b["text"], b["href"]))
+            tried.append((page.url, b["text"], b["href"]))
             last = b["href"] or ""
             old, tabs = p.js(b["frame"], "S => { S.read(); return S.sign(); }"), list(page.context.pages)
             was = page.url

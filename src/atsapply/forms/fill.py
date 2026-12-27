@@ -175,18 +175,27 @@ class Form:
     def last_look(self, start: int) -> None:
         """What was filled still stands at the end of the page, else once more, else it is not filled."""
         self.p.nap(200)
-        now = {x["key"]: x for x in self.p.boxes()}
+        now, again = {x["key"]: x for x in self.p.boxes()}, False
         for r in self.rows[start:]:
             b = now.get(r["key"])
             if r["filled"] and b and b["kind"] != "file" and not b["held"] and r["answer"] not in (False, "no", "No") and b["how" if "how" in b else "kind"] != "press" and not (b["kind"] == "tick" and not r["answer"]):
                 r["why"] = self.hand.put(b, r["answer"])
                 r["filled"] = not r["why"]
-            elif r["filled"] and b and b["kind"] not in ("file", "tick") and r.get("stood") and b["held"] != r["stood"] and not self.hand.holds(b, r["answer"]):  # something later changed it
+            elif r["filled"] and b and b["kind"] not in ("file", "tick") and r.get("stood") is not None and self.moved(r, b):  # something later changed it
+                again = True
                 r["why"] = self.hand.put(b, r["answer"])
                 r["filled"] = not r["why"]
             elif r["why"] in ("no-answer",) and b and b["held"]:
                 r["why"] = ""
+        if again:  # what changed it once may do so again
+            self.p.nap(1300)
         self.settle(start)
+
+    def moved(self, r: dict, b: dict) -> bool:
+        """It holds something else than the answer. A list may show its pick in other words: there, than right after the pick."""
+        if self.hand.holds(b, r["answer"]):
+            return False
+        return b["kind"] == "text" and tuple(b["key"]) not in self.hand.listed or b["held"] != r.get("stood", b["held"])
 
     def settle(self, start: int) -> None:
         """Only looks: what no longer stands is not filled, whatever was seen before."""
@@ -195,7 +204,7 @@ class Form:
         for r in said:
             b = now.get(r["key"])
             gone = b is None and len(said) > 1 and not any(x["key"] in now for x in said)  # the whole form went away
-            if gone or b and b["kind"] == r["kind"] and not b["held"] and r.get("stood") or b and b["kind"] == "text" and r.get("stood") and b["held"] != r["stood"] and not self.hand.holds(b, r["answer"]):
+            if gone or b and b["kind"] == r["kind"] and not b["held"] and r.get("stood") or b and b["kind"] == "text" and self.moved(r, b):
                 r["filled"], r["why"] = False, "unknown"
 
     # -- jobs and degrees
