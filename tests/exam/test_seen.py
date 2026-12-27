@@ -335,3 +335,26 @@ f.onchange = () => { const name = f.files[0].name; f.value = ''; n.innerHTML = '
     f.page()
     assert [r["filled"] for r in f.rows if r["kind"] == "file"] == [True]
     f.close()
+
+
+def test_words_for_a_screen_reader_are_no_options(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><form><div style='position:relative'><span style='position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0px,0px,0px,0px)'><span id=v style='white-space:nowrap'></span></span></div>" + (LIST % ("Shift", "<li role=option>Day</li><li role=option>Night</li>", "", "c.value = o.textContent; v.textContent = 'option ' + o.textContent + ', selected.';")).replace("<!doctype html><form>", ""))
+    f = Form(page, lambda *a: "Night")
+    f.page()
+    assert f.rows[0]["options"] == ["Day", "Night"] and f.rows[0]["filled"]
+    x = f.p.boxes()[0]
+    page.evaluate("v.textContent = ''")
+    f.p.js(x["frame"], "S => S.mark()")
+    page.evaluate("v.textContent = 'option Night, selected.'")
+    assert not f.hand.popup(x)["open"]
+    f.close()
+
+
+def test_a_box_taken_away_by_a_later_answer_is_not_filled(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><form><p id=p><label>State <input></label></p><label>Country <input id=c></label><label>City <input></label></form><script>c.onchange = () => p.remove();</script>")
+    f = Form(page, lambda *a: "India")
+    f.page()
+    assert [(r["question"], r["filled"], r["why"]) for r in f.rows] == [("State", False, "gone"), ("Country", True, ""), ("City", True, "")]
+    f.close()

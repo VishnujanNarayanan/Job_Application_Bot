@@ -215,7 +215,9 @@ class Form:
         for r in said:
             b = now.get(r["key"])
             gone = b is None and len(said) > 1 and not any(x["key"] in now for x in said)  # the whole form went away
-            if gone or b and b["kind"] == r["kind"] and not b["held"] and r.get("stood") or b and b["kind"] in ("text", "list") and self.moved(r, b):
+            if b is None and not gone:  # taken away again by a later answer: nothing is asked there any more
+                r["filled"], r["why"] = False, "gone"
+            elif gone or b and b["kind"] == r["kind"] and not b["held"] and r.get("stood") or b and b["kind"] in ("text", "list") and self.moved(r, b):
                 r["filled"], r["why"] = False, "unknown"
 
     # -- jobs and degrees

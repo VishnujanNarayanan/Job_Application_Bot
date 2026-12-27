@@ -283,6 +283,8 @@ S.popup = i => {
   tops = tops.filter(t => !cookie(t) && !(/\bcookies\b/i.test(t.textContent) && [...t.querySelectorAll('button,[role=button]')].some(b => OKS.test(flat(b.innerText))) && t.querySelectorAll('[role=option]').length < 2));
   const hintOf = t => near(t, '[role=tooltip]') || [t, ...deep(t)].some(x => role(x) === 'tooltip' || /tool-?tip/i.test(x.getAttribute('class') || '')) || e && find(e, at(e, 'aria-describedby')).some(x => holds(t, x) && !t.querySelector('li'));  // the bubble that explains a box
   tops = tops.filter(t => !hintOf(t) || [t, ...deep(t)].some(x => /^(option|listbox|dialog|grid)$/.test(role(x))));
+  const unseen = t => { for (let x = t, k = 0; x && k < 5 && x !== document.body; x = up(x), k++) { const r = box(x), s = getComputedStyle(x); if (s.overflow !== 'visible' && r.width < 3 && r.height < 3 || /^rect\((0|1)px,? (0|1)px,? (0|1)px,? (0|1)px\)$/.test(s.clip) || /^inset\((50|100)%\)$/.test(s.clipPath)) return true; } return false; };
+  tops = tops.filter(t => !unseen(t));  // words for a screen reader only
   tops = tops.filter(t => !near(t, '[aria-live],[role=log]') || [t, ...deep(t)].some(x => /^(option|listbox)$/.test(role(x))));  // what is read out to the blind
   tops = tops.filter(t => !t.matches('[role=alert],[role=tooltip],[role=status],svg,path') && !near(t, '[role=alert]') && [...deep(t), t].filter(x => x.matches('select,textarea,' + SEARCH)).length < 4);
   const over = t => { for (let x = t; x && !(e && holds(x, e)); x = up(x)) if (/absolute|fixed/.test(getComputedStyle(x).position)) return true; return false; };
