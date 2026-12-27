@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.aws.s3 import cache_get_bytes, cache_put
-from src.config import settings
+from src.config import older_style, settings
 from src.endpoint.assembler import SECTIONS_LAYOUT, BOLD_JD_KEYWORDS, assemble_docx
 from src.endpoint.pdf_convert import to_pdf
 from src.endpoint.relocation import enabled as relocation_enabled
@@ -32,6 +32,8 @@ from src.endpoint.relocation import header_location_for
 from src.llm.schemas import StoredSelection
 from src.state.selection_compat import version_of
 from src.resume_download import CONTENT_TYPES
+from src.resume_style import profile_json
+from src.resume_style import render as render_older
 from src.state.models import AllJobs, Applied, RenderCache
 
 log = structlog.get_logger(__name__)
@@ -139,7 +141,7 @@ def _outdated(selection: StoredSelection) -> str | None:
 
     if selection.template_version != _template_version():
         return "template"
-    known = _index_profile(_ROOT / "master_profile.json")
+    known = _index_profile(profile_json())
     for entry in selection.entries:
         for bid in entry.bullet_ids:
             if bid not in known and not grouped_lines.is_line(bid):
@@ -203,6 +205,10 @@ def get_or_build(
     applied_row: Applied | None = db_session.get(Applied, job_id)
     if applied_row is None or applied_row.selection_json is None:
         raise KeyError(f"No selection found for job_id={job_id!r}")
+
+    if applied_row.selection_json.get("style") == "older" and not older_style():
+        db_session.commit()  # the other process reads the row, and builds its selection anew on it
+        return render_older(job_id, ext, use_cache=use_cache), _CONTENT_TYPES[ext]
 
     selection = current_selection(applied_row, job_id, db_session)
     header = header_for(job_id, db_session)
@@ -273,6 +279,10 @@ def for_notification(job_id: str, db_session: Session) -> dict:
     except Exception as exc:
         log.error("resume_attach_failed", job_id=job_id, error=str(exc), exc_info=True)
         return {}
+    row = db_session.get(Applied, job_id) if db_session is not None else None
+    if row is not None and (row.selection_json or {}).get("style") == "older":
+        db_session.refresh(row)  # built by the other process: the message names the skills on that page
+        return {"resume_pdf": data, "resume_skills": row.resume_skills}
     return {"resume_pdf": data}
 
 
@@ -314,6 +324,8 @@ def prerender(
                 return urls
 
             get_or_build(job_id, ext, db_session)
+            if (applied_row.selection_json or {}).get("style") == "older":
+                return urls  # rendered elsewhere, under its own key: the endpoint's link serves it
 
             selection = _load_selection(applied_row.selection_json, job_id)
             url = cache_presigned_url(
@@ -357,7 +369,6 @@ def _assemble_and_cache(
 ) -> tuple[bytes, str | None]:
     """Assemble the DOCX (and convert to PDF), upload to S3, record in
     render_cache. ``cache=False`` skips the upload and the record."""
-    profile_json = _ROOT / "master_profile.json"
     template_path = _ROOT / settings.endpoint.template_path
 
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -366,7 +377,7 @@ def _assemble_and_cache(
 
         assemble_docx(
             selection=selection,
-            profile_json_path=profile_json,
+            profile_json_path=profile_json(),
             template_path=template_path,
             output_path=docx_path,
             header_location=header,

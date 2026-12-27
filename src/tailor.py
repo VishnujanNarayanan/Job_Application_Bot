@@ -147,6 +147,7 @@ def build_applied(profile, job, parsed, result) -> Built | None:
     BUILD_FAILURE.
     """
     from src.builder.llm_call import build as build_selection
+    from src.resume_style import style_for
     from src.state.models import Applied
 
     # Matched and gap skills: the JD's required skills the profile shows, and doesn't.
@@ -165,6 +166,7 @@ def build_applied(profile, job, parsed, result) -> Built | None:
     if selection is None:
         return None
     selection.job_id = job.job_id
+    selection.style = style_for(job.role, job.jd_text)
 
     # The notification's display title comes from the first WORK entry, not
     # the first entry on the page. v3.2 merged work and projects into one

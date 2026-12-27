@@ -73,4 +73,25 @@ def kind(title: str | None, description: str | None, rules: Any) -> str | None:
     return None
 
 
-__all__ = ["kind", "title_kinds"]
+def near(title: str | None, description: str | None, rules: Any) -> bool:
+    """Not on target but close enough to apply to, with the older résumé (operator, 2026-12-27): full stack; an
+    advert with a fair part of data work; one heavy in cloud skills that names Python; or a target title whose
+    advert bears it out only in part. Asked after :func:`kind`."""
+    from src import core_skills
+    from src.ats_pipeline import role_family
+
+    title, description, limits = title or "", description or "", rules.get("near") or {}
+    if not limits or role_family(title) in ("nontech", "exec", "manager"):
+        return False
+    if any(re.search(p, title, re.I) for p in limits.get("titles") or []):
+        return True
+    skills = _skills(title, description)
+    core = Counter(core_skills.named(title, description, general=False).values())
+    data, both, every = core["data"], sum(core.values()), max(len(skills), 1)
+    return (bool(title_kinds(title, rules)) and both >= int(limits.get("named_skills", 3))
+            or data >= int(limits.get("data_skills", 3)) and data / every >= float(limits.get("data_share", 0.1))
+            or "Python" in skills and both >= int(limits.get("cloud_skills", 8))
+            and both / every >= float(limits.get("cloud_share", 0.25)))
+
+
+__all__ = ["kind", "near", "title_kinds"]

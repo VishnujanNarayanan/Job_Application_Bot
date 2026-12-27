@@ -704,8 +704,7 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None, hours_old: i
                         endpoint_base_url=endpoint_url,
                         title_alias=title_alias,
                         matched_skills=built.matched_skills,
-                        resume_skills=built.resume_skills,
-                        **resume,
+                        **{"resume_skills": built.resume_skills, **resume},
                     )
                 except Exception as exc:
                     log.error("notification_error", job_id=job.job_id, error=str(exc))

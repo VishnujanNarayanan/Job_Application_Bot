@@ -693,7 +693,7 @@ def only_targets(jobs: list[dict], state: dict, *, dry: bool = False) -> list[di
 
     from src.state.db import session_scope
     from src.state.models import AllJobs
-    from src.target_jobs import kind
+    from src.target_jobs import kind, near
 
     rules = settings.target_jobs
     with session_scope() as s:
@@ -701,7 +701,8 @@ def only_targets(jobs: list[dict], state: dict, *, dry: bool = False) -> list[di
                               .where(AllJobs.job_id.in_([j["job_id"] for j in jobs]))).tuples().all())
     keep = []
     for j in jobs:
-        found = kind(j.get("role"), text.get(j["job_id"]), rules)
+        advert = text.get(j["job_id"])
+        found = kind(j.get("role"), advert, rules) or ("near" if near(j.get("role"), advert, rules) else None)
         if found:
             keep.append({**j, "kind": found})
             continue
@@ -711,7 +712,7 @@ def only_targets(jobs: list[dict], state: dict, *, dry: bool = False) -> list[di
         at = now_local().isoformat()
         state.setdefault("tried", {})[j["job_id"]] = {"status": "not_target", "at": at, "last": at, "role": j.get("role"),
                                                       "company": j.get("company"), "detail": "not a target role"}
-        tell(j["job_id"], "🚫 Job Bot didn't apply: not a data, DevOps, cloud, AI or Python job", None)
+        tell(j["job_id"], "🚫 Job Bot didn't apply: not a data, DevOps, cloud, AI, Python or full stack job", None)
     if len(keep) < len(jobs) and not dry:
         save_state(state)
     return keep
