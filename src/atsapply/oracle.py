@@ -35,6 +35,9 @@ LINK_EMAILED = re.compile(r"you.re almost done|click the link in the (email|mess
 TOO_MANY = re.compile(r"maximum number of (unsuccessful )?attempts|too many attempts|try again in 30 minutes", re.I)
 
 _EMAIL = "input[name=primary-email], input[id^=primary-email]"
+#: The short form's first page (Digitide, EXL): "upload your resume, or fill out the form manually". The link
+#: opens the ordinary form, which this bot fills.
+_MANUALLY = ".quick-apply-flow__manually--link"
 _PIN = "input.pin-code-input__input, input[id^=pin-code-]"
 
 #: What the page shows now: one word.
@@ -42,6 +45,7 @@ _STATE_JS = """() => {
   const vis = (e) => !!(e.offsetWidth || e.offsetHeight), any = (s) => [...document.querySelectorAll(s)].some(vis);
   if (any('""" + _PIN + """')) return 'code';
   if (any('""" + _EMAIL + """')) return 'email';
+  if (any('""" + _MANUALLY + """')) return 'short';
   if (/\\/apply\\/section\\//.test(location.pathname) && any('.apply-flow-block input, .apply-flow-block textarea, .apply-flow-block button')
       && !any('.apply-flow-dialog__form indeterminate-progress-bar')) return 'form';
   return ''; }"""
@@ -63,9 +67,12 @@ def state(page) -> str:
 
 
 def _until(page, wanted: tuple[str, ...], seconds: float) -> str:
-    end = time.monotonic() + seconds
+    end, pressed = time.monotonic() + seconds, 0.0
     now = state(page)
     while now not in wanted and time.monotonic() < end:
+        if now == "short" and time.monotonic() - pressed > 8:
+            page.locator(_MANUALLY).locator("visible=true").first.click()
+            pressed = time.monotonic()
         time.sleep(0.5)
         now = state(page)
     return now
@@ -104,6 +111,8 @@ def enter(page, url: str, company: str, email: str, closed: re.Pattern) -> str:
         if closed.search(page.locator("body").inner_text()[:6000]):
             return "closed"
         time.sleep(0.5)
+    if now == "short":  # a draft opens on it
+        now = _until(page, ("form", "down"), 30)
     if not now and apply_button is None:
         return "none"
     decline = page.locator(".cookie-consent__button.decline:visible")

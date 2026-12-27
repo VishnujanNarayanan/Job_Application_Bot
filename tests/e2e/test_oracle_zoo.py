@@ -82,6 +82,12 @@ def test_a_known_email_is_asked_for_the_code(oracle, pin) -> None:
     assert page.evaluate("() => window.codes") == ["246810"] and oracle.board.asked[0][0] == "Example Co"
 
 
+def test_the_short_form_is_left_for_the_ordinary_one(oracle) -> None:
+    """Digitide and EXL (2026-12-27): "upload your resume, or fill out manually"."""
+    page, out = oracle("?short=1")
+    assert out.status == "applied" and page.evaluate("() => window.sent.length") == 3, out
+
+
 def test_a_late_code_is_asked_for_again(oracle) -> None:
     oracle.board.codes = [None, None, "246810"]
     page, out = oracle("?start=code")
