@@ -88,6 +88,37 @@ def test_profile_facts(facts: Facts) -> None:
     assert v["willing_to_relocate"] == "Yes"
 
 
+@pytest.mark.parametrize("field", [
+    {"label": "Relocation Reason"}, {"label": "Length of Willing to Relocate"},
+    {"label": "Comments", "context": "Willing to Relocate Relocation Reason"},
+    {"label": "Comments", "type": "textarea", "context": "What is your notice period? No Yes Willing to Relocate No Yes Minimum Pay"},
+    {"label": "Please provide the following details: Title, Department, Government Office, State and Country, Active or Retired."},
+    {"label": "Do you have military experience?", "options": ["Yes", "No"], "required": True},
+])
+def test_what_is_only_near_a_yes_question_is_not_answered_yes(facts: Facts, field) -> None:
+    """Photon, 2026-12-27: its reason, length and comments boxes said "Yes, I'm open to relocating."; service in
+    an army is no skill."""
+    d = match_form([{"ref": "1", "type": "text", "options": [], "required": False, **field}], facts)[0]
+    assert d["action"] == "unknown", d
+
+
+@pytest.mark.parametrize("question, options, value", [
+    ("Are you a Citizen of India?", ["Yes", "No"], "Yes"),
+    ("Are you an Indian citizen?", ["Yes", "No"], "Yes"),
+    ("Are you a US citizen?", ["Yes", "No"], "No"),
+    ("Are you a citizen or national of the United States?", ["Yes", "No"], "No"),
+    ("Is your most recent country of citizenship one of the following countries: Cuba, Iran, North Korea (DPRK), or Syria?", ["Yes", "No"], "No"),
+    ("If you are not a Citizen of India, do you have a work visa or OCI?", ["Yes", "No", "Not applicable"], "Not applicable"),
+    ("If you are not a Citizen of India, do you have a work visa or OCI?", ["Yes", "No"], "No"),
+])
+def test_a_named_countrys_citizen_is_answered_from_the_citizenship(facts: Facts, question, options, value) -> None:
+    """American Express, 2026-12-27: "Are you a Citizen of India?" got No, "Are you a US citizen?" would have got Yes."""
+    facts.values["citizenship"] = "India"
+    job = {"company": "American Express", "location": "Bengaluru, India"}
+    d = match_form([{"ref": "1", "label": question, "type": "radio", "options": options, "required": True}], facts, job=job)[0]
+    assert (d["action"], str(d.get("value"))) == ("fill", value), d
+
+
 def test_answers_file_shorthand_overrides_a_fact(files) -> None:
     profile, answers = files
     answers.write_text(ANSWERS.replace("answers:\n", "answers:\n  city: Bengaluru\n"))

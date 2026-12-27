@@ -25,12 +25,14 @@ import structlog
 log = structlog.get_logger(__name__)
 
 HOST = "imap.gmail.com"
-SENDER = "oracle.com"  # Goldman Sachs: GSRecruiting@oracle.com, "Your verification code" (#432)
+#: Only what the search asks for; _FROM decides. Oracle sends from oracle.com (Goldman Sachs: "Your verification
+#: code", #432) and, for some companies, oraclecloud.com (Pearson).
+SENDER = "oracle"
 #: In the subject or the text: each company words its subject its own way (#432).
 PHRASE = "confirm your identity"
 #: The clocks of the laptop and the mail server differ a little.
 CLOCK_SLACK = timedelta(seconds=20)
-_FROM = re.compile(r"@(?:[\w-]+\.)*oracle\.com$", re.I)
+_FROM = re.compile(r"@(?:[\w-]+\.)*oracle(?:cloud)?\.com$", re.I)
 _CODE = re.compile(r"(?<![\w-])(\d{6})(?![\w-])")
 _NO_NAME = frozenset("the and of for in india limited ltd inc llc pvt private company co corp corporation group global services "
                      "technologies technology solutions bank human resources careers career oracle cloud".split())

@@ -550,10 +550,25 @@ def digits_only(f: dict[str, Any]) -> bool:
     return (f.get("type") or "") == "number" or "numeric" in f"{f.get('id') or ''} {f.get('name') or ''}".lower()
 
 
+_BARE_COMMENTS = re.compile(r"(additional |other |any |further )*(comments?|remarks?|notes?)")
+
+
+#: "Please provide the following details: Title, Department, Government Office, State and Country" got "India".
+_SEVERAL_DETAILS = re.compile(r"\b(provide|give|enter|state|list) (us )?(the |these )?(following )?(details|information)\b.*\b(title|department|name|office)\b")
+
+
+def _asks_nothing(f: dict[str, Any]) -> bool:
+    """An optional box that only says "Comments": the questions around it are not its question (Photon's got
+    "Yes" from the block it stands in, 2026-12-27). One whose own text asks something is still answered."""
+    around = f.get("context") or ""
+    return not f.get("required") and bool(_BARE_COMMENTS.fullmatch(norm(f.get("label") or ""))) \
+        and not around.strip().endswith("?")
+
+
 def question_text(f: dict[str, Any]) -> str:
     """What the field asks, as a person would read it."""
     label = (f.get("label") or "").strip()
-    if is_generic(label):
+    if is_generic(label) and not _asks_nothing(f):
         label = (f.get("context") or "").strip()
     return re.sub(r"\s+", " ", label.replace("*", " ")).strip()[:300]
 
@@ -663,9 +678,28 @@ _HOME_ASK = re.compile(r"^(are|were) you (currently |also |already )?(a |an |the
 _ELSEWHERE = re.compile(r"\b(other than|another|different|any other|outside|besides|not (a|an|the)|ever)\b")
 
 
+#: "Are you a citizen of India?", "Are you a US citizen?", "Is your most recent country of citizenship one of ...?"
+_CITIZEN_OF_NAMED = re.compile(r"^((are|were) you (currently |also |already )?(a |an |the )?(\w+ ){0,3}?(citizens?|nationals?)\b"
+                               r"|is your (most recent |current |primary )?(country of )?(citizenship|nationality)\b)")
+#: "If you are not a citizen of India, do you have a work visa or OCI?"
+_IF_NOT_CITIZEN = re.compile(r"^if (you are not|not) (currently )?(a |an )?(\w+ )?(citizen|national)\b")
+
+
+def _citizens_of(question: str) -> set[str]:
+    """The countries a citizenship question names, by name or by their people ("an Indian citizen"); a list
+    after a colon as well, whatever countries it holds ("one of the following countries: Cuba, Iran ...")."""
+    found = countries_in(re.sub(r"\bIndian (citizen|national)", r"India \1", question, flags=re.I))
+    if m := re.search(r"\bfollowing (countries|nations|places)[^:]*:(.+)", question, re.I | re.S):
+        found |= {norm(x) for x in re.split(r",|\bor\b|\band\b", m.group(2)) if norm(x)}
+    return found
+
+
 def _of_the_jobs_country(question: str) -> str | None:
-    """"citizen" / "resident" when asked whether the applicant is one of the job's own country, unnamed."""
+    """"citizen" / "resident" when asked whether the applicant is one of the job's own country, or a citizen of
+    one it names (American Express, 2026-12-27: "Are you a Citizen of India?" was answered No)."""
     for n, _ in _sentences(question):
+        if _CITIZEN_OF_NAMED.match(n) and _citizens_of(question) and not _ELSEWHERE.search(n):
+            return "citizen"
         m = _HOME_ASK.match(n)
         if m and _JOB_PLACE.search(n) and not _ELSEWHERE.search(n) and not countries_in(question):
             return "resident" if m.group(5) == "resident" else "citizen"
@@ -837,6 +871,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     yes_no = {norm(str(o)) for o in f.get("options") or []} >= {"yes", "no"}
     if yes_no and _IF_FOREIGN.match(norm(f.get("label") or "")):
         return "sponsorship"
+    if f.get("options") and _IF_NOT_CITIZEN.match(norm(f.get("label") or "")) and countries_in(f.get("label") or ""):
+        return "not_citizen_fact"
     if yes_no and _ISSUED_ID.match(norm(f.get("label") or f.get("context") or "")):
         return "employed_here"
     if _FOLLOW_UP.match(norm(f.get("label") or "")):
@@ -1018,6 +1054,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     texts = [f.get("label") or ""]
     if is_generic(texts[0]):
         texts = [f.get("context") or ""]
+        if _asks_nothing(f):
+            return None
     for t in texts:
         key, _ = _match_spec(norm(t), extra)
         # "At your current employer, are you working on a project with Accenture?": a yes/no
@@ -1891,7 +1929,7 @@ _SKILL_YES = re.compile(
     r"familiar|proficient|skilled|comfortable|experienced|certified|knowledgeable)\b")
 _SKILL_WORDS = re.compile(r"\b(experience|experienced|knowledge|proficiency|proficient|expertise|hands on|familiarity|exposure)\b")
 _NOT_SKILL = re.compile(
-    r"\b(sponsor\w*|visa|relocat\w*|criminal|convicted|felony|relative\w*|related to|disabilit\w*|veteran|"
+    r"\b(sponsor\w*|visa|relocat\w*|criminal|convicted|felony|relative\w*|related to|disabilit\w*|veteran|military|armed forces|"
     r"notice period|serving (your |the )?notice|relieved|graduat\w*|degree|backlog\w*|bond|night shift|shift|travel|age|gender|"
     r"currently employed|worked (for|at|with) (us|this company)|previously (worked|employed)|employee of|"
     r"non compete|offer|interviewed|applied|in the past|ever (worked|been)|formerly|former|"
@@ -1986,12 +2024,19 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             return ("Yes" if (age >= 18) != bool(under) else "No"), "fill"
         said = _age_statement([str(o) for o in f.get("options") or []], age)
         return Answer(str(age), [said, age] if said else [age]), "fill"
+    if key == "not_citizen_fact":
+        if norm(str(v.get("citizenship") or "")) not in countries_in(question):
+            return None, "unknown"
+        return Answer("Not applicable", ["Not applicable", "N/A", "NA", "No"]), "fill"
     if key == "jobs_country_fact":
         # "Are you a citizen / resident of the country you are applying to?": true only when that is home.
         # The job's country unknown: not answered, a Yes would be a guess.
         kind = _of_the_jobs_country(f.get("label") or f.get("context") or "")
         home = norm(str(v.get("citizenship" if kind == "citizen" else "country") or ""))
-        there = _job_countries(job)
+        named = _citizens_of(question) if kind == "citizen" else set()
+        there = named or _job_countries(job)
+        if home and named:
+            return ("Yes" if home in there else "No"), "fill"
         if not home or not there or (home in there and len(there) > 1):
             return None, "unknown"
         return ("Yes" if home in there else "No"), "fill"
@@ -2843,9 +2888,16 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         return {"ref": f.get("ref"), "key": "english", "question": question_text(f), "source": "answers:english",
                 "required": bool(f.get("required")), "action": "fill", "value": level}
 
+    def nothing(f: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
+        """A bare "Comments" box, or one box for several details: no fact and no saved answer is meant for it."""
+        if _asks_nothing(f) or d.get("key") and _SEVERAL_DETAILS.search(norm(f.get("label") or "")) and not f.get("options"):
+            return {"ref": f.get("ref"), "action": "unknown", "key": None, "source": None, "question": question_text(f),
+                    "required": bool(f.get("required"))}
+        return english(f, d)
+
     return [{"ref": d.get("ref"), "action": "unknown", "key": None, "question": question_text(f), "required": bool(f.get("required")),
              "reason": "asks who is applying: only the operator answers"}
-            if d.get("action") == "fill" and asks_who_applies(question_text(f), ask_ai=auto) else english(f, d)
+            if d.get("action") == "fill" and asks_who_applies(question_text(f), ask_ai=auto) else nothing(f, d)
             for f, d in zip(fields, _match_form(fields, facts, job, site, today, prefilled, auto))]
 
 

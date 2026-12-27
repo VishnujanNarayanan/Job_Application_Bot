@@ -35,6 +35,9 @@ LINK_EMAILED = re.compile(r"you.re almost done|click the link in the (email|mess
 TOO_MANY = re.compile(r"maximum number of (unsuccessful )?attempts|too many attempts|try again in 30 minutes", re.I)
 
 _EMAIL = "input[name=primary-email], input[id^=primary-email]"
+#: The short form's first page (Digitide, EXL): "upload your resume, or fill out the form manually". The link
+#: opens the ordinary form, which this bot fills.
+_MANUALLY = ".quick-apply-flow__manually--link"
 _PIN = "input.pin-code-input__input, input[id^=pin-code-]"
 
 #: What the page shows now: one word.
@@ -42,6 +45,7 @@ _STATE_JS = """() => {
   const vis = (e) => !!(e.offsetWidth || e.offsetHeight), any = (s) => [...document.querySelectorAll(s)].some(vis);
   if (any('""" + _PIN + """')) return 'code';
   if (any('""" + _EMAIL + """')) return 'email';
+  if (any('""" + _MANUALLY + """')) return 'short';
   if (/\\/apply\\/section\\//.test(location.pathname) && any('.apply-flow-block input, .apply-flow-block textarea, .apply-flow-block button')
       && !any('.apply-flow-dialog__form indeterminate-progress-bar')) return 'form';
   return ''; }"""
@@ -63,9 +67,12 @@ def state(page) -> str:
 
 
 def _until(page, wanted: tuple[str, ...], seconds: float) -> str:
-    end = time.monotonic() + seconds
+    end, pressed = time.monotonic() + seconds, 0.0
     now = state(page)
     while now not in wanted and time.monotonic() < end:
+        if now == "short" and time.monotonic() - pressed > 8:
+            page.locator(_MANUALLY).locator("visible=true").first.click()
+            pressed = time.monotonic()
         time.sleep(0.5)
         now = state(page)
     return now
@@ -104,6 +111,8 @@ def enter(page, url: str, company: str, email: str, closed: re.Pattern) -> str:
         if closed.search(page.locator("body").inner_text()[:6000]):
             return "closed"
         time.sleep(0.5)
+    if now == "short":  # a draft opens on it
+        now = _until(page, ("form", "down"), 30)
     if not now and apply_button is None:
         return "none"
     decline = page.locator(".cookie-consent__button.decline:visible")
@@ -247,7 +256,7 @@ def _options(page, box, wait_s: float = 4) -> list[str]:
         end = time.monotonic() + wait_s / 2
         while time.monotonic() < end:
             rows = [re.sub(r"\s+", " ", t).strip() for t in _listed(page, box).all_inner_texts()]
-            if rows:
+            if any(rows):  # rows drawn before their words are not read yet (American Express' degrees)
                 return rows
             time.sleep(0.25)
     return []
@@ -255,7 +264,9 @@ def _options(page, box, wait_s: float = 4) -> list[str]:
 
 def _listed(page, box):
     own = box.get_attribute("aria-controls") or ""
-    return page.locator(f"[id='{own}'] [role=option]" if own else "[role=listbox]:visible [role=option]")
+    if own:  # Pearson's lists are grids of one cell a row
+        return page.locator(f"[id='{own}'] [role=option], [id='{own}'][role=grid] [role=gridcell]")
+    return page.locator("[role=listbox]:visible [role=option], .cx-select__list[role=grid]:visible [role=gridcell]")
 
 
 def _pick(page, box, text: str) -> bool:
@@ -545,13 +556,44 @@ _ENTRY_JS = """() => { const vis = (e) => !!(e.offsetWidth || e.offsetHeight);
     if (e.querySelector('.input-row')) { e.setAttribute('data-jab-entry', '1'); return true; }
   return false; }"""
 #: Filled where the site leaves them optional; any other optional box of an entry stays empty.
-_ENTRY_OPTIONAL = re.compile(r"^(major|field of study|school( name)?|(start|end) date|current job|gpa|(employer )?country|reading|writing|speaking)( (level|proficiency))?$", re.I)
+_ENTRY_OPTIONAL = re.compile(r"^(job title|major|field of study|school( name)?|(start|end) date|current job|gpa|(employer )?country|reading|writing|speaking)( (level|proficiency))?$", re.I)
+
+
+def misread(kind: str, said: str, name: str) -> bool:
+    """An entry the site made from the resume that is not as the resume says: the operator's job with no title
+    or dates (Pearson), or the degree once more under the school's initials (Photon: "UPES", another end date)."""
+    said = re.sub(r"\s+", " ", said).strip()
+    if kind == "license":  # no name, and the date it was given read as its last day (Photon)
+        return bool(re.match(r"(other certification|unnamed licen[cs]e)\W*(valid through|$)", said, re.I))
+    if name.lower() in said.lower():
+        return bool(re.search(r"\bunnamed\b", said, re.I) or kind == "experience" and re.search(r"no date provided", said, re.I))
+    initials = "".join(w[0] for w in re.findall(r"[A-Za-z]+", name) if w.lower() not in ("of", "and", "the", "for")).upper()
+    return kind == "education" and len(initials) > 2 and bool(re.search(rf"\b{initials}\b", said))
+
+
+def _drop_misread(page, block, kind: str, name: str) -> None:
+    for _ in range(12):
+        tiles = block.locator(_TILE)
+        bad = next((tiles.nth(i) for i in range(tiles.count()) if misread(kind, tiles.nth(i).text_content() or "", name)), None)
+        if bad is None:
+            return
+        before = tiles.count()
+        bad.click()  # a timeline shows Edit and Remove only once its entry is pressed
+        time.sleep(1)
+        bad.evaluate("e => (e.querySelector('[class*=delete-icon]') || {click() {}}).click()")
+        time.sleep(1.5)
+        log.info("oracle_entry_misread", kind=kind, name=name, removed=tiles.count() < before)
+        if tiles.count() >= before:
+            return
 
 
 def entries(page, job_id: str, forward, endpoint: str, pick) -> list[str]:
     """The operator's job and degree, where the site has a history to fill (KPMG has them declare it is
     complete). One already listed is left. Returns what a required box of an entry had no answer for."""
     left: list[str] = []
+    licences = _button(page, re.compile(r"^\s*add (license|certifi\w+)\s*$", re.I))
+    if licences is not None:
+        _drop_misread(page, licences.locator("xpath=ancestor::*[contains(@class,'apply-flow-block--')][1]"), "license", "")
     for kind, group, of in (("experience", "Work Experience 1", "Employer Name"), ("education", "Education 1", "School Name"), ("language", "Languages 1", "")):
         add = _button(page, re.compile(rf"^\s*add {kind}\s*$", re.I))
         if add is None:
@@ -572,6 +614,8 @@ def entries(page, job_id: str, forward, endpoint: str, pick) -> list[str]:
                 time.sleep(1)
             named = _match(page, forward, endpoint, job_id, {"kind": "text", "label": of, "options": [], "required": True, "group": group})
             name = str(named.get("value") or "")
+            if name:
+                _drop_misread(page, block, kind, name)
             here = add.evaluate("e => (e.closest('.apply-flow-block') || document.body).textContent")
             if not name or name.lower() in re.sub(r"\s+", " ", here).lower():
                 continue
@@ -622,7 +666,7 @@ def _entry(page, job_id: str, forward, endpoint: str, pick, group: str) -> list[
                 ok = bool(box.input_value())
             else:
                 ok = _fill(page, f, value, pick, own=True)
-        log.info("oracle_field", question=f"{group}: {f['label']}"[:80], kind=f["kind"], value=str(value)[:60], filled=ok, action=d.get("action"), **({} if ok or f["kind"] != "list" else {"options": f["options"][:40]}))
+        log.info("oracle_field", question=f"{group}: {f['label']}"[:80], kind=f["kind"], value=str(value)[:60], filled=ok, action=d.get("action"), **({} if ok or f["kind"] == "text" else {"options": f["options"][:40]}))
         if f["required"] and not ok:
             missing.append(f"{group}: {f['label']}")
     return missing

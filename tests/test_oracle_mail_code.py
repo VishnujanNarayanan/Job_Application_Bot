@@ -82,6 +82,8 @@ def test_oracle_s_plain_address_and_a_passcode(box):
 
 
 @pytest.mark.parametrize("address, company, ours", [
+    ("x@workflow.mail.em3.oraclecloud.com", "Pearson", True), ("x@oraclecloud.com.other.example", "Pearson", False),
+    ("x@myoraclecloud.com", "Pearson", False), ("x@oraclecloud.example", "Pearson", False),
     ("careers@exlservice.com", "EXL", True), ("careers@mail.exlservice.co.in", "EXL", True),
     ("careers@exl.other.example", "EXL", False), ("careers@textlab.example", "EXL", False), ("x@co.in", "EXL", False),
 ])
