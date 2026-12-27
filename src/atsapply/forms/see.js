@@ -271,10 +271,11 @@ S.lure = i => { // a plain box that may yet turn out to be a list: something bes
 S.consent = () => { // a window that came up after an upload and only wants a yes to the privacy notice; never offers, never one with questions in it
   const wins = deep().filter(e => drawn(e) && !was.has(e) && !away(e) && (e.matches('dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]') || /fixed|absolute/.test(getComputedStyle(e).position)));
   const offer = /marketing|newsletter|promotion|sms|text messages|job (alerts?|recommendations?)|recommended jobs|talent (community|network|pool)|other (jobs|opportunities)/i;
+  const joins = new RegExp('\\b(receiv\\w*|gets?|send(ing)?|sent|subscrib\\w*|sign(ing)? up|opt(ing)?.?in|join(ing)?|be added|contact(ed)?|e-?mail(ed)?|text(ed)?|agree to|consent to)\\b[^.;!?]{0,80}(' + offer.source + ')', 'i');  // a yes that signs up for them; a notice may say that the site shows jobs
   for (const w of wins) { let t = text(w); const inside = [w, ...deep(w)], ticks = inside.filter(x => x.matches('input[type=checkbox]')), off = [];
     // the only boxes it may hold are offers nobody has to take: those are left, or made, empty
     if (!ticks.every(x => { let l = (x.labels || [])[0] || up(x); while (l !== w && !flat(l.innerText)) l = up(l); const s = text(l); if (l === w || !offer.test(s) || x.required || at(x, 'aria-required') === 'true') return false; t = t.replace(s, ' '); if (x.checked) off.push(id(x)); return true; })) continue;
-    if (t.length > 30000 || !/privacy|data (protection|processing)|personal (data|information)/i.test(t) || !/agree|consent|confirm|accept|acknowledge/i.test(t) || offer.test(t) || inside.some(x => x.matches('input:not([type=hidden]):not([type=checkbox]),select,textarea'))) continue;
+    if (t.length > 30000 || !/privacy|data (protection|processing)|personal (data|information)/i.test(t) || !/agree|consent|confirm|accept|acknowledge/i.test(t) || joins.test(t) || inside.some(x => x.matches('input:not([type=hidden]):not([type=checkbox]),select,textarea'))) continue;
     const yes = inside.filter(x => (x.localName === 'button' || role(x) === 'button') && drawn(x) && !x.disabled && /^\W*(i )?(agree|accept|confirm|consent|acknowledge)\W*$/i.test(flat(x.innerText))); if (yes.length === 1) return {yes: id(yes[0]), off}; }
   return null; };
 S.cancel = () => { // the way out of a window that came up and was not agreed to

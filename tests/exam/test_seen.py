@@ -416,7 +416,7 @@ def test_a_file_whose_name_stands_in_a_line_of_its_own(page, tmp_path):
     f.close()
 
 
-@pytest.mark.parametrize("more,done", [("We look at what you send with a program. " * 90, True), ("You also get marketing messages. " * 9, False)])
+@pytest.mark.parametrize("more,done", [("We look at what you send with a program. " * 90, True), ("The company will provide job recommendations to you, which will be displayed on the platform. " * 9, True), ("You also get marketing messages. " * 9, False)])
 def test_a_long_privacy_window_and_one_that_is_not_agreed_to_goes_away(page, tmp_path, more, done):
     from src.atsapply.forms.fill import Form
     cv = tmp_path / "resume.pdf"
