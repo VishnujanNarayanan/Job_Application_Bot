@@ -358,3 +358,13 @@ def test_a_box_taken_away_by_a_later_answer_is_not_filled(page):
     f.page()
     assert [(r["question"], r["filled"], r["why"]) for r in f.rows] == [("State", False, "gone"), ("Country", True, ""), ("City", True, "")]
     f.close()
+
+
+def test_a_box_that_formats_while_one_types(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><form><label>Telephone <input id=c></label></form><script>
+let at = 0; c.oninput = () => { const d = c.value.replace(/\\D/g, '').slice(0, 10); c.value = d.length > 6 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : d.length > 3 ? `(${d.slice(0, 3)}) ${d.slice(3)}` : d; const n = c.value.length; c.setSelectionRange(0, 0); setTimeout(() => c.setSelectionRange(n, n), 25); };</script>""")
+    f = Form(page, lambda *a: "+91 9876543210")
+    f.page()
+    assert page.evaluate("c.value") == "(987) 654-3210" and f.rows[0]["filled"]
+    f.close()

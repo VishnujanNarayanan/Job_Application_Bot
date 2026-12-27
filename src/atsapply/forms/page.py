@@ -183,8 +183,12 @@ class Page:
     def key(self, k: str) -> None:
         self.page.keyboard.press(k)
 
-    def type(self, text: str) -> None:
-        if len(text) > 60 or "\n" in text:
+    def type(self, text: str, slow: bool = False) -> None:
+        if slow and len(text) <= 60:  # a box that puts its own signs between the letters loses its place when they come fast
+            self.key("Home")
+            self.nap(120)
+            self.page.keyboard.type(text, delay=70)
+        elif len(text) > 60 or "\n" in text:
             self.page.keyboard.insert_text(text)
         else:
             self.page.keyboard.type(text, delay=6)

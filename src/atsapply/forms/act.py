@@ -411,7 +411,7 @@ class Hand:
             if not self.p.js(f, "(S, i) => S.el(i) === S.active()", i):
                 self.p.focus(f, i)
             self.p.clear()
-            self.p.type(want)
+            self.p.type(want, slow=go > 0)
             self.p.nap(60)
             b = self.again(b)
             got = self.popup(b)
