@@ -66,13 +66,17 @@ const pressable = (e) => e.matches('button:not([type=submit]):not([aria-haspopup
 const rowOf = (p) => { const k = [...p.children].map((c) => pressable(c) ? c : c.children.length === 1 && pressable(c.children[0]) ? c.children[0] : null).filter((c) => c && vis(c) && !isBox(c)); const w = k.map(tx);
   return k.length > 1 && k.length <= 40 && k.length === [...p.children].filter(vis).length && new Set(w).size === k.length && w.every((x) => x && x.length < 90 && !LEAD.test(x) && !/^\W*\d{1,2}\W*$/.test(x)) ? k : null; };
 const toolOf = (e) => { if (e.matches('input,select,textarea')) return null; for (let n = up(e), i = 0; n && i < 4; n = up(n), i++) { const x = [...all(n)].filter((c) => c.matches('input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([type=file]),textarea') && vis(c)); if (x.length) return x.length === 1 && !e.contains(x[0]) ? x[0] : null; } return null; };
+// The page's own hidden tick beside the one that is drawn: one option, not two.
+const doubled = (e) => { if (!e.matches('input') || vis(e)) return false; for (let n = up(e), i = 0; n && i < 2; n = up(n), i++) { const x = all(n).filter((c) => c !== e && choice(c)); if (x.length) return x.length === 1 && !x[0].matches('input') && vis(x[0]); } return false; };
+// What a file box is for stands anywhere around it, up to the next one.
+const fileFor = (e) => { let said = ''; for (let n = up(e), i = 0; n && i < 7; n = up(n), i++) { if (all(n).some((c) => c !== e && c.matches(NAT))) break; const w = wd(n); if (w && w.length < 400) said = w; } return said || aboves(e); };
 const frontOfFile = (e) => { if (!e.matches('input:not([type=file])')) return false; for (let n = up(e), i = 0; n && i < 4; n = up(n), i++) { const x = all(n).filter((c) => c.matches(NAT) && !choice(c)); if (x.some((c) => c.type === 'file')) return x.filter((c) => c.type !== 'file').length === 1; if (x.length > 1) return false; } return false; };
 J.opener = (id) => { const e = get(id); for (let n = e && up(e), i = 0; n && i < 4; n = up(n), i++) { const b = all(n).filter((c) => c !== e && !e.contains(c) && vis(c) && pressable(c) && !LEAD.test(tx(c))); if (b.length) return b.length <= 2 && toolOf(b[0]) === e ? mark(b[0]) : null; } return null; };
 J.look = (id) => { const e = get(id); if (!e) return ''; const s = getComputedStyle(e); return [e.className, e.getAttribute('aria-pressed'), e.getAttribute('aria-checked'), e.getAttribute('aria-selected'), e.getAttribute('data-state'), s.backgroundColor, s.borderColor, s.color, s.fontWeight].join('|'); };
 J.read = () => { cut = new Map(); const out = [], groups = new Map(), took = [];
   for (const e of all()) { if (!isBox(e) || e.disabled || e.getAttribute('aria-disabled') === 'true' || e.closest(FURN)) continue; const s = seenAs(e); if (!s || trap(e)) continue;
     if (took.some((t) => t.contains(e)) && !choice(e)) continue;
-    if (choice(e)) { if (banner(e)) continue; const g = groupOf(e); if (!groups.has(g)) { const o = {id: mark(g), kind: 'choice', els: [], options: [], checked: []}; groups.set(g, o); out.push([g, o]); }
+    if (choice(e)) { if (banner(e) || doubled(e)) continue; const g = groupOf(e); if (!groups.has(g)) { const o = {id: mark(g), kind: 'choice', els: [], options: [], checked: []}; groups.set(g, o); out.push([g, o]); }
       const o = groups.get(g); o.many = (e.type || e.getAttribute('role')) !== 'radio'; o.els.push(mark(e)); o.options.push(optText(e)); if (e.checked || e.getAttribute('aria-checked') === 'true') o.checked.push(optText(e)); o.req = o.req || e.required || e.getAttribute('aria-required') === 'true'; continue; }
     if (e.matches('button,[role=button]') && toolOf(e) || frontOfFile(e)) continue;
     if (!e.matches(NAT)) took.push(e);
@@ -86,7 +90,7 @@ J.read = () => { cut = new Map(); const out = [], groups = new Map(), took = [];
     if (!(parts.y && parts.m)) continue; const e = out[i][0], g = e.closest('fieldset,[role=group],[role=radiogroup]'), l = [e, up(e)].map((x) => aboves(x)).find(Boolean); for (const o of Object.values(parts)) o.value = J.shown(o.id);
     out.splice(i, n - i, [e, {id: mark(e), kind: 'dateparts', parts, options: [], placeholder: '', type: '', many: false, question: (g && groupName(g, e)) || l || '', req: Object.values(parts).some((o) => o.req), value: Object.values(parts).map((o) => o.value).join(' ')}]); }
   out.sort((a, b) => a[0] === b[0] ? 0 : a[0].compareDocumentPosition(b[0]) & 4 ? -1 : 1);
-  return out.map(([e, o]) => { if (o.kind === 'buttons' || o.kind === 'dateparts') { /* read above */ } else if (o.kind === 'choice') { const f = get(o.els[0]), q = groupName(e, f); o.question = o.els.length === 1 ? (o.options[0] || q) : q; if (o.els.length === 1) o.section = q; } else { o.question = labelled(e) || hiddenTwin(e) || aboves(e) || (e.getAttribute('aria-label') || '').trim() || tx(e.labels && e.labels[0]) || o.placeholder; asked[o.id] = o.question;
+  return out.map(([e, o]) => { if (o.kind === 'buttons' || o.kind === 'dateparts') { /* read above */ } else if (o.kind === 'choice') { const f = get(o.els[0]), q = groupName(e, f); o.question = o.els.length === 1 ? (o.options[0] || q) : q; if (o.els.length === 1) o.section = q; } else { o.question = (e.type === 'file' && fileFor(e)) || labelled(e) || hiddenTwin(e) || aboves(e) || (e.getAttribute('aria-label') || '').trim() || tx(e.labels && e.labels[0]) || o.placeholder; asked[o.id] = o.question;
       const g = e.closest('fieldset,[role=group]'); o.section = g ? groupName(g) : ''; }
     o.required = !!o.req || /[*✱]\s*$|\brequired\b/i.test(o.question); delete o.req; if (!['choice', 'buttons', 'dateparts'].includes(o.kind)) o.value = J.shown(o.id); return o; }); };
 const get = J.get = (id) => all().find((e) => e.getAttribute('data-jf') === id) || null;
@@ -253,6 +257,7 @@ def _typable(page, mark: str) -> bool:
 
 
 def _pick(page, mark: str, got: dict, want: str) -> bool:
+    before = norm(_js(page, "([m]) => window.__jf.shown(m)", mark))
     hit = _choose(got["items"], want) if got["kind"] == "list" else None
     if hit is None and _typable(page, mark):
         _keys(page).type(want[:40], delay=25)
@@ -275,7 +280,11 @@ def _pick(page, mark: str, got: dict, want: str) -> bool:
         return False
     _press(page, hit["id"])
     _nap(page, 0.3)
-    return shows(page, mark, hit["text"]) or shows(page, mark, want)
+    if shows(page, mark, hit["text"]) or shows(page, mark, want):
+        return True
+    # Shown in short: "+91 IN - India" chosen, "+91" in the box. New there, and nothing but words of the option.
+    now, words = norm(_js(page, "([m]) => window.__jf.shown(m)", mark)), norm(hit["text"]).split()
+    return bool(now) and now != before and all(w in words for w in now.split())
 
 
 def as_date(want) -> date | None:
@@ -608,6 +617,14 @@ def _known_as(page, box: dict) -> tuple[str, list[str]]:
     return _ASKED.get(got["kind"], "text"), []
 
 
+def _still(page, box: dict) -> dict:
+    """The same box: drawn anew meanwhile (a site that reads the resume and redraws), by its question."""
+    if _js(page, "([m]) => !!window.__jf.get(m)", box["id"]):
+        return box
+    again = [b for b in read(page) if (b["question"], b["kind"]) == (box["question"], box["kind"])]
+    return {**again[0], **{k: box[k] for k in ("plain",) if k in box}} if again else box
+
+
 def _of_what(question: str, options: list[str]) -> str:
     """A list of dialling codes or currencies often stands under the question of the box beside it."""
     real = [o for o in options if norm(o)]
@@ -642,6 +659,8 @@ def fill_page(page, answer, upload=None, most: int = 90, home: tuple[str, ...] =
                "type": "", "options": [], "answer": None, "filled": False}
         out.append(row)
         try:
+            if box["kind"] != "file":
+                box = _still(page, box)
             if box["kind"] == "file":
                 row["type"], row["filled"] = "file", bool(upload and upload(box))
                 continue
@@ -652,7 +671,7 @@ def fill_page(page, answer, upload=None, most: int = 90, home: tuple[str, ...] =
             if row["type"] == "checkbox":
                 row["filled"] = norm(row["answer"]) in ("no", "false") or _fill_choice(page, box, ["yes"])
             else:
-                row["filled"] = fill(page, box, row["answer"])
+                row["filled"] = fill(page, _still(page, box), row["answer"])
         except Exception as exc:  # noqa: BLE001 - one box never ends the page
             row["error"] = str(exc).splitlines()[0][:160] if str(exc) else type(exc).__name__
         log.info("filler_box", question=box["question"][:90], kind=row["type"] or box["kind"], filled=row["filled"], error=row.get("error"))
