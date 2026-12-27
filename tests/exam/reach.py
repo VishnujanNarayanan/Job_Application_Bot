@@ -41,6 +41,7 @@ SITES: dict[str, tuple[dict[str, str], str]] = {
     "the button waits for a tick of its own": ({"/": JOB + "<a href=/c>I'm interested</a>", "/c": "<h2>Privacy</h2><p>We store your data.</p><button onclick=\"location='/f'\">I agree</button>", "/f": FORM}, "form"),
     "wants an account": ({"/": JOB + "<a href=/g>Apply</a>", "/g": "<h2>Sign in to apply</h2><label>Email <input type=email></label><label>Password <input type=password></label><button>Sign in</button>"}, "sign-in"),
     "the job is closed": ({"/": "<h1>Oops</h1><p>This job is no longer available.</p><a href=/jobs>See all jobs</a>"}, "closed"),
+    "a shop": ({"/": "<h1>Offers</h1>" + "".join(f"<label><input type=checkbox>Compare</label><label>Quantity <input value=1></label>" for i in range(6)) + "<label>Email <input type=email></label><button>Sign up</button>"}, "no-apply"),
     "a list of jobs": ({"/": "<h1>Jobs</h1>" + "".join(f"<p>Job {i} <a href=/j{i}>Apply</a></p>" for i in range(6))}, "no-apply"),
     "no way to apply": ({"/": JOB + f"<button {NO}>Share</button><button {NO}>Save job</button>"}, "no-apply"),
 }

@@ -449,3 +449,12 @@ def test_no_answer_is_no_answer_and_a_captcha_is_no_question(page):
     p = Page(page)
     assert [(b["question"], b["held"]) for b in p.boxes()] == [("Can you work here?", "")]
     p.close()
+
+
+def test_a_tick_that_lies_unseen_on_its_label(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><form><div style='position:relative;width:500px;height:30px'><label for=c style='display:block;width:500px;height:30px'>Allow us to process your personal information</label><input type=checkbox id=c style='position:absolute;left:0;top:0;width:500px;height:30px;margin:0;opacity:0'></div></form>")
+    f = Form(page, lambda *a: True)
+    f.page()
+    assert page.evaluate("c.checked") and f.rows[0]["filled"]
+    f.close()

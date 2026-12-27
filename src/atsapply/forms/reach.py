@@ -27,6 +27,8 @@ def is_form(boxes: list[dict]) -> bool:
     whole = any(b["kind"] == "file" for b in real) and name(r"e-?mail") and name(r"name")  # an application, whatever the head of the site offers to look for
     if not whole and any(re.search(r"^\W*(sort(ed)? by|filter)\b|\bsearch (for )?(jobs?|location)", b["question"], re.I) for b in boxes):
         return False  # a page to look for jobs
+    if not whole and any(re.search(r"\b((original|current|sale|regular) price|add to (cart|bag|basket)|quantity|compare)\b", b["question"], re.I) for b in boxes):
+        return False  # a shop
     return len(real) >= 3 and (any(b["kind"] == "file" for b in real) or name(r"e-?mail") and name(r"name|phone|mobile")) or sum(b["kind"] != "tick" for b in real) >= 6 and name(r"e-?mail|\bname\b|phone|mobile")
 
 
