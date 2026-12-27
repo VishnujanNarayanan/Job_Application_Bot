@@ -375,7 +375,7 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
                 + defaults)
         tell(job["job_id"], f"✅ Applied by Job Bot ({label}), {when(now)}\n{counts}" + (f"\n{plain(defaults)}" if defaults else ""),
              text, title=f"Applied ({label}): {title}", shots=outcome.review, review_text=outcome.review_text,
-             photo=None if (outcome.review or outcome.review_text) else outcome.screenshot)
+             resume=outcome.resume or "", photo=None if (outcome.review or outcome.review_text) else outcome.screenshot)
     elif outcome.status == "dry_run":
         notify_photo(f"🧪 Dry run ({label}), ready to submit: {title}\n{job['url']}", outcome.screenshot)
     elif outcome.status == "ineligible":
