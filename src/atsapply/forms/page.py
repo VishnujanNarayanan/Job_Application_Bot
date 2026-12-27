@@ -21,6 +21,7 @@ class Page:
     def __init__(self, page):
         self.page = getattr(page, "page", None) or page
         self._open: dict = {}  # what the page asked of a server, and since when
+        self._mute: dict = {}  # frames that gave no answer, and when: a question to one would wait for ever
         self._long: set = set()  # addresses that once stayed open for long: a line kept open, no answer to a press
         for event, act in (("request", self._asked), ("requestfinished", self._told), ("requestfailed", self._told)):
             self.page.on(event, act)
@@ -69,8 +70,23 @@ class Page:
                         continue
                 except Exception:  # noqa: BLE001 - gone meanwhile
                     continue
+                if not self.answers(f):
+                    continue
             out.append(f)
         return out
+
+    def answers(self, frame) -> bool:
+        """This frame can be asked at all. One still waiting for its page, or stuck, is left out and tried again later."""
+        k = (frame, frame.url)
+        if time.time() - self._mute.get(k, 0) < 4:
+            return False
+        try:
+            frame.wait_for_function("() => true", timeout=900)
+            self._mute.pop(k, None)
+            return True
+        except Exception:  # noqa: BLE001
+            self._mute[k] = time.time()
+            return False
 
     def boxes(self) -> list[dict]:
         out = []

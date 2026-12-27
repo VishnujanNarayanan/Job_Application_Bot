@@ -47,6 +47,7 @@ def choose(items: list[dict], want: str, home: tuple[str, ...] = ()) -> dict | N
 
 class Hand:
     def __init__(self, page: Page, home: tuple[str, ...] = ()):
+        self.slow = False
         self.p, self.home, self.listed = page, home, set()  # listed: text boxes that turned out to be lists
 
     # -- lists ------------------------------------------------------------------------------------------------------
@@ -238,6 +239,8 @@ class Hand:
                 if many and hit["on"]:
                     return
                 if way != "keys":
+                    if self.slow:
+                        self.p.nap(700)
                     for _ in range(3):  # a list can draw its options anew as it moves
                         if self.p.click(f, hit["id"]):
                             break
@@ -247,6 +250,7 @@ class Hand:
                     self.p.quiet(1500)
                     if self.taken(b, want, was, many, wrote):
                         return
+                    self.slow = True  # some lists let a press pass that comes right after they open
             # a list that listens to the keyboard only
             got = self.popup(b)
             if got["open"] and got["kind"] == "options" and choose(got["items"], want, self.home):
@@ -292,17 +296,29 @@ class Hand:
         if got["open"] and got.get("done"):
             self.p.click(f, got["done"])
             self.p.nap(120)
+        for _ in range(10):  # the page takes the pick in first: some lose it when the box is left sooner
+            now = self.facts(self.again(b))
+            if not now or self.shows(now, want, was) or not typed and (now["value"], now["shown"]) != (was.get("value", ""), was.get("shown", [])):
+                break
+            self.p.nap(120)
         self.shut(self.again(b))
-        self.p.js(f, "() => 0")
         now = self.facts(self.again(b))
         if now and now["focus"]:
             self.p.key("Tab")
         self.p.nap(200)
         now = self.facts(self.again(b))
+        for _ in range(12):  # some show the pick only a while after it was made
+            if now and (now["value"], now["shown"]) != (was.get("value", ""), was.get("shown", [])):
+                break
+            self.p.nap(120)
+            now = self.facts(self.again(b))
         if not now:  # an error shown here may be about its neighbour: a code beside a number still missing
             return False
         if self.shows(now, want, was) and not self.shows({"value": was.get("value", ""), "shown": was.get("shown", [])}, want, was):
             return True  # it did not say so before the pick, and does now
+        near = lambda x: {"value": x.get("value", ""), "shown": x.get("kept", [])}
+        if not typed and self.shows(near(now), want, was) and not self.shows(near(was), want, was):
+            return True  # only its help said the same word before
         # it shows a code or a shorter form of what was pressed: the pick is certain when the display changed with it and the list, opened again, marks it
         text, old = norm(" ".join([now["value"], *now["shown"]])), norm(" ".join([was.get("value", ""), *was.get("shown", [])]))
         if not text or text == old or typed and norm(want).startswith(text) and len(text) > 2 or re.fullmatch(r"\W*(please )?(select|choose|search).{0,20}", text):
@@ -337,6 +353,12 @@ class Hand:
         self.shut(self.again(b))
         self.p.nap(150)
         now = self.facts(self.again(b))
+        if now and now["value"] and any(norm(w).startswith(norm(now["value"])) for w in wants) and all(self.shows({**now, "value": ""}, w, was) for w in wants):
+            self.p.focus(f, b["id"])  # letters that were typed to find the last one
+            self.p.clear()
+            self.p.key("Tab")
+            self.p.nap(150)
+            now = self.facts(self.again(b))
         if now and all(self.shows(now, w, was) for w in wants):
             return
         got = self.open(b)  # it may say only "2 selected"
@@ -556,7 +578,8 @@ class Hand:
         now = self.facts(self.again(b))
         text = " ".join([now["value"], *now["shown"]]) if now else ""
         # the day itself was pressed under its own month: the text only has to fit it, in either order
-        if not now or now["invalid"] or not any(self.is_day(text, y, m, d, o) for o in ([order] if order else ["dm", "md"])):
+        month = re.findall(r"\d+", text) == [str(y)] and self.is_day(text, y, m, None)  # a box that keeps the month only
+        if not now or now["invalid"] or not month and not any(self.is_day(text, y, m, d, o) for o in ([order] if order else ["dm", "md"])):
             raise No("unknown")
 
     def calendar(self, b, y: int, m: int, d: int) -> None:
@@ -624,14 +647,20 @@ class Hand:
     def file(self, b, path: str) -> None:
         from pathlib import Path
         f = b["frame"]
+        self.p.js(f, "S => S.mark()")
         self.p.handle(f, b["id"]).set_input_files(path)
         self.p.nap(150)
         self.p.quiet(15000)
+        asked = False
         name, stem = Path(path).name, Path(path).stem[:14]  # a long name is shown cut short
         for _ in range(10):
             now = self.facts(b) or {}
             if name in (now.get("files") or []) or self.p.js(f, "(S, n) => S.says(n)", stem if len(stem) > 9 else name):
                 return
+            if not asked and (yes := self.p.js(f, "S => S.consent()")):  # the upload waits for a yes to the privacy notice
+                asked = True
+                self.p.click(f, yes)
+                self.p.quiet(15000)
             self.p.nap(300)
         raise No("unknown")
 
@@ -656,7 +685,9 @@ class Hand:
         if not (b["kind"] in ("list", "many") and b["how"] != "native" or tuple(b["key"]) in self.listed) or b["kind"] == "date" or as_date(want):
             return False
         now = self.facts(self.again(b))
-        return bool(now) and not now["value"] and all(self.shows(now, str(w), now) for w in (want if isinstance(want, list) else [want])) and (not isinstance(want, list) or len(now["shown"]) == len(want))
+        if now:
+            now["shown"] = now["kept"]  # words above or under the box are its help, no pick
+        return bool(now) and not now["value"] and all(self.shows(now, str(w), now) for w in (want if isinstance(want, list) else [want])) and (not isinstance(want, list) or len([y for x in now["shown"] for y in ([x] if x in want else re.split(r"[,;|•]", x)) if y.strip()]) == len(want))
 
     def put(self, b, want) -> str:
         k = b["kind"]

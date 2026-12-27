@@ -110,3 +110,104 @@ def test_a_box_the_page_resets_is_not_filled(page):
     f.page()
     assert [(r["question"], r["filled"]) for r in f.rows if r["question"] == "Phone number"] == [("Phone number", False)]
     f.close()
+
+
+WINDOW = """<!doctype html><form><label>Resume <input type=file id=f></label><p id=n></p></form><script>
+window.yes = 0; f.onchange = () => { const name = f.files[0].name; f.value = ''; const d = document.createElement('div'); d.setAttribute('role', 'dialog'); d.style = 'position:fixed;top:40px;left:40px;width:400px';
+d.innerHTML = '<p>%s</p><button>Cancel</button><button>Confirm</button>'; document.body.append(d); d.lastChild.onclick = () => { window.yes = 1; d.remove(); n.textContent = name; }; };</script>"""
+
+
+@pytest.mark.parametrize("words,done", [
+    ("Please confirm, you agree to the Privacy Policy.", True),
+    ("Please confirm you agree to the Privacy Policy and to receive marketing messages.", False),
+    ("Please confirm that you want to replace your resume.", False),
+])
+def test_an_upload_that_waits_for_a_yes_to_the_privacy_notice(page, tmp_path, words, done):
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content(WINDOW % words)
+    f = Form(page, lambda *a: None, upload=str(cv))
+    f.page()
+    assert [r["filled"] for r in f.rows if r["kind"] == "file"] == [done] and bool(page.evaluate("window.yes")) == done
+    f.close()
+
+
+def test_a_list_that_shows_its_pick_late(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><form><label for=c>Country code</label><div><input id=c role=combobox aria-controls=l readonly><ul id=l role=listbox hidden style='position:absolute'><li role=option>Iran</li><li role=option>India</li></ul></div></form><script>
+c.onclick = () => l.hidden = false; for (const o of l.children) o.onclick = () => { l.hidden = true; setTimeout(() => c.value = o.textContent, 900); };</script>""")
+    f = Form(page, lambda *a: "India")
+    f.page()
+    assert [r["filled"] for r in f.rows] == [True] and page.evaluate("c.value") == "India"
+    f.close()
+
+
+def test_a_frame_that_gives_no_answer_is_left_out(page):
+    """Asked anything, such a frame keeps the asker waiting for ever."""
+    import time
+
+    from src.atsapply.forms.page import Page
+    page.set_content("<!doctype html><label>Email <input></label><iframe style='width:300px;height:200px' srcdoc='<label>City <input></label>'></iframe>")
+    page.wait_for_timeout(200)
+    p = Page(page)
+    assert [b["question"] for b in p.boxes()] == ["Email", "City"]
+    stuck = page.frames[1]
+    stuck.evaluate("() => { window.requestAnimationFrame = () => 0; }")
+    real, stuck.wait_for_function = stuck.wait_for_function, lambda *a, **k: real("() => new Promise(() => 0)", timeout=k["timeout"])
+    start = time.time()
+    assert [b["question"] for b in p.boxes()] == ["Email"] and [b["question"] for b in p.boxes()] == ["Email"]
+    assert time.time() - start < 2.5
+    p.close()
+
+
+def test_a_day_the_page_writes_its_own_way_still_stands(page):
+    from src.atsapply.forms.fill import Form
+    f = Form(page, lambda *a: None)
+    row, box = {"answer": "2027-02-03", "stood": "03/02/2027"}, {"kind": "text", "key": (0, "d", 1), "held": "03/02/2027"}
+    assert not f.moved(row, box) and f.moved(row, {**box, "held": "05/06/2027"})
+    f.close()
+
+
+LIST = """<!doctype html><form><div class=f><label for=c>%s</label><div class=w><input id=c role=combobox aria-controls=l aria-expanded=false readonly placeholder=Select><ul id=l role=listbox hidden style='position:absolute'>%s</ul></div>%s</div></form><script>
+var show = x => { l.hidden = !x; c.setAttribute('aria-expanded', x); }; c.onclick = () => show(1); c.onkeydown = e => e.key === 'Escape' && show(0); for (const o of l.children) o.onclick = () => { show(0); %s };</script>"""
+
+
+def test_a_pick_that_is_lost_when_the_box_is_left_too_soon(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content(LIST % ("Gender", "<li role=option>Male</li><li role=option>Female</li>", "", "c.focus(); const t = setTimeout(() => c.value = o.textContent, 500); c.onblur = () => clearTimeout(t);"))
+    f = Form(page, lambda *a: "Female")
+    f.page()
+    assert [r["filled"] for r in f.rows] == [True] and page.evaluate("c.value") == "Female"
+    f.close()
+
+
+def test_help_under_a_list_is_not_its_pick(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content(LIST % ("Where do you want to work?", "<li role=option>Remote</li><li role=option>Onsite</li>", "<div><p>Onsite</p></div>", "c.value = o.textContent;"))
+    f = Form(page, lambda *a: "Onsite")
+    assert f.p.boxes()[0]["held"] == ""
+    f.page()
+    assert [r["filled"] for r in f.rows] == [True] and page.evaluate("c.value") == "Onsite"
+    f.close()
+
+
+def test_a_list_that_ignores_a_press_right_after_it_opens(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content(LIST % ("Shift", "<li role=option>Day</li><li role=option>Night</li>", "", "if (Date.now() - window.at < 500) return; c.value = o.textContent;"))
+    page.evaluate("() => c.addEventListener('click', () => window.at = Date.now())")
+    f = Form(page, lambda *a: "Night")
+    f.page()
+    assert [r["filled"] for r in f.rows] == [True] and page.evaluate("c.value") == "Night"
+    f.close()
+
+
+def test_a_list_changed_by_a_later_answer_is_not_called_filled(page):
+    """A number typed without its country's code can make a page pick another country."""
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><form><label>Country <select id=s><option>Select<option>India<option>Iran</select></label><label>Phone <input type=tel id=t></label></form>")
+    page.evaluate("() => { t.oninput = () => { if (t.value.startsWith('98')) s.value = 'Iran'; }; s.onchange = () => { if (s.value === 'India') setTimeout(() => s.value = 'Iran', 300); }; }")
+    f = Form(page, lambda q, *a: "India" if q == "Country" else "9876543210")
+    f.page()
+    assert page.evaluate("s.value") == "India" or not next(r for r in f.rows if r["question"] == "Country")["filled"]
+    f.close()

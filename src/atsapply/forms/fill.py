@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .act import Hand, No
+from .act import Hand, No, as_date
 from .page import Page, norm
 
 NEXT = re.compile(r"^\W*(next( step| page)?|continue( to .{0,30})?|proceed|save (and|&) (continue|next|proceed)|review( (my |your )?application)?)\W*$", re.I)
@@ -195,7 +195,8 @@ class Form:
         """It holds something else than the answer. A list may show its pick in other words: there, than right after the pick."""
         if self.hand.holds(b, r["answer"]):
             return False
-        return b["kind"] == "text" and tuple(b["key"]) not in self.hand.listed or b["held"] != r.get("stood", b["held"])
+        exact = b["kind"] == "text" and tuple(b["key"]) not in self.hand.listed and isinstance(r["answer"], str) and not as_date(r["answer"])  # a day is written in the page's own way
+        return exact or b["held"] != r.get("stood", b["held"])
 
     def settle(self, start: int) -> None:
         """Only looks: what no longer stands is not filled, whatever was seen before."""
@@ -204,7 +205,7 @@ class Form:
         for r in said:
             b = now.get(r["key"])
             gone = b is None and len(said) > 1 and not any(x["key"] in now for x in said)  # the whole form went away
-            if gone or b and b["kind"] == r["kind"] and not b["held"] and r.get("stood") or b and b["kind"] == "text" and self.moved(r, b):
+            if gone or b and b["kind"] == r["kind"] and not b["held"] and r.get("stood") or b and b["kind"] in ("text", "list") and self.moved(r, b):
                 r["filled"], r["why"] = False, "unknown"
 
     # -- jobs and degrees
