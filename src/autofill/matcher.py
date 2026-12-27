@@ -1403,6 +1403,7 @@ def _operator_answer(question: str, options: Any, facts: Facts,
     best: tuple[dict[str, Any] | None, float] = (None, 0.0)
     companies = list(companies or ())
     pay_q = bool(pay_side(question) or _PAY.search(norm(question)))
+    days_known = facts.values.get("notice_days") is not None and not options and _key_for({"label": question, "type": "text"}, {}) == "notice_period"
     for entry in facts.answers:
         if entry.get("answer") is None or entry.get("key") in field_keys():
             continue
@@ -1433,6 +1434,10 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             eo, qo = _option_set(entry.get("options")), _option_set(options)
             if not eo or not qo or len(eo & qo) / len(eo | qo) < 0.8:
                 continue
+        if days_known and entry.get("asked") and entry.get("options"):
+            # The nearest notice period in some list ("30 Days", 15 not offered) is no answer to a box asking
+            # for the days: that one gets the applicant's own (Vegapay, 2026-12-27).
+            continue
         # The company asking now and the one asked then are both said as "company".
         names = [*companies, *([entry["company_name"]] if entry.get("company_name") else [])]
         q_cmp = mask_company(question, names) if names else question
@@ -2788,7 +2793,7 @@ def _last_question(f: dict[str, Any], facts: Facts) -> dict[str, Any]:
 _ASKS_YES_NO = re.compile(r"^(do|did|have|has|are|is|was|were|will|would|can|could|should) (you|your|any|there|this|the)\b")
 _ASKS_TO_BE_GIVEN = re.compile(r"^(can|could|may|would|will) (you|we|i) (please |kindly )?(share|provide|tell|have|confirm|state|specify|mention|let|give|know)\b")
 _ASKS_IN_WORDS = re.compile(r"^(please |kindly |briefly )*(why|describe|explain|elaborate|tell (us|me)|walk (us|me)|outline|summari[sz]e|"
-                            r"how (do|did|would|have) you|what (motivates|excites|interests|drives|attracts|made) )|"
+                            r"how (do|did|would|have) you|what (\w+ )?(motivate[sd]|excite[sd]|interest(s|ed)|drives|drove|attract(s|ed)|made|sparked|drew|draws|inspire[sd]) )|"
                             r"\b(what motivates|anything else|any other information|in your own words)\b")
 #: Facts that are a name, a number or a place, put in a box that asks for just that.
 _BARE_FACTS = frozenset({"full_name", "first_name", "last_name", "middle_name", "preferred_name", "email", "phone", "current_company",
