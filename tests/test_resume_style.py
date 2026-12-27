@@ -56,7 +56,7 @@ def test_that_process_reads_the_older_settings():
             "s.endpoint.render.layout, s.endpoint.render.section_heading, profile_json().name)")
     said = subprocess.run([sys.executable, "-c", code], cwd=resume_style.ROOT, capture_output=True, text=True, check=True,
                           env={**os.environ, "JOBBOT_RESUME_STYLE": "older"}).stdout.split("\n")[0]
-    assert said == "resumes/templates/headless_v1.docx 6 False single Work & Projects master_profile_older.json"
+    assert said == "resumes/templates/headless_v1.docx 4 False single Work & Projects master_profile_older.json"
 
 
 def test_a_build_that_fails_says_why(monkeypatch):

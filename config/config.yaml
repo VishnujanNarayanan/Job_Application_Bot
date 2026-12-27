@@ -1130,7 +1130,7 @@ older_style:
   enabled: true
   config:
     selection:
-      max_entries: 6
+      max_entries: 4   # 6 made three pages (operator, 2026-12-27)
       grouped_lines: {max_lines: 4, lead_entries: 2}
       bullets: {position_caps: []}
       summary: {enabled: false}
