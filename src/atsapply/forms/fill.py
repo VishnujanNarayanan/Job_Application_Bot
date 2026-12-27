@@ -124,6 +124,11 @@ class Form:
         for _ in range(most):
             boxes = self.p.boxes()
             if row and row["filled"]:  # what it looked like right after it was filled
+                if row["key"] not in [x["key"] for x in boxes]:  # the same box under another name, now that it holds an answer
+                    same = next((x for x in boxes if x["frame"] == last["frame"] and x["id"] == last["id"] and x["held"] and x["key"] not in done), None)
+                    if same:
+                        row["key"] = same["key"]
+                        done.add(same["key"])
                 row["stood"] = next((x["held"] for x in boxes if x["key"] == row["key"]), None)
             row = None
             b = next((x for x in boxes if x["key"] not in done), None)
@@ -143,7 +148,7 @@ class Form:
                 # asked twice, one answer: which of them it belongs to is a guess
                 self.rows.append({"question": b["question"], "section": "", "kind": b["kind"], "type": kind_of(b), "required": b["must"], "held": "", "options": [], "answer": None, "filled": False, "why": "unknown", "key": b["key"], "page": 0, "twice": True})
                 continue
-            row = self.one(b)
+            row, last = self.one(b), b
             self.mend(boxes, b)
         self.last_look(start)
         return self.rows[start:]

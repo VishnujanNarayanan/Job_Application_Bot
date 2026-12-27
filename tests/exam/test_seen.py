@@ -211,3 +211,44 @@ def test_a_list_changed_by_a_later_answer_is_not_called_filled(page):
     f.page()
     assert page.evaluate("s.value") == "India" or not next(r for r in f.rows if r["question"] == "Country")["filled"]
     f.close()
+
+
+def test_a_button_whose_words_come_through_a_slot(page):
+    from src.atsapply.forms.page import Page
+    page.set_content("<!doctype html><x-b>Next</x-b><x-c>Submit <b>now</b></x-c><script>for (const n of ['x-b', 'x-c']) customElements.get(n) || customElements.define(n, class extends HTMLElement { connectedCallback() { this.attachShadow({mode: 'open'}).innerHTML = '<button><span><slot></slot></span></button>'; } });</script>")
+    p = Page(page)
+    assert [b["text"] for b in p.gather("buttons")] == ["Next", "Submit now"]
+    p.close()
+
+
+def test_the_bubble_that_explains_a_box_is_no_list(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><form><label for=c>Date of Birth</label><div style='width:300px'><input id=c onkeydown='return event.key === "Tab"'><button type=button id=o aria-label='Open calendar'><svg width=10 height=10></svg></button></div></form><script>
+c.onfocus = () => { const t = document.createElement('div'); t.className = 'x-tooltip'; t.id = 'tip'; t.style = 'position:absolute;top:60px;left:20px'; t.innerHTML = '<div>Select date from the picker</div>'; document.body.append(t); }; c.onblur = () => document.getElementById('tip')?.remove();
+o.onclick = () => { const d = document.createElement('div'); d.setAttribute('role', 'dialog'); d.style = 'position:absolute;top:60px;left:20px'; d.innerHTML = '<b>May 2001</b><table><tr>' + [...Array(31)].map((_, i) => '<td><button type=button>' + (i + 1) + '</button></td>' + (i % 7 === 6 ? '</tr><tr>' : '')).join('') + '</tr></table>';
+document.body.append(d); d.onclick = e => { if (e.target.localName === 'button') { c.value = '5/' + e.target.textContent + '/2001'; d.remove(); } }; };</script>""")
+    f = Form(page, lambda *a: "2001-05-17")
+    f.page()
+    assert page.evaluate("c.value") == "5/17/2001" and [r["filled"] for r in f.rows] == [True]
+    f.close()
+
+
+def test_a_list_keeps_its_question_once_its_pick_stands_in_it(page):
+    """The pick is drawn between the question and the line: it is not what is asked."""
+    from src.atsapply.forms.page import Page
+    page.set_content("""<!doctype html><form><div><label>Country</label><div><div id=k style='border:1px solid;display:flex;width:300px;height:36px'><div id=v style='display:grid;width:280px'><div id=s style='grid-area:1/1/2/3'>Country</div><div style='grid-area:1/1/2/3'><input role=combobox aria-expanded=false style='border:0;width:20px'></div></div></div></div></div><label>City <input></label></form>""")
+    p = Page(page)
+    assert [b["question"] for b in p.boxes()] == ["Country", "City"]
+    page.evaluate("() => { s.textContent = 'Haiti'; }")
+    assert [(b["question"], b["held"]) for b in p.boxes()] == [("Country", "Haiti"), ("City", "")]
+    p.close()
+
+
+def test_a_box_that_takes_the_name_of_its_answer_is_not_asked_again(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><form><label id=l for=c>Country</label><input id=c onchange='l.textContent = c.value'></form>")
+    asked = []
+    f = Form(page, lambda q, *a: asked.append(q) or "Kenya")
+    f.page()
+    assert set(asked) == {"Country"} and [(r["question"], r["filled"]) for r in f.rows] == [("Country", True)]
+    f.close()
