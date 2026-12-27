@@ -252,7 +252,7 @@ class Form:
         words = [x for x in b if x["kind"] in ("text", "list") and x["input"] != "password"]
         if any(x["input"] == "password" for x in b):
             return True
-        go = [x for x in self.p.gather("buttons") if role(x) in ("sign-in", "next") and not x["link"]]
+        go = [x for x in self.p.gather("buttons") if (role(x) in ("sign-in", "next") or re.search(r"^\W*(send|e-?mail|get)\b.{0,20}\b(sign|log).?in\b.{0,8}\b(link|code)", x["text"], re.I)) and not x["link"]]
         return len(b) == len(words) == 1 and bool(re.search(r"e-?mail|user ?name|user id", words[0]["question"], re.I)) and bool(go) and bool(re.search(r"sign ?in|log ?in", self.p.page.inner_text("body"), re.I))
 
     def sign_in(self, email: str, password: str, known: bool = True, may_create: bool = False) -> str:

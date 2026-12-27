@@ -47,11 +47,11 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
     ``enter(page)``: called once on a page that wants a sign-in; returns "in" when it is through."""
     from .fill import Form
 
-    signed = False
+    signed, known = False, list(page.context.pages)
     tried: set = set()
     fresh = lambda found: [b for b in found if (page.url, b["text"], b["href"]) not in tried]
     for _ in range(turns):
-        f = Form(page, lambda *a: None)
+        f, here = Form(page, lambda *a: None), page.url
         p: Page = f.p
         try:
             boxes: list = []
@@ -90,6 +90,23 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             if BLOCKED.search(text) and len(text) < 2500:
                 return page, "blocked"
             go = fresh(ways(p.gather("buttons")))
+            if not go and tried:  # what was pressed may still be on its way, in this tab or a new one
+                for _ in range(30):
+                    late = [x for x in page.context.pages if x not in known]
+                    if late or page.url != here or is_form(p.boxes()):
+                        break
+                    p.nap(200)
+                if late:
+                    page = late[-1]
+                    known.append(page)
+                    keep_drawing(page)
+                    try:
+                        page.wait_for_load_state("domcontentloaded", timeout=20000)
+                    except Exception:  # noqa: BLE001 - slow, looked at anyway
+                        pass
+                    continue
+                if page.url != here or is_form(p.boxes()):
+                    continue
             if not go:
                 path = lambda u: re.sub(r"^https?://[^/]+|[?#].*$", "", u).strip("/")
                 front = link and len(path(link)) > 8 and len(path(page.url)) < 4
@@ -105,6 +122,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                 new = [x for x in page.context.pages if x not in tabs]
                 if new:
                     page = new[-1]
+                    known.append(page)
                     keep_drawing(page)
                     try:
                         page.wait_for_load_state("domcontentloaded", timeout=20000)

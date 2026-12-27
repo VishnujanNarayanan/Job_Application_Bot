@@ -15,6 +15,9 @@ SITES: dict[str, tuple[dict[str, str], str]] = {
     "a button that opens the form below": ({"/": JOB + f"<button onclick='f.hidden=false;this.remove()'>Apply</button><div id=f hidden>{FORM}</div>"}, "form"),
     "a tab called Application": ({"/": JOB + f"<div role=tablist><button role=tab {NO}>Overview</button><button role=tab onclick='f.hidden=false'>Application</button></div><div id=f hidden>{FORM}</div>"}, "form"),
     "a tab whose form is drawn late": ({"/": JOB + f"<div role=tablist><button role=tab {NO}>Overview</button><button role=tab onclick=\"setTimeout(()=>x.innerHTML=f.innerHTML,2500)\">Application</button></div><div id=x></div><template id=f>{FORM}</template>"}, "form"),
+    "a new tab that takes its time": ({"/": JOB + "<button onclick=\"this.textContent='Applying';document.title='x';setTimeout(()=>window.open('/f'),2500)\">Apply for job</button>", "/f": FORM}, "form"),
+    "a page that takes its time": ({"/": JOB + "<button onclick=\"this.after('One moment');setTimeout(()=>location='/f',2500)\">Apply for job</button>", "/f": FORM}, "form"),
+    "wants a sign-in by mail": ({"/": JOB + "<a href=/g>Apply</a>", "/g": f"<h2>Sign in to discover your future</h2><label>Email Address * <input type=email></label><button {NO}>Send me a sign-in link</button> OR <button {NO}>Sign in with Google</button>"}, "sign-in"),
     "a link styled as a tab": ({"/": JOB + "<a href=/f>Application</a>", "/f": FORM}, "form"),
     "with LinkedIn beside it": ({"/": JOB + f"<button {NO}>Apply with LinkedIn</button><button {NO}>Apply with Indeed</button><a href=/f>Apply</a>", "/f": FORM}, "form"),
     "a choice: by hand": ({"/": JOB + "<a href=/c>Apply</a>", "/c": f"<h2>Start your application</h2><button {NO}>Autofill with Resume</button><button onclick=\"location='/f'\">Apply Manually</button><button {NO}>Use My Last Application</button>", "/f": FORM}, "form"),
@@ -52,13 +55,24 @@ def one(browser, name: str) -> tuple[bool, str]:
     return got == want and there and not wrong, f"{got}, wanted {want}" + (f", pressed {wrong}" if wrong else "") + ("" if there else ", no form there")
 
 
-if __name__ == "__main__":
+def some(names: list[str]) -> list[tuple[str, bool, str, float]]:
+    import time
     from playwright.sync_api import sync_playwright
     from .stage import launch
+    out = []
     with sync_playwright() as p:
-        b, ok = launch(p), 0
-        for n in SITES:
-            good, what = one(b, n); ok += good
-            if not good: print("FAIL", n, "|", what)
-        print(ok, "of", len(SITES)); b.close()
-    sys.exit(ok < len(SITES))
+        b = launch(p)
+        for n in names:
+            t = time.time(); good, what = one(b, n); out.append((n, good, what, time.time() - t))
+        b.close()
+    return out
+
+
+if __name__ == "__main__":
+    from multiprocessing import Pool
+    only = [n for n in SITES if len(sys.argv) < 2 or sys.argv[1] in n]
+    with Pool(6) as pool: got = [x for part in pool.imap_unordered(some, [only[i::6] for i in range(6)]) for x in part]
+    for n, good, what, sec in got:
+        if not good or sec > 15: print("FAIL" if not good else "slow", n, "|", what, f"| {sec:.0f} s")
+    print(sum(x[1] for x in got), "of", len(got))
+    sys.exit(not all(x[1] for x in got))
