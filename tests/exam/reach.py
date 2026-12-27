@@ -31,6 +31,7 @@ SITES: dict[str, tuple[dict[str, str], str]] = {
     "a choice in a window": ({"/": JOB + f"<button onclick='d.showModal()'>Apply</button><dialog id=d><h2>How would you like to apply?</h2><button {NO}>Apply with LinkedIn</button><a href=/f>Apply manually</a></dialog>", "/f": FORM}, "form"),
     "as a guest": ({"/": JOB + "<a href=/g>Apply now</a>", "/g": "<h2>Sign in</h2><label>Email <input type=email></label><label>Password <input type=password></label><button>Sign in</button><a href=/f>Continue as guest</a>", "/f": FORM}, "form"),
     "a cookie banner over it": ({"/": JOB + "<a href=/f>Apply now</a><div style='position:fixed;inset:0;background:#fffc' id=k>We use cookies. <button onclick='k.remove()'>Accept all</button></div>", "/f": FORM}, "form"),
+    "a page that is very slow": ({"/": LATE(FORM, 12000)}, "form"),
     "everything comes late": ({"/": LATE(JOB + "<a href=/f>Apply now</a>", 1800), "/f": LATE(FORM, 1800)}, "form"),
     "a newsletter and a search on the page": ({"/": "<input type=search placeholder='Search jobs'>" + JOB + f"<a href=/f>Apply now</a><footer><label>Your email <input type=email></label><button {NO}>Subscribe</button></footer>", "/f": FORM}, "form"),
     "two Apply buttons to one form": ({"/": "<a href=/f>Apply now</a>" + JOB + "<a href=/f>Apply now</a>", "/f": FORM}, "form"),

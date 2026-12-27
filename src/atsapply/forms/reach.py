@@ -52,6 +52,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
     last, opened = "", set()
     signed, known = False, list(page.context.pages)
     tried: list = []
+    slow = True
     def fresh(found: list[dict]) -> list[dict]:
         """Those not pressed yet: of two that look the same the second, when the first did nothing."""
         seen, out = [], []
@@ -122,6 +123,17 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                 if last.startswith("http") and last not in opened:  # the link was pressed and nothing came of it: its address is known
                     opened.add(last)
                     page.goto(last, wait_until="domcontentloaded", timeout=45000)
+                    continue
+            if not go and not tried and not is_form(boxes):  # nothing at all yet: a slow page gets one more chance
+                p.quiet(15000)
+                for _ in range(10):
+                    if is_form(p.boxes()) or ways(p.gather("buttons")) or f.gate():
+                        break
+                    p.nap(400)
+                else:
+                    slow = False
+                if slow:
+                    slow = False
                     continue
             if not go and p.captcha():  # many a page carries one that nobody has to solve yet
                 return page, "captcha"

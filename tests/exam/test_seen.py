@@ -25,6 +25,9 @@ SEEN = {
     "a box only a machine sees is left out": ("<label>Name <input></label><div style='position:absolute;left:-5000px'><label>Leave this empty <input name=hp></label></div><p style='display:none'><textarea></textarea></p>", [("Name", "text", None)]),
     "ticks of a cookie notice are no questions": ("<label>Name <input></label></form><div><p>We use cookies to make this site better.</p><label><input type=checkbox>Functional</label><label><input type=checkbox>Analytics</label><button>Accept all</button></div>", [("Name", "text", None)]),
     "a label that names a whole group beats the heading of its section": ("<fieldset><legend style='position:absolute;width:1px;height:1px;overflow:hidden'>More questions</legend><label for=g>Do you know anybody here?</label><div role=radiogroup id=g aria-labelledby=gone><input type=radio name=k id=y aria-label='Yes, Do you know anybody here?'><label for=y>Yes</label><input type=radio name=k id=n aria-label='No, Do you know anybody here?'><label for=n>No</label></div></fieldset>", [("Do you know anybody here?", "choice", None)]),
+    "the switch of a menu asks nothing": ("<div style='height:80px'><input type=checkbox id=m style='display:none'><nav><a href='#a'>Company website</a></nav></div><label>Name <input></label>", [("Name", "text", None)]),
+    "the line that shows the name of a file is the file box": ("<div><label><p>Resume<span>*</span></p></label><div><div><input type=file style='display:none'><div><input readonly tabindex=-1 placeholder='Select the attachment'></div></div><div role=button>Browse</div></div></div><label>Name <input></label>", [("Resume", "file", None), ("Name", "text", None)]),
+    "a tick is called by the words behind it, not by the buttons below": ("<label>Name <input></label><div><div style='display:flex'><button type=button role=checkbox aria-checked=false style='width:20px;height:20px'></button><input type=checkbox aria-hidden=true tabindex=-1 style='position:absolute;opacity:0'><span>I agree to the <a href='#t'>terms</a></span></div><button>Apply now</button><button type=button>Cancel</button></div>", [("Name", "text", None), ("I agree to the terms", "tick", None)]),
     "a promise about cookies in the form itself stays": ("<label>Name <input></label><label><input type=checkbox>I agree to the privacy and cookie policy</label><button>Submit application</button>", [("Name", "text", None), ("I agree to the privacy and cookie policy", "tick", None)]),
     "only the job form, not its neighbours": ("<label>Email address <input type=email></label><button>Subscribe</button></form><label>Language <select><option>English<option>Deutsch</select></label>" + JOB + "<form><label>Name <input></label><label>Email <input type=email></label><label>Message <textarea></textarea></label><button>Send</button>", [("Full name", "text", None), ("Email", "text", None), ("Resume", "file", None)]),
     "an entry with its own Save beside the job form stays": (JOB[6:-7] + "</form><form><label>Job title <input></label><label>Company <input></label><button>Save</button>", [("Full name", "text", None), ("Email", "text", None), ("Resume", "file", None), ("Job title", "text", None), ("Company", "text", None)]),
@@ -398,4 +401,15 @@ def test_a_ticked_offer_in_the_privacy_window_is_cleared_first(page, tmp_path, m
     f = Form(page, lambda *a: None, upload=str(cv))
     f.page()
     assert [r["filled"] for r in f.rows if r["kind"] == "file"] == [done] and bool(page.evaluate("window.yes")) == done and not page.evaluate("window.offer")
+    f.close()
+
+
+def test_a_file_whose_name_stands_in_a_line_of_its_own(page, tmp_path):
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content("<!doctype html><form><div><label>Resume *</label><div><input type=file id=f style='display:none'><input readonly id=n></div></div></form><script>f.onchange = () => { n.value = f.files[0].name; f.value = ''; };</script>")
+    f = Form(page, lambda *a: "Test", upload=str(cv))
+    f.page()
+    assert [(r["kind"], r["filled"]) for r in f.rows] == [("file", True)]
     f.close()

@@ -53,7 +53,7 @@ function face(e) { // what a person sees and presses
       const w = find(e, at(e, 'aria-labelledby')).find(x => holds(p, x) && drawn(x)); if (w) return w; } }
   for (let x = up(e), k = 0; x && k < 6 && x !== document.body; x = up(x), k++) {
     if (A.some(o => o !== e && o.checkVisibility() && !holds(e, o) && !holds(o, e) && holds(x, o) && !(tick && o.matches('[aria-hidden=true]')))) return null;
-    const q = box(x); if (drawn(x) && (tick ? q.width > 8 : q.width > 40) && q.height > 8) return x;
+    const q = box(x); if (drawn(x) && (tick ? q.width > 8 : q.width > 40) && q.height > 8) return tick && x.querySelector('nav,[role=navigation]') ? null : x;  // the switch of a menu asks nothing
   }
   return null;
 }
@@ -97,6 +97,8 @@ function gather() {
   C = C.filter(c => { if (c.type !== 'drawn' || !/\b(pick|choose|open|select|change|show)\b.{0,14}\b(date|calendar)|calendar|current (value|date)/i.test(at(c.el, 'aria-label') + ' ' + at(c.el, 'title'))) return true;  // opens the calendar of the line beside it
     for (let x = up(c.el), k = 0; x && k < 4; x = up(x), k++) { const n = C.filter(o => o !== c && holds(x, o.el)); if (n.length) return !(n.length === 1 && n[0].type === 'line'); } return true; });
   C = C.filter(c => { if (c.type !== 'drawn') return true; const mate = C.find(o => o !== c && /^(line|select)$/.test(o.type) && up(o.el) === up(c.el)); return !mate || /country|dial|code|\+\d/i.test(at(c.el, 'aria-label') + ' ' + c.el.innerText); });
+  // a line nobody can write in beside a file box only shows the name of the file: the two are one box
+  for (const c of C.filter(c => c.type === 'line' && c.el.readOnly && role(c.el) !== 'combobox' && !at(c.el, 'aria-haspopup'))) for (let x = up(c.el), k = 0; x && k < 6 && x.localName !== 'form'; x = up(x), k++) { const n = C.filter(o => o !== c && holds(x, o.el)); if (!n.length) continue; if (n.length === 1 && n[0].type === 'file') { n[0].shows = c; C = C.filter(o => o !== c); } break; }
   C.sort((a, b) => a.el === b.el ? 0 : order(a.el, b.el));
 }
 const SENDS = /^\W*((send|submit|subscribe|sign ?(me )?up|search|get|register|contact|enquire|request|notify|join|go|apply)\b.{0,30})?$/i;
@@ -150,7 +152,7 @@ function asks(c) {
   const e = c.el, own = c.type === 'drawn' ? flat(e.innerText) : ''; let n = named(e, own); const val = flat(e.value !== undefined ? e.value : ''); if (val.length > 3 && c.type !== 'file' && n.includes(val)) n = '';  // it tells what stands there, not what is asked
   if (own && n.length > own.length && n.endsWith(own) && !EMPTY.test(own)) n = flat(n.slice(0, -own.length));
   const hint1 = h => PLAIN.test(h) || EMPTY.test(h) && !/^\W*(select|choose|enter|type)( (your|an?|the))? [a-z]/i.test(h) ? '' : flat(h.replace(/^\W*(please )?(select|choose|enter|type)( (your|an?|the))? /i, ''));
-  for (const f of [() => n, () => c.face !== e && c.face && c.type !== 'file' ? named(c.face) : '', () => c.type === 'file' ? '' : outside(e, c.face), () => { let t = ''; if (c.type === 'line' && c.face && (role(e) === 'combobox' || at(e, 'aria-haspopup'))) { t = before([e], null, c.face); if (S.heading) t = ''; } t = t || before([e]); return S.heading && hint1(flat(at(e, 'placeholder'))) ? '' : t; }, () => hint1(flat(at(e, 'placeholder') || at(e, 'aria-placeholder') || at(e, 'title'))), () => e.localName === 'select' && e.options[0] ? hint1(flat(e.options[0].text)) : c.type === 'drawn' ? hint1(own) : '', () => c.type === 'file' && c.face ? text(c.face) : '']) { const t = f(); if (bare(t || '') && !(c.type === 'file' && (RULES.test(t) || PICKS.test(t)))) return t; }
+  for (const f of [() => n, () => c.shows ? named(c.shows.el) || before([e, c.shows.el]) || asks(c.shows) : '', () => c.face !== e && c.face && c.type !== 'file' ? named(c.face) : '', () => c.type === 'file' ? '' : outside(e, c.face), () => { let t = ''; if (c.type === 'line' && c.face && (role(e) === 'combobox' || at(e, 'aria-haspopup'))) { t = before([e], null, c.face); if (S.heading) t = ''; } t = t || before([e]); return S.heading && hint1(flat(at(e, 'placeholder'))) ? '' : t; }, () => hint1(flat(at(e, 'placeholder') || at(e, 'aria-placeholder') || at(e, 'title'))), () => e.localName === 'select' && e.options[0] ? hint1(flat(e.options[0].text)) : c.type === 'drawn' ? hint1(own) : '', () => c.type === 'file' && c.face ? text(c.face) : '']) { const t = f(); if (bare(t || '') && !(c.type === 'file' && (RULES.test(t) || PICKS.test(t)))) return t; }
   return c.type === 'file' ? flat(n || (c.face ? text(c.face) : '')) : '';
 }
 const MUST = /\*|\(required\)|\brequired\b\W*$|✱|＊/i;
@@ -169,7 +171,7 @@ function part(c) { // is it one third of a date?
 const lit = e => { const s = getComputedStyle(e); return [e.className, s.backgroundColor, s.borderColor, s.color, s.fontWeight].join('|'); };
 const ticked = c => 'checked' in c.el ? c.el.checked : at(c.el, 'aria-checked') === 'true';
 function optionName(c) { const e = c.el; const l = [...(e.labels || [])].map(x => text(x)).filter(Boolean).join(' ') || (near(e, 'label') ? text(near(e, 'label')) : '') || named(e) || (e.localName !== 'input' ? text(e) : ''); if (l) return flat(l);
-  for (let x = e, k = 0; x && k < 4; x = up(x), k++) { for (const s of [x.nextSibling, x.nextElementSibling]) if (s) { const t = flat(words(s).join('')); if (t && !C.some(o => o !== c && s.nodeType === 1 && holds(s, o.el))) return t; } } return flat(at(e, 'value')); }
+  for (let x = e, k = 0; x && k < 4; x = up(x), k++) { for (let s = x.nextSibling; s; s = s.nextSibling) { const t = flat(words(s).join('')); if (s.nodeType === 1 && C.some(o => o !== c && holds(s, o.el))) break; if (t) return t; } } return flat(at(e, 'value')); }
 function optionNames(g) {
   const e_ = c => c.el, says = [c => [...(c.el.labels || [])].map(x => text(x)).join(' ') || (near(c.el, 'label') ? text(near(c.el, 'label')) : ''), c => c.el.localName !== 'input' ? text(c.el) : '', c => find(c.el, at(c.el, 'aria-labelledby')).filter(x => g.every(o => o === c || !find(o.el, at(o.el, 'aria-labelledby')).includes(x))).map(x => text(x)).join(' '), c => at(c.el, 'aria-label'), optionName, c => c.face ? text(c.face) : '', c => at(c.el, 'value')];
   let got = null; for (const f of says) { const t = g.map(c => flat(f(c))); if (t.every(Boolean) && new Set(t).size === t.length) { got = t; break; } } if (!got) return g.map(optionName);
@@ -274,7 +276,7 @@ S.consent = () => { // a window that came up after an upload and only wants a ye
     const yes = inside.filter(x => (x.localName === 'button' || role(x) === 'button') && drawn(x) && !x.disabled && /^\W*(i )?(agree|accept|confirm|consent|acknowledge)\W*$/i.test(flat(x.innerText))); if (yes.length === 1) return {yes: id(yes[0]), off}; }
   return null; };
 S.loads = () => deep().some(e => (e.localName === 'progress' || role(e) === 'progressbar' || /(^|[\s_-])(progress-?bar|uploading|spinner)([\s_-]|$)/i.test(at(e, 'class'))) && !was.has(e) && drawn(e));  // something came up that shows work going on
-S.says = t => text(document.body).includes(t);
+S.says = t => text(document.body).includes(t) || deep().some(e => e.localName === 'input' && e.readOnly && drawn(e) && e.value.includes(t));
 S.fresh = () => { const n = deep().filter(x => drawn(x) && !was.has(x)), set = new Set(n); return n.filter(x => !set.has(up(x))); };  // all that came up, for a person who looks into a failure
 const SEARCH = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]),[contenteditable=true]';
 function rowsOf(root) {
