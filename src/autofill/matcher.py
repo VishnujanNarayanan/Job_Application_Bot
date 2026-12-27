@@ -175,9 +175,20 @@ _PLUS = re.compile(r"(\d+(?:\.\d+)?)\s*\+|(?:more than|over|above|at least|great
 _UNDER = re.compile(r"(?:less than|under|below|up to|fewer than)\s*(\d+(?:\.\d+)?)")
 
 
+_MONTHS_IN = re.compile(r"(\d+(?:\.\d+)?)(\s*(?:-|to|–)\s*)?(\d+(?:\.\d+)?)?(\s*\+)?\s*(?:months?|mos?)\b")
+
+
+def _months_as_years(low: str) -> str:
+    """"less than 6 months" -> "less than 0.5", "6 months - 1 year" -> "0.5 - 1 year"."""
+    part = lambda n: f"{float(n) / 12:.4g}" if n else ""  # noqa: E731
+    return _MONTHS_IN.sub(lambda m: f"{part(m[1])}{m[2] or ''}{part(m[3])}{m[4] or ''}", low)
+
+
 def _numeric_option(options: list[str], value: float) -> str | None:
+    # Years with months among them (FlexTrade, 2026-12-27: 2 years took "Less than 6 months").
+    years = any(re.search(r"\b(years?|yrs?)\b", o.lower()) for o in options)
     for opt in options:
-        low = opt.lower()
+        low = _months_as_years(opt.lower()) if years else opt.lower()
         if m := _RANGE.search(low):
             lo, hi = float(m.group(1)), float(m.group(2))
             if lo <= value <= hi:
