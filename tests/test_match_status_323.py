@@ -172,3 +172,47 @@ def test_an_outcome_with_nothing_to_send_stays_silent_when_it_cannot_edit(told, 
     monkeypatch.setattr(ms, "set_status", lambda job_id, status, **kw: False)
     li.tell("j1", "🚫 Closed: Greenhouse says the job is no longer open", None)
     assert told == []
+
+
+def test_an_applied_job_links_the_resume_it_went_with(told, monkeypatch) -> None:
+    import src.autoapply.run as li
+
+    shown, asked = [], []
+    monkeypatch.setattr(ms, "set_status", lambda job_id, status, **kw: shown.append(status) or True)
+    monkeypatch.setattr(li, "post_resume", lambda *a: asked.append(a) or ("https://t.me/c/1/10", a[2] == "verified ab"))
+    li.tell("j1", "✅ Applied", "x", title="Acme", shots=["a.png"], resume="verified ab")
+    li.tell("j1", "✅ Applied", "x", title="Acme", resume="")
+    li.tell("j1", "🚫 Closed", None)  # not applied: no résumé
+    assert shown[0] == "✅ Applied\n🔎 [What was sent](https://t.me/c/1/9)\n📎 [Résumé sent](https://t.me/c/1/10)"
+    assert shown[1] == "✅ Applied\n📎 [Résumé sent](https://t.me/c/1/10)" + li.UNCHECKED
+    assert shown[2] == "🚫 Closed" and len(asked) == 2
+    monkeypatch.setattr(ms, "set_status", lambda job_id, status, **kw: False)
+    li.tell("j1", "✅ Applied", "✅ Acme", title="Acme", resume="verified ab")
+    assert told[-1] == ("text", "✅ Acme\n📎 Résumé sent → https://t.me/c/1/10")
+
+
+def test_the_resume_is_posted_as_a_file_and_compared(monkeypatch) -> None:
+    import io
+    import urllib.request
+
+    import requests
+
+    import src.autoapply.run as li
+    from src.autoapply import questions
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setattr(questions, "review_chat", lambda: "-10042")
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout=0: io.BytesIO(b"%PDF one"))
+    monkeypatch.setattr("src.resume_fingerprint.fingerprint", lambda data: "ab" if data == b"%PDF one" else "?")
+    sent = []
+
+    class Reply:
+        def json(self):
+            return {"ok": True, "result": {"message_id": 7}}
+    monkeypatch.setattr(requests, "post", lambda url, **kw: sent.append((url, kw)) or Reply())
+    assert li.post_resume("j 1", "Acme", "verified ab") == ("https://t.me/c/42/7", True)
+    assert li.post_resume("j 1", "Acme", "attached ab")[1] and not li.post_resume("j 1", "Acme", "unread")[1]
+    assert sent[0][0].endswith("/sendDocument") and sent[0][1]["files"]["document"][1] == b"%PDF one"
+    assert li.post_resume("j 1", "Acme", "wrong cd") is None and len(sent) == 3
+    monkeypatch.setattr(requests, "post", lambda url, **kw: (_ for _ in ()).throw(ValueError("no")))
+    assert li.post_resume("j 1", "Acme", "verified ab") is None  # the outcome is still told
