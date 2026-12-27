@@ -413,3 +413,15 @@ def test_a_file_whose_name_stands_in_a_line_of_its_own(page, tmp_path):
     f.page()
     assert [(r["kind"], r["filled"]) for r in f.rows] == [("file", True)]
     f.close()
+
+
+@pytest.mark.parametrize("more,done", [("We look at what you send with a program. " * 90, True), ("You also get marketing messages. " * 9, False)])
+def test_a_long_privacy_window_and_one_that_is_not_agreed_to_goes_away(page, tmp_path, more, done):
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content((WINDOW % ("<span style='display:block;height:200px;overflow:auto'>Please confirm you agree to the Privacy Policy. " + more + "</span>").replace("'", '"')).replace("d.lastChild.onclick", "d.children[1].onclick = () => d.remove(); d.lastChild.onclick"))
+    f = Form(page, lambda *a: None, upload=str(cv))
+    f.page()
+    assert [r["filled"] for r in f.rows if r["kind"] == "file"] == [done] and bool(page.evaluate("window.yes")) == done and not page.locator("[role=dialog]").count()
+    f.close()

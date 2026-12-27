@@ -702,6 +702,9 @@ class Hand:
             if name in (now.get("files") or []) or self.p.js(f, "(S, n) => S.says(n)", stem if len(stem) > 9 else name):
                 return
             self.p.nap(300)
+        if no := self.p.js(f, "S => S.cancel()"):  # what came up lies over the rest of the form
+            self.p.click(f, no)
+            self.p.nap(300)
         raise No("unknown")
 
     # -- the one way in -------------------------------------------------------------------------------------------------------------

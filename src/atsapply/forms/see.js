@@ -272,8 +272,12 @@ S.consent = () => { // a window that came up after an upload and only wants a ye
   for (const w of wins) { let t = text(w); const inside = [w, ...deep(w)], ticks = inside.filter(x => x.matches('input[type=checkbox]')), off = [];
     // the only boxes it may hold are offers nobody has to take: those are left, or made, empty
     if (!ticks.every(x => { let l = (x.labels || [])[0] || up(x); while (l !== w && !flat(l.innerText)) l = up(l); const s = text(l); if (l === w || !offer.test(s) || x.required || at(x, 'aria-required') === 'true') return false; t = t.replace(s, ' '); if (x.checked) off.push(id(x)); return true; })) continue;
-    if (t.length > 1500 || !/privacy|data (protection|processing)|personal (data|information)/i.test(t) || !/agree|consent|confirm|accept|acknowledge/i.test(t) || offer.test(t) || inside.some(x => x.matches('input:not([type=hidden]):not([type=checkbox]),select,textarea'))) continue;
+    if (t.length > 30000 || !/privacy|data (protection|processing)|personal (data|information)/i.test(t) || !/agree|consent|confirm|accept|acknowledge/i.test(t) || offer.test(t) || inside.some(x => x.matches('input:not([type=hidden]):not([type=checkbox]),select,textarea'))) continue;
     const yes = inside.filter(x => (x.localName === 'button' || role(x) === 'button') && drawn(x) && !x.disabled && /^\W*(i )?(agree|accept|confirm|consent|acknowledge)\W*$/i.test(flat(x.innerText))); if (yes.length === 1) return {yes: id(yes[0]), off}; }
+  return null; };
+S.cancel = () => { // the way out of a window that came up and was not agreed to
+  for (const w of deep().filter(e => drawn(e) && !was.has(e) && !away(e) && e.matches('dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]'))) {
+    const no = [w, ...deep(w)].filter(x => (x.localName === 'button' || role(x) === 'button') && drawn(x) && !x.disabled), pick = no.find(x => /^\W*(cancel|no|not now|decline|disagree|i (do not|don.t) agree)\W*$/i.test(flat(x.innerText))) || no.find(x => /^\W*(close|dismiss|x|×)\W*$/i.test(flat(x.innerText) || at(x, 'aria-label'))); if (pick) return id(pick); }
   return null; };
 S.loads = () => deep().some(e => (e.localName === 'progress' || role(e) === 'progressbar' || /(^|[\s_-])(progress-?bar|uploading|spinner)([\s_-]|$)/i.test(at(e, 'class'))) && !was.has(e) && drawn(e));  // something came up that shows work going on
 S.says = t => text(document.body).includes(t) || deep().some(e => e.localName === 'input' && e.readOnly && drawn(e) && e.value.includes(t));
