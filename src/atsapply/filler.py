@@ -220,12 +220,28 @@ def _shut(page) -> None:
 
 
 def shows(page, mark: str, want: str) -> bool:
-    said = norm(_js(page, "([m]) => window.__jf.shown(m)", mark))
+    raw = _js(page, "([m]) => window.__jf.shown(m)", mark) or ""
+    said = norm(raw)
+    code = re.search(r"\+\s?(\d{1,4})\b", str(want))
+    if code and not re.search(r"[^\W\d_]", raw) and re.sub(r"\D", "", raw) == code[1]:
+        return True  # a dialling code alone: "India +91" chosen, "(+91)" in the box
     if bool(norm(want)) and f" {norm(want)} " in f" {said} ":
         return True
     # A number the site writes its own way: "+91 98765 43210", "12,00,000".
     digits = re.sub(r"\D", "", str(want))
     return len(digits) >= 5 and not re.search(r"[a-z]", str(want), re.I) and re.sub(r"\D", "", said).endswith(digits[-10:])
+
+
+#: A file box that already names the file it holds ("Resume Asha_Resume.pdf Remove"), not one that lists what it takes (".doc / .pdf").
+_HOLDS_FILE = re.compile(r"[\w)…]\.{1,3}(pdf|docx?|rtf)\b", re.I)
+_CAPTCHA_ASK = re.compile(r"captcha|(enter|type|write)\b.{0,30}\b(characters|letters|text|code)\b.{0,30}\b(image|picture|shown|see)\b", re.I)
+
+
+def captcha(page) -> bool:
+    """A challenge for a person: what ``apply.captcha`` sees, or a box whose own question says so."""
+    from . import apply
+
+    return apply.captcha(page) or any(b["kind"] == "box" and _CAPTCHA_ASK.search(b["question"]) for b in read(form_in(page)))
 
 
 #: Words that settle which of several options is meant ("Kochi, Kerala, India" or "Kochi, Japan"):
@@ -662,6 +678,9 @@ def fill_page(page, answer, upload=None, most: int = 90, home: tuple[str, ...] =
             if box["kind"] != "file":
                 box = _still(page, box)
             if box["kind"] == "file":
+                if _HOLDS_FILE.search(box["question"]) and any(r["type"] == "file" and r["filled"] for r in out):
+                    row["type"], row["held"] = "file", "a file"
+                    continue
                 row["type"], row["filled"] = "file", bool(upload and upload(box))
                 continue
             row["type"], row["options"] = _known_as(page, box)

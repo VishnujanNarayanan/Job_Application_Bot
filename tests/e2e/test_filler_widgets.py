@@ -64,3 +64,35 @@ def test_choice_takes_the_answer(browser, name):
     assert filler.fill(page, boxes[0], answer)
     assert sorted(x.strip() for x in page.evaluate("() => " + held)) == sorted([answer] if isinstance(answer, str) else answer)
     page.close()
+
+
+def test_a_dialling_code_shown_alone_is_the_answer(browser):
+    """Greenhouse shows "+91", Zoho "(+91)", for "India +91"."""
+    page = _open(browser, """<label id=q>Country</label><div role=combobox tabindex=0 aria-labelledby=q aria-haspopup=listbox onclick="l.hidden=false">(+1)</div>
+<div id=l role=listbox hidden>""" + "".join(f"<div role=option onclick=\"document.querySelector('[role=combobox]').textContent='(+{c})';l.hidden=true\">{n} +{c}</div>"
+                                             for n, c in (("Canada", 1), ("India", 91), ("Malta", 356))) + "</div>")
+    box = filler.read(page)[0]
+    assert filler.fill(page, box, "India +91")
+    assert page.inner_text("[role=combobox]") == "(+91)"
+    page.close()
+
+
+def test_the_resume_goes_in_once(browser):
+    """A box that shows the file's name afterwards reads as a new question (Zoho got it nine times, 2026-12-27)."""
+    page = _open(browser, """<div id=w><span id=s>Resume *</span><input type=file onchange="s.textContent+=' Asha_Resume.pdf'"></div><label>City <input></label>""")
+    sent = []
+
+    def upload(box):
+        sent.append(box["question"])
+        page.set_input_files(f"[data-jf='{box['id']}']", {"name": "Asha_Resume.pdf", "mimeType": "application/pdf", "buffer": b"%PDF"})
+        return True
+
+    filler.fill_page(page, lambda *a: "Kochi", upload)
+    assert len(sent) == 1
+    page.close()
+
+
+def test_a_captcha_named_only_by_its_label(browser):
+    page = _open(browser, "<label>CAPTCHA * <input></label><label>City <input></label>")
+    assert filler.captcha(page)
+    page.close()
