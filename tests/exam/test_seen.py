@@ -287,3 +287,19 @@ def test_a_number_that_lost_its_countrys_code_in_a_plain_line(page):
     from src.atsapply.forms.act import Hand
     h = Hand.__new__(Hand)
     assert h.same_text({"input": "text"}, "9876543210", "+919876543210") and not h.same_text({"input": "text"}, "9876543211", "+919876543210")
+
+
+def test_a_far_off_year_by_the_heading_of_the_calendar(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><form><label for=c>Date of Birth</label><div style='width:300px'><input id=c readonly></div></form><script>
+const M = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC']; let y = 2026, m = 11, from = 2016, view = 'd', n = 0; window.count = () => n;
+const w = document.createElement('div'); w.setAttribute('role', 'dialog'); w.hidden = true; w.style = 'position:absolute;top:60px;left:20px;background:#fff;width:320px'; document.body.append(w);
+const b = (t, f, l) => { const e = document.createElement('button'); e.type = 'button'; e.textContent = t; if (l) e.setAttribute('aria-label', l); e.onclick = () => { n++; f(); draw(); }; w.append(e); };
+const step = k => { if (view === 'y') from += k * 24; else { m += k; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } } };
+function draw() { w.innerHTML = ''; b(view === 'd' ? M[m] + ' ' + y : view === 'y' ? from + ' – ' + (from + 23) : '' + y, () => view = view === 'd' ? 'y' : 'd', 'Choose month and year'); b('', () => step(-1), 'Previous'); b('', () => step(1), 'Next');
+if (view === 'd') for (let i = 1; i <= new Date(y, m + 1, 0).getDate(); i++) b(i, () => { c.value = i + ' ' + M[m] + ' ' + y; w.hidden = true; }); if (view === 'y') for (let i = from; i < from + 24; i++) b(i, () => { y = i; view = 'm'; }); if (view === 'm') M.forEach((t, i) => b(t, () => { m = i; view = 'd'; })); }
+c.onclick = () => { draw(); w.hidden = false; }; document.onkeydown = e => { if (e.key === 'Escape') w.hidden = true; };</script>""")
+    f = Form(page, lambda *a: "2001-05-17")
+    f.page()
+    assert page.evaluate("c.value") == "17 MAY 2001" and [r["filled"] for r in f.rows] == [True] and page.evaluate("count()") < 12
+    f.close()

@@ -582,8 +582,38 @@ class Hand:
         if not now or now["invalid"] or not month and not any(self.is_day(text, y, m, d, o) for o in ([order] if order else ["dm", "md"])):
             raise No("unknown")
 
+    def leap(self, b, y: int, m: int) -> None:
+        """A far-off year by the heading of the calendar, as a person does. Comes to nothing where there is no such way."""
+        f, look = b["frame"], lambda: self.p.js(f, "S => S.years()") or {"years": [], "months": [], "head": None, "prev": None, "next": None}
+        for _ in range(2):  # the heading may show the months first, then the years
+            c = look()
+            if c["years"] or not c["head"] or not self.p.click(f, c["head"]):
+                break
+            self.p.nap(350)
+        for _ in range(12):
+            c = look()
+            hit = next((x for x in c["years"] if x["y"] == y), None)
+            if hit:
+                self.p.click(f, hit["id"])
+                self.p.nap(350)
+                hit = next((x for x in look()["months"] if x["m"] == m), None)
+                if hit:
+                    self.p.click(f, hit["id"])
+                    self.p.nap(350)
+                return
+            go = c["prev"] if c["years"] and y < c["years"][0]["y"] else c["next"]
+            if not c["years"] or not go or not self.p.click(f, go):
+                return
+            self.p.nap(300)
+
     def calendar(self, b, y: int, m: int, d: int) -> None:
         f = b["frame"]
+        c = self.p.js(f, "S => S.calendar()")
+        if c and c["y"] and abs(y - c["y"]) > 1 and not c["year"] and not c["nextYear"]:
+            self.leap(b, y, m)
+            if not self.p.js(f, "S => S.calendar()"):  # stuck among years or months: from the start, month by month
+                self.shut(self.again(b))
+                self.open(b)
         for _ in range(420):
             c = self.p.js(f, "S => S.calendar()")
             if not c or not c["y"] or not c["m"]:

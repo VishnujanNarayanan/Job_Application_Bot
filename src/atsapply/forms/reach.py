@@ -134,7 +134,10 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             last = b["href"] or ""
             old, tabs = p.js(b["frame"], "S => { S.read(); return S.sign(); }"), list(page.context.pages)
             was = page.url
-            p.click(b["frame"], b["id"])
+            if not p.click(b["frame"], b["id"]):  # something lies on it: put aside what can be, else pressed without the mouse
+                Form(page, lambda *a: None).uncover()
+                if not p.click(b["frame"], b["id"]):
+                    p.js(b["frame"], "(S, i) => { const e = S.el(i); if (e) e.click(); }", b["id"])
             end = time.time() + 12
             while time.time() < end:
                 p.nap(150)

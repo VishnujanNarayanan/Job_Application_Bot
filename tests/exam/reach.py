@@ -24,6 +24,7 @@ SITES: dict[str, tuple[dict[str, str], str]] = {
     "an address first": ({"/": JOB + "<a href=/g>Apply now</a>", "/g": f"<h2>Job application form</h2><p>Authentication. You do not have to sign in with a password.</p><label>Email Address <input type=email></label><label><input type=checkbox>I agree with the terms and conditions</label><button {NO}>Next</button>"}, "sign-in"),
     "a shop with many ticks": ({"/": "<h1>Books</h1><label>What are you looking for? <input></label>" + "".join(f"<p>Book {i} <label><input type=checkbox>Compare</label></p>" for i in range(12))}, "no-apply"),
     "two that look the same, the first does nothing": ({"/": "<button>Apply</button>" + JOB + "<button onclick=\"location='/f'\">Apply</button>", "/f": FORM}, "form"),
+    "something unseen lies over the page": ({"/": JOB + "<button onclick=\"location='/f'\">Submit your application now</button><div style='position:fixed;inset:0'></div>", "/f": FORM}, "form"),
     "a link styled as a tab": ({"/": JOB + "<a href=/f>Application</a>", "/f": FORM}, "form"),
     "with LinkedIn beside it": ({"/": JOB + f"<button {NO}>Apply with LinkedIn</button><button {NO}>Apply with Indeed</button><a href=/f>Apply</a>", "/f": FORM}, "form"),
     "a choice: by hand": ({"/": JOB + "<a href=/c>Apply</a>", "/c": f"<h2>Start your application</h2><button {NO}>Autofill with Resume</button><button onclick=\"location='/f'\">Apply Manually</button><button {NO}>Use My Last Application</button>", "/f": FORM}, "form"),

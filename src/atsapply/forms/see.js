@@ -299,6 +299,11 @@ S.popup = i => {
 
 // ---- calendars -------------------------------------------------------------------------------------------------------------------
 const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+S.years = () => { // a calendar that shows years, or the months of one, to pick from
+  const root = S.open.find(t => t.isConnected && drawn(t)); if (!root) return null; const every = [root, ...deep(root)].filter(drawn), leaf = r => every.filter(e => r.test(flat(e.innerText)) && ![...e.children].some(k => r.test(flat(k.innerText || ''))) && !near(e, '[aria-disabled=true],:disabled')).map(e => ({id: id(e), t: flat(e.innerText)}));
+  const ys = leaf(/^(19|20)\d\d$/), ms = leaf(/^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}\.?$/i), b = every.filter(e => e.localName === 'button' || role(e) === 'button'), name = e => flat(at(e, 'aria-label') + ' ' + at(e, 'title') + ' ' + e.innerText);
+  const head = b.find(e => /\b(19|20)\d\d\b/.test(flat(e.innerText)) && !/^\d{1,2}$/.test(flat(e.innerText)) && flat(e.innerText).length < 24) || b.find(e => /(choose|select|switch|open).*year|year.*(view|picker)/i.test(name(e))), go = r => { const e = b.find(x => r.test(name(x))); return e ? id(e) : null; };
+  return {years: ys.length > 5 ? ys.map(x => ({id: x.id, y: +x.t})) : [], months: ms.length > 11 ? ms.map(x => ({id: x.id, m: MON.indexOf(x.t.slice(0, 3).toLowerCase()) + 1})) : [], head: head ? id(head) : null, prev: go(/prev|back|‹|←|«/i), next: go(/next|forward|›|→|»/i)}; };
 S.calendar = () => {
   const root = S.open.find(t => t.isConnected && monthDays(t)); if (!root) return null; const cells = monthDays(root), first = cells.findIndex(c => +flat(c.innerText) === 1); let end = cells.length; for (let i = first + 1; i < cells.length; i++) if (+flat(cells[i].innerText) === 1) { end = i; break; }
   const every = [root, ...deep(root)].filter(drawn), sel = every.filter(e => e.localName === 'select'), monthSel = sel.find(s => [...s.options].some(o => /^(jan|feb)/i.test(o.text.trim()))), yearSel = sel.find(s => [...s.options].some(o => /^(19|20)\d\d$/.test(o.text.trim())));
