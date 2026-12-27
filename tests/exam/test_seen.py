@@ -508,3 +508,14 @@ def test_a_box_scrolled_away_inside_a_window_is_still_there(page):
     f.settle(0)
     assert [(r["question"], r["filled"], r["why"]) for r in f.rows] == [("First name", True, ""), ("City", True, "")]
     f.close()
+
+
+def test_a_file_named_only_once_it_has_arrived(page, tmp_path):
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "Asha_Test_Resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content("<!doctype html><form><label>Resume <input type=file id=c></label><p id=o></p></form><script>c.onchange = () => { const n = c.files[0].name; c.value = ''; setTimeout(() => o.textContent = n, 7000); };</script>")
+    f = Form(page, lambda *a: None, upload=str(cv))
+    f.page()
+    assert f.rows[0]["filled"] and page.evaluate("o.textContent") == cv.name
+    f.close()

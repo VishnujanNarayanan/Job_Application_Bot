@@ -700,7 +700,7 @@ class Hand:
                 break
             self.p.nap(150)
         name, stem = Path(path).name, Path(path).stem[:14]  # a long name is shown cut short
-        end, late = time.time() + 3.5, time.time() + 40
+        end, late = time.time() + 20, time.time() + 40  # some name the file only once it has arrived, and show nothing till then
         while time.time() < end:
             if time.time() < late and self.p.js(f, "S => S.loads()"):  # it shows that it is still sending; what it says comes after
                 end = max(end, time.time() + 2)
