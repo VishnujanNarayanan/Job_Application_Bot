@@ -323,3 +323,15 @@ def test_a_list_of_dialling_codes_is_asked_as_one_whatever_it_is_called(page):
     f.page()
     assert "Phone country code" in asked and page.evaluate("k.textContent") == "India+91" and f.rows[0]["filled"]
     f.close()
+
+
+def test_a_slow_upload_is_waited_for_while_it_shows_progress(page, tmp_path):
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content("""<!doctype html><form><label>Resume <input type=file id=f></label><p id=n></p></form><script>
+f.onchange = () => { const name = f.files[0].name; f.value = ''; n.innerHTML = '<div role=progressbar style="width:200px;height:8px"></div>'; setTimeout(() => n.textContent = name, 6000); };</script>""")
+    f = Form(page, lambda *a: None, upload=str(cv))
+    f.page()
+    assert [r["filled"] for r in f.rows if r["kind"] == "file"] == [True]
+    f.close()

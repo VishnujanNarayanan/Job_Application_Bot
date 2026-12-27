@@ -689,7 +689,10 @@ class Hand:
                 break
             self.p.nap(150)
         name, stem = Path(path).name, Path(path).stem[:14]  # a long name is shown cut short
-        for _ in range(10):
+        end, late = time.time() + 3.5, time.time() + 40
+        while time.time() < end:
+            if time.time() < late and self.p.js(f, "S => S.loads()"):  # it shows that it is still sending; what it says comes after
+                end = max(end, time.time() + 2)
             now = self.facts(b) or {}
             if name in (now.get("files") or []) or self.p.js(f, "(S, n) => S.says(n)", stem if len(stem) > 9 else name):
                 return

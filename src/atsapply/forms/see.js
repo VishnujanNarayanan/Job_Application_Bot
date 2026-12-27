@@ -265,6 +265,7 @@ S.consent = () => { // a window that came up after an upload and only wants a ye
   for (const w of wins) { const t = text(w), inside = [w, ...deep(w)]; if (t.length > 1500 || !/privacy|data (protection|processing)|personal (data|information)/i.test(t) || !/agree|consent|confirm|accept|acknowledge/i.test(t) || /marketing|newsletter|promotion|sms|text messages|job alerts?|talent (community|network|pool)|other (jobs|opportunities)/i.test(t) || inside.some(x => x.matches('input:not([type=hidden]),select,textarea'))) continue;
     const yes = inside.filter(x => (x.localName === 'button' || role(x) === 'button') && drawn(x) && !x.disabled && /^\W*(i )?(agree|accept|confirm|consent|acknowledge)\W*$/i.test(flat(x.innerText))); if (yes.length === 1) return id(yes[0]); }
   return null; };
+S.loads = () => deep().some(e => (e.localName === 'progress' || role(e) === 'progressbar' || /(^|[\s_-])(progress-?bar|uploading|spinner)([\s_-]|$)/i.test(at(e, 'class'))) && !was.has(e) && drawn(e));  // something came up that shows work going on
 S.says = t => text(document.body).includes(t);
 S.fresh = () => { const n = deep().filter(x => drawn(x) && !was.has(x)), set = new Set(n); return n.filter(x => !set.has(up(x))); };  // all that came up, for a person who looks into a failure
 const SEARCH = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]),[contenteditable=true]';
