@@ -726,7 +726,7 @@ class Hand:
         try:
             if k == "file":
                 self.file(b, str(want))
-            elif self.holds(b, want) or self.stands(b, want):
+            elif self.holds(b, want) and not (k == "text" and b["invalid"]) or self.stands(b, want):
                 pass
             elif k == "tick":
                 self.tick(b, want if isinstance(want, bool) else norm(want) not in ("no", "false", "off"))

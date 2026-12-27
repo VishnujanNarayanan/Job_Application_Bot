@@ -303,3 +303,23 @@ c.onclick = () => { draw(); w.hidden = false; }; document.onkeydown = e => { if 
     f.page()
     assert page.evaluate("c.value") == "17 MAY 2001" and [r["filled"] for r in f.rows] == [True] and page.evaluate("count()") < 12
     f.close()
+
+
+@pytest.mark.parametrize("cls", ["error", "note"])
+def test_a_refused_answer_is_not_filled_when_the_box_takes_the_refusal_into_its_name(page, cls):
+    from src.atsapply.forms.fill import Form
+    page.set_content(f"<!doctype html><form><label>Contact number <span class='{cls}' id=m></span><input id=c type=tel></label></form><script>c.oninput = c.onblur = () => {{ if (c.value) {{ c.setAttribute('aria-invalid', 'true'); m.textContent = 'Please enter a valid number.'; }} }};</script>")
+    f = Form(page, lambda *a: "+91 9876543210")
+    f.page()
+    assert [(r["question"], r["filled"]) for r in f.rows] == [("Contact number", False)]
+    f.close()
+
+
+def test_a_list_of_dialling_codes_is_asked_as_one_whatever_it_is_called(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><form><label>Phone <button type=button id=k aria-haspopup=listbox aria-label=Phone>Select</button></label><ul id=l role=listbox hidden style='position:absolute'>" + "".join(f"<li role=option>{x}</li>" for x in ("Albania+355", "India+91", "Iran+98", "Kenya+254", "Peru+51")) + "</ul><label>City <input></label></form><script>k.onclick = () => l.hidden = false; document.onkeydown = e => e.key === 'Escape' && (l.hidden = true); for (const o of l.children) o.onclick = () => { k.textContent = o.textContent; l.hidden = true; };</script>")
+    asked = []
+    f = Form(page, lambda q, t, o, b: asked.append(q) or ("India+91" if q == "Phone country code" else None))
+    f.page()
+    assert "Phone country code" in asked and page.evaluate("k.textContent") == "India+91" and f.rows[0]["filled"]
+    f.close()

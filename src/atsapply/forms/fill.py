@@ -86,6 +86,9 @@ class Form:
                         row["kind"] = b["kind"] = "many"
                 if b["kind"] == "list" and sum(bool(re.search(r"\b(USD|EUR|INR|GBP|AUD|CAD)\b", o)) for o in row["options"]) > 1 and not re.search("currency", b["question"], re.I):
                     b["question"] = row["question"] = f"{b['question']} (currency)"  # the small list beside an amount
+                real = [o for o in row["options"] if re.search(r"\w", o)]
+                if b["kind"] == "list" and len(real) > 3 and sum(bool(re.search(r"\+\s?\d{1,4}\b", o)) for o in real) > .8 * len(real):
+                    b["question"] = row["question"] = "Phone country code"  # whatever it is called: the countries with what is dialled for them
                 row["type"] = kind_of(b)
                 row["answer"] = self.answer(b["question"], row["type"], row["options"], b)
             if row["answer"] in (None, "", []):
@@ -123,6 +126,8 @@ class Form:
             done |= self.entries()
         for _ in range(most):
             boxes = self.p.boxes()
+            if row and not row["filled"]:  # the page adds why it refuses to the name of the box: still the same one
+                done |= {x["key"] for x in boxes if x["frame"] == last["frame"] and x["id"] == last["id"] and norm(x["question"]).startswith(norm(row["question"])) and row["question"]}
             if row and row["filled"]:  # what it looked like right after it was filled
                 if row["key"] not in [x["key"] for x in boxes]:  # the same box under another name, now that it holds an answer
                     same = next((x for x in boxes if x["frame"] == last["frame"] and x["id"] == last["id"] and x["held"] and x["key"] not in done), None)

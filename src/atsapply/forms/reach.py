@@ -100,8 +100,6 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             if BLOCKED.search(text) and len(text) < 2500:
                 return page, "blocked"
             go = fresh(ways(p.gather("buttons")))
-            if not go and p.captcha():  # many a page carries one that nobody has to solve yet
-                return page, "captcha"
             if re.search(r"\b(must|need to|have to|please)\b.{0,30}\b(register|sign.?in|log.?in|create an? .{0,10}account)\b.{0,60}|\bto apply\b.{0,60}\b(register|sign.?in|log.?in|create an?)\b", text, re.I) and not go:
                 return page, "sign-in"
             if not go and tried:  # what was pressed may still be on its way, in this tab or a new one
@@ -125,6 +123,8 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     opened.add(last)
                     page.goto(last, wait_until="domcontentloaded", timeout=45000)
                     continue
+            if not go and p.captcha():  # many a page carries one that nobody has to solve yet
+                return page, "captcha"
             if not go:
                 path = lambda u: re.sub(r"^https?://[^/]+|[?#].*$", "", u).strip("/")
                 front = link and len(path(link)) > 8 and len(path(page.url)) < 4

@@ -134,9 +134,10 @@ function before(els, parts, over) {  // over: words that lie on this are what st
   }
   return '';
 }
+const wrong = x => x.nodeType === 1 && /(^|[\s_-])(error|invalid|validation|feedback)([\s_-]|$)/i.test(at(x, 'class'));  // tells that an answer is refused
 function named(e, own = '') { // by the page's own marks
   const l = find(e, at(e, 'aria-labelledby')).filter(x => !holds(e, x)).map(x => text(x)).join(' ').trim(); if (l && !PLAIN.test(l)) return l;
-  const f = [...(e.labels || [])].map(x => text(x, y => y === e || y.matches && y.matches('[role=alert]'))).filter(Boolean).join(' '); if (f && !PLAIN.test(f)) return f;
+  const L = [...(e.labels || [])], sound = L.filter(x => !wrong(x)), f = (sound.length ? sound : L).map(x => { const no = y => y === e || y.matches && y.matches('[role=alert]'); return text(x, y => no(y) || y !== x && wrong(y)) || text(x, no); }).filter(Boolean).join(' '); if (f && !PLAIN.test(f)) return f;
   const g = e.localName === 'fieldset' && [...e.children].find(x => x.localName === 'legend'); if (g && text(g)) return text(g);
   const a = flat(at(e, 'aria-label')); if (a && !PLAIN.test(a) && a !== own && !/^[\w-]{24,}$/.test(a)) return a;
   return '';
