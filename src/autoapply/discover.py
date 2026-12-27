@@ -175,8 +175,10 @@ def _posting_rows(page, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def discover_unseen(page, term: str, location: str | None, *, skip: set[str], want: int = 20,
-                    max_pages: int = 30, log: Callable[..., Any] | None = None) -> dict[str, Any]:
-    """A backlog search: page through ``term``'s Easy Apply results (any age, newest first),
+                    max_pages: int = 30, log: Callable[..., Any] | None = None,
+                    seconds: int | None = None) -> dict[str, Any]:
+    """A backlog search: page through ``term``'s Easy Apply results (the last ``seconds``, None: any
+    age; newest first),
     dropping jobs already seen (``skip``, bare LinkedIn ids) from the list itself, before
     any job page is opened, until ``want`` new ones are found or the list ends.
 
@@ -188,7 +190,7 @@ def discover_unseen(page, term: str, location: str | None, *, skip: set[str], wa
     exhausted = False
     for n in range(max_pages):
         start = n * PAGE_SIZE
-        resp = page.goto(search_url(term, location, None, start), wait_until="domcontentloaded", timeout=40000)
+        resp = page.goto(search_url(term, location, seconds, start), wait_until="domcontentloaded", timeout=40000)
         _check(resp)
         status = resp.status if resp else None
         cards = parse_cards(page.content()) if status == 200 else []

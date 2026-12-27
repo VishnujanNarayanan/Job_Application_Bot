@@ -1090,6 +1090,30 @@ autofill:
   save_resume_to: auto
 
 # ---------------------------------------------------------------------------
+# Target jobs (#434, src/target_jobs.py): what the Easy Apply bot applies to. Operator, 2026-12-27: data,
+# DevOps / cloud / platform, AI / ML, Python / backend; full stack and general software only when the
+# advert is mostly data or cloud. Measured on the 492 applications of 28 November to 26 December.
+# ---------------------------------------------------------------------------
+target_jobs:
+  titles:   # the first kind that matches; data: always taken, the others when the advert bears it out
+    data:
+      - '\bdata\b.*\beng(ineer\w*)?\b|\beng(ineer\w*)?\b.*\bdata\b'
+      - '\bdata (platform|pipeline|infrastructure|integration|migration|operations|ops|warehous\w*|lake\w*|architect\w*|modell?er)\b'
+      - '\b(etl|elt|dbt|dataops)\b|\banalytics engineer|\bbig ?data\b'
+      - '\b(databricks|snowflake|(py)?spark|kafka|airflow|fabric)\b'
+    devops:
+      - '\bdev ?(sec)?ops\b|\bsre\b|site reliab|\bplatform engineer|\binfrastructure\b|\bcloud\b|\b(aws|azure|gcp|kubernetes)\b'
+    ai:
+      - '\b(gen ?)?ai\b|\bai ?/?ml\b|\bml\b|\b(ml|llm) ?ops\b|\bllms?\b|machine learning|artificial intell|\bdata scien|\bnlp\b'
+    python:
+      - '\bpython\b|\bback[ -]?end\b'
+  devops_share: 0.15   # core data / DevOps / cloud skills among all skills the advert names
+  data_skills: 3       # any other title: at least this many data skills ...
+  data_share: 0.15     # ... and this share of all
+  cloud_skills: 8      # or this many data, DevOps and cloud skills ...
+  cloud_share: 0.4     # ... and this share
+
+# ---------------------------------------------------------------------------
 # LinkedIn Easy Apply bot (src/autoapply). Runs only while the laptop is on:
 # each run (every `every_minutes` inside `hours` on `days`, IST) runs the
 # pipeline for `search_term`, then applies to at most `per_run` new LinkedIn
@@ -1115,8 +1139,11 @@ autoapply:
   max_found_per_run: 40     # job pages read per run at most
   ignore_applicants: true   # the bot's runs: applicant count neither skips nor marks down a job
   question_drafts: true     # the questions bot comes with a suggested answer to take or edit (#330); false: plain questions
-  schedule: [fresh]         # fresh only (operator, 2026-12-18): the newest postings, never older ones.
-                            # [fresh, backlog] also runs the any-age backlog between fresh searches
+  targets_only: true        # apply only to target jobs (target_jobs above; operator, 2026-12-27)
+  schedule: [fresh, backlog]   # between the fresh searches, older target postings (operator, 2026-12-27: before
+                            # a thin day ends under the cap). [fresh]: the newest postings only
+  backlog_from: "17:00"     # older postings only from here on, so they never take a new one's place under the cap
+  backlog_max_age_days: 3   # and none older than this; 0: any age
   fresh_queue_hours: 6      # fresh matches wait in one queue, newest posting first, until applied or posted
                             # this many hours ago (2026-12-18: none dropped when a search finds more than
                             # one run gets through); 0: each fresh run applies only its own matches

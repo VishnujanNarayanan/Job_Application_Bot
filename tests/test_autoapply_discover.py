@@ -148,7 +148,7 @@ def test_a_term_that_runs_out_rests_and_the_next_takes_over(monkeypatch, tmp_pat
                                               timezone="Asia/Kolkata"))
     calls = []
 
-    def fake(page, term, location, *, skip, want, max_pages, log):
+    def fake(page, term, location, *, skip, want, max_pages, log, seconds=None):
         calls.append((term, want))
         if term == "data engineer":   # 5 new, then the list ends; it also showed known match 1
             return {"rows": [{"id": f"li-{i}"} for i in range(5)], "listed": ["1", "2"], "exhausted": True}

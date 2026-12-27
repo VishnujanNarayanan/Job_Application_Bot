@@ -451,7 +451,8 @@ def find_backlog(context) -> Path:
             if bk.get("rested", {}).get(term) == today:
                 continue  # ran out today: new postings tomorrow
             got = discover_unseen(page, term, c.get("location"), skip=skip | {r["id"].removeprefix("li-") for r in rows},
-                                  want=want - len(rows), max_pages=int(c.get("backlog_max_pages", 30)), log=log.info)
+                                  want=want - len(rows), max_pages=int(c.get("backlog_max_pages", 30)), log=log.info,
+                                  seconds=int(float(c.get("backlog_max_age_days") or 0) * 86400) or None)
             rows += got["rows"]
             known |= (set(got["listed"]) & pending) - tried
             bk["term"] = i
@@ -683,6 +684,39 @@ def without_repeats(jobs: list[dict], tried: dict, days: int = 30) -> list[dict]
     return keep
 
 
+def only_targets(jobs: list[dict], state: dict, *, dry: bool = False) -> list[dict]:
+    """The jobs of the kinds the operator is after (``src.target_jobs``, #434). The others are recorded, so
+    each is judged once, and their match message says why. ``autoapply.targets_only: false``: all of them."""
+    if not jobs or not bool(cfg().get("targets_only", False)):
+        return jobs
+    from sqlalchemy import select
+
+    from src.state.db import session_scope
+    from src.state.models import AllJobs
+    from src.target_jobs import kind
+
+    rules = settings.target_jobs
+    with session_scope() as s:
+        text = dict(s.execute(select(AllJobs.job_id, AllJobs.jd_text)
+                              .where(AllJobs.job_id.in_([j["job_id"] for j in jobs]))).tuples().all())
+    keep = []
+    for j in jobs:
+        found = kind(j.get("role"), text.get(j["job_id"]), rules)
+        if found:
+            keep.append({**j, "kind": found})
+            continue
+        log.info("autoapply_not_target", job_id=j["job_id"], company=j.get("company"), role=j.get("role"))
+        if dry:
+            continue
+        at = now_local().isoformat()
+        state.setdefault("tried", {})[j["job_id"]] = {"status": "not_target", "at": at, "last": at, "role": j.get("role"),
+                                                      "company": j.get("company"), "detail": "not a target role"}
+        tell(j["job_id"], "🚫 Job Bot didn't apply: not a data, DevOps, cloud, AI or Python job", None)
+    if len(keep) < len(jobs) and not dry:
+        save_state(state)
+    return keep
+
+
 def matched_before(tried: dict, found: Path, have: set[str]) -> list[dict]:
     """Jobs a fresh search showed that another run (the cloud's, usually) had already matched: the
     pipeline calls them duplicates and builds nothing, so they were never applied to (#434). They count
@@ -756,6 +790,8 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
             # The newest-postings search when it is due (about hourly, varied), else the backlog.
             order = [str(m) for m in (c.get("schedule") or ["fresh"])]
             mode = "fresh" if "backlog" not in order or rhythm.fresh_due(state, local, c) else "backlog"
+            if mode == "backlog" and local.strftime("%H:%M") < str(c.get("backlog_from") or "00:00"):
+                mode = "fresh"  # older postings only fill what the day's new ones left of the cap
         else:
             mode = mode_now()
     # A backlog that yielded to the hourly run picks up where it stopped (no new search).
@@ -831,6 +867,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     jobs = candidates(tried, since=since, ids=found_ids)
                     if mode == "fresh" and found is not None:
                         jobs += matched_before(tried, found, {j["job_id"] for j in jobs})
+                    jobs = only_targets(jobs, state, dry=dry)
                 # Jobs that waited for answers come first once every question of theirs is answered.
                 waiting = state.setdefault("waiting", {})
                 if queued:
