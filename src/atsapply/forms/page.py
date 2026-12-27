@@ -173,6 +173,21 @@ class Page:
             e.click(position=at, timeout=2500) if at else e.click(timeout=1500)
             return True
         except Exception:  # noqa: BLE001 - covered or gone
+            return bool(at) and self._through(frame, e, at)
+
+    def _through(self, frame, e, at) -> bool:
+        """The element lets the mouse through to the row it sits in (S.point has seen that nothing else lies there): press that very spot."""
+        try:
+            r = e.bounding_box()
+            x, y = r["x"] + at["x"], r["y"] + at["y"]
+            inside = "([x, y]) => { const t = document.elementFromPoint(x, y); return !!t && /^i?frame$/.test(t.localName); }"
+            if frame != self.page.main_frame and not self.page.main_frame.evaluate(inside, [x, y]):
+                return False
+            if not e.evaluate("e => { for (let x = e; x && x.nodeType === 1; x = x.parentElement) if (getComputedStyle(x).pointerEvents === 'none') return true; return false; }"):
+                return False
+            self.page.mouse.click(x, y)
+            return True
+        except Exception:  # noqa: BLE001 - gone
             return False
 
     def focus(self, frame, i) -> None:

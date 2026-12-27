@@ -368,3 +368,21 @@ let at = 0; c.oninput = () => { const d = c.value.replace(/\\D/g, '').slice(0, 1
     f.page()
     assert page.evaluate("c.value") == "(987) 654-3210" and f.rows[0]["filled"]
     f.close()
+
+
+def test_picks_that_stand_on_a_line_of_their_own_in_the_box(page):
+    from src.atsapply.forms.page import Page
+    chip = "<div style='display:flex'><div>{}</div><div role=button aria-label='Remove {}'>x</div></div>"
+    page.set_content("<!doctype html><form><label id=l>Roles</label><div style='border:1px solid;width:400px'><div>" + chip.format("Agent", "Agent") + chip.format("Broker", "Broker") + "<div style='width:380px;height:30px'><input role=combobox aria-labelledby=l aria-expanded=false style='border:0;width:8px'></div></div></div><p>Pick all that fit</p></form>")
+    p = Page(page)
+    assert [b["held"] for b in p.boxes()] == ["Agent; Broker"]
+    p.close()
+
+
+def test_a_drawn_tick_without_a_label(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><form><div style='width:900px'><input type=checkbox id=c aria-labelledby=w style='position:absolute;opacity:0;width:0;height:0'><div id=w style='display:flex'><span id=s aria-hidden=true style='pointer-events:none;width:20px;height:20px;border:1px solid'></span><div>I agree to the <a href='#x'>Privacy Policy</a></div></div><div role=alert style='min-height:24px'></div></div></form><script>w.onclick = e => { if (e.target.localName !== 'a') c.checked = !c.checked; };</script>""")
+    f = Form(page, lambda *a: True)
+    f.page()
+    assert page.evaluate("c.checked") and [r["filled"] for r in f.rows] == [True]
+    f.close()

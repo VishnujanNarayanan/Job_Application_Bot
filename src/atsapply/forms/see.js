@@ -47,7 +47,10 @@ function face(e) { // what a person sees and presses
     const q = box(e); if (q.width < 20 || q.height < 8 || !e.checkVisibility()) return null; e.scrollIntoView({block: 'nearest', behavior: 'instant'}); const w = box(e); return e.getRootNode().elementFromPoint(w.x + w.width / 2, w.y + w.height / 2) === e ? e : null; }
   const r = box(e), tick = e.matches(TICK + ',[role=spinbutton]:not(input)');
   if (drawn(e) && (tick || r.width > 30)) return e;
-  if (e.matches(TICK)) { for (const l of [...(e.labels || []), near(e, 'label')]) if (l && drawn(l)) return l; }
+  if (e.matches(TICK)) { for (const l of [...(e.labels || []), near(e, 'label')]) if (l && drawn(l)) return l;
+    const p = up(e); if (p && p.querySelectorAll(TICK).length === 1 && drawn(p)) { // no label: the little square drawn for it, else the words that name it
+      const sq = [...p.querySelectorAll('*')].find(x => { if (x === e || !drawn(x) || flat(x.innerText || '')) return false; const q = box(x); return q.width >= 10 && q.width <= 44 && q.height >= 10 && q.height <= 44 && Math.abs(q.width - q.height) < 6; }); if (sq) return sq;
+      const w = find(e, at(e, 'aria-labelledby')).find(x => holds(p, x) && drawn(x)); if (w) return w; } }
   for (let x = up(e), k = 0; x && k < 6 && x !== document.body; x = up(x), k++) {
     if (A.some(o => o !== e && o.checkVisibility() && !holds(e, o) && !holds(o, e) && holds(x, o) && !(tick && o.matches('[aria-hidden=true]')))) return null;
     const q = box(x); if (drawn(x) && (tick ? q.width > 8 : q.width > 40) && q.height > 8) return x;
@@ -236,7 +239,8 @@ function beside(e, f) { const p = block(e), q = p && [...find(e, at(e, 'aria-lab
 function block(e) { let x = e; const set = new Set([e]); while (up(x) && up(x) !== document.body && C.every(c => c.el === e || !holds(up(x), c.el)) && box(up(x)).height < 260 && !up(x).matches('form,main,section')) x = up(x); return x; }
 // words wholly above or under the box, with nothing to take them away again: its help, not its pick
 function help(x, f) { const a = box(f), b = box(x); if (holds(f, x) || holds(x, f) || a.height < 12 || !b.height || b.top < a.bottom - 2 && b.bottom > a.top + 2) return false;
-  return ![x, ...deep(x)].some(y => y.matches('button,[role=button],svg') || /remove|delete|close/i.test(y.className)); }
+  const taken = z => [z, ...deep(z)].some(y => y.matches('button,[role=button],svg') || /remove|delete|close/i.test(at(y, 'class'))); if (taken(x)) return false;
+  for (let z = up(x), k = 0; z && k < 3 && !holds(z, f); z = up(z), k++) if (box(z).height < 80 && taken(z)) return false; return true; }
 function chunks(p, e, q, strict) { const b = owner.get(id(e)), ask_ = b ? b.question : null, out = []; const go = x => { if (x === e && /^(input|textarea|select)$/.test(x.localName)) return; if (x.nodeType === 3) { const t = flat(x.data); if (t) out.push(t); return; } if (x.nodeType !== 1 || SKIP.test(x.localName) || q.includes(x) || S.open.includes(x) || x.matches('label,legend,[role=alert],[aria-live],[role=listbox],[role=status]') || !x.checkVisibility() || strict && help(x, strict)) return; for (const k of (x.shadowRoot || x).childNodes) go(k); }; go(p);
   return out.filter(t => t !== ask_ && bare(t) !== ask_ && !/^[×✕x▾▼+*]$/.test(t)); }
 
