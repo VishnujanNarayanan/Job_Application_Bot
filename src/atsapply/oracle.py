@@ -547,7 +547,33 @@ _ENTRY_JS = """() => { const vis = (e) => !!(e.offsetWidth || e.offsetHeight);
     if (e.querySelector('.input-row')) { e.setAttribute('data-jab-entry', '1'); return true; }
   return false; }"""
 #: Filled where the site leaves them optional; any other optional box of an entry stays empty.
-_ENTRY_OPTIONAL = re.compile(r"^(major|field of study|school( name)?|(start|end) date|current job|gpa|(employer )?country|reading|writing|speaking)( (level|proficiency))?$", re.I)
+_ENTRY_OPTIONAL = re.compile(r"^(job title|major|field of study|school( name)?|(start|end) date|current job|gpa|(employer )?country|reading|writing|speaking)( (level|proficiency))?$", re.I)
+
+
+def misread(kind: str, said: str, name: str) -> bool:
+    """An entry the site made from the resume that is not as the resume says: the operator's job with no title
+    or dates (Pearson), or the degree once more under the school's initials (Photon: "UPES", another end date)."""
+    said = re.sub(r"\s+", " ", said)
+    if name.lower() in said.lower():
+        return bool(re.search(r"\bunnamed\b", said, re.I) or kind == "experience" and re.search(r"no date provided", said, re.I))
+    initials = "".join(w[0] for w in re.findall(r"[A-Za-z]+", name) if w.lower() not in ("of", "and", "the", "for")).upper()
+    return kind == "education" and len(initials) > 2 and bool(re.search(rf"\b{initials}\b", said))
+
+
+def _drop_misread(page, block, kind: str, name: str) -> None:
+    for _ in range(4):
+        tiles = block.locator(_TILE)
+        bad = next((tiles.nth(i) for i in range(tiles.count()) if misread(kind, tiles.nth(i).text_content() or "", name)), None)
+        if bad is None:
+            return
+        before = tiles.count()
+        bad.click()  # a timeline shows Edit and Remove only once its entry is pressed
+        time.sleep(1)
+        bad.evaluate("e => (e.querySelector('[class*=delete-icon]') || {click() {}}).click()")
+        time.sleep(1.5)
+        log.info("oracle_entry_misread", kind=kind, name=name, removed=tiles.count() < before)
+        if tiles.count() >= before:
+            return
 
 
 def entries(page, job_id: str, forward, endpoint: str, pick) -> list[str]:
@@ -574,6 +600,8 @@ def entries(page, job_id: str, forward, endpoint: str, pick) -> list[str]:
                 time.sleep(1)
             named = _match(page, forward, endpoint, job_id, {"kind": "text", "label": of, "options": [], "required": True, "group": group})
             name = str(named.get("value") or "")
+            if name:
+                _drop_misread(page, block, kind, name)
             here = add.evaluate("e => (e.closest('.apply-flow-block') || document.body).textContent")
             if not name or name.lower() in re.sub(r"\s+", " ", here).lower():
                 continue
