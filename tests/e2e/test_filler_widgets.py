@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent / "widgets"))
+import behaviours  # noqa: E402
 import libs  # noqa: E402
 
 from src.atsapply import filler  # noqa: E402
@@ -119,4 +120,26 @@ def test_suggestions_that_come_late_are_waited_for(browser):
 c.onkeyup=()=>{clearTimeout(window.t);n.disabled=true;window.t=setTimeout(()=>{l.innerHTML='';for(const x of ['Kochi, Kerala, India','Kochi, Shikoku, Japan']){const d=document.createElement('div');d.textContent=x;d.style.cursor='pointer';d.onclick=()=>{c.value=x;l.innerHTML='';n.disabled=false};l.append(d)}},2500)}</script>""")
     filler.fill_page(page, lambda *a: "Kochi", home=("Kerala", "India"))
     assert page.input_value("#c") == "Kochi, Kerala, India" and page.is_enabled("#n")
+    page.close()
+
+
+PDF = {"name": "Asha_Resume.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4"}
+
+
+@pytest.mark.parametrize("name", list(behaviours.BEHAVIOURS))
+def test_every_way_a_box_behaves(browser, name):
+    """The page itself holds the answer afterwards, whatever the filler says."""
+    _, html, answers, held, want = behaviours.BEHAVIOURS[name]
+
+    def answer(question, _type, options, box):
+        said = (question + " " + (box.get("section") or "")).lower()
+        value = next((v for words, v in answers.items() if words.lower() in said), None)
+        return next((v for v in value if v in options), None) if isinstance(value, tuple) else value
+
+    page = browser.new_page()
+    page.set_default_timeout(4000)
+    page.set_content("<!doctype html><body>" + html)
+    form = filler.form_in(page)
+    filler.fill_page(form, answer, lambda box: filler.upload(form, box, PDF))
+    assert page.evaluate("() => " + held) == want
     page.close()
