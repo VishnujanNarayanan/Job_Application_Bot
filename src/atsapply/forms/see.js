@@ -80,7 +80,8 @@ function gather() {
     if (role(e) === 'listbox' && (near(up(e) || e, '[role=combobox]') || !drawn(e) || e.querySelectorAll('[role=option]').length < 2)) continue;
     if (e.matches(TICK) && (!drawn(e) || e.tabIndex < 0 && !(e.labels || []).length || e.tabIndex < 0 && e.type === 'checkbox') && [...(up(e) || e).children].filter(k => k !== e && (k.localName === 'button' || role(k) === 'button') && drawn(k)).length > 1) continue;  // only the memory of the buttons beside it
     if (e.matches(TYPABLE) && !drawn(e)) { let shut = false; for (let x = up(e), k = 0; x && k < 6 && !drawn(x) && !shut; x = up(x), k++) shut = !!x.id && every.some(o => (o.localName === 'button' || role(o) === 'button') && drawn(o) && (at(o, 'aria-controls') + ' ' + at(o, 'aria-owns')).split(' ').includes(x.id)); if (shut) continue; }  // the search line inside a closed list: the button that opens the list is the box
-    const outer = A.find(o => o !== e && holds(o, e) && o.matches('[role=combobox],[role=spinbutton],[role=radio],[role=checkbox],[role=switch]')); if (outer && !away(outer)) continue;
+    const several = o => /^(checkbox|radio|switch)$/.test(role(o)) && o.localName !== 'input' && o.querySelectorAll('input[type=checkbox],input[type=radio]').length > 1; if (several(e)) continue;  // a whole group dressed as one tick
+    const outer = A.find(o => o !== e && holds(o, e) && !several(o) && o.matches('[role=combobox],[role=spinbutton],[role=radio],[role=checkbox],[role=switch]')); if (outer && !away(outer)) continue;
     const f = face(e); if (!f) continue;
     { let trap = false; for (let x = e, k = 0; x && k < 4 && !trap; x = up(x), k++) trap = /honey.?pot/i.test(at(x, 'class') + ' ' + at(x, 'id') + ' ' + at(x, 'name')) && x.localName !== 'form'; if (trap) continue; }
     if (LEAVE.test([at(e, 'aria-label'), at(e, 'placeholder'), ...[...(e.labels || [])].map(l => l.textContent)].join(' '))) continue;
