@@ -28,6 +28,7 @@ SEEN = {
     "the switch of a menu asks nothing": ("<div style='height:80px'><input type=checkbox id=m style='display:none'><nav><a href='#a'>Company website</a></nav></div><label>Name <input></label>", [("Name", "text", None)]),
     "the line that shows the name of a file is the file box": ("<div><label><p>Resume<span>*</span></p></label><div><div><input type=file style='display:none'><div><input readonly tabindex=-1 placeholder='Select the attachment'></div></div><div role=button>Browse</div></div></div><label>Name <input></label>", [("Resume", "file", None), ("Name", "text", None)]),
     "a tick is called by the words behind it, not by the buttons below": ("<label>Name <input></label><div><div style='display:flex'><button type=button role=checkbox aria-checked=false style='width:20px;height:20px'></button><input type=checkbox aria-hidden=true tabindex=-1 style='position:absolute;opacity:0'><span>I agree to the <a href='#t'>terms</a></span></div><button>Apply now</button><button type=button>Cancel</button></div>", [("Name", "text", None), ("I agree to the terms", "tick", None)]),
+    "the search line in a closed list of codes is not the box, its button is": ("<div><div><button type=button aria-expanded=false aria-haspopup=dialog aria-controls=dd aria-label='Change country, selected India (+91)' title=India><span style='display:block;width:20px;height:14px'></span></button><div id=dd role=dialog style='display:none'><input type=search role=combobox aria-label=Search aria-controls=ll aria-expanded=true><ul id=ll role=listbox><li role=option>Iran (+98)</li><li role=option>India (+91)</li></ul></div></div><input type=tel aria-label='Mobile No.'></div>", [("Phone country code", "list", None), ("Mobile No.", "text", None)]),
     "a promise about cookies in the form itself stays": ("<label>Name <input></label><label><input type=checkbox>I agree to the privacy and cookie policy</label><button>Submit application</button>", [("Name", "text", None), ("I agree to the privacy and cookie policy", "tick", None)]),
     "only the job form, not its neighbours": ("<label>Email address <input type=email></label><button>Subscribe</button></form><label>Language <select><option>English<option>Deutsch</select></label>" + JOB + "<form><label>Name <input></label><label>Email <input type=email></label><label>Message <textarea></textarea></label><button>Send</button>", [("Full name", "text", None), ("Email", "text", None), ("Resume", "file", None)]),
     "an entry with its own Save beside the job form stays": (JOB[6:-7] + "</form><form><label>Job title <input></label><label>Company <input></label><button>Save</button>", [("Full name", "text", None), ("Email", "text", None), ("Resume", "file", None), ("Job title", "text", None), ("Company", "text", None)]),
@@ -425,3 +426,26 @@ def test_a_long_privacy_window_and_one_that_is_not_agreed_to_goes_away(page, tmp
     f.page()
     assert [r["filled"] for r in f.rows if r["kind"] == "file"] == [done] and bool(page.evaluate("window.yes")) == done and not page.locator("[role=dialog]").count()
     f.close()
+
+
+def test_a_calendar_whose_heading_stood_there_before_its_days(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><form><label>Earliest start date? <input id=c></label></form><div id=p style='display:none;position:absolute;top:60px'><div><a id=b title=Prev>Prev</a> <a id=n title=Next>Next</a> <b id=h></b></div><div id=g></div></div><script>
+let m = 11, y = 2026; const N = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const draw = () => { h.textContent = N[m] + ' ' + y; const k = new Date(y, m + 1, 0).getDate(); let t = '<table><tr>'; for (let d = 1; d <= k; d++) t += `<td><a href="#" onclick="c.value='${m + 1}/${d}/${y}';p.style.display='none';return false">${d}</a></td>` + (d % 7 ? '' : '</tr><tr>'); g.innerHTML = t + '</tr></table>'; };
+n.onclick = () => { m++; if (m > 11) { m = 0; y++; } draw(); }; b.onclick = () => { m--; if (m < 0) { m = 11; y--; } draw(); };
+c.onfocus = c.onclick = () => { draw(); p.style.display = 'block'; }; c.onkeydown = e => { if (e.key === 'Tab') p.style.display = 'none'; else if (e.key !== 'Escape') e.preventDefault(); };</script>""")
+    f = Form(page, lambda *a: "2027-02-15")
+    f.p.boxes()
+    page.evaluate("c.focus()")
+    f.page()
+    assert page.evaluate("c.value") == "2/15/2027" and f.rows[0]["filled"]
+    f.close()
+
+
+def test_no_answer_is_no_answer_and_a_captcha_is_no_question(page):
+    from src.atsapply.forms.page import Page
+    page.set_content("<!doctype html><form><label>Can you work here? <select><option>-- No answer --<option>Yes<option>No</select></label><div>Human check<div style='width:300px;height:70px'><textarea name=g-recaptcha-response style='display:none'></textarea></div></div></form>")
+    p = Page(page)
+    assert [(b["question"], b["held"]) for b in p.boxes()] == [("Can you work here?", "")]
+    p.close()

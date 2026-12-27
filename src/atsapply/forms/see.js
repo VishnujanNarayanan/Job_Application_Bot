@@ -19,7 +19,7 @@ const TYPED = 'input' + ['checkbox', 'radio', 'hidden', 'file', 'submit', 'butto
 const TYPABLE = TYPED + ',textarea,[contenteditable=""],[contenteditable=true],[contenteditable=plaintext-only]';
 const TICK = 'input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch]';
 const ROLES = '[role=combobox],[role=textbox],[role=searchbox],[role=spinbutton],[role=listbox]';
-const EMPTY = /^\W*(please )?make a (selection|choice)\W*$|^\W*(please )?(select|choose|pick|search|none selected|nothing selected|not selected|start typing|type( here)?|enter|add)\b.{0,40}?(\.{2,}|…|an? (option|answer|value|date)|one|here|country|date|item)?\W*$|^\W*$/i;
+const EMPTY = /^\W*no (answer|selection)\W*$|^\W*(please )?make a (selection|choice)\W*$|^\W*(please )?(select|choose|pick|search|none selected|nothing selected|not selected|start typing|type( here)?|enter|add)\b.{0,40}?(\.{2,}|…|an? (option|answer|value|date)|one|here|country|date|item)?\W*$|^\W*$/i;
 const PLAIN = /^\W*(please )?(select|choose|pick|search|type|enter|open|toggle|clear|show|option|value|answer|text|combobox|dropdown|list ?box|input|field)( (an?|the|your|one|here|to search|option|options|answer|value|menu|list|item|flyout))*\W*$/i;
 const NOTE = /^\W*(no (results|options|matches|matching|data|records|items|suggestions|entries)|nothing found|not found|start typing|type (to|at|in|a)|keep typing|(please )?enter .{0,20}(character|letter)|loading|searching|please wait)/i, BUSY = /^\W*(loading|searching|please wait|fetching)/i;
 const LEAVE = /validation purposes|should be left (unchanged|blank|empty)|leave (this|it)?.{0,20}(blank|empty)|do not (fill|enter)|honey ?pot|if you are (a )?human/i;
@@ -75,10 +75,11 @@ function gather() {
   A = every.filter(e => e.matches(TYPABLE + ',' + TICK + ',' + ROLES + ',select,input[type=file]'));
   for (const e of A) {
     if (e.matches('input[type=file]')) { let room = e; for (let k = 0; k < 4 && room && !drawn(room); k++) room = up(room); if (!e.disabled && !near(e, '[inert]') && (face(e) || room && drawn(room) || [...(e.labels || [])].some(drawn))) C.push({el: e, face: face(e) || [...(e.labels || [])].find(drawn) || null, type: 'file'}); continue; }
-    if (!usable(e)) continue;
+    if (!usable(e) || /captcha/i.test(e.name + ' ' + e.id)) continue;
     if (/^(textbox|searchbox)$/.test(role(e)) && !e.matches(TYPABLE)) continue;  // words dressed as a box
     if (role(e) === 'listbox' && (near(up(e) || e, '[role=combobox]') || !drawn(e) || e.querySelectorAll('[role=option]').length < 2)) continue;
     if (e.matches(TICK) && (!drawn(e) || e.tabIndex < 0 && !(e.labels || []).length || e.tabIndex < 0 && e.type === 'checkbox') && [...(up(e) || e).children].filter(k => k !== e && (k.localName === 'button' || role(k) === 'button') && drawn(k)).length > 1) continue;  // only the memory of the buttons beside it
+    if (e.matches(TYPABLE) && !drawn(e)) { let shut = false; for (let x = up(e), k = 0; x && k < 6 && !drawn(x) && !shut; x = up(x), k++) shut = !!x.id && every.some(o => (o.localName === 'button' || role(o) === 'button') && drawn(o) && (at(o, 'aria-controls') + ' ' + at(o, 'aria-owns')).split(' ').includes(x.id)); if (shut) continue; }  // the search line inside a closed list: the button that opens the list is the box
     const outer = A.find(o => o !== e && holds(o, e) && o.matches('[role=combobox],[role=spinbutton],[role=radio],[role=checkbox],[role=switch]')); if (outer && !away(outer)) continue;
     const f = face(e); if (!f) continue;
     { let trap = false; for (let x = e, k = 0; x && k < 4 && !trap; x = up(x), k++) trap = /honey.?pot/i.test(at(x, 'class') + ' ' + at(x, 'id') + ' ' + at(x, 'name')) && x.localName !== 'form'; if (trap) continue; }
@@ -233,7 +234,7 @@ S.read = () => {
   const UNIT = /^(years?|months?|days?|weeks?|hours?|%|lpa|lakhs?|annual(ly)?|monthly|per (year|month|annum))$/i; let past = null;
   for (let i = out.length - 1; i >= 0; i--) if (out[i].readonly && /^([A-Z]{3}|[₹$€£¥]|\+\d{1,3})$/.test(out[i].held) && [out[i - 1], out[i + 1]].some(b => b && b.question === out[i].question)) out.splice(i, 1);  // the locked currency beside an amount
   for (let i = 0; i < out.length; i++) { const b = out[i], u = out[i + 1]; if (!u || !u.readonly || !UNIT.test(u.held) || !/text|list/.test(b.kind)) { past = null; continue; } b.unit = u.held; if (!b.question && past) b.question = past; past = b.question.replace(/ \([^)]*\)$/, ''); if (b.question && !new RegExp('\\b' + u.held.slice(0, 4), 'i').test(b.question)) b.question += ` (${u.held})`; out.splice(i + 1, 1); }
-  for (const b of out) { if (b.kind === 'list' && /(country|dial|calling|phone).{0,30}(code|phone|calling)/i.test(b.question) && /\+\s?\d/.test(b.held + ' ' + b.question)) { b.held = b.held || (/[^,(]*\(?\+\s?\d+\)?/.exec(b.question) || [''])[0].trim(); b.question = 'Phone country code'; } owner.set(b.id, b); }
+  for (const b of out) { if (b.kind === 'list' && /(country|dial|calling|phone).{0,30}(code|phone|calling)|country.*\(\+\d{1,4}\)\W*$/i.test(b.question) && /\+\s?\d/.test(b.held + ' ' + b.question)) { b.held = b.held || (/[^,(]*\(?\+\s?\d+\)?/.exec(b.question) || [''])[0].replace(/^\s*(currently )?selected:?/i, '').trim(); b.question = 'Phone country code'; } owner.set(b.id, b); }
   return ours(out);
 };
 // what a list shows for its pick when the box itself stays empty: words drawn in or right beside it, its question left out
@@ -323,7 +324,10 @@ S.years = () => { // a calendar that shows years, or the months of one, to pick 
   const head = b.find(e => /\b(19|20)\d\d\b/.test(flat(e.innerText)) && !/^\d{1,2}$/.test(flat(e.innerText)) && flat(e.innerText).length < 24) || b.find(e => /(choose|select|switch|open).*year|year.*(view|picker)/i.test(name(e))), go = r => { const e = b.find(x => r.test(name(x))); return e ? id(e) : null; };
   return {years: ys.length > 5 ? ys.map(x => ({id: x.id, y: +x.t})) : [], months: ms.length > 11 ? ms.map(x => ({id: x.id, m: MON.indexOf(x.t.slice(0, 3).toLowerCase()) + 1})) : [], head: head ? id(head) : null, prev: go(/prev|back|‹|←|«/i), next: go(/next|forward|›|→|»/i)}; };
 S.calendar = () => {
-  const root = S.open.find(t => t.isConnected && monthDays(t)); if (!root) return null; const cells = monthDays(root), first = cells.findIndex(c => +flat(c.innerText) === 1); let end = cells.length; for (let i = first + 1; i < cells.length; i++) if (+flat(cells[i].innerText) === 1) { end = i; break; }
+  let root = S.open.find(t => t.isConnected && monthDays(t)); if (!root) return null;
+  const dated = x => /\b(19|20)\d\d\b/.test(x.innerText || '') || [...x.querySelectorAll('select')].some(s => [...s.options].some(o => /^(19|20)\d\d$/.test(o.text.trim())));
+  if (!dated(root)) for (let x = up(root), k = 0; x && k < 4 && x !== document.body && !C.some(c => holds(x, c.el) && !holds(root, c.el) && c.type !== 'select'); x = up(x), k++) if (dated(x)) { root = x; S.open = [x, ...S.open.filter(t => !holds(x, t))]; break; }  // only the days are new: the heading stood there already
+  const cells = monthDays(root), first = cells.findIndex(c => +flat(c.innerText) === 1); let end = cells.length; for (let i = first + 1; i < cells.length; i++) if (+flat(cells[i].innerText) === 1) { end = i; break; }
   const every = [root, ...deep(root)].filter(drawn), sel = every.filter(e => e.localName === 'select'), monthSel = sel.find(s => [...s.options].some(o => /^(jan|feb)/i.test(o.text.trim()))), yearSel = sel.find(s => [...s.options].some(o => /^(19|20)\d\d$/.test(o.text.trim())));
   const head = flat(words(root, e => e.localName === 'td' || e.localName === 'th' || cells.includes(e)).join(' ')), m = monthSel ? MON.indexOf(monthSel.selectedOptions[0].text.trim().slice(0, 3).toLowerCase()) : MON.indexOf(((/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i.exec(head) || [''])[0]).slice(0, 3).toLowerCase()), y = yearSel ? +yearSel.selectedOptions[0].text : +((/\b(19|20)\d\d\b/.exec(head) || [0])[0]);
   const btn = every.filter(e => (e.localName === 'button' || role(e) === 'button' || e.localName === 'a') && !cells.some(c => holds(e, c) || holds(c, e))), name = e => flat([at(e, 'aria-label'), at(e, 'title'), e.innerText].join(' ')), pick = r => { const b = btn.find(e => r.test(name(e))); return b ? id(b) : null; };
