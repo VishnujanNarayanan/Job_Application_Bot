@@ -24,8 +24,11 @@ let cut = new Map();
 const clipped = (e) => { if (!e) return false; if (!cut.has(e)) { const s = getComputedStyle(e); cut.set(e, (s.clip !== 'auto' && /^rect\((0(px)?|1px)[, ]+(0(px)?|1px)[, ]+(0(px)?|1px)[, ]+(0(px)?|1px)\)$/.test(s.clip) && s.position !== 'static') || /^inset\((50|100)%/.test(s.clipPath) || clipped(up(e))); } return cut.get(e); };
 const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 1 && b.height > 1 && (!e.checkVisibility || e.checkVisibility({opacityProperty: true, visibilityProperty: true})) && !clipped(e); };
 const tx = (e) => ((e && (e.innerText ?? e.textContent)) || '').replace(/\s+/g, ' ').trim();
+// The words around a list without the list's own options: a label can hold the list itself.
+const LISTS = 'select,[role=listbox],[role=option],option,ul[class*=list],datalist';
+const wd = (e) => { if (!e || !e.querySelector || !e.querySelector(LISTS)) return tx(e); const out = []; const w = document.createTreeWalker(e, 4); while (w.nextNode()) { const p = w.currentNode.parentElement; if (p && !p.closest('script,style') && !p.closest(LISTS) && vis(p)) out.push(w.currentNode.textContent); } return out.join(' ').replace(/\s+/g, ' ').trim(); };
 const mark = (e) => { if (!e.hasAttribute('data-jf')) e.setAttribute('data-jf', String(++marks)); return e.getAttribute('data-jf'); };
-const byIds = (e, a, inside) => (e.getAttribute(a) || '').split(/\s+/).filter(Boolean).map((i) => { const x = e.getRootNode().getElementById ? e.getRootNode().getElementById(i) : null; return x && x !== e && !x.contains(e) && (inside || !e.contains(x)) ? tx(x) : ''; }).filter(Boolean).join(' ');
+const byIds = (e, a, inside) => (e.getAttribute(a) || '').split(/\s+/).filter(Boolean).map((i) => { const x = e.getRootNode().getElementById ? e.getRootNode().getElementById(i) : null; return x && x !== e && !x.contains(e) && (inside || !e.contains(x)) ? wd(x) : ''; }).filter(Boolean).join(' ');
 const NAT = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),select,textarea';
 const ROLE = '[role=combobox],[role=radio],[role=checkbox],[role=switch],[role=textbox],[role=spinbutton],[role=listbox],[contenteditable=true],[aria-haspopup]:not(a)';
 const ASK = /^(-+ ?)?(please )?(select|choose|pick|search|type|start typing)\b|^-+$|^\W*(dd|mm|yyyy)\b/i;
@@ -45,10 +48,10 @@ const choice = (e) => ['radio', 'checkbox'].includes(e.type) || ['radio', 'check
 // A native choice is often drawn by something else, itself hidden: its label is what is seen.
 const seenAs = (e) => vis(e) ? e : choice(e) ? [...(e.labels || []), up(e)].find((x) => x && vis(x)) : e.matches('[role=combobox],[aria-haspopup]') && getComputedStyle(e).display !== 'none' ? [up(e), up(e) && up(up(e)), up(e) && up(up(e)) && up(up(up(e)))].find((x) => x && vis(x)) : e.type === 'file' ? e : null;
 const aboves = (e, stop) => { for (let n = e, i = 0; n && i < 7; n = up(n), i++) { for (let p = n.previousElementSibling; p; p = p.previousElementSibling) {
-    if (p.matches('script,style')) continue; if ([...p.querySelectorAll(NAT + ',' + ROLE)].some((x) => vis(x)) || (p.matches(NAT) && vis(p))) return ''; const t = tx(p); if (t && !HINT.test(t)) return t.slice(0, 600); }
+    if (p.matches('script,style')) continue; if ([...p.querySelectorAll(NAT + ',' + ROLE)].some((x) => vis(x)) || (p.matches(NAT) && vis(p))) return ''; const t = wd(p); if (t && !HINT.test(t)) return t.slice(0, 600); }
     const own = up(n) && [...up(n).childNodes].filter((c) => c.nodeType === 3 && (c.compareDocumentPosition(n) & 4)).map((c) => c.textContent).join(' ').replace(/\s+/g, ' ').trim(); if (own && !HINT.test(own)) return own.slice(0, 600); if (stop && n === stop) break; } return ''; };
 const hiddenTwin = (e) => { for (let n = e, i = 0; n && i < 4; n = up(n), i++) for (const s of [n.previousElementSibling, n.nextElementSibling, ...n.querySelectorAll('select,input')]) if (s && s !== e && s.matches('select,input') && !vis(s) && s.labels && s.labels.length) return tx(s.labels[0]); return ''; };
-const labelled = (e) => [byIds(e, 'aria-labelledby'), e.labels && e.labels.length ? [...e.labels].map(tx).filter(Boolean).join(' ') : '', (e.getAttribute('aria-label') || '').trim()].find((s) => s && !HINT.test(s)) || '';
+const labelled = (e) => [byIds(e, 'aria-labelledby'), e.labels && e.labels.length ? [...e.labels].map(wd).filter(Boolean).join(' ') : '', (e.getAttribute('aria-label') || '').trim()].find((s) => s && !HINT.test(s)) || '';
 const groupOf = (e) => { for (let n = up(e), i = 0; n && i < 8; n = up(n), i++) if (n.matches('fieldset,[role=radiogroup],[role=group]')) return n;
   const same = (x) => x.name && x.name === e.name && x.type === e.type; let n = e; if (e.name) while (up(n) && !(all(n).filter(same).length > 1 && all(n).filter(same).length === all(document).filter(same).length)) n = up(n);
   if (n !== e && up(n)) return n; for (n = up(e); n && n !== document.body; n = up(n)) if (all(n).filter((x) => x !== e && choice(x) && (x.type || x.getAttribute('role')) === (e.type || e.getAttribute('role'))).length) return n; return up(e); };
@@ -63,6 +66,7 @@ const pressable = (e) => e.matches('button:not([type=submit]):not([aria-haspopup
 const rowOf = (p) => { const k = [...p.children].map((c) => pressable(c) ? c : c.children.length === 1 && pressable(c.children[0]) ? c.children[0] : null).filter((c) => c && vis(c) && !isBox(c)); const w = k.map(tx);
   return k.length > 1 && k.length <= 40 && k.length === [...p.children].filter(vis).length && new Set(w).size === k.length && w.every((x) => x && x.length < 90 && !LEAD.test(x) && !/^\W*\d{1,2}\W*$/.test(x)) ? k : null; };
 const toolOf = (e) => { if (e.matches('input,select,textarea')) return null; for (let n = up(e), i = 0; n && i < 4; n = up(n), i++) { const x = [...all(n)].filter((c) => c.matches('input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([type=file]),textarea') && vis(c)); if (x.length) return x.length === 1 && !e.contains(x[0]) ? x[0] : null; } return null; };
+const frontOfFile = (e) => { if (!e.matches('input:not([type=file])')) return false; for (let n = up(e), i = 0; n && i < 4; n = up(n), i++) { const x = all(n).filter((c) => c.matches(NAT) && !choice(c)); if (x.some((c) => c.type === 'file')) return x.filter((c) => c.type !== 'file').length === 1; if (x.length > 1) return false; } return false; };
 J.opener = (id) => { const e = get(id); for (let n = e && up(e), i = 0; n && i < 4; n = up(n), i++) { const b = all(n).filter((c) => c !== e && !e.contains(c) && vis(c) && pressable(c) && !LEAD.test(tx(c))); if (b.length) return b.length <= 2 && toolOf(b[0]) === e ? mark(b[0]) : null; } return null; };
 J.look = (id) => { const e = get(id); if (!e) return ''; const s = getComputedStyle(e); return [e.className, e.getAttribute('aria-pressed'), e.getAttribute('aria-checked'), e.getAttribute('aria-selected'), e.getAttribute('data-state'), s.backgroundColor, s.borderColor, s.color, s.fontWeight].join('|'); };
 J.read = () => { cut = new Map(); const out = [], groups = new Map(), took = [];
@@ -70,7 +74,7 @@ J.read = () => { cut = new Map(); const out = [], groups = new Map(), took = [];
     if (took.some((t) => t.contains(e)) && !choice(e)) continue;
     if (choice(e)) { if (banner(e)) continue; const g = groupOf(e); if (!groups.has(g)) { const o = {id: mark(g), kind: 'choice', els: [], options: [], checked: []}; groups.set(g, o); out.push([g, o]); }
       const o = groups.get(g); o.many = (e.type || e.getAttribute('role')) !== 'radio'; o.els.push(mark(e)); o.options.push(optText(e)); if (e.checked || e.getAttribute('aria-checked') === 'true') o.checked.push(optText(e)); o.req = o.req || e.required || e.getAttribute('aria-required') === 'true'; continue; }
-    if (e.matches('button,[role=button]') && toolOf(e)) continue;
+    if (e.matches('button,[role=button]') && toolOf(e) || frontOfFile(e)) continue;
     if (!e.matches(NAT)) took.push(e);
     out.push([e, {id: mark(e), kind: e.tagName === 'SELECT' ? 'select' : e.type === 'file' ? 'file' : 'box', type: e.tagName === 'TEXTAREA' ? 'textarea' : (e.type || '').toLowerCase(), many: !!e.multiple || e.getAttribute('aria-multiselectable') === 'true',
       options: e.tagName === 'SELECT' ? [...e.options].map(tx) : [], placeholder: e.placeholder || (e.matches(NAT) ? '' : tx(e)), req: e.required || e.getAttribute('aria-required') === 'true'}]); }
@@ -220,8 +224,14 @@ def shows(page, mark: str, want: str) -> bool:
     return len(digits) >= 5 and not re.search(r"[a-z]", str(want), re.I) and re.sub(r"\D", "", said).endswith(digits[-10:])
 
 
+#: Words that settle which of several options is meant ("Kochi, Kerala, India" or "Kochi, Japan"):
+#: the applicant's own state and country, given with each page.
+_home: list[str] = []
+
+
 def _choose(items: list[dict], want: str) -> dict | None:
-    """The option that is the answer: its exact words; else the only one that starts with or holds them."""
+    """The option that is the answer: its exact words; else the only one that starts with or holds
+    them; of several, the one with the applicant's own state and country in it."""
     w = norm(want)
     exact = [i for i in items if norm(i["text"]) == w]
     if exact:
@@ -230,6 +240,9 @@ def _choose(items: list[dict], want: str) -> dict | None:
         some = [i for i in items if test(norm(i["text"]))]
         if len({norm(i["text"]) for i in some}) == 1:
             return some[0]
+        fits = sorted(((sum(f" {h} " in f" {norm(i['text'])} " for h in _home), -len(i["text"]), n) for n, i in enumerate(some)), reverse=True)
+        if fits and fits[0][0] and (len(fits) == 1 or fits[0][:2] != fits[1][:2]):
+            return some[fits[0][2]]
     return None
 
 
@@ -595,10 +608,21 @@ def _known_as(page, box: dict) -> tuple[str, list[str]]:
     return _ASKED.get(got["kind"], "text"), []
 
 
-def fill_page(page, answer, upload=None, most: int = 90) -> list[dict]:
+def _of_what(question: str, options: list[str]) -> str:
+    """A list of dialling codes or currencies often stands under the question of the box beside it."""
+    real = [o for o in options if norm(o)]
+    if len(real) >= 3 and sum(bool(re.search(r"\+\s?\d{1,4}\b", o)) for o in real) > len(real) * 0.7:
+        return "Phone country code"
+    if len(real) >= 3 and sum(bool(re.search(r"(^|\()[A-Z]{3}(\)|$|\b)", o)) for o in real) > len(real) * 0.7:
+        return "Currency"
+    return question
+
+
+def fill_page(page, answer, upload=None, most: int = 90, home: tuple[str, ...] = ()) -> list[dict]:
     """Every box on this page, one at a time in order; read again after each, since an answer can
     reveal another. ``answer(question, type, options, box)`` says what goes in: a value, or None to
     leave it. ``upload(box)`` puts the resume in. Returns what became of each box."""
+    _home[:] = [norm(h) for h in home if norm(h)]
     done: set[tuple] = set()
     out: list[dict] = []
     for _ in range(most):
@@ -622,7 +646,7 @@ def fill_page(page, answer, upload=None, most: int = 90) -> list[dict]:
                 row["type"], row["filled"] = "file", bool(upload and upload(box))
                 continue
             row["type"], row["options"] = _known_as(page, box)
-            row["answer"] = answer(box["question"], row["type"], row["options"], box)
+            row["answer"] = answer(_of_what(box["question"], row["options"]), row["type"], row["options"], box)
             if row["answer"] in (None, "", []):
                 continue
             if row["type"] == "checkbox":
