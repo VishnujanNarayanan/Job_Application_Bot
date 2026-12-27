@@ -99,7 +99,7 @@ function before(els, parts) { // the words just before it, in the smallest piece
     for (let i = n - 1; i >= 0; i--) {
       const s = kids[i]; if (s.nodeType === 1 && others.some(c => holds(s, c.el))) return flat(t.reverse().join(' '));
       if (s.nodeType === 1 && (s.matches('[role=alert],[aria-live],button,[role=button],[role=status]') || S.open.includes(s))) continue;
-      const w = flat(words(s, e => e.matches('button,[role=button],[role=alert]') || els.includes(e) || own.has(e)).join('')); if (w && !/^\W+$/.test(w) && !said.has(w)) { t.push(w); if (s.nodeType === 1 && (/^h[1-3]$/.test(s.localName) || s.querySelector('h1,h2'))) S.heading = true; }
+      const w = flat(words(s, e => e.matches('button,[role=button],[role=alert]') || els.includes(e) || own.has(e)).join('')); if (w && !/^\W+$/.test(w) && !said.has(w)) { t.push(w); if (s.nodeType === 1 && (/^h[1-3]$/.test(s.localName) || s.querySelector('h1,h2'))) S.heading = true; if (s.nodeType === 1 && w.length > 2 && (/^(label|legend|h[1-6]|strong|b|dt|th)$/.test(s.localName) || s.children.length === 1 && /^(label|h[1-6]|strong|b)$/.test(s.children[0].localName))) break; }
     }
     if (t.length) return flat(t.reverse().join(' '));
     if (kids.slice(0, n).some(s => s.nodeType === 1 && others.some(c => holds(s, c.el)))) return '';
@@ -198,6 +198,7 @@ S.read = () => {
   }
   for (const c of C) if (c.type === 'select' && c.el.localName === 'select') { const tel = C.find(o => o.el.type === 'tel' && holds(up(up(c.el)) || c.el, o.el)); const b = tel && out.find(x => x.id === id(c.el)); if (b && b.options.filter(o => /\+\s?\d/.test(o.text)).length > 1) b.question = 'Phone country code'; }
   const UNIT = /^(years?|months?|days?|weeks?|hours?|%|lpa|lakhs?|annual(ly)?|monthly|per (year|month|annum))$/i; let past = null;
+  for (let i = out.length - 1; i >= 0; i--) if (out[i].readonly && /^([A-Z]{3}|[₹$€£¥]|\+\d{1,3})$/.test(out[i].held) && [out[i - 1], out[i + 1]].some(b => b && b.question === out[i].question)) out.splice(i, 1);  // the locked currency beside an amount
   for (let i = 0; i < out.length; i++) { const b = out[i], u = out[i + 1]; if (!u || !u.readonly || !UNIT.test(u.held) || !/text|list/.test(b.kind)) { past = null; continue; } b.unit = u.held; if (!b.question && past) b.question = past; past = b.question.replace(/ \([^)]*\)$/, ''); if (b.question && !new RegExp('\\b' + u.held.slice(0, 4), 'i').test(b.question)) b.question += ` (${u.held})`; out.splice(i + 1, 1); }
   for (const b of out) { if (b.kind === 'list' && /(country|dial|calling|phone).{0,30}(code|phone|calling)/i.test(b.question) && /\+\s?\d/.test(b.held + ' ' + b.question)) { b.held = b.held || (/[^,(]*\(?\+\s?\d+\)?/.exec(b.question) || [''])[0].trim(); b.question = 'Phone country code'; } owner.set(b.id, b); }
   return out;
@@ -221,6 +222,7 @@ S.point = i => { const e = S.el(i); if (!e) return null; e.scrollIntoView({block
 let was = new WeakSet(), wasLit = new WeakMap();
 S.mark = () => { was = new WeakSet(deep().filter(e => drawn(e))); S.open = []; };
 S.leave = () => { S.open = []; };
+S.fresh = () => { const n = deep().filter(x => drawn(x) && !was.has(x)), set = new Set(n); return n.filter(x => !set.has(up(x))); };  // all that came up, for a person who looks into a failure
 const SEARCH = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]),[contenteditable=true]';
 function rowsOf(root) {
   const every = [root, ...deep(root)].filter(drawn), lists = [e => /^(option|menuitem|menuitemradio|menuitemcheckbox|treeitem)$/.test(role(e)), e => e.localName === 'li' && !e.querySelector('li')];
