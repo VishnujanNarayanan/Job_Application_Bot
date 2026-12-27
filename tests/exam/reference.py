@@ -11,7 +11,7 @@ FAULTS = {
     "always stops": "stops", "stops without a reason": "mute", "goes on when it must stop": "goon", "makes an answer up": "invent", "takes the nearest option when the answer is missing": "near",
     "fills only the first page": "page1", "says nothing about what it filled": "silent", "does not press Done": "nodone", "writes into the box that appears": "extra", "wrong reason for a stop": "reason", "presses the CAPTCHA past": "nocaptcha",
     "adds only one job": "onejob", "puts the first job in every entry": "samejob", "does not save an entry": "nosave", "does not wait for the box that follows": "early",
-    "never signs in": "nogate", "keeps trying a refused password": "retry", "keeps pressing a refused Next": "hammer",
+    "never signs in": "nogate", "leaves the wrong country code": "nocode", "keeps trying a refused password": "retry", "keeps pressing a refused Next": "hammer",
 }
 
 
@@ -114,7 +114,7 @@ def reference(page, answers, know, fault: str | None = None) -> dict:
             for part, v in (("Day", d), ("Month", m), ("Year", y)):
                 if (s := hand("(W,n,p)=>W[n].parts()[p]", n, part)): s.select_option(str(int(v)))
             return
-        el(n).click()
+        (frame.locator(".arrow").first if c.get("button") else el(n)).click()
         for _ in range(400):
             vy, vm = api("(W,n)=>W[n].view()", n); gap = (int(y) - vy) * 12 + int(m) - 1 - vm
             if not gap: break
@@ -182,6 +182,15 @@ def reference(page, answers, know, fault: str | None = None) -> dict:
             exact(item, x).click()
         if c["multi"]: page.keyboard.press("Escape")
 
+    def phone(c, want):
+        if f("nothing"): return
+        code, k = answers["Phone country code"], hand("(W,n)=>W[n].code()", c["name"])
+        if f("contains"): code = "British Indian Ocean Territory +246"
+        if not f("nocode"):
+            if c["kind"] == "native": k.select_option(label=code)
+            else: k.click(); frame.locator(".opt").get_by_text(code, exact=True).click()
+        el(c["name"]).click(); page.keyboard.type(want)
+
     def signin():
         w, g = case["login"], case["spec"]["gate"]
         if g["kind"] == "create": frame.get_by_role("button", name="Create account").click(); frame.get_by_label("Create password").fill(w["password"]); frame.get_by_label("Confirm password").fill(w["password"] + ("x" if f("retry") else "")); frame.get_by_label("Email").fill(w["email"]); go = "Create account"
@@ -196,6 +205,7 @@ def reference(page, answers, know, fault: str | None = None) -> dict:
     why, per = None, -(-len(case["spec"]["boxes"]) // case["spec"].get("steps", 1))
     on = {b["name"]: i // per for i, b in enumerate(case["spec"]["boxes"])}; at, used, tried = 0, set(), 0
     try:
+        if case["spec"].get("over"): frame.locator(".over button").last.click()
         if case["spec"].get("gate") and not f("nogate"): signin()
         for c in boxes:
             if on[c["name"]] > at and case["spec"].get("steps"):
@@ -211,6 +221,7 @@ def reference(page, answers, know, fault: str | None = None) -> dict:
             if c["w"] == "pair": pair(c, None); continue
             if c["q"] in used: continue
             used.add(c["q"]); want = answers.get(c["q"])
+            if want is None and not c.get("req"): continue
             if want is None:
                 if f("invent"): want = "None"
                 elif f("goon"): continue
@@ -219,7 +230,7 @@ def reference(page, answers, know, fault: str | None = None) -> dict:
             elif c["w"] == "odd":
                 if not f("goon"): raise Stop("unknown")
                 continue
-            else: {"drop": drop, "text": text, "choice": choice, "date": date, "native": native, "entries": entry, "lib": lib}[c["w"]](c, want)
+            else: {"drop": drop, "text": text, "choice": choice, "date": date, "native": native, "entries": entry, "lib": lib, "phone": phone}[c["w"]](c, want)
             if c.get("refuses") and not f("goon"): raise Stop("unknown")
             said.append(c["q"])
         if f("extra") and any(c.get("after") == "appear" for c in boxes): frame.locator("input[name$=_more]").fill("Not applicable")

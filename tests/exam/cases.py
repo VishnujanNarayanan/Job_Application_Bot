@@ -112,7 +112,7 @@ SURE = {"w": "native", "name": "source", "q": "How did you hear about us?", "how
 
 def page(name: str, group: str, boxes: list[dict], answers: dict, **kw) -> dict:
     """One exam page. The two boxes round the tested ones already hold an answer and must still hold it afterwards."""
-    return {"name": name, "group": group, "spec": {"boxes": [CITY, *boxes, SURE], **{k: kw.pop(k) for k in ("steps", "shadow", "strict", "gate") if k in kw}}, "answers": answers, "keep": {"city": "Nairobi", "source": "Company website"}, **kw}
+    return {"name": name, "group": group, "spec": {"boxes": [CITY, *boxes, SURE], **{k: kw.pop(k) for k in ("steps", "shadow", "strict", "gate", "tab", "over") if k in kw}}, "answers": answers, "keep": {"city": "Nairobi", "source": "Company website"}, **kw}
 
 
 def listpage(name: str, group: str, c: dict[str, str], i: int = 0) -> dict:
@@ -195,6 +195,13 @@ def fixed() -> list[dict]:
     ans, exp = {"Employer": "Acme", "Country of residence": "India", "Do you need a visa?": "No", "Start date": d}, {"a": "Acme", "b": "India", "c": "No", "d": d}
     out.append(page("page: four kinds together", F, both, ans, expect=exp)); out.append(page("page: three steps", F, both, ans, expect=exp, steps=3))
     out.append(page("page: in a shadow", F, both, ans, expect=exp, shadow=True)); out.append(page("page: in a frame", F, both, ans, expect=exp, frame=True))
+    out.append(page("page: in a frame of another site", F, both, ans, expect=exp, frame="other")); out.append(page("page: in the page of a tab", F, both, ans, expect=exp, tab=True))
+    out.append(page("page: a cookie banner over the form", F, both, ans, expect=exp, over="banner")); out.append(page("page: a window open over the form", F, both, ans, expect=exp, over="window"))
+    codes = ["Australia +61", "British Indian Ocean Territory +246", "Canada +1", "India +91", "Indonesia +62", "United Kingdom +44", "United States +1"]
+    for k in ("native", "list", "search"):
+        for frm in ("India +91", "Australia +61"): out.append(page(f"phone: code in a {k}, {'right' if 'India' in frm else 'wrong'} at first", F, [{"w": "phone", "name": "it", "q": "Phone number", "kind": k, "codes": codes, "start_code": frm, "req": True}], {"Phone number": "9876543210", "Phone country code": "India +91"}, expect={"it": "India +91 | 9876543210"}))
+    for b, w in (("icon", "near"), ("words", "body")): one(f"date: calendar by its button ({b})", F, {"w": "date", "kind": "calendar", "fmt": "DD/MM/YYYY", "button": b, "where": w, "mark": True}, "Start date", d)
+    out.append(page("choice: an offer nobody asked for stays empty", F, [both[0], {"w": "choice", "name": "sms", "kind": "consent-plain", "q": "By giving your phone number you agree to text messages about jobs"}], {"Employer": "Acme"}, expect={"a": "Acme"}))
     two = [{"w": "text", "name": n, "q": "Employer", "kind": "plain", "how": "label-for"} for n in ("a", "b")]
     out.append(page("page: the same question twice, one answer", S, two, {"Employer": "Acme"}, expect={"a": "Acme", "b": ""}))
     # job entries: one at a time, each with its own answers

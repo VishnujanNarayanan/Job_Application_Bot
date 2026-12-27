@@ -8,7 +8,7 @@ HERE = Path(__file__).parent
 CSS = """body{font:15px sans-serif;margin:20px;max-width:760px}.w{margin:14px 0;position:relative}.box,.arrow,input[type=text],select{min-height:24px}.box{border:1px solid #888;padding:4px;width:300px;cursor:pointer;display:block}
 .pop{position:absolute;z-index:9;background:#fff;border:1px solid #555;min-width:260px;margin:0;inset:auto}.w>.pop,.box>.pop{top:100%;left:0}.rows{max-height:220px;overflow:auto}.opt{padding:5px 8px;cursor:pointer;box-sizing:border-box}.opt.hl{background:#def}ul{margin:0;padding:0;list-style:none}
 .grp{font-weight:bold;padding:5px 8px}.note{padding:6px;color:#666}.gone{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}.opt1{display:block}.opt1:has(.gone){border:1px solid #aaa;padding:4px;margin:3px}.pick{display:inline-block;border:1px solid #999;padding:4px 14px;margin:3px;cursor:pointer}.on{background:#cde}
-.day{cursor:pointer;padding:5px;text-align:center}.out{color:#aaa}.seg{padding:2px 4px}.sw{width:44px;height:22px}.dial{border:1px solid #000;display:block}.chip{background:#eee;margin:2px;padding:2px 6px}.err{color:#b00}"""
+.day{cursor:pointer;padding:5px;text-align:center}.out{color:#aaa}.seg{padding:2px 4px}.sw{width:44px;height:22px}.dial{border:1px solid #000;display:block}.chip{background:#eee;margin:2px;padding:2px 6px}.err{color:#b00}.over{position:fixed;left:0;right:0;bottom:0;height:260px;background:#eee;border-top:2px solid;z-index:50;padding:12px}.over.mid{top:120px;left:20%;right:20%;height:300px}"""
 VARIANTS = {"plain": {}, "slow": {"slow": 2.5}, "small": {"size": (1024, 600), "turn": True}}
 
 
@@ -33,10 +33,10 @@ def sit(browser, case: dict, filler, variant: str = "plain", limit: int = 60) ->
     ctx = browser.new_context(viewport={"width": w, "height": h})
     doc = html(spec, key)
     def serve(route):
-        u = route.request.url
+        u, inner = route.request.url, "http://forms.other.test/inner" if case.get("frame") == "other" else "/inner"
         if u.endswith(("/libs.js", "/libs.css")):
             return route.fulfill(status=200, content_type="text/css" if u.endswith("css") else "text/javascript", body=(HERE / "libs/dist" / u.rsplit("/", 1)[1]).read_text().replace("__KEY__", key))
-        if u.endswith("/apply") and case.get("frame"): body = "<!doctype html><title>Apply</title><h1>Careers</h1><iframe src='/inner' style='width:900px;height:1100px'></iframe>"
+        if u.endswith("/apply") and case.get("frame"): body = f"<!doctype html><title>Apply</title><h1>Careers</h1><iframe src='{inner}' style='width:900px;height:1100px'></iframe>"
         elif u.endswith(("/apply", "/inner")): body = doc
         else: body = "[]" if "/options" in u else "<p>-</p>"
         route.fulfill(status=200, content_type="text/html", body=body)
