@@ -1,0 +1,22 @@
+# The form exam (#444)
+
+Pages a form filler has to fill, and a judge that looks at what the page holds, not at what the filler says.
+
+| File | What it is |
+|---|---|
+| `cases.py` | the parts a box can have, the pages met on real forms, and mixtures that cover every pair |
+| `evidence.json` | how many real forms and libraries showed each kind of list (counts only) |
+| `widgets.js` | draws a page; keeps what each box truly holds out of the filler's sight |
+| `judge.py` | pass or fail; shares no code with a filler |
+| `reference.py` | a filler that is told how the page is built: proves each page can be done, and is broken on purpose in many ways to test the judge |
+
+- **fill**: seen on a real form or standard in common libraries. Has to be filled correctly.
+- **stop**: other mixtures. Filled correctly, or stopped with the reason.
+- **halt**: stopping is the only right result (CAPTCHA, no true answer, a control that cannot be confirmed).
+
+A wrong answer, or "filled" when it is not, fails in every group.
+
+    python -m tests.exam.run                          # all pages, reference filler
+    python -m tests.exam.run --variants plain,slow,small
+    python -m tests.exam.run --faults                 # every broken filler must be caught
+    python -m tests.exam.run --filler my.module:fill  # score a filler
