@@ -67,3 +67,9 @@ def test_a_captcha_is_left_alone(browser):
     html = (LOGIN % ("Login", "Register", "false", "done(true)", "Register")).replace("<button>Register", "<input name=captcha><button>Register")
     page, got, _ = _go(browser, html)
     assert got == "captcha" and page.evaluate("window.got") is None
+
+
+def test_sign_up_drawn_as_plain_words(browser):
+    html = (LOGIN % ("Sign In", "x", "false", "done(true)", "Sign Up")).replace("""<a href="#" onclick="event.preventDefault();make()">x</a>""",
+        "<p>Don't have any account? <span style='cursor:pointer' onclick='make()'>Sign Up</span></p>")
+    assert _go(browser, html)[1] == "made"

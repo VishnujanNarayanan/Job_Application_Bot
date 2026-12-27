@@ -39,6 +39,11 @@ def _press(page, wording: re.Pattern, inside=None) -> bool:
     found = [b for b in (inside or page).locator("button, a, [role=button], input[type=submit], input[type=button]").all()
              if b.is_visible() and wording.search((b.get_attribute("value") or b.inner_text() or b.get_attribute("aria-label") or "").strip())]
     if not found:
+        # Drawn as plain words that answer a click (Darwinbox's "Sign Up"): the smallest element that says it.
+        words = (inside or page).locator("span, p, div, b, strong, label").all()
+        found = [w for w in words if w.is_visible() and w.evaluate("e => !e.children.length && getComputedStyle(e).cursor === 'pointer'")
+                 and wording.search((w.inner_text() or "").strip())]
+    if not found:
         return False
     try:
         found[0].click(timeout=5000, no_wait_after=True)
@@ -60,8 +65,9 @@ def _form_of(page, box):
     return form if form.count() else page
 
 
-def sign_in(page, email: str, password: str, *, known: bool, answer, captcha, may_create: bool) -> str:
-    """"in"; "made" (a new account, signed in); "verify" (the site emailed something to confirm);
+def sign_in(page, email: str, password: str, *, known: bool, answer, captcha, may_create: bool, upload=None) -> str:
+    """"in"; "made" (a new account, signed in); "onward" (no account needed: the way for new applicants
+    leads into the application itself, Deloitte 2026-12-27); "verify" (the site emailed something to confirm);
     "exists" (it says there is an account already); "refused"; "captcha"; "login" (no way in)."""
     if not (email and password):
         return "login"
@@ -85,10 +91,13 @@ def sign_in(page, email: str, password: str, *, known: bool, answer, captcha, ma
     if not may_create:
         return "login"
     if len(boxes) < 2:
+        before = page.url
         if not _press(page, CREATE):
             return "login"
         _settle(page)
         boxes = _passwords(page)
+        if not boxes and page.url.split("?")[0] != before.split("?")[0] and not re.search(r"log-?in|sign-?in", page.url, re.I):
+            return "onward"
     if not boxes:
         return "login"
     # The rest of the form (name, country, agreements) is filled like any other. A password box is
@@ -100,7 +109,7 @@ def sign_in(page, email: str, password: str, *, known: bool, answer, captcha, ma
             return email
         return answer(question, kind, options, box)
 
-    filler.fill_page(page, ours)
+    filler.fill_page(page, ours, upload)
     for box in _passwords(page):
         apply._type_secret(box, password)
     if captcha(page):

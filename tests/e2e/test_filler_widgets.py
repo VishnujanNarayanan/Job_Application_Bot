@@ -96,3 +96,15 @@ def test_a_captcha_named_only_by_its_label(browser):
     page = _open(browser, "<label>CAPTCHA * <input></label><label>City <input></label>")
     assert filler.captcha(page)
     page.close()
+
+
+@pytest.mark.parametrize("version", ["18.5.3", "23.0.4", "25.3.1"])
+def test_the_flag_beside_a_phone_number(browser, version):
+    """intl-tel-input: the flag is a list of its own; the search box in its popup is not a question."""
+    at = f"https://cdn.jsdelivr.net/npm/intl-tel-input@{version}/build"
+    page = _open(browser, f"""<link rel=stylesheet href="{at}/css/intlTelInput.css"><label for=ph>Phone *</label><input id=ph type=tel required><p>Last</p>
+<script src="{at}/js/intlTelInput.min.js"></script><script>window.tel=intlTelInput(ph,{{initialCountry:"us"}})</script>""")
+    rows = filler.fill_page(page, lambda q, t, o, b: next(x for x in o if x.startswith("India")) if o else "98765 43210")
+    assert [r["filled"] for r in rows] == [True, True]
+    assert page.evaluate("() => tel.getSelectedCountryData().iso2") == "in"
+    page.close()

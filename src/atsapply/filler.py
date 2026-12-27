@@ -70,6 +70,10 @@ const toolOf = (e) => { if (e.matches('input,select,textarea')) return null; for
 const doubled = (e) => { if (!e.matches('input') || vis(e)) return false; for (let n = up(e), i = 0; n && i < 2; n = up(n), i++) { const x = all(n).filter((c) => c !== e && choice(c)); if (x.length) return x.length === 1 && !x[0].matches('input') && vis(x[0]); } return false; };
 // What a file box is for stands anywhere around it, up to the next one.
 const fileFor = (e) => { let said = ''; for (let n = up(e), i = 0; n && i < 7; n = up(n), i++) { if (all(n).some((c) => c !== e && c.matches(NAT))) break; const w = wd(n); if (w && w.length < 400) said = w; } return said || aboves(e); };
+// The search box inside a list that another control opens belongs to that control, not a question of its own.
+const inPopup = (e) => { if (!e.matches('input')) return false; for (let n = up(e), i = 0; n && i < 6; n = up(n), i++) { if (!n.id) continue; const o = all().find((c) => c !== e && !n.contains(c) && (c.getAttribute('aria-controls') === n.id || c.getAttribute('aria-owns') === n.id)); if (o) return true; } return false; };
+// The flag beside a phone number: a list of its own, though a button next to a box.
+const dial = (e) => e.matches('[aria-haspopup]') && /\b(country|dial(ling|ing)?|calling)\b/i.test((e.getAttribute('aria-label') || '') + ' ' + (e.title || ''));
 const frontOfFile = (e) => { if (!e.matches('input:not([type=file])')) return false; for (let n = up(e), i = 0; n && i < 4; n = up(n), i++) { const x = all(n).filter((c) => c.matches(NAT) && !choice(c)); if (x.some((c) => c.type === 'file')) return x.filter((c) => c.type !== 'file').length === 1; if (x.length > 1) return false; } return false; };
 J.opener = (id) => { const e = get(id); for (let n = e && up(e), i = 0; n && i < 4; n = up(n), i++) { const b = all(n).filter((c) => c !== e && !e.contains(c) && vis(c) && pressable(c) && !LEAD.test(tx(c))); if (b.length) return b.length <= 2 && toolOf(b[0]) === e ? mark(b[0]) : null; } return null; };
 J.look = (id) => { const e = get(id); if (!e) return ''; const s = getComputedStyle(e); return [e.className, e.getAttribute('aria-pressed'), e.getAttribute('aria-checked'), e.getAttribute('aria-selected'), e.getAttribute('data-state'), s.backgroundColor, s.borderColor, s.color, s.fontWeight].join('|'); };
@@ -78,7 +82,7 @@ J.read = () => { cut = new Map(); const out = [], groups = new Map(), took = [];
     if (took.some((t) => t.contains(e)) && !choice(e)) continue;
     if (choice(e)) { if (banner(e) || doubled(e)) continue; const g = groupOf(e); if (!groups.has(g)) { const o = {id: mark(g), kind: 'choice', els: [], options: [], checked: []}; groups.set(g, o); out.push([g, o]); }
       const o = groups.get(g); o.many = (e.type || e.getAttribute('role')) !== 'radio'; o.els.push(mark(e)); o.options.push(optText(e)); if (e.checked || e.getAttribute('aria-checked') === 'true') o.checked.push(optText(e)); o.req = o.req || e.required || e.getAttribute('aria-required') === 'true'; continue; }
-    if (e.matches('button,[role=button]') && toolOf(e) || frontOfFile(e)) continue;
+    if (e.matches('button,[role=button]') && toolOf(e) && !dial(e) || frontOfFile(e) || inPopup(e)) continue;
     if (!e.matches(NAT)) took.push(e);
     out.push([e, {id: mark(e), kind: e.tagName === 'SELECT' ? 'select' : e.type === 'file' ? 'file' : 'box', type: e.tagName === 'TEXTAREA' ? 'textarea' : (e.type || '').toLowerCase(), many: !!e.multiple || e.getAttribute('aria-multiselectable') === 'true',
       options: e.tagName === 'SELECT' ? [...e.options].map(tx) : [], placeholder: e.placeholder || (e.matches(NAT) ? '' : tx(e)), req: e.required || e.getAttribute('aria-required') === 'true'}]); }
@@ -97,6 +101,7 @@ const get = J.get = (id) => all().find((e) => e.getAttribute('data-jf') === id) 
 J.shown = (id) => { const e = get(id); if (!e) return ''; if (e.tagName === 'SELECT') return [...e.selectedOptions].map(tx).join('; ');
   const r = region(e), val = 'value' in e && e.tagName !== 'BUTTON' ? e.value || '' : '', said = [r, ...all(r)].filter((x) => vis(x) && !x.closest('[role=option],[role=listbox],label,select')).flatMap((x) => [...x.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent.trim()));
   for (const x of all(r)) if (x !== e && x.matches('input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea') && vis(x) && x.value) said.push(x.value);  // the frame around the real box
+  if (dial(e)) { const m = (e.getAttribute('aria-label') || '').match(/\bselected:?\s+(.+)$/i); if (m && !/^country$/i.test(m[1])) said.unshift(m[1]); else if (e.title && !/\b(select|choose|change)\b/i.test(e.title)) said.unshift(e.title); }
   return [val, ...said].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(); };
 J.remember = () => { cut = new Map(); seen = new WeakSet(all().filter(vis)); };
 const MON = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
