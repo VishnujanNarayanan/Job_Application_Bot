@@ -9,7 +9,7 @@ from src.atsapply.forms.page import Page, norm
 from .stage import launch
 
 O = lambda *t: [{"text": x} for x in t]
-HOME = ("Ernakulam", "Kerala", "Keralam", "India", "IND", "IN")
+HOME = ("Tumakuru", "Karnataka", "Karnātaka", "India", "IND", "IN")
 
 JOB = "<form><label>Full name <input></label><label>Email <input type=email></label><label>Resume <input type=file></label><button>Submit application</button></form>"
 # html -> [(question, kind, options or None)]
@@ -44,9 +44,12 @@ SEEN = {
 
 @pytest.fixture(scope="module")
 def browser_():
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as p:
-        b = launch(p)
+    pw = pytest.importorskip("playwright.sync_api")
+    with pw.sync_playwright() as p:
+        try:
+            b = launch(p)
+        except Exception:  # noqa: BLE001 - no browser on this machine
+            pytest.skip("no browser")
         yield b
         b.close()
 
@@ -73,8 +76,8 @@ def test_seen(page, name):
     (O("British Indian Ocean Territory", "Dominica"), "India", (), None),
     (O("Dominican Republic"), "Dominica", (), None),
     (O("No, I will not need it", "Yes"), "No", (), None),
-    (O("Kochi, JPN", "Kochi, Ernākulam, Keralam, IND", "Kochi, Thrissur, Keralam, IND"), "Kochi", HOME, "Kochi, Ernākulam, Keralam, IND"),
-    (O("Kochi, JPN", "Kochi, Ernākulam, Keralam, IND"), "Kochi", (), None),
+    (O("Tiptur, JPN", "Tiptur, Tumakūru, Karnataka, IND", "Tiptur, Mandya, Karnataka, IND"), "Tiptur", HOME, "Tiptur, Tumakūru, Karnataka, IND"),
+    (O("Tiptur, JPN", "Tiptur, Tumakūru, Karnataka, IND"), "Tiptur", (), None),
     (O("🇮🇳 India", "🇮🇩 Indonesia"), "India", (), "🇮🇳 India"),
     ([{"text": "India", "off": True}], "India", (), None),
 ])
@@ -91,7 +94,7 @@ def test_role(text, what):
 
 
 def test_norm():
-    assert norm("Ernākulam  – “x”") == 'ernakulam - "x"'
+    assert norm("Tumakūru  – “x”") == 'tumakuru - "x"'
 
 
 def test_a_line_kept_open_and_a_frame_that_never_loads_do_not_hold_it_up(page):
@@ -120,7 +123,7 @@ def test_what_vanished_is_not_filled(page):
 def test_a_box_the_page_resets_is_not_filled(page):
     from src.atsapply.forms.fill import Form
     page.set_content("<!doctype html><form><label>Phone number <input type=tel value='+91' oninput=\"clearTimeout(window.t);window.t=setTimeout(()=>this.value='+91',600)\"></label><label>City <input></label></form>")
-    f = Form(page, lambda q, k, o, x: "9876543210" if "Phone" in q else "Kochi")
+    f = Form(page, lambda q, k, o, x: "9876543210" if "Phone" in q else "Tiptur")
     f.page()
     assert [(r["question"], r["filled"]) for r in f.rows if r["question"] == "Phone number"] == [("Phone number", False)]
     f.close()
@@ -284,9 +287,9 @@ def test_the_privacy_window_that_comes_after_the_name_is_shown(page, tmp_path):
     cv.write_bytes(b"%PDF-1.4")
     page.set_content("""<!doctype html><form><label>Resume <input type=file id=f></label><p id=n></p><label>City <input id=c></label></form><script>
 f.onchange = () => { n.textContent = f.files[0].name; setTimeout(() => { const d = document.createElement('div'); d.setAttribute('role', 'dialog'); d.style = 'position:fixed;inset:0;background:#fff'; d.innerHTML = '<p>Please confirm you agree to the Privacy Policy.</p><button>Cancel</button><button>Confirm</button>'; document.body.append(d); d.lastChild.onclick = () => d.remove(); }, 500); };</script>""")
-    f = Form(page, lambda *a: "Kochi", upload=str(cv))
+    f = Form(page, lambda *a: "Tiptur", upload=str(cv))
     f.page()
-    assert not page.query_selector("[role=dialog]") and page.evaluate("c.value") == "Kochi" and all(r["filled"] for r in f.rows)
+    assert not page.query_selector("[role=dialog]") and page.evaluate("c.value") == "Tiptur" and all(r["filled"] for r in f.rows)
     f.close()
 
 
@@ -462,13 +465,13 @@ def test_a_tick_that_lies_unseen_on_its_label(page):
     f.close()
 
 
-@pytest.mark.parametrize("head,second", [("My information", "Kochi"), ("Emergency contact", ""), ("Previous employer", ""), ("Preferred name", "Kochi")])
+@pytest.mark.parametrize("head,second", [("My information", "Tiptur"), ("Emergency contact", ""), ("Previous employer", ""), ("Preferred name", "Tiptur")])
 def test_the_same_question_twice_is_answered_twice_only_for_the_person(page, head, second):
     from src.atsapply.forms.fill import Form
     page.set_content(f"<!doctype html><form><h2>Contact information</h2><label>City <input id=a></label><h2>{head}</h2><label>City <input id=b></label></form>")
-    f = Form(page, lambda *a: "Kochi")
+    f = Form(page, lambda *a: "Tiptur")
     f.page()
-    assert page.evaluate("b.value") == second and page.evaluate("a.value") == ("Kochi" if second else "")
+    assert page.evaluate("b.value") == second and page.evaluate("a.value") == ("Tiptur" if second else "")
     f.close()
 
 

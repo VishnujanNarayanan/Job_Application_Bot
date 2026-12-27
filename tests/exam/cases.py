@@ -219,9 +219,9 @@ def fixed() -> list[dict]:
     many("first one open", first=True); many("none open at first"); many("each is saved", save=True, add="Add work experience"); many("comes late", late=500, first=True)
     many("wrong ones already there", start=[{"employer": "Acme Corporation Ltd Bengal", "title": "Data", "from": "2022-07", "now": False}])
     # a box that depends on another
-    states = {"India": ["Goa", "Kerala", "Punjab"], "Canada": ["Alberta", "Ontario"], "Kenya": True}
+    states = {"India": ["Goa", "Karnataka", "Punjab"], "Canada": ["Alberta", "Ontario"], "Kenya": True}
     dep = lambda one_: {"w": "pair", "name": "it", "q": "", "first": {**one_, "q": "Country", "how": "label-for", "options": ["Canada", "India", "Kenya"]}, "second": {"w": "native", "how": "label-for", "q": "State"}, "map": states}
-    out.append(page("depends: state after country", F, [dep({"w": "native"})], {"Country": "India", "State": "Kerala"}, expect={"it": "India / Kerala"}))
+    out.append(page("depends: state after country", F, [dep({"w": "native"})], {"Country": "India", "State": "Karnataka"}, expect={"it": "India / Karnataka"}))
     out.append(page("depends: state after a drawn list", F, [dep({**lst})], {"Country": "Canada", "State": "Ontario"}, expect={"it": "Canada / Ontario"}))
     out.append(page("depends: asked only after Yes", F, [{"w": "pair", "name": "it", "q": "", "first": {"w": "choice", "kind": "radio", "options": yn, "how": "legend", "q": "Have you worked here before?"}, "second": {"w": "text", "kind": "plain", "how": "label-for", "q": "When did you leave?"}, "map": {"Yes": True}}], {"Have you worked here before?": "Yes", "When did you leave?": "2022"}, expect={"it": "Yes / 2022"}))
     # a page that does not let you on

@@ -114,6 +114,40 @@ jobs:
           source .venv/bin/activate
           pytest tests/e2e -v
 
+  # The form exam (#444): every kind of box, seen by a judge that reads the page,
+  # and the ways from a job page to its form. See tests/exam/README.md.
+  form-exam:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up runtime
+        uses: ./.github/actions/setup-runtime
+
+      - name: Install Playwright
+        run: |
+          source .venv/bin/activate
+          pip install -r requirements-e2e.txt
+
+      - name: Install Chromium (headless shell) and its system libraries
+        run: |
+          source .venv/bin/activate
+          python -m playwright install chromium --only-shell --with-deps
+
+      - name: Build the real components
+        working-directory: tests/exam/libs
+        run: |
+          npm ci
+          npm run build
+
+      - name: Run the exam
+        run: |
+          source .venv/bin/activate
+          python -m tests.exam.run --filler tests.exam.ours:fill --jobs 4
+          python -m tests.exam.reach
+          python -m pytest tests/exam -q
+
   # One check named "form-zoo" that passes only when every part passed.
   form-zoo:
     runs-on: ubuntu-latest
