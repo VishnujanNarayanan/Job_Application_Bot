@@ -519,3 +519,13 @@ def test_a_file_named_only_once_it_has_arrived(page, tmp_path):
     f.page()
     assert f.rows[0]["filled"] and page.evaluate("o.textContent") == cv.name
     f.close()
+
+
+def test_ticks_in_a_dress_that_never_says_ticked(page):
+    from src.atsapply.forms.fill import Form
+    li = "".join(f"<li role=checkbox><label for=x{i}><input type=checkbox id=x{i} name=s value={v}><span>{v}</span></label></li>" for i, v in enumerate(("Mail", "Box", "Link")))
+    page.set_content(f"<!doctype html><form><div><label><span>Required services</span></label><div><ul role=checkbox>{li}</ul></div></div></form>")
+    f = Form(page, lambda *a: ["Box", "Link"])
+    f.page()
+    assert page.evaluate("[...document.querySelectorAll('input')].map(e => e.checked)") == [False, True, True] and [(r["question"], r["kind"], r["filled"]) for r in f.rows] == [("Required services", "checks", True)]
+    f.close()
