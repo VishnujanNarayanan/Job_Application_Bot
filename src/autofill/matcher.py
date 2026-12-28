@@ -1672,7 +1672,7 @@ def _ym_text(ym: tuple[int, int | None] | None, part: str | None, f: dict[str, A
 _SECTION = re.compile(r"^(work (?:(?:or|and) other )?experience|experience|employment|education) (\d+)")
 
 
-_DATE_WORDS = {"month", "year", "from", "to", "start", "end", "date", "mm", "yyyy", "dates"}
+_DATE_WORDS = {"day", "dd", "month", "year", "from", "to", "start", "end", "date", "mm", "yyyy", "dates"}
 
 
 def bare_date_box(label: str) -> bool:

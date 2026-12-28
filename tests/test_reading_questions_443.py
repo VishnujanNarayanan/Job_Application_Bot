@@ -82,7 +82,7 @@ def test_the_options_that_say_yes_and_no():
 
 def test_no_fact_is_asked_and_never_guessed():
     assert ans("disability").status == "no_fact"
-    assert ans("other", statement="owns a boat").status == "no_fact"
+    assert ans("other", question="Do you own a boat?", statement="owns a boat").status == "no_fact"
     assert ans("other", statement="has a month", enough=False).status == "leave"
     assert ans("other").status == "leave"
     assert ans("citizenship", places=["India"], enough=False).status == "leave"
@@ -207,3 +207,15 @@ def test_every_fact_named_in_the_code_is_in_the_list():
     listed = reading.catalog()
     assert set(answering._SAVED) <= set(listed["yes"])
     assert set(answering._KEYS) | set(answering._ANSWERS) | set(answering._BY_SUBJECT) <= set(listed["value"])
+
+
+def test_a_date_beside_a_signature_is_not_the_date_of_birth():
+    label = Label(fact="date_of_birth", asks="words", gives=True)
+    f = {"ref": "1", "type": "text", "options": []}
+    assert answering.answer(label, {**f, "label": "Date : day"}, saved()).status == "leave"
+    assert answering.answer(label, {**f, "label": "Date of birth"}, saved()).status == "answer"
+
+
+def test_an_option_read_as_both_yes_and_no_is_no_answer():
+    assert ans("start_immediately", saved(start_immediately="Yes"), options=["Yes", "No"], yes_options=[1], no_options=[1]).value == "Yes"
+    assert ans("travel", saved(), options=["Image missing", "Image missing"], yes_options=[1], no_options=[1]).status != "answer"

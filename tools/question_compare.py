@@ -153,6 +153,7 @@ def saved_answers(root: Path, rows: list[dict[str, Any]]) -> list[dict[str, Any]
 def facts_from(saved: list[dict[str, Any]], root: Path) -> dict[str, dict[str, Any]]:
     """What the operator's own answers say about facts nothing is saved for: {fact: {"kind", "says", "values": {value: [question]}}}.
     More than one value is a contradiction, theirs to settle."""
+    from src.autoapply import drafts
     from src.autoapply.reader import _held
     from src.autofill import answering, reading
     from src.autofill.facts import load_facts
@@ -162,9 +163,15 @@ def facts_from(saved: list[dict[str, Any]], root: Path) -> dict[str, dict[str, A
     for w in saved:
         lab = reading.kept_label(w["question"], w["options"])
         f = {"ref": "1", "label": w["question"], "type": w["type"], "options": w["options"]}
-        if lab is None or lab.asks != "yes_no" or answering.answer(lab, f, facts, JOB).status != "no_fact":
+        if lab is None or answering.answer(lab, f, facts, JOB).status != "no_fact":
             continue
         fact = reading.missing_fact(lab)
+        if fact and fact["kind"] == "value":
+            # Something written ("What time zone are you in?"); an essay is no fact.
+            if len(str(w["answer"])) <= 60 and drafts.kind({"question": w["question"], "type": w["type"], "options": w["options"]}) != "essay":
+                row = out.setdefault(fact["name"], {"kind": "value", "says": fact["says"], "values": {}})
+                row["values"].setdefault(str(w["answer"]), []).append(w["question"][:160])
+            continue
         held = fact and _held({"opposite": lab.opposite, "yes": [w["options"][n - 1] for n in lab.yes_options if 0 < n <= len(w["options"])],
                                "no": [w["options"][n - 1] for n in lab.no_options if 0 < n <= len(w["options"])]}, w["answer"])
         if held is not None:

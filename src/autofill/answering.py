@@ -45,7 +45,7 @@ _DOCUMENTS = {"pan": "has_pan", "aadhaar": "aadhaar_card", "aadhar": "aadhaar_ca
 #: A written fact -> the matcher's own key for it, which knows the box's units, dates and lists.
 _KEYS = {
     "first_name": "first_name", "middle_name": "middle_name", "last_name": "last_name", "full_name": "full_name",
-    "preferred_name": "preferred_name", "title": "prefix", "email": "email", "phone": "phone", "address": "address_line1", "address_line2": "address_line2",
+    "preferred_name": "preferred_name", "title": "prefix", "email": "email", "phone": "phone", "address": "address", "address_line2": "address_line2",
     "phone_country_code": "phone_country_code", "city": "city",
     "state": "state", "country": "country", "postal_code": "postal_code", "location": "location", "date_of_birth": "date_of_birth",
     "age": "age", "nationality": "nationality_fact", "gender": "gender_fact", "linkedin": "linkedin", "github": "github",
@@ -205,7 +205,8 @@ def _yes_no(label: Label, said: bool, f: dict[str, Any], facts: Facts) -> Any:
     options = [str(o) for o in f.get("options") or []]
     word = "Yes" if said else "No"
     if options and word.lower() not in {norm(o) for o in options}:
-        at = label.yes_options if said else label.no_options
+        both = set(label.yes_options) & set(label.no_options)  # an option can't mean both: it was no answer at all
+        at = [n for n in (label.yes_options if said else label.no_options) if n not in both]
         picks = [options[n - 1] for n in at if 0 < n <= len(options)]
         if len(picks) == 1:
             return picks if f.get("type") == "checkbox_group" else picks[0]
@@ -255,10 +256,12 @@ def _written(label: Label, f: dict[str, Any], facts: Facts, job: dict[str, Any],
 _WRITTEN_AS = {"citizenship": "nationality", "lives_in": "country"}
 
 
-def _is_question(f: dict[str, Any]) -> bool:
+def _is_question(f: dict[str, Any], words: int = 6) -> bool:
     """A sentence, no bare heading ("Headline", "Role description"): nobody can tell what those want without the form."""
     text = str(f.get("label") or "")
-    return "?" in text or len(re.findall(r"\w+", text)) > 5
+    if re.search(r"\b(day|month|year)\W*$", text, re.I) and "?" not in text:
+        return False  # one box of a date
+    return "?" in text or len(re.findall(r"\w+", text)) >= words
 
 
 def _said(f: dict[str, Any]) -> set[str]:
@@ -281,8 +284,10 @@ def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, 
            today: date | None = None) -> Answered:
     """``f``: the box, as the matcher takes it ({"label", "type", "options", "required"})."""
     job = job or {}
-    if label is None:
-        return Answered("leave")
+    from src.autofill.matcher import bare_date_box
+
+    if label is None or bare_date_box(str(f.get("label") or "")):
+        return Answered("leave")  # "Date: day" beside a signature is no date of birth
     fact, kind = label.fact, reading.kind_of(label.fact)
     if kind == "special" and fact != "other" or (fact == "other" and label.this_job_only) or label.condition:
         return Answered("leave", fact=fact)
@@ -302,7 +307,7 @@ def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, 
         return Answered("leave", fact=fact)
     if fact == "other" or not label.enough:
         # One the second look has also understood; else it is no question a fact answers (a heading, a stray box).
-        asked = fact == "other" and label.enough and label.statement and (label.asks == "yes_no" or _is_question(f))
+        asked = fact == "other" and label.enough and label.statement and _is_question(f)
         return Answered("no_fact" if asked else "leave", fact=fact)
     own = reading.own_facts().get(fact)
     if own is not None and own.get("value") is None:
