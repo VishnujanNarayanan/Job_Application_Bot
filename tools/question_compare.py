@@ -208,8 +208,10 @@ def main() -> None:
     ap.add_argument("--size", type=int, default=30)
     ap.add_argument("--per-minute", type=float, default=8)
     ap.add_argument("--provider", default="gemini-free", help="the paid \"gemini\" only when the operator says so")
+    ap.add_argument("--model", default="", help="another model on that account: the labels of two models are not one score")
     ap.add_argument("--calls", type=int, default=150, help="AI calls at most")
     ap.add_argument("--again", action="store_true", help="read the labels again that gave no answer")
+    ap.add_argument("--anew", action="store_true", help="read every label of the part again")
     a = ap.parse_args()
     from src.autofill import reading
 
@@ -224,6 +226,17 @@ def main() -> None:
     if a.what == "label":
         # Groq's free 100 requests a day are the live bots'.
         reading.FREE = [a.provider]
+        if a.model:
+            from src.config import settings
+
+            for account in settings.llm.get("fallbacks"):
+                if account["provider"] == a.provider:
+                    account["model"] = a.model
+        if a.anew:
+            kept = json.loads(reading.KEPT.read_text(encoding="utf-8"))
+            for w in rows:
+                kept.pop(reading.key(w["question"], w["options"]), None)
+            reading.KEPT.write_text(json.dumps(kept, ensure_ascii=False, indent=0), encoding="utf-8")
         if a.again:
             print(forget_unanswered(out, a.part), "labels to read again", flush=True)
         label(rows, a.size, a.per_minute, a.most, a.calls)
