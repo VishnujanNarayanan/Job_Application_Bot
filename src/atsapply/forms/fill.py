@@ -17,6 +17,7 @@ SAVE = re.compile(r"^\W*(save|done|ok|add|save (and|&) close|save entry|update)\
 SIGNIN = re.compile(r"^\W*(sign ?in|log ?in|login|submit|continue|next)\W*$", re.I)
 CREATE = re.compile(r"^\W*((not (a )?registered( yet)?|new( (here|user|candidate|applicant))?|no account|(do not|don.?t) have an account)( yet)?\W+)?((please )?(create|make|set up|open)( (an|a|a new|my|your|new))?( (user|candidate|applicant))?( account| profile| login)?|sign ?up|register( (now|here|today|as .{3,20}))?|join now|new user\??.*|(do not|don.?t) have an account( yet)?)( (now|here|today))?\W*$", re.I)
 VERIFY = re.compile(r"verify your (e-?mail|account)|verification (e-?mail|link|code)|check your (e-?mail|inbox)|confirm your e-?mail|(activation|confirmation) (e-?mail|link)|(sent|emailed) (you )?an? .{0,30}(link|code|e-?mail)", re.I)
+LACKS = re.compile(r"complete all (the )?(required|mandatory)|require a valid (input|entry)|(field|this|answer)s? (is|are) (required|mandatory)", re.I)  # a form not finished, no password refused
 EXISTS = re.compile(r"already (exists?|in use|registered|taken|have an account|been used)", re.I)
 ASKS_CAPTCHA = re.compile(r"\b(perform|complete|solve|verify|invalid|missing|fill)\b.{0,25}\bcaptcha\b|\bcaptcha\b.{0,30}\b(required|failed|invalid|missing)\b", re.I)
 WITH_OTHER = re.compile(r"\b(google|linked ?in|facebook|apple|microsoft|github|xing|indeed|seek|twitter|yahoo|naukri)\b", re.I)
@@ -358,7 +359,7 @@ class Form:
                 turned = True
                 continue
             if sent and first is not None and (len(secret) > 1) == first:  # the same page again: not taken
-                return "exists" if EXISTS.search(said) else "captcha" if ASKS_CAPTCHA.search(said) else "refused"
+                return "exists" if EXISTS.search(said) else "captcha" if ASKS_CAPTCHA.search(said) else "no-answer" if making and LACKS.search(said) else "refused"
             if not known and may_create and not making and len(secret) < 2:
                 mk = [x for x in self.p.gather("buttons") if role(x) == "create" and not WITH_OTHER.search(x["text"] + " " + x["label"])]
                 if mk:
@@ -468,7 +469,27 @@ class Form:
             if why:
                 self.missing = b["question"]
                 return "no-answer" if why == "no-answer" else "sign-in"
+        self.terms()
         return ""
+
+    def terms(self) -> None:
+        """Terms that are not a tick but a link: it opens them, and they are accepted in the window that comes up."""
+        ask = re.compile(r"^\W*((please )?(read|review|open|view)\b.{0,20}\b)?(accept|agree)\b.{0,40}\b(terms|privacy|notice|policy|statement|conditions|agreement|consent)\b", re.I)
+        yes = re.compile(r"^\W*(i )?(have read and )?(accept|agree|consent)( (and|&) (continue|close))?( (to )?(the )?(terms|all|privacy (policy|notice|statement)))?\W*$", re.I)
+        shown = lambda: {(b["id"]) for b in self.p.gather("buttons") if yes.search(b["text"] or b["label"])}
+        for x in [b for b in self.p.gather("buttons") if ask.search(b["text"] or b["label"]) and not yes.search(b["text"] or b["label"]) and not b["submits"]][:3]:
+            if x["link"] and x["href"].startswith("http") and x["href"].split("#")[0] != self.p.page.url.split("#")[0]:
+                continue  # a page to read, nothing to accept on it
+            before = shown()
+            self.p.click(x["frame"], x["id"])
+            for _ in range(40):
+                self.p.nap(150)
+                new = [b for b in self.p.gather("buttons") if yes.search(b["text"] or b["label"]) and b["id"] not in before and not b["off"]]
+                if new:
+                    self.p.click(new[0]["frame"], new[0]["id"])
+                    self.p.nap(300)
+                    self.p.quiet(5000)
+                    break
 
     # -- on to the last page
     def run(self, login: dict | None = None, pages: int = 15) -> dict:
