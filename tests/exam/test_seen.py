@@ -1396,3 +1396,21 @@ def test_a_date_in_parts_does_not_go_by_the_name_of_its_first_part(page):
     b = {x["question"]: x for x in p.boxes()}
     assert next(x for q, x in b.items() if q.startswith("From"))["kind"] == "date" and [x["ident"].strip() for x in b.values()] == ["", "city"], b
     p.close()
+
+
+@pytest.mark.parametrize("q,options,took", [
+    ("Current City", ["Kochi, Kochi-Ken, Japan"], ""),
+    ("Location (City)", ["Kochi, Japan"], ""),
+    ("Current City", ["Kochi, Ernakulam, Keralam, IND"], "Kochi, Ernakulam, Keralam, IND"),
+    ("Current City", ["Kochi"], "Kochi"),
+    ("Preferred work location", ["London, United Kingdom"], "London, United Kingdom"),
+])
+def test_a_town_of_the_same_name_in_another_country_is_never_the_applicants(page, q, options, took):
+    """The answers were given one option, and gave it back: the form stops there, and nothing is picked."""
+    from src.atsapply.forms.fill import Form
+    page.set_content(f"""<!doctype html><form><p><label for=a>{q} *</label><button type=button id=a aria-haspopup=listbox onclick="l.hidden = !l.hidden">Select</button></p>
+<ul id=l role=listbox hidden>{"".join(f'<li role=option onclick="a.textContent = this.textContent; l.hidden = true">{o}</li>' for o in options)}</ul></form><script>onkeydown = e => {{ if (e.key === "Escape") l.hidden = true; }}; onmousedown = e => {{ if (!l.contains(e.target) && e.target !== a) l.hidden = true; }};</script>""")
+    f = Form(page, lambda q, k, o, b: o[0] if o else None, home=("Ernakulam", "Kerala", "Keralam", "India", "IND", "IN"))
+    row = f.page()[0]
+    assert (page.inner_text("#a"), row["filled"], row["why"]) == (took or "Select", bool(took), "" if took else "no-option"), row
+    f.close()

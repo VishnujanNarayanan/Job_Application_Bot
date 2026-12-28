@@ -72,6 +72,10 @@ def same_skill(a: str, b: str) -> bool:
     return x == y or bool(set(x) - EXTRAS) and set(x) - EXTRAS == set(y) - EXTRAS
 
 
+LIVES = re.compile(r"\b(city|town|location|place|address|resid\w*|live|living|based)\b", re.I)
+OTHER_PLACE = re.compile(r"\b(prefer\w*|desired|willing|relocat\w*|work(ing)? (location|place)|job|office|interview|birth|born|compan\w*|employer|school|universit\w*|college)\b", re.I)
+
+
 class Form:
     def __init__(self, page, answer, upload: str | None = None, home: tuple[str, ...] = (), jobs: dict[str, int] | None = None, password: str = "", skills: list[str] | None = None):
         """``jobs``: how many entries of each kind there are to give ({"work": 2, "education": 1}); their boxes
@@ -87,6 +91,11 @@ class Form:
         self.p.close()
 
     # -- one box
+    def elsewhere(self, question: str, option: str) -> bool:
+        """Where the applicant lives is asked, and the option says of its town that it lies in none of their own places: one of the same name."""
+        own, parts = {norm(h) for h in self.hand.home}, [x.strip() for x in norm(option).split(",")]
+        return bool(own) and 1 < len(parts) < 6 and not own & set(parts) and bool(LIVES.search(question)) and not OTHER_PLACE.search(question)
+
     def one(self, b: dict, section: str = "") -> dict:
         b["section"] = section
         row = {"question": b["question"], "section": section, "kind": b["kind"], "type": kind_of(b), "required": b["must"], "held": b["held"], "options": [o["text"] for o in b.get("options") or []], "answer": None, "filled": False, "why": "", "key": b["key"], "page": 0}
@@ -125,6 +134,9 @@ class Form:
                 return row
             if not b["question"] and b["kind"] != "file":
                 row["why"] = "unknown"
+                return row
+            if b["kind"] == "list" and not section and isinstance(row["answer"], str) and row["answer"] in row["options"] and self.elsewhere(b["question"], row["answer"]):
+                row["why"] = "no-option"
                 return row
             if b["kind"] == "list" and isinstance(row["answer"], str) and self.short_for(row["held"], row["options"]) == row["answer"]:
                 row["filled"] = True  # it came with the right answer, written shorter than in its list
