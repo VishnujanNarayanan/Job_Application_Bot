@@ -78,7 +78,7 @@ def collect(root: Path, out: Path) -> list[dict[str, Any]]:
     return got
 
 
-def label(rows: list[dict[str, Any]], size: int, per_minute: float, most: int) -> int:
+def label(rows: list[dict[str, Any]], size: int, per_minute: float, most: int, most_calls: int = 150) -> int:
     """One batch after another, at ``per_minute`` AI calls: the free key allows 15 a minute, for the live bots too."""
     from src.autofill import reading
     from src.llm import client
@@ -95,6 +95,9 @@ def label(rows: list[dict[str, Any]], size: int, per_minute: float, most: int) -
     todo = [w for w in rows if reading.kept_label(w["question"], w["options"]) is None][:most or None]
     done, began = 0, time.monotonic()
     for i in range(0, len(todo), size):
+        if calls >= most_calls:  # the free key's 500 a day are the live bots' too: one day's runs used them all up
+            print(f"stopped at {calls} calls, the rest another day", flush=True)
+            break
         batch = [(w["question"], w["type"], w["options"]) for w in todo[i:i + size]]
         try:
             reading.keep(batch, reading.read_well(batch))
@@ -201,6 +204,7 @@ def main() -> None:
     ap.add_argument("--most", type=int, default=0)
     ap.add_argument("--size", type=int, default=30)
     ap.add_argument("--per-minute", type=float, default=8)
+    ap.add_argument("--calls", type=int, default=150, help="AI calls at most")
     ap.add_argument("--again", action="store_true", help="read the labels again that gave no answer")
     a = ap.parse_args()
     from src.autofill import reading
@@ -218,7 +222,7 @@ def main() -> None:
         reading.FREE = ["gemini-free"]
         if a.again:
             print(forget_unanswered(out, a.part), "labels to read again", flush=True)
-        label(rows, a.size, a.per_minute, a.most)
+        label(rows, a.size, a.per_minute, a.most, a.calls)
         return
     if a.what == "facts":
         got = facts_from(rows, a.data)
