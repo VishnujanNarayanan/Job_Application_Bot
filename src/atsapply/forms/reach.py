@@ -208,7 +208,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     if left <= 0 or looks >= 100:
                         slow = False
                         break
-                    left = 10 if LOADING.search(page.inner_text("body")) or any(p.js(x, "S => S.working()") for x in p.frames()) else left - 1  # it says itself that more is to come
+                    left = 10 if LOADING.search(page.inner_text("body")) or any(p.ask(x, "S => S.working()") for x in p.frames()) else left - 1  # it says itself that more is to come
                     looks += 1
                     p.nap(400)
                 if slow:

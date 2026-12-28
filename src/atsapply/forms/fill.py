@@ -79,6 +79,11 @@ LIVES = re.compile(r"\b(city|town|location|place|address|resid\w*|live|living|ba
 OTHER_PLACE = re.compile(r"\b(prefer\w*|desired|willing|relocat\w*|work(ing)? (location|place)|job|office|interview|birth|born|compan\w*|employer|school|universit\w*|college)\b", re.I)
 
 
+#: One town, two names: lists keep the old one for years.
+TOWNS = (("kochi", "cochin"), ("bengaluru", "bangalore"), ("mumbai", "bombay"), ("chennai", "madras"), ("kolkata", "calcutta"), ("pune", "poona"), ("gurugram", "gurgaon"), ("thiruvananthapuram", "trivandrum"),
+         ("kozhikode", "calicut"), ("mysuru", "mysore"), ("mangaluru", "mangalore"), ("vadodara", "baroda"), ("puducherry", "pondicherry"), ("thrissur", "trichur"), ("prayagraj", "allahabad"))
+
+
 class Form:
     def __init__(self, page, answer, upload: str | None = None, home: tuple[str, ...] = (), jobs: dict[str, int] | None = None, password: str = "", skills: list[str] | None = None):
         """``jobs``: how many entries of each kind there are to give ({"work": 2, "education": 1}); their boxes
@@ -142,7 +147,7 @@ class Form:
                 return row
             if b["kind"] == "list" and not section and isinstance(row["answer"], str) and row["answer"] in row["options"] and self.elsewhere(b["question"], row["answer"]):
                 row["why"] = "no-option"
-                return row
+                return self.renamed(b, row)
             if b["kind"] == "list" and isinstance(row["answer"], str) and self.short_for(row["held"], row["options"]) == row["answer"]:
                 row["filled"] = True  # it came with the right answer, written shorter than in its list
                 return row
@@ -150,6 +155,7 @@ class Form:
             if row["why"] in ("no-option", "unknown") and self.skills and b["must"] and b["kind"] in ("list", "many") and not row["options"] and re.search(r"\bskills?\b", b["question"], re.I):
                 row["answer"] = self.add_skills(b)
                 row["why"] = "" if row["answer"] else "no-option"
+            self.renamed(b, row)
             if row["why"] == "deeper":  # the option is a group: asked again with all that the groups hold
                 was, group = self.hand.facts(self.hand.again(b)) or {}, str(row["answer"])
                 all_ = self.hand.tree(b, group, was)
@@ -173,6 +179,16 @@ class Form:
         except Exception as x:  # noqa: BLE001 - one box never ends the page
             row["why"], row["error"] = "unknown", (str(x).splitlines() or [type(x).__name__])[0][:160]
         row["filled"] = not row["why"]
+        return row
+
+    def renamed(self, b: dict, row: dict) -> dict:
+        """A town that is not in the list by its name may be there by the other one it is known by."""
+        town = norm(str(row["answer"])).split(",")[0].strip()
+        if row["why"] == "no-option" and b["kind"] == "list" and b["how"] != "native":
+            for name in next((g for g in TOWNS if town in g), ()):
+                if name != town and not (why := self.hand.put(self.hand.again(b), name.title())):
+                    row["answer"], row["why"], row["filled"] = name.title(), why, True
+                    break
         return row
 
     def add_skills(self, b: dict, most: int = 8) -> list[str]:
@@ -277,9 +293,9 @@ class Form:
         for _ in range(4):
             hit = False
             for f in self.p.frames():
-                over = self.p.js(f, "(S, d) => S.cover(d)", door)
+                over = self.p.ask(f, "(S, d) => S.cover(d)", door) or []
                 if door and any((f, i) in pressed for i in over):
-                    over = self.p.js(f, "S => S.cover()")  # pressed, and the window is still there: that was not the way on
+                    over = self.p.ask(f, "S => S.cover()") or []  # pressed, and the window is still there: that was not the way on
                 for i in over:
                     pressed.add((f, i))
                     hit = self.p.click(f, i) or hit

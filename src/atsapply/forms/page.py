@@ -65,6 +65,19 @@ class Page:
                     raise
                 self.nap(300)  # the page was just going to another one
 
+    def ask(self, frame, code: str, *args):
+        """As js, of a frame that may go away while it is asked: None then. The page itself going is still an error."""
+        try:
+            return self.js(frame, code, *args)
+        except Exception:
+            if frame == self.page.main_frame or self.page.is_closed():
+                raise
+            for _ in range(10):  # the word that it is gone can come a little later
+                if frame.is_detached():
+                    return None
+                self.page.wait_for_timeout(50)
+            raise
+
     def frames(self) -> list:
         out = []
         for f in self.page.frames:
