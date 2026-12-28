@@ -855,6 +855,8 @@ class Hand:
             self.landed(b, path, before)
             return
         else:
+            if self.p.js(f, "(S, a) => S.hasFile(a[0], a[1])", [b["id"], Path(path).name]):
+                return  # from a draft: a second time it would be sent twice
             self.p.handle(f, b["id"]).set_input_files(path)
         self.p.nap(150)
         self.p.quiet(15000)

@@ -1157,3 +1157,17 @@ def test_a_pick_inside_a_wrapper_that_draws_no_box(page):
     b = p.boxes()[0]
     assert b["held"] == "Job Board" and Hand(p, ()).facts(b)["kept"] == ["Job Board"]
     p.close()
+
+
+def test_a_resume_that_is_in_already_is_not_sent_again(page, tmp_path):
+    """A draft that is opened again lists the file with its delete button; the box beside it is empty and would take a second."""
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "Asha_Test_Resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    row = lambda n: f"<div class=i><div><span>{n}</span><p>70 KB</p></div><div><button type=button aria-label='Delete {n}'>x</button></div></div>"
+    for there, want in ((row("Asha_Test_Resume.pdf"), 1), ("", 1), (row("Other.pdf"), 2)):
+        page.set_content(f"<!doctype html><p><label>Job Title <input></label> <button type=button>Delete</button></p><div><h4>Resume/CV</h4><div><div><button type=button>Select files</button><input type=file id=c style='display:none'></div><div id=l>{there}</div></div></div><script>c.onchange = () => setTimeout(() => {{ l.insertAdjacentHTML('beforeend', `<div class=i><div><span>${{c.files[0].name}}</span></div><button type=button aria-label='Delete ${{c.files[0].name}}'>x</button></div>`); c.value = ''; }}, 400);</script>")
+        f = Form(page, lambda *a: None, upload=str(cv))
+        f.page()
+        assert page.evaluate("document.querySelectorAll('.i').length") == want and [r["filled"] for r in f.rows if r["kind"] == "file"] == [True], (there, f.rows)
+        f.close()

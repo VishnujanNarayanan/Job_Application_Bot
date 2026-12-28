@@ -316,6 +316,9 @@ S.above = i => { const e = S.el(i); if (!e) return ''; const h = deep().filter(x
 S.plainFile = i => { const e = S.el(i); return !!e && e.matches('input[type=file]') && !e.matches(':disabled') && drawn(e); };  // the browser itself shows what it holds
 S.files0 = () => { window.__files = new WeakSet(deep().filter(e => e.matches('input[type=file]'))); };
 S.file1 = () => { const e = deep().find(e => e.matches('input[type=file]:not(:disabled)') && !(window.__files && window.__files.has(e))); return e ? id(e) : null; };  // a file box that was not there before
+S.hasFile = (i, n) => { // this file is in this box already: it is listed there, with a button that takes it away
+  const e = S.el(i); let r = up(e); for (let x = r, k = 0; x && k < 7 && x.localName !== 'form' && x !== document.body && ![...x.querySelectorAll('input[type=file]')].some(o => o !== e); x = up(x), k++) r = x;
+  return !!r && deep(r).some(b => { if (b.localName !== 'button' && role(b) !== 'button' && b.localName !== 'a' || !drawn(b) || !/\b(delete|remove|clear)\b/i.test(told(b))) return false; for (let y = b, k = 0; y && k < 5 && holds(r, y); y = up(y), k++) { const t = text(y); if (t.length > 300) return false; if (t.includes(n)) return true; } return false; }); };
 S.says = t => text(document.body).includes(t) || deep().some(e => e.localName === 'input' && (e.readOnly || e.matches(':disabled')) && drawn(e) && e.value.includes(t));
 S.fresh = () => { const n = deep().filter(x => drawn(x) && !was.has(x)), set = new Set(n); return n.filter(x => !set.has(up(x))); };  // all that came up, for a person who looks into a failure
 const SEARCH = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]),[contenteditable=true]';
