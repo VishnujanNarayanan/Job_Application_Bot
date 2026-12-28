@@ -138,6 +138,41 @@ def compare(rows: list[dict[str, Any]], root: Path) -> list[dict[str, Any]]:
     return out
 
 
+def saved_answers(root: Path, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The questions the operator answered themselves on earlier forms, but the ones kept for the final score."""
+    from src.autofill import learn
+    from src.autofill.matcher import norm
+
+    final = {norm(w["question"]) for w in rows if w["part"] == "final"}
+    return [{"question": r["ask"], "type": r.get("type") or "text", "options": [str(o) for o in r.get("options") or []],
+             "answer": r["answer"], "id": r["id"], "part": "saved"}
+            for r in learn.load_learned(root / "data/ats_learned.yaml")
+            if r.get("by") is None and r.get("ask") and r.get("answer") not in (None, "", []) and norm(r["ask"]) not in final]
+
+
+def facts_from(saved: list[dict[str, Any]], root: Path) -> dict[str, dict[str, Any]]:
+    """What the operator's own answers say about facts nothing is saved for: {fact: {"kind", "says", "values": {value: [question]}}}.
+    More than one value is a contradiction, theirs to settle."""
+    from src.autoapply.reader import _held
+    from src.autofill import answering, reading
+    from src.autofill.facts import load_facts
+
+    facts = load_facts(root / "master_profile.json", root / "data/ats_answers.yaml", root / "data/ats_learned.yaml")
+    out: dict[str, dict[str, Any]] = {}
+    for w in saved:
+        lab = reading.kept_label(w["question"], w["options"])
+        f = {"ref": "1", "label": w["question"], "type": w["type"], "options": w["options"]}
+        if lab is None or lab.asks != "yes_no" or answering.answer(lab, f, facts, JOB).status != "no_fact":
+            continue
+        fact = reading.missing_fact(lab)
+        held = fact and _held({"opposite": lab.opposite, "yes": [w["options"][n - 1] for n in lab.yes_options if 0 < n <= len(w["options"])],
+                               "no": [w["options"][n - 1] for n in lab.no_options if 0 < n <= len(w["options"])]}, w["answer"])
+        if held is not None:
+            row = out.setdefault(fact["name"], {"kind": fact["kind"], "says": fact["says"], "values": {}})
+            row["values"].setdefault(str(held), []).append(f"{w['question'][:160]} -> {w['answer']}")
+    return out
+
+
 def forget_unanswered(out: Path, part: str) -> int:
     """After the facts were reworded: the labels no answer came from are read again."""
     from src.autofill import reading
@@ -153,9 +188,9 @@ def forget_unanswered(out: Path, part: str) -> int:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=("collect", "label", "compare"))
+    ap.add_argument("what", choices=("collect", "label", "compare", "facts"))
     ap.add_argument("--data", type=Path, default=Path(__file__).resolve().parents[1])
-    ap.add_argument("--part", choices=("tune", "final"), default="tune")
+    ap.add_argument("--part", choices=("tune", "final", "saved"), default="tune")
     ap.add_argument("--most", type=int, default=0)
     ap.add_argument("--size", type=int, default=30)
     ap.add_argument("--per-minute", type=float, default=8)
@@ -169,13 +204,20 @@ def main() -> None:
         print(len(got), "wordings,", sum(bool(w["options"]) for w in got), "with options,", collections.Counter(w["part"] for w in got))
         return
     reading.KEPT, reading.OWN = out / "labels.json", out / "own_facts.yaml"
-    rows = [w for w in json.loads((out / "wordings.json").read_text(encoding="utf-8")) if w["part"] == a.part]
+    every = json.loads((out / "wordings.json").read_text(encoding="utf-8"))
+    rows = saved_answers(a.data, every) if a.part == "saved" or a.what == "facts" else [w for w in every if w["part"] == a.part]
     if a.what == "label":
         # Groq's free 100 requests a day are the live bots'.
         reading.FREE = ["gemini-free"]
         if a.again:
             print(forget_unanswered(out, a.part), "labels to read again", flush=True)
         label(rows, a.size, a.per_minute, a.most)
+        return
+    if a.what == "facts":
+        got = facts_from(rows, a.data)
+        (out / "facts-proposed.json").write_text(json.dumps(got, ensure_ascii=False, indent=1), encoding="utf-8")
+        for name, row in got.items():
+            print("CONTRADICTS " if len(row["values"]) > 1 else "", name, "|", row["says"], "|", {k: len(v) for k, v in row["values"].items()})
         return
     got = compare(rows, a.data)
     (out / f"compare-{a.part}.json").write_text(json.dumps(got, ensure_ascii=False, indent=0, default=str), encoding="utf-8")
