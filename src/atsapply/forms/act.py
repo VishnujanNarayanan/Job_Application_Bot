@@ -5,6 +5,7 @@ Each act ends in a look at the page. ``put`` returns "" when the page holds the 
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 import time
 from datetime import date
 from urllib.parse import urlsplit
@@ -565,6 +566,8 @@ class Hand:
                 return long.strip().startswith("+") and re.sub(r"\D", "", long).endswith(short) and abs(len(h) - len(w)) <= 3
             return bool(h) and h.lstrip("0") == w.lstrip("0")
         clean = lambda s: re.sub(r"\s+", " ", s.replace("\r", "")).strip()
+        if re.fullmatch(r"\d+(\.\d+)?", clean(want)) and re.fullmatch(r"(\d+|\d{1,3}(,\d{2,3})*,\d{3})\.\d+", clean(held)):
+            return Decimal(clean(held).replace(",", "")) == Decimal(clean(want))  # written out by the site: 0 as 0.00
         return clean(held) == clean(want)
 
     def text(self, b, want: str) -> None:

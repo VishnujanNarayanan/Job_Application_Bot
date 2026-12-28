@@ -1294,3 +1294,14 @@ document.onkeydown = e => { if (e.key === 'Escape') shut(); };</script>""" % [sa
     assert [(r["filled"], r["why"]) for r in f.rows] == [(True, ""), (True, ""), (False, "no-answer")], f.rows
     assert [(b["question"], b["held"]) for b in f.p.boxes()] == [("Question 1 about consent", say(1)), ("Question 2 about consent", say(2)), ("Question 3 about consent", "")]
     f.close()
+
+
+def test_a_number_the_site_writes_out(page):
+    """0 becomes 0.00 when the box is left: the same number. 15 that became 1,5 or 1.50 is not."""
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><p><label>Variable pay <input onblur="if (this.value) this.value = Number(this.value).toFixed(2)"></label></p><p><label>Bonus <input onblur="if (this.value) this.value = Number(this.value).toLocaleString('en-US', {minimumFractionDigits: 2})"></label></p>
+<p><label>Share <input onblur="if (this.value) this.value = '1,5'"></label></p><p><label>Rate <input onblur="if (this.value) this.value = '1.50'"></label></p>""")
+    f = Form(page, lambda q, *a: {"Variable pay": "0", "Bonus": "2500", "Share": "15", "Rate": "15"}[q])
+    f.page()
+    assert [(r["filled"], r["why"]) for r in f.rows] == [(True, ""), (True, ""), (False, "unknown"), (False, "unknown")], f.rows
+    f.close()
