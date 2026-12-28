@@ -503,6 +503,11 @@ class Form:
             self.p.page.goto(what, wait_until="domcontentloaded")
             self.p.quiet(8000)
             self.p.nap(1500)
+            for _ in range(24):  # the key stands in the address until the site has used it: left before that, nobody is signed in
+                if not re.search(r"[?&#](oob_?code|[\w-]*token|otp|ticket|magic\w*)=", self.p.page.url, re.I) or self.p.boxes():
+                    break
+                self.p.nap(500)
+            self.p.quiet(4000)
             return not re.search(r"(link|token|code).{0,40}(expired|invalid|not valid|no longer)|(expired|invalid) (link|token)", self.said(), re.I)
         boxes = [b for b in self.p.boxes() if b["kind"] == "text" and not b["held"]]
         want = [b for b in boxes if re.search(r"code|passcode|otp|one.?time|\bpin\b", b["question"] + " " + b["hint"], re.I)] or (boxes if len(boxes) == 1 else [])

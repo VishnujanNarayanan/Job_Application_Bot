@@ -1357,3 +1357,16 @@ def test_a_file_whose_name_the_page_writes_into_a_box(page, tmp_path):
     f.page()
     assert [(r["kind"], r["filled"]) for r in f.rows if r["answer"]] == [("file", True), ("text", True)] and page.evaluate("sent") == 1, f.rows
     f.close()
+
+
+def test_an_emailed_link_is_given_the_time_it_needs(page):
+    """The page it opens signs in by itself, some seconds later, and only then drops the key from its address."""
+    from src.atsapply.forms.fill import Form
+    door = "<!doctype html><h1>Sign in</h1><label>Email Address * <input type=email></label><button type=button>Send me a sign-in link</button>"
+    land = "<!doctype html><p>Career Portal</p><script>if (location.search) setTimeout(() => { localStorage.inside = 1; history.replaceState(0, '', '/home'); document.body.insertAdjacentHTML('beforeend', '<h1>Welcome</h1>'); }, 5000);</script>"
+    page.route("https://jobs.test/**", lambda r: r.fulfill(content_type="text/html", body=land if "oobCode" in r.request.url else door))
+    page.goto("https://jobs.test/login")
+    f = Form(page, lambda *a: None)
+    assert f.sign_in("a@b.test", "Pw-1", known=True, post=lambda *a: ("link", "https://jobs.test/?mode=signIn&oobCode=Ab12Cd34Ef56Gh78")) == "in"
+    assert page.evaluate("localStorage.inside") == "1" and page.url == "https://jobs.test/home"
+    f.close()
