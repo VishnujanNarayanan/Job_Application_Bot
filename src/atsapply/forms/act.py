@@ -203,8 +203,10 @@ class Hand:
         f, was = b["frame"], was or self.facts(self.again(b)) or {}  # was: before anything was typed
         half = want[:-1] if len(want) > 3 else want
         found = asked = wrote = False
-        ended = None  # how the box stood after the last try
+        ended, same = None, False  # how the box stood after the last try
         for way in ("open", "type", "scroll", "keys"):
+            if same and way == "scroll":
+                continue  # pressed twice, the second time with a pause, and it came to the same: so it would again. The keyboard is still to try
             b = self.again(b)
             got = self.popup(b) if way != "open" or many else {"open": False}
             got = got if got["open"] else self.open(b)
@@ -302,9 +304,7 @@ class Hand:
             self.shut(b)
             now = self.facts(self.again(b)) or {}
             now = [now.get(k) for k in ("value", "shown", "kept", "hidden")]
-            if ended == now:
-                break  # pressed twice, the second time with a pause, and it came to the same: so it would again
-            ended = now
+            same, ended = ended == now, now
         self.shut(self.again(b))
         self.wipe(b, was)
         self.undo(b, was)
