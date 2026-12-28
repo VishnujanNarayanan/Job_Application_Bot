@@ -14,7 +14,11 @@ NEXT = re.compile(r"^\W*(next( step| page)?|continue( to .{0,30})?|proceed|save 
 SUBMIT = re.compile(r"^\W*(submit|send|finish|complete|apply)( (&|and) (submit|send|finish|apply|close))?( (my|your|this|the|an?|now|online|job|for this (job|position|role|opening)|application|form|details|profile|information|cv|resume))*\W*$|^\W*i'?m done\W*$", re.I)
 SAVE = re.compile(r"^\W*(save|done|ok|add|save (and|&) close|save entry|update)\W*$", re.I)
 SIGNIN = re.compile(r"^\W*(sign ?in|log ?in|login|submit|continue|next)\W*$", re.I)
-CREATE = re.compile(r"^\W*(create( (an|a new|my|your))?( account| profile)?|sign ?up|register( now)?|new user\??.*)\W*$", re.I)
+CREATE = re.compile(r"^\W*((not (a )?registered( yet)?|new( (here|user|candidate|applicant))?|no account|(do not|don.?t) have an account)( yet)?\W+)?((please )?(create|make|set up|open)( (an|a|a new|my|your|new))?( (user|candidate|applicant))?( account| profile| login)?|sign ?up|register( (now|here|today|as .{3,20}))?|join now|new user\??.*|(do not|don.?t) have an account( yet)?)( (now|here|today))?\W*$", re.I)
+VERIFY = re.compile(r"verify your (e-?mail|account)|verification (e-?mail|link|code)|check your (e-?mail|inbox)|confirm your e-?mail|(activation|confirmation) (e-?mail|link)|(sent|emailed) (you )?an? .{0,30}(link|code|e-?mail)", re.I)
+EXISTS = re.compile(r"already (exists?|in use|registered|taken|have an account|been used)", re.I)
+ASKS_CAPTCHA = re.compile(r"\b(perform|complete|solve|verify|invalid|missing|fill)\b.{0,25}\bcaptcha\b|\bcaptcha\b.{0,30}\b(required|failed|invalid|missing)\b", re.I)
+WITH_OTHER = re.compile(r"\b(google|linked ?in|facebook|apple|microsoft|github|xing|indeed|seek|twitter|yahoo|naukri)\b", re.I)
 KINDS = {"work": r"experience|employment|work history|career history|jobs?\b", "education": r"education|degree|school|academic|qualification"}
 
 
@@ -318,47 +322,96 @@ class Form:
         return len(b) == len(words) == 1 and bool(re.search(r"e-?mail|user ?name|user id", words[0]["question"], re.I)) and bool(go) and bool(re.search(r"sign ?in|log ?in|authenticat|verify (your|it)|one.?time|do(n.t| not) (need|have) .{0,20}account", self.p.page.inner_text("body"), re.I))
 
     def sign_in(self, email: str, password: str, known: bool = True, may_create: bool = False) -> str:
-        """"in", or why not. At most two passwords are ever sent: accounts get locked."""
-        sent = 0
-        for _ in range(6):
-            if not self.is_door():
+        """"in" (``self.made``: with a new account), or why not: "verify" (the site emailed something to confirm), "exists"
+        (it knows the address, with another password), "refused", "captcha", "no-answer" (its form asks what nobody
+        answered), "sign-in" (no way in). One password a page and two in all: accounts get locked."""
+        sent, self.made, making, first = 0, False, False, None
+        for _ in range(8):
+            said = self.said()
+            if making and VERIFY.search(said):
+                self.made = True
+                return "verify"
+            if self.p.captcha():
+                return "captcha"
+            secret = self.gate()
+            if not self.is_door() and not (making and not sent and self.p.boxes()):
+                self.made = making and bool(sent)
                 return "in"
-            boxes, secret = self.p.boxes(), self.gate()
-            if not known and may_create and len(secret) < 2:
-                mk = [x for x in self.p.gather("buttons") if role(x) == "create"]
+            if sent and first is not None and (len(secret) > 1) == first:  # the same page again: not taken
+                return "exists" if EXISTS.search(said) else "captcha" if ASKS_CAPTCHA.search(said) else "refused"
+            if not known and may_create and not making and len(secret) < 2:
+                mk = [x for x in self.p.gather("buttons") if role(x) == "create" and not WITH_OTHER.search(x["text"] + " " + x["label"])]
                 if mk:
-                    self.p.click(mk[0]["frame"], mk[0]["id"])
-                    self.p.nap(500)
-                    known = True
+                    self.press(mk[0])
+                    making = True
                     continue
-            name = next((b for b in boxes if b["kind"] in ("text", "list") and b["input"] != "password" and re.search(r"e-?mail|user|login|account", b["question"], re.I)), None)
-            for b, v in [(name, email)] * bool(name) + [(s, password) for s in secret]:
-                if self.hand.put(b, v):
-                    return "sign-in"
-            if len(secret) > 1:
-                for b in self.p.boxes():
-                    if b["kind"] == "tick" and b["must"]:
-                        self.one(b)
+            if not known and len(secret) < 2 and not making:
+                return "sign-in"  # no account, and no way to make one
+            making = making or len(secret) > 1
+            left = self.register(email, password) if making else self.enter(email, password)
+            if left:
+                return left
             if secret:
-                if sent >= 1:
-                    return "sign-in"
-                sent += 1
-            btn = [x for x in self.p.gather("buttons") if not x["off"] and (role(x) == "create" if len(secret) > 1 else role(x) in ("sign-in", "next", "submit"))]
+                sent, first = sent + 1, len(secret) > 1
+                if sent > 2:
+                    return "refused"
+            btn = [x for x in self.p.gather("buttons") if not x["off"] and not WITH_OTHER.search(x["text"] + " " + x["label"]) and role(x) in (("create", "next", "submit") if making else ("sign-in", "next", "submit"))]
             btn.sort(key=lambda x: (x["link"], not x["submits"]))
             if not btn:
                 return "sign-in"
-            f = btn[0]["frame"]
-            was = self.p.js(f, "S => { S.read(); return S.sign(); }")
-            self.p.click(f, btn[0]["id"])
-            for _ in range(60):
-                self.p.nap(100)
-                try:
-                    if self.p.js(self.p.page.main_frame if f.is_detached() else f, "S => { S.read(); return S.sign(); }") != was and not self.p.busy:
-                        break
-                except Exception:  # noqa: BLE001 - going to another page
-                    continue
-            self.p.nap(400)
+            self.press(btn[0])
         return "sign-in"
+
+    def said(self) -> str:
+        out = []
+        for f in self.p.frames():
+            try:
+                out.append(f.evaluate("() => (document.body.innerText || '').slice(0, 8000)"))
+            except Exception:  # noqa: BLE001 - on its way to another page
+                continue
+        return " ".join(out)
+
+    def press(self, b: dict) -> None:
+        f = b["frame"]
+        was, at = self.p.js(f, "S => { S.read(); return S.sign(); }"), self.p.page.url
+        self.p.click(f, b["id"])
+        for _ in range(80):
+            self.p.nap(100)
+            try:
+                if (self.p.page.url != at or self.p.js(self.p.page.main_frame if f.is_detached() else f, "S => { S.read(); return S.sign(); }") != was) and not self.p.busy:
+                    break
+            except Exception:  # noqa: BLE001 - going to another page
+                continue
+        self.p.nap(400)
+        self.p.quiet(8000)
+
+    def enter(self, email: str, password: str) -> str:
+        boxes = self.p.boxes()
+        name = next((b for b in boxes if b["kind"] in ("text", "list") and b["input"] != "password" and re.search(r"e-?mail|user|login|account", b["question"], re.I)), None)
+        for b, v in [(name, email)] * bool(name) + [(s, password) for s in self.gate()]:
+            if self.hand.put(b, v):
+                return "sign-in"
+        return ""
+
+    def register(self, email: str, password: str) -> str:
+        """The form for a new account: the address and the password, everything else answered like any other form."""
+        done: set = set()
+        for _ in range(60):
+            b = next((x for x in self.p.boxes() if x["key"] not in done), None)
+            if b is None:
+                break
+            done.add(b["key"])
+            if b["input"] == "password":
+                why = self.hand.put(b, password)
+            elif b["kind"] == "text" and re.search(r"e-?mail|user ?(name|id)", b["question"], re.I):
+                why = self.hand.put(b, email)
+            else:
+                row = self.one(b)
+                why = row["why"] if b["must"] else ""
+            if why:
+                self.missing = b["question"]
+                return "no-answer" if why == "no-answer" else "sign-in"
+        return ""
 
     # -- on to the last page
     def run(self, login: dict | None = None, pages: int = 15) -> dict:

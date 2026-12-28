@@ -2420,9 +2420,9 @@ def wd_sign_in(page, url: str, log=None) -> str:
         n = tries.get(state, 0)
         tries[state] = n + 1
         google = page.locator("[data-automation-id=GoogleSignInButton]")
-        # Google first wherever it is offered (operator, 2026-12-18), unless this company's own
-        # account is the way in that worked before.
-        if google.count() and google.first.is_visible() and known != "email" and tries.get("google", 0) < 2:
+        # The company's own account, by email and password (operator, 2026-12-28). Google only where it is
+        # the way in that worked before: the account there has no password of its own.
+        if google.count() and google.first.is_visible() and known == "google" and tries.get("google", 0) < 2:
             tries["google"] = tries.get("google", 0) + 1
             if not _wd_google(page):
                 return "login"  # Google wants the operator (a password, a code)
