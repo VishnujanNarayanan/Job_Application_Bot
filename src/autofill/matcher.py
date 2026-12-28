@@ -1412,10 +1412,17 @@ def _operator_answer(question: str, options: Any, facts: Facts,
     best: tuple[dict[str, Any] | None, float] = (None, 0.0)
     companies = list(companies or ())
     pay_q = bool(pay_side(question) or _PAY.search(norm(question)))
-    days_known = facts.values.get("notice_days") is not None and not options and _key_for({"label": question, "type": "text"}, {}) == "notice_period"
+    typed = None if options else _key_for({"label": question, "type": "text"}, {})
+    days_known = facts.values.get("notice_days") is not None and typed == "notice_period"
+    detail_known = typed in _NAME_KEYS and bool(facts.values.get(typed))
+    names_earlier = not options and _EARLIER_NAME.fullmatch(norm(question))
     for entry in facts.answers:
         if entry.get("answer") is None or entry.get("key") in field_keys():
             continue
+        if names_earlier and norm(str(entry["answer"])) in _YES_NO:
+            continue  # "Previous employer" is no part of "Were you ever dismissed by a previous employer?": No
+        if detail_known and entry.get("asked") and str(entry["answer"]) in map(str, entry.get("options") or []):
+            continue  # picked from one form's list ("Current Designation": Experienced Professional): no job title to type
         if asked_only and not entry.get("asked"):
             continue
         said_by = norm(str(entry.get("company_name") or ""))
@@ -2864,6 +2871,11 @@ _BARE_FACTS = frozenset({"full_name", "first_name", "last_name", "middle_name", 
                          "current_title", "field_of_study", "years_experience", "how_heard", "notice_period", "salary_currency"})
 _ASKS_QUANTITY = re.compile(r"\b(how (many|much|long)|years?|yrs?|months?|number of|duration|total|overall|length)\b")
 _PHONE_BOX = re.compile(r"\b(phone|telephone|whatsapp|(mobile|cell|contact|cellular)( phone| telephone)? (number|no|num))\b")
+#: "Supervisor Title" got the applicant's own title (Oracle, 2026-12-27), "Previous job title" the current one.
+_SOMEONE_ELSES = re.compile(r"\b(supervisors?|managers?|reporting|referees?|references?|recruiters?)( s)?( \w+)? (job )?(title|designation|position|role)\b")
+_EARLIER = re.compile(r"\b(previous|prior|former|past)\b")
+_EARLIER_NAME = re.compile(r"(\w+ ){0,2}(previous|prior|former|past) (\w+ )?(company|employer|organi[sz]ation|title|designation|position|role)( name)?")
+_OR_NOW = re.compile(r"\b(current|present|recent|last|latest)\b")
 _ANOTHER_DAY = re.compile(r"\b(last|final) (working |work )?(day|date)\b|\blwd\b|^(if .{0,40} )?when\b")
 
 
@@ -2897,7 +2909,7 @@ def _fact_fits(f: dict[str, Any], key: str) -> bool:
     if key == "phone":
         return bool(_PHONE_BOX.search(n)) or len(n.split()) <= 6
     if key in ("current_company", "current_title"):
-        return not _ANOTHER_DAY.search(n)
+        return not _ANOTHER_DAY.search(n) and not _SOMEONE_ELSES.search(n) and not (_EARLIER.search(n) and not _OR_NOW.search(n))
     if key == "how_heard":
         return not re.search(r"\bfamiliar with\b", n)
     return True
