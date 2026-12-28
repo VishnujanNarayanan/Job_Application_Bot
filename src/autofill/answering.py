@@ -161,7 +161,7 @@ def holds(label: Label, facts: Facts, job: dict[str, Any] | None = None, today: 
         born = _as_date(facts.values.get("date_of_birth"))
         return None if born is None else age_on(born, today or date.today()) >= (label.number or 18)
     if fact == "skill":
-        return True  # operator, 2026-12-25: "do you have experience with X?" is always Yes
+        return True  # the standing answer (2026-12-25), as the rules have it
     if fact in ("identity_card", "licence"):
         # The one named, looked up: "holds the named document" said Yes for any document at all.
         words = re.findall(r"[a-z]+", label.subject.lower())
