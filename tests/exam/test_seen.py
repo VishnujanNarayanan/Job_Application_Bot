@@ -1147,3 +1147,13 @@ def test_what_a_page_says_while_it_saves_is_no_complaint():
     from src.atsapply.forms.fill import Form
     assert not Form.complains("Name\nRequired *", "Name\nRequired *\nSaving...")
     assert Form.complains("Name", "Name\nThe field From is required and must have a value.")
+
+
+def test_a_pick_inside_a_wrapper_that_draws_no_box(page):
+    from src.atsapply.forms.page import Page
+    from src.atsapply.forms.act import Hand
+    page.set_content("""<!doctype html><section><div style="display:contents"><div><label for=q>How did you hear about us? *</label><div><input id=q role=combobox aria-haspopup=listbox required placeholder=Search style="width:240px"><ul role=listbox aria-label="items selected"><li role=presentation><div role=option><p>Job Board</p></div></li></ul></div></div></div></section><section><p><label>Name <input></label></p></section>""")
+    p = Page(page)
+    b = p.boxes()[0]
+    assert b["held"] == "Job Board" and Hand(p, ()).facts(b)["kept"] == ["Job Board"]
+    p.close()
