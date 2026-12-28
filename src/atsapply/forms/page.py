@@ -179,6 +179,33 @@ class Page:
     def handle(self, frame, i):
         return frame.evaluate_handle("i => window.__see.el(i)", i).as_element()
 
+    def in_sight(self, frame, e) -> None:
+        """A form inside another page: what is brought into view in its own frame can still lie far below the edge of
+        the window, as not every browser scrolls the page around it. That page is scrolled then, from the inside out."""
+        if frame == self.page.main_frame:
+            return
+        try:
+            for _ in range(3):
+                box = e.bounding_box()
+                w, h = self.page.evaluate("[innerWidth, innerHeight]")
+                if not box:
+                    return
+                x, y = box["x"] + box["width"] / 2, box["y"] + min(box["height"], 60) / 2
+                if 40 < y < h - 40 and 0 < x < w:
+                    return
+                dx, dy, f, moved = (0 if 0 < x < w else x - w / 2), (0 if 40 < y < h - 40 else y - h / 2), frame, False
+                while f.parent_frame and not moved:
+                    moved = f.frame_element().evaluate("""(e, [dx, dy]) => { let done = false; for (let x = e.parentElement || e.getRootNode().host; x; x = x.parentElement || x.getRootNode().host) {
+                        const s = x === document.scrollingElement, o = getComputedStyle(x); if (!s && !/auto|scroll/.test(o.overflowY + o.overflowX)) continue;
+                        const t = x.scrollTop, l = x.scrollLeft; x.scrollBy({left: dx, top: dy, behavior: 'instant'}); dx -= x.scrollLeft - l; dy -= x.scrollTop - t; done = done || x.scrollTop !== t || x.scrollLeft !== l; if (Math.abs(dx) < 2 && Math.abs(dy) < 2) break; }
+                        return done; }""", [dx, dy])
+                    f = f.parent_frame
+                if not moved:
+                    return
+                self.page.wait_for_timeout(120)
+        except Exception:  # noqa: BLE001 - it moves, or it went
+            pass
+
     def click(self, frame, i) -> bool:
         e = self.handle(frame, i)
         if not e:
@@ -187,6 +214,7 @@ class Page:
             e.scroll_into_view_if_needed(timeout=1500)
         except Exception:  # noqa: BLE001 - it moves, or it went
             pass
+        self.in_sight(frame, e)
         at = self.js(frame, "(S, i) => S.point(i)", i)
         if not at and (over := self.js(frame, "(S, i) => S.over(i)", i)):
             e, at = self.handle(frame, over), self.js(frame, "(S, i) => S.point(i)", over)
@@ -237,6 +265,8 @@ class Page:
 
     def wheel(self, frame, i, by: float) -> None:
         e = self.handle(frame, i)
+        if e:
+            self.in_sight(frame, e)
         b = e and e.bounding_box()
         if b:
             self.page.mouse.move(b["x"] + b["width"] / 2, b["y"] + min(b["height"] / 2, 80))
