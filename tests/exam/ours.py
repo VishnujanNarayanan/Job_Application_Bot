@@ -1,6 +1,7 @@
 """The filler of src/atsapply/forms before the exam. It gets the answers by question, and nothing else of the page's making."""
 from __future__ import annotations
 import re
+import sys
 from src.atsapply.forms.fill import Form
 from src.atsapply.forms.page import norm
 
@@ -26,6 +27,8 @@ def fill(page, answers, know) -> dict:
     answer, jobs = answerer(answers, used); case = know["case"]; login = case.get("login")
     form = Form(page, lambda q, k, o, b: know["files"].get(a) if k == "file" and (a := answer(q, k, o, b)) else answer(q, k, o, b), jobs={"work": len(jobs)} if jobs else None)
     got = form.run({**login, "known": case["spec"]["gate"]["kind"] != "create", "may_create": True} if login else None); form.close()
+    for r in got["rows"]:
+        if r["why"] == "unknown": print("  row", case["name"], "|", r["question"], "|", r["answer"], "|", r.get("error"), "| held", r.get("held"), file=sys.stderr, flush=True)  # to look into; no part of the mark
     said = [used.get(r["question"], r["question"]) for r in got["filled"]]
     if jobs and not got["stopped"]: said += [k for k, v in answers.items() if v is jobs]
     return {"filled": said, "stopped": got["stopped"], "why": got["why"], "rows": [{k: v for k, v in r.items() if k in ("question", "kind", "why", "answer", "error")} for r in got["rows"]]}
