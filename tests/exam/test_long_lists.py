@@ -46,3 +46,16 @@ def test_a_name_with_more_behind_it_is_looked_for_by_the_name(page):
     f.page()
     assert page.inner_text("#b") == "India (भारत)" and page.evaluate("typed[0]") != ""
     f.close()
+
+
+@pytest.mark.parametrize("saved, right", [("India", "India (भारत)"), ("Sweden", "Sweden (Sverige)"), ("Atlantis", "Land 150"), (None, "Suriname")])
+def test_a_long_list_is_asked_for_the_saved_answer_first(page, saved, right):
+    from src.atsapply.forms.fill import Form
+    page.set_content(long_list("drawn"))
+    seen = []
+    f = Form(page, lambda q, k, o, b: seen.append(o) or next((x for x in o if x == right), None))
+    f.saved = lambda q, b: saved
+    f.page()
+    assert page.inner_text("#b") == right
+    assert len(seen[0]) < 5 if saved in ("India", "Sweden") else seen[0] == NAMES  # not found: the whole list is read
+    f.close()

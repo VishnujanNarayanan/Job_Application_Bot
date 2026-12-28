@@ -52,6 +52,10 @@ def choose(items: list[dict], want: str, home: tuple[str, ...] = ()) -> dict | N
 LONG: dict[tuple, list[dict]] = {}  # the longest lists, as they were read
 
 
+#: Where the plain name in an option ends: "India (भारत) +91", "Kochi, Kerala".
+LEAD = re.compile(r"\s*[(\[+]|\s[-–—|/]\s|,")
+
+
 class Hand:
     def __init__(self, page: Page, home: tuple[str, ...] = ()):
         self.slow = self.undoing = False
@@ -184,8 +188,37 @@ class Hand:
                 self.p.nap(350)  # the next part may be on its way
         return list(seen.values()), None
 
-    def options(self, b) -> list[str]:
-        """What a list offers. Empty when it offers nothing until something is typed."""
+    def asked_for(self, b, got: dict, known) -> list[str]:
+        """The options that come up for the saved answer, when it is among them; nothing else is said by an empty list."""
+        f, sc = b["frame"], got.get("scroll")
+        i = got.get("search") or self.p.js(f, "(S, i) => S.typeInto(i)", b["id"])
+        if not sc or not i or self.p.js(f, "(S, a) => S.drawnAll(a[0], a[1], a[2])", [sc["id"], got["items"][0]["id"], got["items"][-1]["id"]]):
+            return []
+        want = known()
+        if not isinstance(want, str) or not re.search(r"[A-Za-z]{3}", want) or len(want) > 60:
+            return []
+        old = [x["text"] for x in got["items"]]
+        self.p.focus(f, i)
+        self.p.type(LEAD.split(want)[0].strip())
+        now = got
+        for _ in range(25):
+            self.p.nap(120)
+            self.p.quiet(1500)
+            now = self.popup(b)
+            if now["open"] and now.get("items") and [x["text"] for x in now["items"]] != old:
+                break
+        items = [x["text"] for x in now.get("items", [])]
+        plain = lambda x: norm(LEAD.split(x)[0])
+        found = bool(items) and items != old and len(items) < 60 and (choose(now["items"], want, self.home) or sum(plain(x) == plain(want) for x in items) == 1)
+        self.p.focus(f, i)
+        self.p.clear()  # as it was
+        self.p.nap(150)
+        return items if found else []
+
+    def options(self, b, known=None) -> list[str]:
+        """What a list offers. Empty when it offers nothing until something is typed.
+        ``known``: gives the saved answer, if there is one. A list with a line to type in, whose options are not all
+        there, is asked for it first; only when that finds nothing is the list read from top to bottom."""
         if b.get("options"):
             return [o["text"] for o in b["options"]]
         got = self.open(b)
@@ -193,7 +226,12 @@ class Hand:
         if got["open"] and got["kind"] == "options":
             seen = (urlsplit(b["frame"].url).netloc, norm(b["question"]), tuple(i["text"] for i in got["items"][:40]), bool(got.get("scroll")))
             items = LONG.get(seen) if len(got["items"]) > 7 else None
+            if items is None and known and (few := self.asked_for(b, got, known)):
+                b["calendar"] = False
+                self.shut(self.again(b))
+                return few
             if items is None:
+                got = got if self.popup(b)["open"] else self.open(self.again(b))
                 items = self.all_options(b, got)[0]
                 if len(items) > 200:  # read through once: the same list on the form after the sign-up is not read again
                     LONG[seen] = items
@@ -235,7 +273,7 @@ class Hand:
                 i = i or self.p.js(f, "(S, i) => S.typeInto(i)", b["id"])
                 if not i:
                     continue
-                lead = re.split(r"\s*[(\[+]|\s[-–—|/]\s|,", want)[0].strip()  # "India (भारत) +91" is looked for as "India"
+                lead = LEAD.split(want)[0].strip()  # "India (भारत) +91" is looked for as "India"
                 for text in dict.fromkeys(([lead] if len(lead) > 2 else []) + [half, want]):
                     if not self.p.js(f, "(S, i) => S.el(i) === S.active()", i):
                         self.p.focus(f, i)
@@ -615,7 +653,7 @@ class Hand:
             got = self.popup(b)
             if not b["long"] and b["input"] not in ("email", "tel", "number", "password", "url"):
                 got = self.wait(b, first=2800 if self.p.js(f, "(S, i) => S.lure(i)", b["id"]) else 1000)  # suggestions come a moment after the last key; some ask only when the typing has stopped
-                if got["open"] and got["kind"] == "options" or got.get("note"):  # it is a list after all
+                if (got["open"] and got["kind"] == "options" or got.get("note")) and not self.only_words(b, got, want):  # it is a list after all
                     b["kind"] = "list"
                     self.listed.add(tuple(b["key"]))
                     self.p.clear()  # so that what stands there afterwards comes from the pick
@@ -854,7 +892,8 @@ class Hand:
 
     def pieces(self, b, y: int, m: int, d: int | None) -> None:
         f, say = b["frame"], {"year": [str(y)], "month": [MONTHS[m - 1], MONTHS[m - 1][:3], f"{m:02d}", str(m)], "day": [f"{d:02d}", str(d)] if d else []}
-        for k, piece in b["parts"].items():
+        # the days can depend on the month, and on the year
+        for k, piece in sorted(b["parts"].items(), key=lambda x: (x[1]["type"] == "combo" and x[0] == "day")):
             if not say[k]:
                 raise No("unknown")
             if piece["type"] == "select":
@@ -864,6 +903,8 @@ class Hand:
                 if at is None:
                     raise No("no-option")
                 e.select_option(index=at)
+            elif piece["type"] == "combo":
+                self.piece_of_list(b, piece, say[k])
             elif piece["type"] == "drawn":
                 self.pick({**b, "id": piece["id"], "face": piece["id"], "how": "drawn", "kind": "list", "key": b["key"]}, say[k][0].capitalize())
             else:
@@ -879,6 +920,40 @@ class Hand:
             got = self.p.js(f, "(S, i) => { const e = S.el(i); return e ? (e.localName === 'select' ? e.selectedOptions[0].text : e.value !== undefined && e.localName === 'input' ? e.value : (e.getAttribute('aria-valuetext') || '') + ' | ' + e.innerText + ' | ' + (e.getAttribute('aria-valuenow') || '')) : ''; }", piece["id"])
             if not any(norm(x).lstrip("0") in [norm(t).lstrip("0") for t in [got, *re.split(r"\s*\|\s*|\s+[-–]\s+", got)]] for x in say[k]):
                 raise No("unknown")
+
+    def only_words(self, b, got: dict, want: str) -> bool:
+        """What came up beside a plain line explains it, and offers nothing: a line or two, no options, and nothing of what was typed."""
+        items = got.get("items") or []
+        if got.get("note") or not 0 < len(items) < 3 or any(norm(want)[:3] in norm(x["text"]) for x in items):
+            return False
+        return self.p.js(b["frame"], """(S, a) => { const e = S.el(a[0]); return !!e && e.getAttribute('role') !== 'combobox' && !['aria-haspopup', 'aria-controls', 'aria-owns', 'list'].some(k => e.hasAttribute(k))
+            && a[1].every(i => { const r = S.el(i); return !!r && !r.closest('[role=option],[role=listbox],[role=menuitem]') && !r.querySelector('[role=option],a,button') && getComputedStyle(r).cursor !== 'pointer'; }); }""", [b["id"], [x["id"] for x in items]])
+
+    def piece_of_list(self, b, piece: dict, says: list[str]) -> None:
+        """One part of a date that is a list with a line to type in."""
+        f, box = b["frame"], {**b, "id": piece["id"], "face": piece["face"], "how": "line", "kind": "list"}
+        for typed in (False, True):
+            self.p.js(f, "S => S.mark()")
+            self.p.click(f, piece["face"]) or self.p.focus(f, piece["id"])
+            if typed:
+                self.p.focus(f, piece["id"])
+                self.p.clear()
+                self.p.type(says[0][:3] if says[0].isalpha() else says[-1])
+            got = self.wait(box, first=2500)
+            if not got["open"]:
+                self.p.key("ArrowDown")
+                got = self.wait(box, first=1500)
+            same = lambda x: any(norm(x["text"]).lstrip("0") == norm(s).lstrip("0") for s in says)
+            hit = next((x for x in got.get("items", []) if same(x)), None)
+            if not hit and got["open"] and got.get("scroll"):
+                hit = next((x for s in says if (x := self.all_options(box, got, s.capitalize())[1])), None)
+            if hit and self.p.click(f, hit["id"]):
+                self.p.nap(200)
+                self.p.quiet(2500)
+                return
+            self.p.key("Escape")
+            self.p.nap(80)
+        raise No("no-option")
 
     # -- files -------------------------------------------------------------------------------------------------------------------
     def file(self, b, path: str) -> None:

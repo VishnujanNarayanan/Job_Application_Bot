@@ -89,6 +89,7 @@ class Form:
         self.hand, self.answer, self.upload, self.jobs = Hand(self.p, home), answer, upload, jobs or {}
         self.rows: list[dict] = []
         self.asked: dict = {}
+        self.saved = None  # (question, box) -> the saved answer, asked for without AI: long lists are searched for it first
         self.passed = ""  # an upload box that was left, as it only reads the resume to guess at the boxes
 
     def close(self) -> None:
@@ -122,7 +123,7 @@ class Form:
                         if row["answer"] and self.hand.holds(b, row["answer"]):
                             row["filled"] = True
                             return row
-                    row["options"] = self.hand.options(b)
+                    row["options"] = self.hand.options(b, (lambda: self.saved(b["question"], b)) if self.saved else None)
                     b = self.hand.again(b)
                     if b.get("many"):
                         row["kind"] = b["kind"] = "many"
