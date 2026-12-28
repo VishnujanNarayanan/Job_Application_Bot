@@ -11,7 +11,7 @@
   sponsorship: needs a visa or sponsorship to work, now or later
   past_visa: has held a work visa before
   sanctioned_places: is located in, a citizen of or resident in a sanctioned place (Cuba, Iran, North Korea, Syria, Crimea ...)
-  willing_to_relocate: is willing to relocate or to work at the job's location
+  willing_to_relocate: is willing to relocate for the job
   hybrid_office: is willing to come to the office to work, on some or on all days (hybrid or on-site)
   remote_ok: is willing to work remotely, and has the place and equipment for it
   shifts: is willing to work the named shift, hours or on-call duty
@@ -74,19 +74,19 @@ value:
   first_name: first or given name, also as written locally
   middle_name: middle name
   last_name: last or family name, also as written locally or the preferred one
-  full_name: full name, also as a signature
-  preferred_name: preferred first name, the name to be called by
+  full_name: full name, also as a signature or the preferred full name
+  preferred_name: preferred first name, the name to be called by, no last name in it
   title: Mr, Ms ...
   email: email address
   phone: phone number
   phone_country_code: country code of the phone number
-  address: street address, or its first line
+  address: the address lived at, whole (home, mailing, permanent or legal), or its street or first line
   address_line2: second line of the address
   city: city lived in
   state: state or region lived in
   country: country lived in
   postal_code: postal or PIN code
-  location: city and country lived in
+  location: where the applicant lives now, as city, state and country in any mix, or the place worked from now
   date_of_birth: date of birth, or its day, month or year
   age: age or age band
   place_of_birth: place of birth
@@ -102,13 +102,13 @@ value:
   github: GitHub address
   portfolio: own website or portfolio address (a bare "Website" too)
   other_account: another site's account, address or username (X, Twitter, Telegram, Facebook ...)
-  current_pay: current pay
+  current_pay: current pay (CTC, salary)
   current_fixed_pay: the fixed part of the current pay
   current_variable_pay: the variable part of the current pay
   last_bonus: the last bonus paid
   stock_held: stock, RSUs or options held now
   other_pay: other parts of the current pay (allowances, benefits)
-  expected_pay: expected pay
+  expected_pay: expected pay (ECTC, expected CTC or salary), or its fixed part
   notice_days: notice period
   start_date: date available to start
   last_working_day: last working day
@@ -125,7 +125,7 @@ value:
   marks: marks, percentage or GPA
   languages: languages, or level in the named language
   work_mode: preferred work mode
-  preferred_location: preferred place of work
+  preferred_location: preferred place or places of work, or the city, office or country to work from
   how_heard: where the job was found
   national_id_number: number of the national ID, or of the named identity document
   contact_method: preferred way to be contacted

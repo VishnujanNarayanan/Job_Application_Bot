@@ -138,6 +138,19 @@ def compare(rows: list[dict[str, Any]], root: Path) -> list[dict[str, Any]]:
     return out
 
 
+def forget_unanswered(out: Path, part: str) -> int:
+    """After the facts were reworded: the labels no answer came from are read again."""
+    from src.autofill import reading
+
+    kept = json.loads(reading.KEPT.read_text(encoding="utf-8"))
+    was = len(kept)
+    for w in json.loads((out / f"compare-{part}.json").read_text(encoding="utf-8")):
+        if w["status"] in ("leave", "no_fact") and (w["label"].get("fact") == "other" or reading.kind_of(w["label"].get("fact")) != "special"):
+            kept.pop(reading.key(w["question"], w["options"]), None)
+    reading.KEPT.write_text(json.dumps(kept, ensure_ascii=False, indent=0), encoding="utf-8")
+    return was - len(kept)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("what", choices=("collect", "label", "compare"))
@@ -146,6 +159,7 @@ def main() -> None:
     ap.add_argument("--most", type=int, default=0)
     ap.add_argument("--size", type=int, default=30)
     ap.add_argument("--per-minute", type=float, default=8)
+    ap.add_argument("--again", action="store_true", help="read the labels again that gave no answer")
     a = ap.parse_args()
     from src.autofill import reading
 
@@ -159,6 +173,8 @@ def main() -> None:
     if a.what == "label":
         # Groq's free 100 requests a day are the live bots'.
         reading.FREE = ["gemini-free"]
+        if a.again:
+            print(forget_unanswered(out, a.part), "labels to read again", flush=True)
         label(rows, a.size, a.per_minute, a.most)
         return
     got = compare(rows, a.data)

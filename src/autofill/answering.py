@@ -251,6 +251,16 @@ def _written(label: Label, f: dict[str, Any], facts: Facts, job: dict[str, Any],
     return got.get("value") if _shape(got, f, value, "fill", key, facts) and got.get("action") == "fill" else None
 
 
+#: A statement about a place, asked for in writing.
+_WRITTEN_AS = {"citizenship": "nationality", "lives_in": "country"}
+
+
+def _is_question(f: dict[str, Any]) -> bool:
+    """A sentence, no bare heading ("Headline", "Role description"): nobody can tell what those want without the form."""
+    text = str(f.get("label") or "")
+    return "?" in text or len(re.findall(r"\w+", text)) > 5
+
+
 def _said(f: dict[str, Any]) -> set[str]:
     from src.autofill.matcher import norm
 
@@ -280,6 +290,9 @@ def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, 
         # "How soon can you join us?": the notice period, in this box's own steps.
         label = label.model_copy(update={"fact": "notice_days", "gives": True, "asks": "amount"})
         fact, kind = "notice_days", "value"
+    if fact in _WRITTEN_AS and label.asks in ("words", "which") and not {"yes", "no"} & _said(f):
+        fact, kind = _WRITTEN_AS[fact], "value"  # "Select the country you live in": the same fact, written out
+        label = label.model_copy(update={"fact": fact, "gives": True})
     if kind == "yes" and label.asks != "yes_no":
         # "Which ...?", "Give your employee ID": more than the fact says.
         if fact == "skill" and label.asks == "which" and f.get("type") in ("checkbox_group", "multiselect") and (picks := _which_skills(f)):
@@ -289,7 +302,8 @@ def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, 
         return Answered("leave", fact=fact)
     if fact == "other" or not label.enough:
         # One the second look has also understood; else it is no question a fact answers (a heading, a stray box).
-        return Answered("no_fact" if fact == "other" and label.enough and label.statement else "leave", fact=fact)
+        asked = fact == "other" and label.enough and label.statement and (label.asks == "yes_no" or _is_question(f))
+        return Answered("no_fact" if asked else "leave", fact=fact)
     own = reading.own_facts().get(fact)
     if own is not None and own.get("value") is None:
         return Answered("pending", fact=fact)
