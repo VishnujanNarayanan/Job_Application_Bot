@@ -262,6 +262,10 @@ def _written_as(fact: str, f: dict[str, Any]) -> str | None:
     return parts[0] if len(parts) == 1 else "location"
 
 
+#: "If yes, give details", "If you answered Yes above, ...": what it asks hangs on another question's answer.
+_FOLLOW_UP = re.compile(r"^\W*if\W+(yes|no|so|not|applicable|other|you\s+(have\s+)?(answered|selected|chose|chosen|replied|said))\b", re.I)
+
+
 def _is_question(f: dict[str, Any], words: int = 6) -> bool:
     """A sentence, no bare heading ("Headline", "Role description"): nobody can tell what those want without the form."""
     text = str(f.get("label") or "")
@@ -295,7 +299,8 @@ def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, 
     if label is None or bare_date_box(str(f.get("label") or "")):
         return Answered("leave")  # "Date: day" beside a signature is no date of birth
     fact, kind = label.fact, reading.kind_of(label.fact)
-    if kind == "special" and fact != "other" or (fact == "other" and label.this_job_only) or label.condition:
+    if kind == "special" and fact != "other" or (fact == "other" and label.this_job_only) or label.condition \
+            or _FOLLOW_UP.match(str(f.get("label") or "")):
         return Answered("leave", fact=fact)
     if fact == "start_immediately" and (label.asks != "yes_no" or f.get("options") and not {"yes", "no"} <= _said(f)):
         # "How soon can you join us?": the notice period, in this box's own steps.

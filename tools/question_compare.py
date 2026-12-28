@@ -115,6 +115,7 @@ def label(rows: list[dict[str, Any]], size: int, per_minute: float, most: int, m
 
 
 def compare(rows: list[dict[str, Any]], root: Path) -> list[dict[str, Any]]:
+    from src.autoapply import drafts
     from src.autofill import answering, reading
     from src.autofill.facts import load_facts
     from src.autofill.matcher import match_form, norm
@@ -129,6 +130,8 @@ def compare(rows: list[dict[str, Any]], root: Path) -> list[dict[str, Any]]:
         old = match_form([f], facts, JOB)[0]
         was = old.get("value") if old.get("action") in ("fill", "review") else None
         new = answering.answer(lab, f, facts, JOB)
+        if drafts.kind({"question": w["question"], "type": w["type"], "options": w["options"]}) == "essay":
+            new = answering.Answered("leave", fact="essay")  # the bots never bring an essay here (reader.solve)
 
         def flat(v: Any) -> str:
             return norm(" ".join(sorted(str(x) for x in (v if isinstance(v, list) else [v]))))

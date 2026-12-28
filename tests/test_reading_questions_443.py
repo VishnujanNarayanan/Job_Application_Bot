@@ -226,3 +226,8 @@ def test_an_option_read_as_both_yes_and_no_is_no_answer():
 def test_where_one_lives_written_out_is_the_part_asked_for(question, fact):
     got = answering.answer(Label(fact="lives_in", asks="words"), {"ref": "1", "label": question, "type": "text", "options": []}, saved())
     assert got.fact == fact
+
+
+@pytest.mark.parametrize("question", ["If yes, please provide the name", "If you answered \"Yes\" to the previous question, which studio was it?"])
+def test_a_follow_up_is_no_question_of_its_own(question):
+    assert ans("other", statement="provides a name", question=question, box="text", options=[], asks="words").status == "leave"
