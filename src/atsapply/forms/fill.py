@@ -495,7 +495,8 @@ class Form:
             if x["link"] and x["href"].startswith("http") and x["href"].split("#")[0] != self.p.page.url.split("#")[0]:
                 continue  # a page to read, nothing to accept on it
             before = shown()
-            self.p.click(x["frame"], x["id"])
+            if not self.p.click(x["frame"], x["id"]):  # something lies on it, or it runs over two lines
+                self.p.js(x["frame"], "(S, i) => { const e = S.el(i); if (e) e.click(); }", x["id"])
             for _ in range(40):
                 self.p.nap(150)
                 new = [b for b in self.p.gather("buttons") if yes.search(b["text"] or b["label"]) and b["id"] not in before and not b["off"]]
