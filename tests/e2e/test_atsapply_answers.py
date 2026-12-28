@@ -33,7 +33,7 @@ def run(board, monkeypatch):  # noqa: F811
         page = board.new_page()
         if before:
             real = A.ai_answer
-            monkeypatch.setattr(A, "ai_answer", lambda *a: (page.evaluate(before), real(*a))[1])
+            monkeypatch.setattr(A, "ai_answer", lambda *a, **k: (page.evaluate(before), real(*a, **k))[1])
         out = A.apply(page, _job(), dry_run=dry, log=structlog.get_logger())
         return page, out
     return go

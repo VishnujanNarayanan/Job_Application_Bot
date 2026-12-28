@@ -216,6 +216,16 @@ def _correct(row: dict[str, Any], value: Any, today: str, by: str | None = None)
     row["updated"] = today
 
 
+def drop_rows(ids: set[str], path: Path = LEARNED_PATH) -> int:
+    """Learned answers taken out: the AI's own, once the operator's fact says otherwise (#443)."""
+    with _LOCK:
+        rows = load_learned(path)
+        kept = [r for r in rows if r["id"] not in ids]
+        if len(kept) < len(rows):
+            _save(kept, path)
+    return len(rows) - len(kept)
+
+
 def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any] | None = None,
                       path: Path = LEARNED_PATH, answers_path: Path = ANSWERS_PATH,
                       today: date | None = None) -> dict[str, int]:

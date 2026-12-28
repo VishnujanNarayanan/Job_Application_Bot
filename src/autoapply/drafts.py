@@ -124,9 +124,11 @@ def scope(question: str, answer: Any, job: dict[str, Any] | None = None, url: st
     """How far an AI answer holds: "job" (it depends on the job or its place: "Preferred work
     location"), "company" (on who is asking), or "any" (every later form)."""
     from src.autofill.learn import company_scope
-    from src.autofill.matcher import ats_of, company_names, mask_company, norm
+    from src.autofill.matcher import _IF_YES, ats_of, company_names, mask_company, norm
 
     job, n = job or {}, norm(question)
+    if _IF_YES.match(n):
+        return "job"  # "If yes, please explain": about another question on the next form
     role = norm(str(job.get("role") or ""))
     if _THIS_JOB.search(n) or (len(role) >= 5 and role in n):
         return "job"
@@ -487,11 +489,38 @@ def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | Non
     return {"answer": text, "source": got.source or "llm", "by": "llm"}
 
 
+def about_a_yes(q: dict[str, Any], job: dict[str, Any] | None = None) -> str | None:
+    """The question an "If yes, please explain" is about, when that was answered Yes on this form."""
+    from src.autoapply.reader import follows
+    from src.autofill.matcher import _IF_YES, norm
+
+    text = q.get("question") or ""
+    if q.get("note") or not _IF_YES.match(norm(text)):
+        return None
+    ids = [i for i in ((job or {}).get("job_id"), *(q.get("jobs") or [])) if i]
+    return follows(text, ids[0]) if ids else None
+
+
 def draft(q: dict[str, Any], job: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """A suggestion for question ``q`` ({"answer", "source", "by"}), or None to ask plainly."""
     job = job or {}
     if asks_who_applies(q.get("question") or ""):
         return None  # is a bot or an AI applying: only the operator says
+    if about := about_a_yes(q, job):
+        # Explained by the AI from the profile (operator, 2026-12-28), with the question it is about before it.
+        # A name, a visa, an agreement (_NEVER) is still nobody's to make up.
+        from src.autofill.matcher import norm
+
+        rest = re.sub(r"^\W*if [^,:]{0,60}[,:]\s*", "", q["question"], count=1, flags=re.I).strip()
+        full = f"{about} My answer: Yes. Now answer only this: {rest or 'please explain'}"
+        if _NEVER.search(full) or _NEVER.search(norm(full)):
+            return None
+        try:
+            got = _llm({**q, "question": full}, job, "choice" if q.get("options") else "essay")
+        except Exception as exc:  # noqa: BLE001 - only a plain question then
+            log.warning("drafts_failed", id=q.get("id"), error=str(exc)[:200])
+            return None
+        return {**got, "follows": about} if got else None
     k = kind(q)
     if k is None:
         # Never made up; but asked for a fact that is saved, in other words, it is that fact.

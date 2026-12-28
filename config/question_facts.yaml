@@ -1,0 +1,153 @@
+# What an application form can ask about the applicant (#443). The AI picks one of these for a question; code then
+# answers it from the saved facts. One fact is one thing: two things joined by "or" are answered wrongly together.
+# `yes`: a statement; the question's own Yes means it (or its opposite).
+# Facts the operator added on Telegram stand in data/own_facts.yaml (gitignored), in the same two kinds.
+# `value`: something written out or picked from a list. `special`: answered by its own rule, not by a fact.
+"yes":
+  citizenship: is a citizen or national of the named place, or holds its passport
+  lives_in: lives in or is located in the named place now
+  permanent_resident: is a permanent resident of the named place
+  work_right: may legally work in the named place (the job's country when none is named)
+  sponsorship: needs a visa or sponsorship to work, now or later
+  past_visa: has held a work visa before
+  sanctioned_places: is located in, a citizen of or resident in a sanctioned place (Cuba, Iran, North Korea, Syria, Crimea ...)
+  willing_to_relocate: is willing to relocate for the job
+  hybrid_office: is willing to come to the office to work, on some or on all days (hybrid or on-site)
+  remote_ok: is willing to work remotely, and has the place and equipment for it
+  shifts: is willing to work the named shift, hours or on-call duty
+  travel: is willing to travel within the country for work
+  travel_abroad: is willing to travel abroad for work
+  start_immediately: can join at once or within the named time
+  notice_buyout: the notice period can be bought out
+  currently_employed: is employed now
+  serving_notice: has already resigned and is serving the notice period now
+  degree_completed: has finished the named degree
+  still_studying: is a student now
+  computer_science_degree: has a degree in computer science, information technology, engineering or a related field
+  backlogs_any: has failed subjects still open
+  adult: is at least 18, or at least the named age
+  hispanic: is Hispanic or Latino
+  skill: has experience with, knows or has done the named technology, task or kind of work
+  minimum_qualifications: meets the job's minimum requirements as a whole, when the question names none of them
+  employed_here: works now or has worked before for the company applied to or its group, in any form, or for the named company
+  applied_here: applied to, or was interviewed by, this company before
+  referred: was referred by an employee
+  relatives: has a relative, partner or close friend working at the company applied to
+  relatives_elsewhere: has a relative or close relationship with someone at the company's auditor, client, supplier, partner or competitor
+  government: holds or held a government or public position
+  government_relative: is a relative or close associate of someone in a government or public position
+  outside_work: has another job or runs a business besides the main job
+  directorship: sits on a company's board or is a director
+  conflicting_investment: owns or has invested in a company that does business with the employer
+  non_compete: is bound by a non-compete or other agreement that limits taking the job
+  bond: has a service bond with an employer
+  dismissed: was dismissed or asked to resign
+  criminal_record: has been convicted of a crime
+  pending_case: has a court case or criminal charge open now
+  regulator_action: was investigated or disciplined by a regulator or professional body
+  bankruptcy: has been bankrupt or in financial default
+  background_check: agrees to a background or reference check, or to a government one (public trust, security clearance) if hired
+  clearance_refused: has had a security clearance denied, suspended or revoked, or would be found unfit for a government position of trust
+  age_proof: can show proof of age or identity if hired
+  tribe_member: enrolled member of a Native American tribe or nation
+  drug_test: agrees to a drug or medical test
+  disability: has a disability
+  medical_history: has a medical condition that matters for the job
+  accommodation: needs an accommodation or adjustment
+  veteran: served in the military, or is a veteran
+  other_offers: has a job offer from another company
+  other_interviews: is interviewing with other companies
+  salary_ok: accepts the named pay, or the pay is negotiable
+  overseas_citizen: is an Overseas Citizen (OCI, PIO) or holds a foreign passport
+  identity_card: holds the named identity document (PAN, Aadhaar, home passport, driving licence)
+  details_match_id: name and details match the identity document
+  licence: holds the named professional licence or certification
+  contract_to_hire: accepts a contract or contract-to-hire job
+  in_person_round: can come to an interview in person
+  assessment_ok: agrees to take a test or assessment as part of the hiring process
+  lower_pay_ok: accepts the job's pay even when it is below the expected pay
+  political_donations: has made political donations
+  deferred_compensation: has deferred pay, unvested stock or a claw back with the present employer
+  provident_fund: has a provident fund (EPF, UAN) account
+  leave_encashment: will be paid out for unused leave
+  aadhaar_mobile_linked: has a mobile number linked to the Aadhaar
+  has_preferred_name: goes by another name than the legal one
+  employment_discrepancies: has overlapping jobs, provident fund (UAN) discrepancies, or has left a job without notice
+  future_jobs: wants to be considered for, or contacted about, other or future jobs, and to have their profile kept for that
+  marketing_emails: wants marketing messages by email or text (nothing about the application), newsletters or job alerts, or to follow the company's page
+  application_texts: agrees to be texted (SMS, WhatsApp) or called about the application, by recruiters or the company
+value:
+  first_name: first or given name, also as written locally
+  middle_name: middle name
+  last_name: last or family name, also as written locally or the preferred one
+  full_name: full name, also as a signature or the preferred full name
+  preferred_name: preferred first name, the name to be called by, no last name in it
+  title: Mr, Ms ...
+  email: email address
+  phone: phone number
+  phone_country_code: country code of the phone number
+  address: the address lived at, whole (home, mailing, permanent or legal), or its street or first line
+  address_line2: second line of the address
+  city: city lived in
+  state: state or region lived in
+  country: country lived in or located in now
+  postal_code: postal or PIN code
+  location: where the applicant lives now, as city, state and country in any mix, or the place worked from now
+  date_of_birth: date of birth, or its day, month or year
+  age: age or age band
+  place_of_birth: place of birth
+  nationality: nationality or citizenship, picked or written
+  gender: gender or sex
+  pronouns: pronouns
+  race: race or ethnicity
+  sexual_orientation: sexual orientation, LGBTQ+
+  marital_status: marital status
+  father_name: father's name, first or full
+  blood_group: blood group
+  linkedin: LinkedIn address
+  github: GitHub address
+  portfolio: own website or portfolio address (a bare "Website" too; no company's address)
+  other_account: another site's account, address or username (X, Twitter, Telegram, Facebook ...)
+  current_pay: current pay (CTC, salary)
+  current_fixed_pay: the fixed part of the current pay
+  current_variable_pay: the variable part of the current pay
+  last_bonus: the last bonus paid
+  stock_held: stock, RSUs or options held now
+  other_pay: other parts of the current pay (allowances, benefits)
+  expected_pay: expected pay (ECTC, expected CTC or salary), a range too, or its fixed part
+  notice_days: notice period
+  start_date: date available to start
+  last_working_day: last working day
+  years_total: years (or months) of work experience, overall, professional or relevant to the job (not the years of a course)
+  years_skill: years of experience with the named technology or kind of work ("Do you have 3+ years of ...?" too)
+  self_rating: own rating of the named skill
+  current_company: current or last employer
+  current_title: current or last job title
+  reason_for_leaving: reason for leaving a job
+  degree: degree or highest education
+  field_of_study: subject studied (the main one, not a minor)
+  university: university or school
+  graduation_date: when the degree was or will be finished
+  marks: marks, percentage or GPA
+  languages: spoken languages, or level in the named one (programming languages are a skill)
+  work_mode: preferred work mode
+  preferred_location: preferred place or places of work, or the city, office or country to work from
+  how_heard: where the job was found
+  national_id_number: number of the national ID, or of the named identity document
+  contact_method: preferred way to be contacted
+  security_clearance: level of government security clearance held now, none included
+  phone_type: kind of phone (mobile, landline)
+  pay_currency: currency the pay is in
+  time_zone: time zone lived in
+  current_industry: industry worked in now
+  career_stage: career stage (student, graduate, experienced)
+  interest_level: how interested in the job
+special:
+  consent: agreement needed to apply (privacy, terms, true information, data processing)
+  essay: something to describe or explain in own words, or a message to the employer
+  details_if_yes: details asked only after a Yes (or other answer) to another question
+  is_a_bot: whether a person or an AI is filling in this application
+  option_only: only one choice's text, not a question
+  not_a_question: a heading, a search box, a button or page text
+  section_box: one box of a work, education or certificate entry ("From month", "To year", "End date", "Start date year", "Role description", "Employer city", "Years completed", "Care of", "Company URL", "Supervisor title", "Minor", "I currently work here"), or the date beside a signature
+  other: a real question that none of these fits
