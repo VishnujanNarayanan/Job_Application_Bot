@@ -984,3 +984,21 @@ def test_a_file_lands_once_and_only_in_its_own_place(page, tmp_path, wrong):
             assert got["why"]
             return
         assert not got["why"] and page.evaluate("[held.one, held.two, window.presses]") == [cv.name, "", 1], (go, got)
+
+
+def test_already_have_an_account_with_a_question_mark_says_nothing(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><h2>Already have an account?</h2><p id=e></p><label>Email <input type=email></label><label>Password <input type=password></label><button type=button onclick="window.n = (window.n || 0) + 1; e.textContent = 'Invalid email address or password.'">Sign In</button><p>Already registered? Sign in above.</p>""")
+    f = Form(page, lambda *a: None)
+    assert f.sign_in("a@b.test", "Pw-1", known=True) == "refused" and page.evaluate("window.n") == 1
+    f.close()
+
+
+def test_a_box_the_site_empties_while_it_reads_the_resume_is_given_again(page):
+    """The page fills itself in from the resume a moment after the upload, and wipes what was typed meanwhile."""
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><p><label>Email * <input type=email id=a required></label></p><p><label>Retype Email * <input type=email id=b required></label></p><p><label>Choose Password * <input type=password id=c required></label></p><p><label>Retype Password * <input type=password id=d required></label></p><button type=button onclick="window.sent = [a.value, b.value, c.value, d.value]; document.body.innerHTML = '<h1>Welcome</h1>'">Create Account</button><script>let n = 0; a.onchange = () => { if (!n++) setTimeout(() => { a.value = b.value = ''; }, 900); };</script>""")
+    f = Form(page, lambda *a: None)
+    assert f.sign_in("x@y.test", "Pw-1", known=False, may_create=True) == "in"
+    assert page.evaluate("window.sent") == ["x@y.test", "x@y.test", "Pw-1", "Pw-1"]
+    f.close()

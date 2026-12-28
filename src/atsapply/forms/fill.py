@@ -20,7 +20,7 @@ CREATE = re.compile(r"^\W*((not (a )?registered( yet)?|new( (here|user|candidate
 VERIFY = re.compile(r"verify your (e-?mail|account)|verification (e-?mail|link|code)|check your (e-?mail|inbox)|confirm your e-?mail|(activation|confirmation) (e-?mail|link)|(sent|emailed) (you )?an? .{0,30}(link|code|e-?mail)", re.I)
 MAIL_ME = re.compile(r"^\W*(send|e-?mail|get)\b.{0,20}\b(sign|log).?in\b.{0,8}\b(link|code)", re.I)  # a door without a password
 LACKS = re.compile(r"complete all (the )?(required|mandatory)|require a valid (input|entry)|(field|this|answer)s? (is|are) (required|mandatory)", re.I)  # a form not finished, no password refused
-EXISTS = re.compile(r"already (exists?|in use|registered|taken|have an account|been used)", re.I)
+EXISTS = re.compile(r"already (exists?|in use|registered(?!\s*\?)|taken|have an account(?!\s*\?)|been used)", re.I)
 ASKS_CAPTCHA = re.compile(r"\b(perform|complete|solve|verify|invalid|missing|fill)\b.{0,25}\bcaptcha\b|\bcaptcha\b.{0,30}\b(required|failed|invalid|missing)\b", re.I)
 WITH_OTHER = re.compile(r"\b(google|linked ?in|facebook|apple|microsoft|github|xing|indeed|seek|twitter|yahoo|naukri)\b", re.I)
 KINDS = {"work": r"experience|employment|work history|career history|jobs?\b", "education": r"education|degree|school|academic|qualification"}
@@ -495,7 +495,7 @@ class Form:
 
     def register(self, email: str, password: str) -> str:
         """The form for a new account: the address and the password, everything else answered like any other form."""
-        done: set = set()
+        done, late = set(), []
         for _ in range(60):
             b = next((x for x in self.p.boxes() if x["key"] not in done), None)
             if b is None:
@@ -509,9 +509,19 @@ class Form:
                 row = self.one(b)
                 why = row["why"] if b["must"] else ""
             if why:
-                self.missing = b["question"]
-                return "no-answer" if why == "no-answer" else "sign-in"
+                late.append((b, why))
         self.terms()
+        self.p.quiet(8000)
+        self.p.nap(600)
+        for go in range(2):  # a site that reads the resume meanwhile may have wiped what was typed: given again
+            for b in [x for x in self.p.boxes() if x["must"] and not x["held"] and x["kind"] != "tick"]:
+                mail = b["kind"] == "text" and re.search(r"e-?mail|user ?(name|id)", b["question"], re.I)
+                why = self.hand.put(b, password if b["input"] == "password" else email) if b["input"] == "password" or mail else self.one(b)["why"]
+                late = [x for x in late if x[0]["key"] != b["key"]] + ([(b, why)] if why else [])
+            self.p.nap(500)
+        if late:
+            self.missing = late[0][0]["question"]
+            return "no-answer" if late[0][1] == "no-answer" else "sign-in"
         return ""
 
     def terms(self) -> None:
