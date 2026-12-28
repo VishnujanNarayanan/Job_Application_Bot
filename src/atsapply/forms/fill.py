@@ -107,6 +107,20 @@ class Form:
                 row["filled"] = True  # it came with the right answer, written shorter than in its list
                 return row
             row["why"] = self.hand.put(b, row["answer"])
+            for _ in range(3):  # a group of options was opened: the same question, with what is in it
+                if row["why"] != "deeper":
+                    break
+                row["options"], was = list(self.hand.below), self.hand.facts(self.hand.again(b)) or {}
+                row["answer"] = self.answer(b["question"], row["type"], row["options"], b)
+                if row["answer"] in (None, "", []):
+                    self.hand.shut(self.hand.again(b))
+                    row["why"] = "no-answer"
+                    break
+                try:
+                    self.hand.pick_below(b, str(row["answer"]), was)
+                    row["why"] = ""
+                except No as x:
+                    row["why"] = str(x) if str(x) != "deeper" else "no-option"
         except No as x:
             row["why"] = str(x)
         except Exception as x:  # noqa: BLE001 - one box never ends the page

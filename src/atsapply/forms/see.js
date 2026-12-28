@@ -230,7 +230,7 @@ S.read = () => {
       const mate = C.find(o => o !== c && /^(line|select)$/.test(o.type) && up(o.el) === up(e)); const code = mate && /country|dial|code|\+\d/i.test(at(e, 'aria-label') + ' ' + e.innerText); if (mate && !code) continue; const t = flat(e.innerText);
       add(c, {kind: 'list', how: 'drawn', raw: code ? 'Phone country code' : asks(c), held: EMPTY.test(t) ? beside(e, e) : code ? flat(at(e, 'aria-label') + ' ' + t) : t}); continue; }
     if (c.type === 'part') { add(c, {kind: 'text', how: 'part', raw: asks(c), held: flat(at(e, 'aria-valuetext') || e.innerText)}); continue; }
-    let raw = asks(c); const t = e.type || '', com = role(e) === 'combobox' || /^(list|both)$/.test(at(e, 'aria-autocomplete')) || /^(listbox|true)$/.test(at(e, 'aria-haspopup')), native = /^(date|month|week|time|datetime-local)$/.test(t);
+    let raw = asks(c); const t = e.type || '', com = role(e) === 'combobox' || !!picked(e) || line_(e) && /^\W*(search|select|choose)( (an?|one|for)\b.{0,20})?\W*$/i.test(at(e, 'placeholder')) && !!named(e) && e.type !== 'search' && !/^\W*(search|find|keyword)/i.test(named(e)) || /^(list|both)$/.test(at(e, 'aria-autocomplete')) || /^(listbox|true)$/.test(at(e, 'aria-haspopup')), native = /^(date|month|week|time|datetime-local)$/.test(t);
     const line = /^(input|textarea)$/.test(e.localName), v = line ? e.value : flat(e.innerText), inner = !line && e.querySelector && deep(e).find(x => x.matches(TYPABLE));
     const pattern = /\b(d{1,2}|m{1,3}|y{4}|y{2})\s*[\/.\- ]\s*(d{1,2}|m{1,3}|y{4})(\s*[\/.\- ]\s*(d{1,2}|m{1,3}|y{4}|y{2}))?\b/i.exec([at(e, 'placeholder'), raw, hint(e), v].join(' ').replace(/\u2009|\u2066|\u2069/g, ''));
     const mate = t === 'tel' ? null : C.find(o => o !== c && o.el.type === 'tel' && o.type === 'line' && up(up(o.el)) && holds(up(up(o.el)), e)); if (com && mate && /country|dial|code|\+\d/i.test(at(e, 'aria-label') + ' ' + v) && !/city|location/i.test(raw)) raw = 'Phone country code';
@@ -245,12 +245,16 @@ S.read = () => {
 };
 // what a list shows for its pick when the box itself stays empty: words drawn in or right beside it, its question left out
 function beside(e, f) { const p = block(e), q = p && [...find(e, at(e, 'aria-labelledby')), ...(e.labels || [])]; if (!p) return ''; const root = f && f !== e && holds(p, f) ? p : p, t = chunks(root, e, q, f || e).filter(x => !EMPTY.test(x)); return t.join('; '); }
+const line_ = e => e.localName === 'input' && /^(text|)$/.test(e.type);
+// its picks, kept in a list of their own beside the line one types in
+const picks_ = x => role(x) === 'listbox' && /\bselected\b|\bchosen\b/i.test(at(x, 'aria-label'));
+function picked(e) { if (!line_(e)) return null; const p = block(e); return p && [...p.querySelectorAll('[role=listbox]')].find(picks_) || null; }
 function block(e) { let x = e; const set = new Set([e]); while (up(x) && up(x) !== document.body && C.every(c => c.el === e || !holds(up(x), c.el)) && box(up(x)).height < 260 && !up(x).matches('form,main,section')) x = up(x); return x; }
 // words wholly above or under the box, with nothing to take them away again: its help, not its pick
 function help(x, f) { const a = box(f), b = box(x); if (holds(f, x) || holds(x, f) || a.height < 12 || !b.height || b.top < a.bottom - 2 && b.bottom > a.top + 2) return false;
   const taken = z => [z, ...deep(z)].some(y => y.matches('button,[role=button],svg') || /remove|delete|close/i.test(at(y, 'class'))); if (taken(x)) return false;
   for (let z = up(x), k = 0; z && k < 3 && !holds(z, f); z = up(z), k++) if (box(z).height < 80 && taken(z)) return false; return true; }
-function chunks(p, e, q, strict) { const b = owner.get(id(e)), ask_ = b ? b.question : null, out = []; const go = x => { if (x === e && /^(input|textarea|select)$/.test(x.localName)) return; if (x.nodeType === 3) { const t = flat(x.data); if (t) out.push(t); return; } if (x.nodeType !== 1 || SKIP.test(x.localName) || q.includes(x) || S.open.includes(x) || x.matches('label,legend,[role=alert],[aria-live],[role=listbox],[role=status]') || !x.checkVisibility() || strict && help(x, strict)) return; for (const k of (x.shadowRoot || x).childNodes) go(k); }; go(p);
+function chunks(p, e, q, strict) { const b = owner.get(id(e)), ask_ = b ? b.question : null, out = []; const go = x => { if (x === e && /^(input|textarea|select)$/.test(x.localName)) return; if (x.nodeType === 3) { const t = flat(x.data); if (t) out.push(t); return; } if (x.nodeType !== 1 || SKIP.test(x.localName) || q.includes(x) || S.open.includes(x) || x.matches('label,legend,[role=alert],[aria-live],[role=listbox],[role=status]') && !picks_(x) || !x.checkVisibility() || strict && help(x, strict)) return; for (const k of (x.shadowRoot || x).childNodes) go(k); }; go(p);
   return out.filter(t => t !== ask_ && bare(t) !== ask_ && !/^[×✕x▾▼+*]$/.test(t)); }
 
 // ---- one box, looked at again: everything that can prove an answer ----------------------------------------------------------
@@ -309,6 +313,7 @@ S.popup = i => {
   const hintOf = t => near(t, '[role=tooltip]') || [t, ...deep(t)].some(x => role(x) === 'tooltip' || /tool-?tip/i.test(x.getAttribute('class') || '')) || e && find(e, at(e, 'aria-describedby')).some(x => holds(t, x) && !t.querySelector('li'));  // the bubble that explains a box
   tops = tops.filter(t => !hintOf(t) || [t, ...deep(t)].some(x => /^(option|listbox|dialog|grid)$/.test(role(x))));
   const unseen = t => { for (let x = t, k = 0; x && k < 5 && x !== document.body; x = up(x), k++) { const r = box(x), s = getComputedStyle(x); if (s.overflow !== 'visible' && r.width < 3 && r.height < 3 || /^rect\((0|1)px,? (0|1)px,? (0|1)px,? (0|1)px\)$/.test(s.clip) || /^inset\((50|100)%\)$/.test(s.clipPath)) return true; } return false; };
+  tops = tops.filter(t => { for (let x = t; x; x = up(x)) if (picks_(x)) return false; return ![...t.querySelectorAll('[role=listbox]')].some(picks_); });  // what is picked already, no list to pick from
   tops = tops.filter(t => !unseen(t));  // words for a screen reader only
   tops = tops.filter(t => !near(t, '[aria-live],[role=log]') || [t, ...deep(t)].some(x => /^(option|listbox)$/.test(role(x))));  // what is read out to the blind
   tops = tops.filter(t => !t.matches('[role=alert],[role=tooltip],[role=status],svg,path') && !near(t, '[role=alert]') && [...deep(t), t].filter(x => x.matches('select,textarea,' + SEARCH)).length < 4);

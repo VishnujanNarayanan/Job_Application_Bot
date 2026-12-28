@@ -680,3 +680,30 @@ def test_terms_behind_a_link_are_accepted_in_their_window(page):
     f = Form(page, lambda *a: None)
     assert f.sign_in("a@b.test", "Pw-1", known=False, may_create=True) == "in" and page.evaluate("window.ok") == 1 and f.made
     f.close()
+
+
+TAGS = """<!doctype html><style>.c{position:relative;width:320px;height:38px;border:1px solid}.c input{width:300px;height:34px}.c ul{position:absolute;inset:0;margin:0;background:#fff;list-style:none}.c.on ul{left:150px}#pop{position:absolute;border:1px solid;background:#fff;width:300px;max-height:160px;overflow:auto}</style>
+<div><label for=src>How Did You Hear About Us?<abbr>*</abbr></label><div class=c id=a><input id=src placeholder=Search autocomplete=off aria-required=true></div></div><p>.</p>
+<div><label for=code>Country Phone Code<abbr>*</abbr></label><div class=c id=b><input id=code placeholder=Search autocomplete=off aria-required=true></div></div><p>.</p><div><label>Phone Number <input type=tel></label></div>
+<script>
+const lists = {src: {'Agency': 0, 'Corporate Career Site': ['Corporate Career Site'], 'Job Board': ['Indeed', 'LinkedIn', 'Naukri'], 'Other': 0}, code: Object.fromEntries(['Afghanistan (+93)', 'Albania (+355)', 'India (+91)', 'Nepal (+977)'].map(k => [k, 0]))}, held = {src: '', code: CODE}; let marked = null;
+const paint = () => { for (const k in held) { const c = window[k].parentElement; c.querySelector('ul')?.remove(); if (held[k]) c.insertAdjacentHTML('beforeend', `<ul role=listbox aria-label="items selected"><li role=presentation><div role=option aria-label="${held[k]}, press delete to clear value."><p style="margin:8px">${held[k]}</p></div></li></ul>`); } };
+const shut = () => { window.pop?.remove(); marked = null; };
+const open_ = (k, items) => { shut(); const p = document.createElement('div'); p.id = 'pop'; p.setAttribute('role', 'listbox'); items.forEach((t, i) => { const d = document.createElement('div'); d.setAttribute('role', 'option'); d.setAttribute('aria-selected', 'false'); d.textContent = t; d.onmousedown = e => e.preventDefault(); d.onclick = () => { const sub = lists[k][t]; if (sub && items !== sub) return open_(k, sub); held[k] = t; paint(); shut(); }; p.append(d); }); window[k].parentElement.parentElement.append(p); marked = [k, items[0]]; };
+for (const k in lists) { const i = window[k]; i.onclick = () => open_(k, Object.keys(lists[k])); i.onfocus = () => i.parentElement.classList.add('on'); i.onblur = () => { i.parentElement.classList.remove('on'); if (i.value && marked) { held[k] = marked[1]; i.value = ''; paint(); } shut(); }; i.onkeydown = e => { if (e.key === 'Escape') shut(); }; } paint();
+</script>"""
+
+
+@pytest.mark.parametrize("stands,source,want", [("India (+91)", "Corporate Career Site", "Corporate Career Site"), ("Afghanistan (+93)", "Job Board", "LinkedIn"), ("", "Other", "Other")])
+def test_a_search_line_that_keeps_its_pick_as_a_tag(page, stands, source, want):
+    from src.atsapply.forms.fill import Form
+    page.set_content(TAGS.replace("CODE}", f"'{stands}'}}"))
+
+    def answer(q, kind, options, *a):
+        if "Hear" in q:
+            return source if source in options else "LinkedIn" if "LinkedIn" in options else None
+        return next((o for o in options if "+91" in o), "+91") if "ode" in q else "9999999999"
+    f = Form(page, answer)
+    f.page()
+    assert page.evaluate("held") == {"src": want, "code": "India (+91)"} and all(r["filled"] for r in f.rows), f.rows
+    f.close()

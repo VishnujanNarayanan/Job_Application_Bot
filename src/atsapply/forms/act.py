@@ -47,7 +47,8 @@ def choose(items: list[dict], want: str, home: tuple[str, ...] = ()) -> dict | N
 
 class Hand:
     def __init__(self, page: Page, home: tuple[str, ...] = ()):
-        self.slow = False
+        self.slow = self.undoing = False
+        self.below: list[str] = []
         self.p, self.home, self.listed = page, home, set()  # listed: text boxes that turned out to be lists
 
     # -- lists ------------------------------------------------------------------------------------------------------
@@ -87,7 +88,10 @@ class Hand:
         """Its list, opened by whatever opens it."""
         f = b["frame"]
         self.p.js(f, "S => S.mark()")
-        self.p.click(f, b["face"] if b["how"] != "drawn" else b["id"])
+        if not self.p.click(f, b["face"] if b["how"] != "drawn" else b["id"]) and b["how"] == "line":
+            self.p.focus(f, b["id"])  # its pick lies over the line; once entered, the line comes forward
+            self.p.nap(150)
+            self.p.click(f, b["face"])
         got = self.wait(b)
         if got["open"]:
             return got
@@ -248,6 +252,8 @@ class Hand:
                         hit = choose(self.popup(b).get("items", []), want, self.home) or hit
                     self.p.nap(90)
                     self.p.quiet(1500)
+                    if not many and self.deeper(b, got, hit, was):
+                        return self.pick_below(b, want, was)
                     if self.taken(b, want, was, many, wrote):
                         return
                     self.slow = True  # some lists let a press pass that comes right after they open
@@ -271,7 +277,51 @@ class Hand:
             self.shut(b)
         self.shut(self.again(b))
         self.wipe(b, was)
+        self.undo(b, was)
         raise No("unknown" if found else "no-option" if asked or b.get("options") else "unknown")
+
+    def deeper(self, b, old: dict, hit: dict, was: dict) -> bool:
+        """The option was only the name of a group: its own options stand in the list now, and nothing is picked yet."""
+        for _ in range(12):
+            got, now = self.popup(b), self.facts(self.again(b)) or {}
+            if not got["open"] or got["kind"] != "options" or now.get("kept") != was.get("kept") or now.get("value") != was.get("value"):
+                return False
+            new, had = {norm(i["text"]) for i in got["items"]}, {norm(i["text"]) for i in old.get("items", [])}
+            if new and new != had and not (new - {norm(hit["text"])}) & had and not any(i["on"] for i in got["items"]):
+                got = self.wait(b)
+                self.below = [i["text"] for i in self.all_options(b, got)[0]]
+                return bool(self.below)
+            self.p.nap(100)
+        return False
+
+    def pick_below(self, b, want: str, was: dict) -> None:
+        """In the group that is open: the option of the same name, or the only one there is; else it has to be asked."""
+        name = want if any(norm(x) == norm(want) for x in self.below) else self.below[0] if len(self.below) == 1 else None
+        if name is None:
+            raise No("deeper")
+        _, hit = self.all_options(b, self.popup(b), name)
+        if hit and self.p.click(b["frame"], hit["id"]):
+            self.p.nap(90)
+            self.p.quiet(1500)
+            if self.taken(b, name, was, False, False):
+                self.picked = name
+                return
+        self.shut(self.again(b))
+        self.undo(b, was)
+        raise No("unknown")
+
+    def undo(self, b, was: dict) -> None:
+        """A pick that went wrong leaves nothing behind: what stood there before is picked again."""
+        now, old = self.facts(self.again(b)), was.get("kept") or []
+        if not now or self.undoing or len(old) != 1 or now["value"] or not now["kept"] or now["kept"] == old:
+            return
+        self.undoing = True
+        try:
+            self.pick(b, old[0], was=now)
+        except No:
+            pass
+        finally:
+            self.undoing = False
 
     def wipe(self, b, was: dict) -> None:
         """Words typed to search and never picked are taken out again."""
