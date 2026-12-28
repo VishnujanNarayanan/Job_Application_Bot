@@ -99,6 +99,8 @@ class Page:
             for b in got:
                 k = (b.get("dom") or norm(b["question"]),)  # what a file box is called changes with the file in it; what kind a box is can change with its answer
                 seen[k] = seen.get(k, 0) + 1
+                if b["input"] == "password" and b["held"]:
+                    b["held"] = "•••"  # that there is one, never which
                 out.append({**b, "frame": f, "key": (self.page.frames.index(f), *k, seen[k])})
         return out
 

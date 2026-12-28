@@ -62,9 +62,10 @@ def kind_of(b: dict) -> str:
 
 
 class Form:
-    def __init__(self, page, answer, upload: str | None = None, home: tuple[str, ...] = (), jobs: dict[str, int] | None = None):
+    def __init__(self, page, answer, upload: str | None = None, home: tuple[str, ...] = (), jobs: dict[str, int] | None = None, password: str = ""):
         """``jobs``: how many entries of each kind there are to give ({"work": 2, "education": 1}); their boxes
         are asked with box["section"] = "Work Experience 1" and so on. ``upload``: the path of the resume."""
+        self.secret = password  # for an application that makes the account as well; never in a row
         self.p = Page(page)
         self.hand, self.answer, self.upload, self.jobs = Hand(self.p, home), answer, upload, jobs or {}
         self.rows: list[dict] = []
@@ -79,6 +80,14 @@ class Form:
         row = {"question": b["question"], "section": section, "kind": b["kind"], "type": kind_of(b), "required": b["must"], "held": b["held"], "options": [o["text"] for o in b.get("options") or []], "answer": None, "filled": False, "why": "", "key": b["key"], "page": 0}
         self.rows.append(row)
         try:
+            if b["input"] == "password":
+                if self.secret and not b["held"]:
+                    row["why"] = self.hand.put(b, self.secret)
+                elif not b["held"]:
+                    row["why"] = "no-answer"
+                row["held"], row["filled"], row["answer"] = "", not row["why"], None
+                row["why"] = row["why"] if b["must"] else ""
+                return row
             if b["kind"] == "file":
                 row["answer"] = self.answer(b["question"], "file", [], b) if self.upload is None else self.upload if self.is_resume(b) else None
             else:

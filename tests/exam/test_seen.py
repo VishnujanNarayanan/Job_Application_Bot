@@ -1002,3 +1002,17 @@ def test_a_box_the_site_empties_while_it_reads_the_resume_is_given_again(page):
     assert f.sign_in("x@y.test", "Pw-1", known=False, may_create=True) == "in"
     assert page.evaluate("window.sent") == ["x@y.test", "x@y.test", "Pw-1", "Pw-1"]
     f.close()
+
+
+def test_a_password_asked_in_the_middle_of_an_application(page):
+    from src.atsapply.forms.fill import Form
+    html = "<!doctype html>" + FORM3 + "<p><label>Password * <input type=password id=a required></label></p><p><label>Confirm password * <input type=password id=b required></label></p><button type=button onclick='window.sent = 1'>Submit</button>"
+    page.set_content(html)
+    f = Form(page, lambda *a: "Kochi", password="Pw-123")
+    got = f.run()
+    assert not got["why"] and page.evaluate("[a.value, b.value, window.sent || 0]") == ["Pw-123", "Pw-123", 0] and "Pw-123" not in str(f.rows) + str(got)
+    f.close()
+    page.set_content(html)
+    f = Form(page, lambda *a: "Kochi")
+    assert f.run()["why"] == "no-answer"
+    f.close()
