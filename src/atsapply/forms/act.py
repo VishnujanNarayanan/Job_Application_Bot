@@ -311,6 +311,37 @@ class Hand:
             self.p.nap(100)
         return False
 
+    def tree(self, b, group: str, was: dict) -> dict[str, str | None]:
+        """What all the groups of a list hold: each option with the group it is in (None: it stands in the list itself).
+        A row built like the group that was opened is a group too. Empty when it could not be read whole."""
+        self.shut(self.again(b))
+        got = self.open(self.again(b))
+        rows = self.all_options(b, got)[0] if got["open"] else []
+        shape = next((i["shape"] for i in rows if norm(i["text"]) == norm(group)), None)
+        if shape is None:
+            return {}
+        out: dict[str, str | None] = {i["text"]: None for i in rows if i["shape"] != shape}
+        for name in [i["text"] for i in rows if i["shape"] == shape][:20]:
+            if not self.into(b, name, was):
+                self.shut(self.again(b))
+                now = self.facts(self.again(b)) or {}
+                if self.shows({"value": now.get("value", ""), "shown": now.get("kept", [])}, name, {}):
+                    out[name], was = None, now  # no group after all: picked by this, until the answer takes its place
+                    continue
+                self.undo(b, was)
+                return {}
+            for x in self.below:
+                out.setdefault(x, name)
+        self.shut(self.again(b))
+        return out
+
+    def into(self, b, group: str, was: dict) -> bool:
+        """That group of the list, opened."""
+        self.shut(self.again(b))
+        got = self.open(self.again(b))
+        hit = self.all_options(b, got, group)[1] if got["open"] else None
+        return bool(hit) and self.p.click(b["frame"], hit["id"]) and self.deeper(b, got, hit, was)
+
     def pick_below(self, b, want: str, was: dict) -> None:
         """In the group that is open: the option of the same name, or the only one there is; else it has to be asked."""
         name = want if any(norm(x) == norm(want) for x in self.below) else self.below[0] if len(self.below) == 1 else None

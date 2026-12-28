@@ -5,6 +5,7 @@ pressed: ``run`` ends on it. Every stop carries a reason: unknown, no-option, no
 from __future__ import annotations
 
 import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -107,20 +108,22 @@ class Form:
                 row["filled"] = True  # it came with the right answer, written shorter than in its list
                 return row
             row["why"] = self.hand.put(b, row["answer"])
-            for _ in range(3):  # a group of options was opened: the same question, with what is in it
-                if row["why"] != "deeper":
-                    break
-                row["options"], was = list(self.hand.below), self.hand.facts(self.hand.again(b)) or {}
-                row["answer"] = self.answer(b["question"], row["type"], row["options"], b)
-                if row["answer"] in (None, "", []):
-                    self.hand.shut(self.hand.again(b))
-                    row["why"] = "no-answer"
-                    break
-                try:
-                    self.hand.pick_below(b, str(row["answer"]), was)
+            if row["why"] == "deeper":  # the option is a group: asked again with all that the groups hold
+                was, group = self.hand.facts(self.hand.again(b)) or {}, str(row["answer"])
+                all_ = self.hand.tree(b, group, was)
+                was = self.hand.facts(self.hand.again(b)) or was
+                row["options"] = list(all_)
+                row["answer"] = self.answer(b["question"], row["type"], row["options"], b) if all_ else None
+                leaf = next((x for x in all_ if norm(x) == norm(str(row["answer"]))), None)
+                if leaf is None:
+                    row["why"] = "no-answer" if row["answer"] in (None, "", []) else "no-option"
+                elif all_[leaf] is None:
+                    row["why"] = self.hand.put(b, leaf)
+                elif not self.hand.into(b, all_[leaf], was):
+                    row["why"] = "unknown"
+                else:
                     row["why"] = ""
-                except No as x:
-                    row["why"] = str(x) if str(x) != "deeper" else "no-option"
+                    self.hand.pick_below(b, leaf, was)
         except No as x:
             row["why"] = str(x)
         except Exception as x:  # noqa: BLE001 - one box never ends the page
@@ -534,8 +537,17 @@ class Form:
                 break
         return self.report(why)
 
+    def arrive(self) -> None:
+        """A page that shows no box yet is still on its way: waited for, longest where it says that it loads."""
+        t0 = time.time()
+        while time.time() - t0 < 25 and not self.p.boxes() and not any(role(x) == "submit" for x in self.p.gather("buttons")):
+            if time.time() - t0 > 3 and not self.p.busy and not re.search(r"\bloading\b", self.said()[:6000], re.I):
+                return
+            self.p.nap(250)
+
     def onward(self, go: dict) -> str:
-        was = {b["key"] for b in self.p.boxes()}
+        self.arrive()
+        was, words = {b["key"] for b in self.p.boxes()}, self.said()
         for turn in range(2):
             go = next((x for x in self.p.gather("buttons") if x["text"] == go["text"]), go)
             if go["off"]:
@@ -544,8 +556,9 @@ class Form:
             for _ in range(30):
                 self.p.nap(100)
                 now = {b["key"] for b in self.p.boxes()}
-                if now != was and not self.p.busy:
+                if (now != was or not was and self.said() != words) and not self.p.busy:
                     self.p.nap(250)
+                    self.arrive()
                     return ""
             wrong = [b for b in self.p.boxes() if b["invalid"] or b["must"] and not b["held"]]
             if turn or not wrong:

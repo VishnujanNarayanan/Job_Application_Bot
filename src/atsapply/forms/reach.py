@@ -128,7 +128,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             if resume_first(boxes, p.gather("buttons")):
                 return page, "form"
             text = page.inner_text("body")[:8000]
-            if CLOSED.search(text) and not ways(p.gather("buttons")):
+            if CLOSED.search(text) and not ways(p.gather("buttons")) and not (signed and link and not back):  # not of a page of the account
                 return page, "closed"
             if f.is_door():
                 by_hand = [b for b in p.gather("buttons") if LEAD[0].match(b["text"])]

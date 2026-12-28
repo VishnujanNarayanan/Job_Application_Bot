@@ -687,15 +687,15 @@ TAGS = """<!doctype html><style>.c{position:relative;width:320px;height:38px;bor
 <div><label for=src>How Did You Hear About Us?<abbr>*</abbr></label><div class=c id=a><input id=src placeholder=Search autocomplete=off aria-required=true></div></div><p>.</p>
 <div><label for=code>Country Phone Code<abbr>*</abbr></label><div class=c id=b><input id=code placeholder=Search autocomplete=off aria-required=true></div></div><p>.</p><div><label>Phone Number <input type=tel></label></div>
 <script>
-const lists = {src: {'Agency': 0, 'Corporate Career Site': ['Corporate Career Site'], 'Job Board': ['Indeed', 'LinkedIn', 'Naukri'], 'Other': 0}, code: Object.fromEntries(['Afghanistan (+93)', 'Albania (+355)', 'India (+91)', 'Nepal (+977)'].map(k => [k, 0]))}, held = {src: '', code: CODE}; let marked = null;
+const lists = {src: {'Agencies': ['Agency A', 'Referral'], 'Corporate Career Site': ['Corporate Career Site'], 'Job Board': ['Indeed', 'LinkedIn', 'Naukri'], 'Other': 0}, code: Object.fromEntries(['Afghanistan (+93)', 'Albania (+355)', 'India (+91)', 'Nepal (+977)'].map(k => [k, 0]))}, held = {src: '', code: CODE}; let marked = null;
 const paint = () => { for (const k in held) { const c = window[k].parentElement; c.querySelector('ul')?.remove(); if (held[k]) c.insertAdjacentHTML('beforeend', `<ul role=listbox aria-label="items selected"><li role=presentation><div role=option aria-label="${held[k]}, press delete to clear value."><p style="margin:8px">${held[k]}</p></div></li></ul>`); } };
 const shut = () => { window.pop?.remove(); marked = null; };
-const open_ = (k, items) => { shut(); const p = document.createElement('div'); p.id = 'pop'; p.setAttribute('role', 'listbox'); items.forEach((t, i) => { const d = document.createElement('div'); d.setAttribute('role', 'option'); const deep = !Object.keys(lists[k]).includes(t) || items.length === 1; d.setAttribute('aria-selected', String(deep && !i)); d.textContent = t; if (deep) d.insertAdjacentHTML('afterbegin', '<input type=radio tabindex=-1>'); d.onmousedown = e => e.preventDefault(); d.onclick = () => { const sub = lists[k][t]; if (sub && items !== sub) { shut(); return setTimeout(() => open_(k, sub), 500); } held[k] = t; paint(); shut(); }; p.append(d); }); window[k].parentElement.parentElement.append(p); marked = [k, items[0]]; };
+const open_ = (k, items) => { shut(); const p = document.createElement('div'); p.id = 'pop'; p.setAttribute('role', 'listbox'); items.forEach((t, i) => { const d = document.createElement('div'); d.setAttribute('role', 'option'); const deep = !lists[k][t] || !Object.keys(lists[k]).includes(t) || items.length === 1; d.setAttribute('aria-selected', String(deep && !i)); d.textContent = t; if (deep) d.insertAdjacentHTML('afterbegin', '<input type=radio tabindex=-1>'); d.onmousedown = e => e.preventDefault(); d.onclick = () => { const sub = lists[k][t]; if (sub && items !== sub) { shut(); return setTimeout(() => open_(k, sub), 500); } held[k] = t; paint(); shut(); }; p.append(d); }); window[k].parentElement.parentElement.append(p); marked = [k, items[0]]; };
 for (const k in lists) { const i = window[k]; i.onclick = () => open_(k, Object.keys(lists[k])); i.onfocus = () => i.parentElement.classList.add('on'); i.onblur = () => { i.parentElement.classList.remove('on'); if (i.value && marked) { held[k] = marked[1]; i.value = ''; paint(); } shut(); }; i.onkeydown = e => { if (e.key === 'Escape') shut(); }; } paint();
 </script>"""
 
 
-@pytest.mark.parametrize("stands,source,want", [("India (+91)", "Corporate Career Site", "Corporate Career Site"), ("Afghanistan (+93)", "Job Board", "LinkedIn"), ("", "Other", "Other")])
+@pytest.mark.parametrize("stands,source,want", [("India (+91)", "Corporate Career Site", "Corporate Career Site"), ("Afghanistan (+93)", "Job Board", "LinkedIn"), ("", "Other", "Other"), ("", "Agencies", "LinkedIn")])
 def test_a_search_line_that_keeps_its_pick_as_a_tag(page, stands, source, want):
     from src.atsapply.forms.fill import Form
     page.set_content(TAGS.replace("CODE}", f"'{stands}'}}"))
@@ -756,7 +756,7 @@ def test_a_long_group_that_is_drawn_anew_as_it_scrolls(page):
     from src.atsapply.forms.fill import Form
     page.set_content("""<!doctype html><style>#p{position:absolute;height:180px;width:260px;overflow:auto;border:1px solid;background:#fff}#p div{height:30px}</style><div><label for=s>How did you hear about us? *</label><div id=w style="height:40px"><input id=s placeholder=Search autocomplete=off></div></div><script>
 const sites = [...Array(90)].map((_, i) => 'Job Site - ' + String(i).padStart(2, '0')); let late;
-const pick = t => { p.remove(); w.insertAdjacentHTML('beforeend', `<ul role=listbox aria-label="items selected"><li>${t}</li></ul>`); };
+const pick = t => { p.remove(); w.querySelector('ul')?.remove(); w.insertAdjacentHTML('beforeend', `<ul role=listbox aria-label="items selected"><li>${t}</li></ul>`); };
 const pane = () => { document.querySelector('#p')?.remove(); const d = document.createElement('div'); d.id = 'p'; d.setAttribute('role', 'listbox'); w.append(d); return d; };
 const row = (t, go) => { const o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = t; o.onclick = () => go(t); return o; };
 const deep = () => { const d = pane(), draw = () => { const a = Math.max(0, Math.floor(d.scrollTop / 30) - 2), top = document.createElement('div'), end = document.createElement('div'); top.style.height = a * 30 + 'px'; end.style.height = Math.max(0, 90 - a - 12) * 30 + 'px'; d.replaceChildren(top, ...sites.slice(a, a + 12).map(t => row(t, pick)), end); }; draw(); d.onscroll = () => { clearTimeout(late); late = setTimeout(draw, 120); }; };
@@ -773,4 +773,21 @@ def test_a_country_code_that_is_only_told_by_its_options(page):
     f = Form(page, lambda q, k, o, *a: next((x for x in o if "+91" in x), None) if "code" in q.lower() else "9999999999")
     f.page()
     assert page.evaluate("s.value") == "INDIA (+91)" and all(r["filled"] for r in f.rows), f.rows
+    f.close()
+
+
+def test_a_year_alone_is_named_by_its_group(page):
+    page.set_content("<!doctype html><fieldset><legend><label>From<abbr>*</abbr></label></legend><div id=h aria-hidden=true>current value is YYYY</div><div role=group aria-labelledby=h><div>YYYY</div><input role=spinbutton aria-label=Year aria-valuetext=YYYY aria-required=true></div></fieldset><fieldset><legend>To (Actual or Expected)*</legend><div role=group><input role=spinbutton aria-label=Year></div></fieldset>")
+    from src.atsapply.forms.page import Page
+    p = Page(page)
+    assert [b["question"] for b in p.boxes()] == ["From (year)", "To (Actual or Expected) (year)"]
+    p.close()
+
+
+def test_a_page_that_is_still_loading_is_waited_for(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><div id=o><label>First name * <input required></label></div><button type=button id=n onclick="if (!window.k) { k = 1; o.innerHTML = '<h2>Terms</h2>Loading'; setTimeout(() => o.innerHTML = '<label>I agree to the terms * <input type=checkbox id=t required></label>', 5000); } else if (window.t?.checked) { o.innerHTML = 'Review'; n.textContent = 'Submit'; }">Save and Continue</button>""")
+    f = Form(page, lambda q, *a: True if "agree" in q else "Asha")
+    got = f.run()
+    assert [r["question"] for r in f.rows if r["filled"]] == ["First name", "I agree to the terms"] and not got["why"] and page.evaluate("n.textContent") == "Submit"
     f.close()
