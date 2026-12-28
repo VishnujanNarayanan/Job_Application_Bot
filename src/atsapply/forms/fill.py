@@ -328,7 +328,7 @@ class Form:
         """"in" (``self.made``: with a new account), or why not: "verify" (the site emailed something to confirm), "exists"
         (it knows the address, with another password), "refused", "captcha", "no-answer" (its form asks what nobody
         answered), "sign-in" (no way in). One password a page and two in all: accounts get locked."""
-        sent, self.made, making, first = 0, False, False, None
+        sent, self.made, making, first, turned = 0, False, False, None, False
         for _ in range(8):
             said = self.said()
             if making and VERIFY.search(said):
@@ -340,6 +340,12 @@ class Form:
             if not self.is_door() and not (making and not sent and self.p.boxes()):
                 self.made = making and bool(sent)
                 return "in"
+            if making and sent and EXISTS.search(said) and not turned and self.to_sign_in():  # it knows the address: signed in there, once
+                known, making, first, turned = True, False, None, True
+                continue
+            if known and len(secret) > 1 and not turned and self.to_sign_in():  # it opened on the form for new accounts
+                turned = True
+                continue
             if sent and first is not None and (len(secret) > 1) == first:  # the same page again: not taken
                 return "exists" if EXISTS.search(said) else "captcha" if ASKS_CAPTCHA.search(said) else "refused"
             if not known and may_create and not making and len(secret) < 2:
@@ -350,6 +356,8 @@ class Form:
                     continue
             if not known and len(secret) < 2 and not making:
                 return "sign-in"  # no account, and no way to make one
+            if known and len(secret) > 1:
+                return "sign-in"  # there is an account already: never a second one
             making = making or len(secret) > 1
             left = self.register(email, password) if making else self.enter(email, password)
             if left:
@@ -364,6 +372,19 @@ class Form:
                 return "sign-in"
             self.press(btn[0])
         return "sign-in"
+
+    def to_sign_in(self) -> bool:
+        """From the form for a new account to the one for those who have one: the control nearest to its password."""
+        way = re.compile(r"^\W*((already|have|existing|returning|registered)\b.{0,45}\W+)?(sign|log).?in( (here|now|instead|to your account))?\W*$|^\W*(i )?(already )?have an account\W*$|^\W*(existing|returning|registered) (user|candidate|applicant)s?\W*$", re.I)
+        found = [x for x in self.p.gather("buttons") if not x["off"] and way.search(x["text"] or x["label"]) and not WITH_OTHER.search(x["text"] + " " + x["label"])]
+        if not found:
+            return False
+        at = next((b for b in self.gate()), None)
+        y = lambda f, i: ((self.p.handle(f, i).bounding_box() or {}).get("y") or 0)
+        if at:
+            found.sort(key=lambda x: abs(y(x["frame"], x["id"]) - y(at["frame"], at["id"])))
+        self.press(found[0])
+        return True
 
     def said(self) -> str:
         out = []
