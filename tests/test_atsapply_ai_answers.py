@@ -9,7 +9,8 @@ class Log:
         pass
 
 
-def test_short_and_choice_questions_are_answered_and_kept_essays_are_not(monkeypatch):
+def test_short_choice_and_essay_questions_are_answered_and_kept(monkeypatch):
+    """Essays too, by Easy Apply's writer (operator, 2026-12-27); one about the company is kept for it alone."""
     from src.autoapply import drafts
     import src.autofill.learn as learn
 
@@ -22,10 +23,13 @@ def test_short_and_choice_questions_are_answered_and_kept_essays_are_not(monkeyp
             {"question": "Top 3 reasons to join us.", "options": [], "type": "textarea"},
             {"question": "Are you open to travel?", "options": ["Yes", "No"], "type": "radio", "doubt": True, "answer": "Yes"}]
     job = {"job_id": "workday-x", "company": "Micron"}
+    apply._RUN_ANSWERS.clear()
     done = apply.ai_answer(asks, job, "https://micron.wd1.myworkdayjobs.com/x", Log())
-    assert [d["question"][:12] for d in done] == ["Do you have ", "Which city d", "Are you open"]
-    assert [r["value"] for r in kept] == ["No", "Bengaluru"]  # the doubt goes as it stands, never saved
+    assert [d["question"][:12] for d in done] == ["Do you have ", "Which city d", "Top 3 reason", "Are you open"]
+    assert [(r["value"], r["company_only"]) for r in kept] == [("No", False), ("Bengaluru", False), ("Bengaluru", True)]  # the doubt goes as it stands, never saved
     assert all(r["by"] == "llm" for r in kept)
+    assert apply.essays_text() == "✍️ Top 3 reasons to join us.\nBengaluru"  # told with the "Applied" message
+    apply._RUN_ANSWERS.clear()
 
 
 def test_no_answer_from_the_ai_leaves_it_asked(monkeypatch):

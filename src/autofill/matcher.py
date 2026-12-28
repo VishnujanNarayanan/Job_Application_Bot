@@ -175,9 +175,20 @@ _PLUS = re.compile(r"(\d+(?:\.\d+)?)\s*\+|(?:more than|over|above|at least|great
 _UNDER = re.compile(r"(?:less than|under|below|up to|fewer than)\s*(\d+(?:\.\d+)?)")
 
 
+_MONTHS_IN = re.compile(r"(\d+(?:\.\d+)?)(\s*(?:-|to|–)\s*)?(\d+(?:\.\d+)?)?(\s*\+)?\s*(?:months?|mos?)\b")
+
+
+def _months_as_years(low: str) -> str:
+    """"less than 6 months" -> "less than 0.5", "6 months - 1 year" -> "0.5 - 1 year"."""
+    part = lambda n: f"{float(n) / 12:.4g}" if n else ""  # noqa: E731
+    return _MONTHS_IN.sub(lambda m: f"{part(m[1])}{m[2] or ''}{part(m[3])}{m[4] or ''}", low)
+
+
 def _numeric_option(options: list[str], value: float) -> str | None:
+    # Years with months among them (FlexTrade, 2026-12-27: 2 years took "Less than 6 months").
+    years = any(re.search(r"\b(years?|yrs?)\b", o.lower()) for o in options)
     for opt in options:
-        low = opt.lower()
+        low = _months_as_years(opt.lower()) if years else opt.lower()
         if m := _RANGE.search(low):
             lo, hi = float(m.group(1)), float(m.group(2))
             if lo <= value <= hi:
@@ -1392,6 +1403,7 @@ def _operator_answer(question: str, options: Any, facts: Facts,
     best: tuple[dict[str, Any] | None, float] = (None, 0.0)
     companies = list(companies or ())
     pay_q = bool(pay_side(question) or _PAY.search(norm(question)))
+    days_known = facts.values.get("notice_days") is not None and not options and _key_for({"label": question, "type": "text"}, {}) == "notice_period"
     for entry in facts.answers:
         if entry.get("answer") is None or entry.get("key") in field_keys():
             continue
@@ -1422,6 +1434,10 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             eo, qo = _option_set(entry.get("options")), _option_set(options)
             if not eo or not qo or len(eo & qo) / len(eo | qo) < 0.8:
                 continue
+        if days_known and entry.get("asked") and entry.get("options"):
+            # The nearest notice period in some list ("30 Days", 15 not offered) is no answer to a box asking
+            # for the days: that one gets the applicant's own (Vegapay, 2026-12-27).
+            continue
         # The company asking now and the one asked then are both said as "company".
         names = [*companies, *([entry["company_name"]] if entry.get("company_name") else [])]
         q_cmp = mask_company(question, names) if names else question
@@ -2777,7 +2793,7 @@ def _last_question(f: dict[str, Any], facts: Facts) -> dict[str, Any]:
 _ASKS_YES_NO = re.compile(r"^(do|did|have|has|are|is|was|were|will|would|can|could|should) (you|your|any|there|this|the)\b")
 _ASKS_TO_BE_GIVEN = re.compile(r"^(can|could|may|would|will) (you|we|i) (please |kindly )?(share|provide|tell|have|confirm|state|specify|mention|let|give|know)\b")
 _ASKS_IN_WORDS = re.compile(r"^(please |kindly |briefly )*(why|describe|explain|elaborate|tell (us|me)|walk (us|me)|outline|summari[sz]e|"
-                            r"how (do|did|would|have) you|what (motivates|excites|interests|drives|attracts|made) )|"
+                            r"how (do|did|would|have) you|what (\w+ )?(motivate[sd]|excite[sd]|interest(s|ed)|drives|drove|attract(s|ed)|made|sparked|drew|draws|inspire[sd]) )|"
                             r"\b(what motivates|anything else|any other information|in your own words)\b")
 #: Facts that are a name, a number or a place, put in a box that asks for just that.
 _BARE_FACTS = frozenset({"full_name", "first_name", "last_name", "middle_name", "preferred_name", "email", "phone", "current_company",
@@ -2793,12 +2809,20 @@ _SOMEBODY_ELSE = re.compile(r"\b(supervisors?|managers?|references?|referees?|re
 _OWN_CONTACT = {"full_name", "first_name", "last_name", "preferred_name", "email", "phone"}
 
 
+_LINK_FACTS = {"portfolio", "github", "linkedin", "website"}
+#: To be told in words; "tell us your GitHub link" is still only the link.
+_TELL_IN_WORDS = re.compile(r"^(please |kindly |briefly )*(tell (us|me)|describe|explain|walk (us|me))\b(?! (your|the) (\w+ ){0,3}(link|url|profile|website|handle)\b)")
+_FOUND_JOB = re.compile(r"^(where|how) (did|do|have) you (\w+ )?(find|found|hear|heard|learn|see|come across|discover|get to know)\b")
+
+
 def _fact_fits(f: dict[str, Any], key: str) -> bool:
     """Whether a box to type in asks for the fact ``key`` at all. A word of the question had been enough:
     the phone number went to "have you built iOS and Android (mobile) apps?", the employer to "what motivates
     you to choose this company?", the field of study to "have you led major incidents?"."""
     if key in _OWN_CONTACT and _SOMEBODY_ELSE.search(norm(question_text(f))):
         return False
+    if key in _LINK_FACTS and not f.get("options") and any(_TELL_IN_WORDS.match(s) for s, _ in _sentences(question_text(f))[:2]):
+        return False  # "Tell us about a system you built. ... Share a GitHub link if available": the link alone is no answer (ClanX, 2026-12-27)
     if key not in _BARE_FACTS or f.get("options") or (f.get("type") or "text") not in ("text", "textarea", "search", ""):
         return True
     n = norm(question_text(f))
@@ -2852,6 +2876,9 @@ def _asked_for(f: dict[str, Any], key: str | None, names: tuple[str, ...] = ()) 
     if key == "salary_currency" and not f.get("options") and _PAY.search(n) and _AMOUNT_WITH_CURRENCY.search(n) \
             and not _WHICH_CURRENCY.search(n):
         return "current_ctc" if pay_side(n) == "current" else "expected_ctc"
+    # "Where did you find this job? ... If someone referred you, mention their name": where, not who (ClanX, 2026-12-27).
+    if key in ("referrer_name", "referred", None) and _FOUND_JOB.match(n) and re.search(r"\b(job|role|position|opening|opportunity|vacancy|us)\b", n):
+        key = "how_heard"
     # "What is your CTC? Please mention variable pay also": the pay, not its variable part.
     first = _sentences(question_text(f))
     if len(first) > 1 and first[0][1] and (_WHAT_IS_SALARY.match(first[0][0]) or re.match(r"what is your (current|total|expected) (annual )?(ctc|salary|compensation|package)$", first[0][0])) \
