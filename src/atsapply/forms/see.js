@@ -82,6 +82,7 @@ function gather() {
     if (role(e) === 'listbox' && (near(up(e) || e, '[role=combobox]') || !drawn(e) || e.querySelectorAll('[role=option]').length < 2)) continue;
     if (e.matches(TICK) && (!drawn(e) || e.tabIndex < 0 && !(e.labels || []).length || e.tabIndex < 0 && e.type === 'checkbox') && [...(up(e) || e).children].filter(k => k !== e && (k.localName === 'button' || role(k) === 'button') && drawn(k)).length > 1) continue;  // only the memory of the buttons beside it
     if (e.matches(TYPABLE) && !drawn(e)) { let shut = false; for (let x = up(e), k = 0; x && k < 6 && !drawn(x) && !shut; x = up(x), k++) shut = !!x.id && every.some(o => (o.localName === 'button' || role(o) === 'button') && drawn(o) && (at(o, 'aria-controls') + ' ' + at(o, 'aria-owns')).split(' ').includes(x.id)); if (shut) continue; }  // the search line inside a closed list: the button that opens the list is the box
+    if (e.matches(TYPABLE) && !drawn(e) && !(e.labels || []).length && [...(up(e) || e).children].some(k => k !== e && (k.localName === 'button' || role(k) === 'button') && /^(listbox|true|menu)$/.test(at(k, 'aria-haspopup')) && drawn(k))) continue;  // only the memory of the list button beside it
     const several = o => /^(checkbox|radio|switch)$/.test(role(o)) && o.localName !== 'input' && (o.querySelectorAll('input[type=checkbox],input[type=radio]').length > 1 || !o.hasAttribute('aria-checked') && o.querySelector('input[type=checkbox],input[type=radio]')); if (several(e)) continue;  // a whole group dressed as one tick, or a dress that never says whether it is ticked: the real ones inside count
     const outer = A.find(o => o !== e && holds(o, e) && !several(o) && o.matches('[role=combobox],[role=spinbutton],[role=radio],[role=checkbox],[role=switch]')); if (outer && !away(outer)) continue;
     const f = face(e); if (!f) continue;
@@ -96,6 +97,7 @@ function gather() {
     if (/^(html|body|label|form|option|summary)$/.test(e.localName) || !drawn(e) || !usable(e) || inC(e) || e.querySelector('button,a[href]') && !/button/.test(e.localName)) continue;
     const t = flat(e.innerText), pop = /^(listbox|true|dialog|grid|tree)$/.test(at(e, 'aria-haspopup')), r = box(e);
     if (t.length > 120 || r.height > 120 || r.width < 20 || /^\W*(remove|delete|clear)\b/i.test(at(e, 'aria-label'))) continue;
+    { const h = near(e, 'header,[role=banner]'); if (h && !near(e, 'form') && !A.some(o => o !== e && holds(h, o) && drawn(o) && !/search/i.test(o.type + ' ' + at(o, 'placeholder') + ' ' + at(o, 'aria-label')) && o.localName !== 'button' && role(o) !== 'combobox')) continue; }  // the language and the account at the top of the site ask nothing
     if (lists.has(e) || pop && !ACT.test(t || at(e, 'aria-label')) || /[a-z-]/i.test(t) && EMPTY.test(t) && !ACT.test(t)) lists.add(e), C.push({el: e, face: e, type: 'drawn', pop});
   }
   C = C.filter(c => { if (c.type !== 'drawn' || !/\b(pick|choose|open|select|change|show)\b.{0,14}\b(date|calendar)|calendar|current (value|date)/i.test(at(c.el, 'aria-label') + ' ' + at(c.el, 'title'))) return true;  // opens the calendar of the line beside it

@@ -603,3 +603,23 @@ const draw = q => { z.innerHTML = `<div><label>${q} <input type=file></label></d
     f.page()
     assert page.evaluate("n") == 1
     f.close()
+
+
+MENU = """<!doctype html><style>.m{opacity:0;pointer-events:none;position:absolute;width:100%;left:0}.w{position:relative;width:300px}[role=listbox]{border:1px solid}</style>
+<a href="#x">Skip to main content</a><header><button aria-haspopup=listbox onclick="n++">English</button><button aria-haspopup=listbox onclick="n++">a@b.test</button></header>
+<main id=x><div><label for=s>State<abbr aria-hidden=true>*</abbr></label><div><div class=w><button id=s type=button aria-haspopup=listbox aria-label="State Select One Required" value="">Select One</button><input class=m type=text value=""></div></div></div></main>
+<script>window.n = 0; const all = ['Andaman and Nicobar Islands', 'Karnataka', 'Kerala'], mem = document.querySelector('.m');
+mem.onfocus = () => s.focus(); mem.oninput = () => take(0);
+const take = i => { s.textContent = all[i]; s.value = mem.value = 'c4f78be1a8f14da0ab49ce116234' + i; s.setAttribute('aria-label', 'State ' + all[i] + ' Required'); document.querySelector('ul')?.remove(); s.focus(); };
+s.onclick = () => { if (document.querySelector('ul')) return; const u = document.createElement('ul'); u.setAttribute('role', 'listbox'); all.forEach((t, i) => { const l = document.createElement('li'); l.setAttribute('role', 'option'); l.textContent = t; l.onclick = () => take(i); u.append(l); }); document.body.append(u); };
+s.onkeydown = e => { if (e.key.length === 1) take(all.findIndex(t => t[0].toLowerCase() === e.key.toLowerCase()) + 0 || 0); if (e.key === 'Escape') document.querySelector('ul')?.remove(); };</script>"""
+
+
+def test_a_button_with_an_unseen_box_behind_it_is_one_list(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content(MENU)
+    f = Form(page, lambda *a: "Karnataka")
+    f.page()
+    assert page.evaluate("s.textContent") == "Karnataka" and page.evaluate("n") == 0
+    assert [r["question"] for r in f.rows] == ["State"] and f.rows[0]["filled"]
+    f.close()
