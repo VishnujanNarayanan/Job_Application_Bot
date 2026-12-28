@@ -28,6 +28,7 @@ def bot(monkeypatch, tmp_path):
     monkeypatch.setattr(questions, "not_reusable", lambda q, answer: None)
     monkeypatch.setattr(facts, "load_facts", lambda: Facts(values={"country": "India"}, answers=[]))
     monkeypatch.setattr(learn, "record_submission", lambda *a, **k: None)
+    monkeypatch.setattr(learn, "load_learned", lambda *a: [])
     monkeypatch.setattr(questions, "_token", lambda: "t")
     monkeypatch.setattr(questions, "_chat", lambda: "42")
 
@@ -63,7 +64,7 @@ def test_the_job_goes_on_the_operator_is_asked_once_and_the_fact_answers_the_opp
     sent, drafted = bot
     drafted.update({FIRST: "No", SECOND: "Yes"})
     assert reader.handle([ask(FIRST)], JOB) == []
-    assert reader.job_answers(JOB["job_id"]) == [{"question": FIRST, "value": "No"}]
+    assert reader.job_answers(JOB["job_id"]) == [{"question": FIRST, "value": "No", "fact": "has_shipped_a_chess_engine"}]
     assert len(sent) == 1 and SAYS in sent[0] and "goes on" in sent[0]
     assert reader.handle([ask(SECOND)], OTHER) == [] and len(sent) == 1   # another wording, not asked again
     reply("Yes")
@@ -122,3 +123,26 @@ def test_a_jobs_own_answers_fill_only_the_boxes_nothing_else_answers(bot):
     got = json.loads(reader.fill_unknown(page, reply_, reader.job_answers("a"))["text"])["decisions"]
     assert got[0]["action"] == "fill" and got[0]["value"] == "No" and got[1]["action"] == "unknown"
     assert reader.job_answers("b") == []
+
+
+def test_one_application_never_says_two_things(bot):
+    sent, drafted = bot
+    drafted.update({FIRST: "No", SECOND: "No"})                           # the AI would contradict itself
+    assert reader.handle([ask(FIRST), ask(SECOND)], JOB) == []
+    assert [a["value"] for a in reader.job_answers(JOB["job_id"])] == ["No", "Yes"] and len(sent) == 1
+    assert reading.own_facts()["has_shipped_a_chess_engine"]["value"] is None   # taken for this job, not a fact
+
+
+def test_the_operators_word_replaces_what_the_ai_had_said(bot, monkeypatch):
+    bot[1][FIRST] = "No"
+    reader.handle([ask(FIRST)], JOB)
+    row = {"ask": FIRST, "type": "radio", "options": ["Yes", "No"]}
+    learned = [{**row, "id": "l1", "answer": "No", "by": "llm"}, {**row, "id": "l2", "answer": "Yes", "by": "llm"},
+               {**row, "id": "l3", "answer": "No", "by": None}]
+    dropped = []
+    monkeypatch.setattr(learn, "load_learned", lambda *a: learned)
+    monkeypatch.setattr(learn, "drop_rows", lambda ids: dropped.append(ids) or len(ids))
+    monkeypatch.setattr(reading, "kept_label", lambda q, o: reading.label_of(q, "radio", o))
+    reply("Yes")
+    assert reader.job_answers(JOB["job_id"]) == []                        # an application still open asks the fact again
+    assert dropped == [{"l1"}]                                            # never the operator's own

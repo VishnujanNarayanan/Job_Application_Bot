@@ -50,7 +50,13 @@ def job_answers(job_id: str) -> list[dict[str, Any]]:
     return (_load().get(job_id) or {}).get("answers") or []
 
 
-def keep_for_job(job_id: str, question: str, value: Any) -> None:
+def _save(state: dict[str, Any]) -> None:
+    tmp = JOB_ANSWERS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, JOB_ANSWERS)
+
+
+def keep_for_job(job_id: str, question: str, value: Any, fact: str | None = None) -> None:
     from src.autofill.reading import _locked
 
     with _locked(JOB_ANSWERS):
@@ -58,10 +64,51 @@ def keep_for_job(job_id: str, question: str, value: Any) -> None:
         state = {k: v for k, v in _load().items() if now - float(v.get("at") or 0) < KEEP_DAYS * 86400}
         row = state.setdefault(job_id, {"answers": []})
         row["at"] = now
-        row["answers"] = [a for a in row["answers"] if a["question"] != question] + [{"question": question, "value": value}]
-        tmp = JOB_ANSWERS.with_suffix(".tmp")
-        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, JOB_ANSWERS)
+        row["answers"] = [a for a in row["answers"] if a["question"] != question] \
+            + [{"question": question, "value": value, **({"fact": fact} if fact else {})}]
+        _save(state)
+
+
+def assume(job_id: str, fact: dict[str, Any], value: Any) -> None:
+    """What the AI's answer took to be so, for the rest of this application: its other wordings must not say otherwise."""
+    from src.autofill.reading import _locked
+
+    held = value if fact["kind"] != "yes" else _held(fact, value)
+    if held is None:
+        return
+    with _locked(JOB_ANSWERS):
+        state = _load()
+        row = state.setdefault(job_id, {"answers": []})
+        row["at"] = time.time()
+        row.setdefault("assumed", {}).setdefault(fact["name"], {"kind": fact["kind"], "says": fact["says"], "value": held})
+        _save(state)
+
+
+def _supersede(name: str) -> None:
+    """The operator has said it: what the AI had answered about it, for a job still open or for later forms, goes."""
+    from src.autofill import answering, learn, reading
+    from src.autofill.facts import load_facts
+    from src.autofill.matcher import norm
+
+    with reading._locked(JOB_ANSWERS):
+        state = _load()
+        for row in state.values():
+            row["answers"] = [a for a in row["answers"] if a.get("fact") != name]
+            (row.get("assumed") or {}).pop(name, None)
+        _save(state)
+    facts, wrong = load_facts(), set()
+    for r in learn.load_learned():
+        if r.get("by") != "llm":
+            continue
+        options = [str(o) for o in r.get("options") or []]
+        label = reading.kept_label(r.get("ask") or "", options)
+        if label is None or label.fact != name:
+            continue
+        got = answering.answer(label, {"ref": "q", "label": r["ask"], "type": r.get("type") or "text", "options": options}, facts)
+        if got.status == "answer" and norm(str(got.value)) != norm(str(r.get("answer"))):
+            wrong.add(r["id"])
+    if wrong:
+        log.info("ai_answers_superseded", fact=name, dropped=learn.drop_rows(wrong))
 
 
 def asked_as(question: str) -> str:
@@ -115,7 +162,7 @@ def fill_unknown(page_request: dict[str, Any], reply: dict[str, Any], answers: l
 # ---------------------------------------------------------------- one question
 
 def solve(q: dict[str, Any], job: dict[str, Any]) -> dict[str, Any] | None:
-    """{"answer", "source", "by": "fact"}; {"ask": {...}} for a fact the operator must give, asked already or not
+    """{"answer", "source", "by": "fact", "fact"}; {"ask": {...}} for a fact the operator must give, asked already or not
     (questions.ask joins it to the open question); None: not this module's. ``q`` as :func:`src.autoapply.drafts.draft` takes it."""
     from src.autoapply import drafts
     from src.autoapply.known_facts import _place
@@ -131,14 +178,16 @@ def solve(q: dict[str, Any], job: dict[str, Any]) -> dict[str, Any] | None:
         return None  # a list whose options weren't read: nothing to check an answer against
     try:
         label = reading.label_of(question, kind, options)
-        got = answering.answer(label, {"ref": "q", "label": question, "type": kind or ("radio" if options else "text"),
-                                       "options": options, "required": True}, load_facts(), {**job, "location": _place(q, job)})
+        assumed = (_load().get(job.get("job_id") or "") or {}).get("assumed") or {}
+        with reading.assuming(assumed):
+            got = answering.answer(label, {"ref": "q", "label": question, "type": kind or ("radio" if options else "text"),
+                                           "options": options, "required": True}, load_facts(), {**job, "location": _place(q, job)})
     except Exception as exc:  # noqa: BLE001 - no AI, or no label: as before
         log.warning("question_not_read", question=question[:120], error=str(exc)[:200])
         return None
     log.info("question_read", question=question[:120], fact=got.fact, status=got.status)
     if got.status == "answer":
-        return {"answer": got.value, "source": f"your saved fact: {got.fact}", "by": "fact"}
+        return {"answer": got.value, "source": f"your saved fact: {got.fact}", "by": "fact", "fact": got.fact}
     fact = None
     if got.status == "pending":
         own = reading.own_facts().get(got.fact) or {}
@@ -152,6 +201,16 @@ def solve(q: dict[str, Any], job: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def _held(fact: dict[str, Any], answer: Any) -> bool | None:
+    """Whether the fact is so, from an answer to the question it was asked with. None: it says neither."""
+    said = answer[0] if isinstance(answer, list) and len(answer) == 1 else answer
+    if isinstance(said, bool):
+        return said != bool(fact.get("opposite"))
+    word = re.match(r"\s*(yes|no)\b", str(said), re.I)
+    yes = True if said in fact.get("yes", ()) else False if said in fact.get("no", ()) else word.group(1).lower() == "yes" if word else None
+    return None if yes is None else yes != bool(fact.get("opposite"))
+
+
 def settle(q: dict[str, Any], answer: Any) -> bool:
     """The operator's reply to a question asked for a fact, saved as that fact. False: it says neither Yes nor No."""
     from src.autofill import reading
@@ -161,12 +220,11 @@ def settle(q: dict[str, Any], answer: Any) -> bool:
     if answer in (None, "", [], LEAVE_EMPTY):
         return False
     reading.add_fact(fact)
-    if fact["kind"] != "yes":
-        return reading.settle_fact(fact["name"], answer)
-    said = answer[0] if isinstance(answer, list) and len(answer) == 1 else answer
-    word = re.match(r"\s*(yes|no)\b", str(said), re.I)
-    yes = True if said in fact.get("yes", ()) else False if said in fact.get("no", ()) else word.group(1).lower() == "yes" if word else None
-    return False if yes is None else reading.settle_fact(fact["name"], yes != bool(fact.get("opposite")))
+    held = answer if fact["kind"] != "yes" else _held(fact, answer)
+    if held is None or not reading.settle_fact(fact["name"], held):
+        return False
+    _supersede(fact["name"])
+    return True
 
 
 def handle(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[dict[str, Any]]:
@@ -190,7 +248,9 @@ def handle(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[dict[str, An
             value = (made or {}).get("answer")
         goes_on = value not in (None, "", [])
         if goes_on:
-            keep_for_job(job["job_id"], question, value)
+            keep_for_job(job["job_id"], question, value, (got.get("ask") or {}).get("name") or got.get("fact"))
+            if got.get("ask"):
+                assume(job["job_id"], got["ask"], value)
         if got.get("ask"):  # always so when nothing answered it
             asked = {**a, "options": q["options"], "fact": got["ask"], "goes_on": goes_on, "answer": value}
             if goes_on:

@@ -16,6 +16,7 @@ import json
 import os
 import re
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Literal
 
@@ -145,11 +146,30 @@ class Labels(BaseModel):
 _NAMED = ("identity_card", "licence")
 
 
+#: Facts taken as so for one application, while the operator hasn't said (:func:`assuming`).
+_ASSUMED: ContextVar[dict[str, dict[str, Any]]] = ContextVar("assumed_facts", default={})
+
+
+@contextmanager
+def assuming(facts: dict[str, dict[str, Any]]):
+    """Within: these facts hold wherever the operator hasn't answered. One application says one thing: what its first
+    answer took to be so, its other wordings follow."""
+    token = _ASSUMED.set(facts)
+    try:
+        yield
+    finally:
+        _ASSUMED.reset(token)
+
+
 def own_facts() -> dict[str, dict[str, Any]]:
     try:
-        return yaml.safe_load(OWN.read_text(encoding="utf-8")) or {}
+        facts = yaml.safe_load(OWN.read_text(encoding="utf-8")) or {}
     except FileNotFoundError:
-        return {}
+        facts = {}
+    for name, row in _ASSUMED.get().items():
+        if (facts.get(name) or {}).get("value") is None:
+            facts[name] = row
+    return facts
 
 
 def catalog() -> dict[str, dict[str, str]]:

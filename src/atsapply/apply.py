@@ -2937,6 +2937,8 @@ def ai_answer(asks: list[dict], job: dict, url: str, log, practice: bool = False
                          "type": q["type"] or ("radio" if q["options"] else "text"), "source": "", "filled": None,
                          "asked": True, "by": "llm", "company_only": holds == "company"})
         _RUN_ANSWERS.append({"question": question, "value": answer, "essay": k == "essay"})
+        if read and read.get("ask"):
+            reader.assume(job["job_id"], read["ask"], answer)
         d["ai_answer"] = answer
         done.append(d)
         log.info("atsapply_ai_answered", job_id=job["job_id"], question=question[:120], answer=str(answer)[:80], holds=holds)
