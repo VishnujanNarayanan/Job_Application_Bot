@@ -21,7 +21,10 @@ def d(question, value, source, key=None, **more):
 @pytest.mark.parametrize("decision, box, may", [
     (d("Any relatives here?", "Yes", "learned:l1"), "text", False),       # the operator's own words for it
     (d("Any friends here?", "Yes", "learned:l2"), "text", True),          # the AI's once
-    (d("Any relatives working in a bank?", "Yes", "learned:l1"), "text", True),  # another wording
+    (d("Any relatives working here?", "Yes", "learned:l1"), "text", False),      # close to it
+    (d("Any relatives working here?", "Yes", "answers:relatives"), "text", True),
+    (d("Right to work?", "Yes", "fact:work_authorization", "work_authorization"), "checkbox_group", False),
+    (d("Right to work?", None, None, "work_authorization"), "checkbox_group", True),
     (d("I agree to the terms", "Yes", "fact:consent_box", "consent_box"), "checkbox", False),
     (d("From month", "06", "fact:profile"), "text", False),
     (d("Preferred location", "Pune", "fact:preferred_place", "preferred_place"), "text", False),

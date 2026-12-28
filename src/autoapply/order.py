@@ -1,6 +1,6 @@
 """Who answers a question first (#443, step 2; the operator's choice, 2026-12-28), on every page the bots fill:
 
-1. the operator's own answer to that very wording;
+1. the operator's own answer to that wording, or one they gave on a form to a wording close to it;
 2. the reading: the AI says which saved fact is asked for, code works the answer out;
 3. a rule's or another saved answer, unless it is about something else than the question asks. Then it is taken back, and
    the question goes the way of an unanswered one.
@@ -32,6 +32,8 @@ ALIKE = {"location": {"city", "state", "country", "lives_in", "address", "prefer
 #: Rules about the form itself, or that know more of it than the question's words: never read over.
 _RULES_KEEP = {"consent_box", "preferred_place", "current_job_start", "today_fact", "employed_here_followup", "phone_country_code",
                "address_line1", "address_line2", "resume"}
+#: Worked out from the citizenship and the job's country: a reading picked "European Union citizen" from such a list.
+_PERMITS = {"work_authorization", "sponsorship", "permit_fact", "permit_needed"}
 _NO_ANSWER = (None, "", [])
 
 
@@ -60,6 +62,8 @@ def may_change(d: dict[str, Any], f: dict[str, Any], own: set[tuple[str, str]]) 
     from src.autofill.matcher import bare_date_box, norm
 
     source, question = str(d.get("source") or ""), d.get("question") or f.get("label") or ""
+    if d.get("value") not in _NO_ANSWER and (d.get("key") in _PERMITS or source.startswith("learned:") and source in {s for s, _ in own}):
+        return False
     return bool(question.strip()) and d.get("action") in ("fill", "review", "unknown") and d.get("key") not in _RULES_KEEP \
         and source != "fact:profile" and not source.startswith(("rule:", "run:")) and (f.get("type") or "") not in ("file", "password", "date") \
         and not bare_date_box(question) and (source, norm(question)) not in own
