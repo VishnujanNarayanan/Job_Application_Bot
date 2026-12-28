@@ -1,0 +1,284 @@
+"""The answer to a question, worked out from its label (:mod:`src.autofill.reading`) and the saved facts (#443).
+
+No AI here: the same label and the same facts always give the same answer. The facts are read where they already
+stand (the profile, data/ats_answers.yaml, data/own_facts.yaml); values that need working out for a box (dates, pay,
+notice, option lists) go through the matcher's own code for that fact.
+
+:func:`answer` returns an :class:`Answered`:
+  answer    the value for the box;
+  no_fact   a real question no saved fact decides: the operator is asked, once;
+  pending   its fact was asked for already and has no answer yet: not asked again;
+  leave     not for this module (an essay, a consent, one job's own matter, a condition): handled as before."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+from src.autofill import reading
+from src.autofill.facts import Facts
+from src.autofill.reading import Label
+
+#: A Yes / No fact -> the saved answers that hold it, first one found; "!" where that answer says the opposite.
+_SAVED: dict[str, tuple[str, ...]] = {
+    "past_visa": ("past_visa",), "sanctioned_places": ("sanctioned_places",), "willing_to_relocate": ("willing_to_relocate",),
+    "hybrid_office": ("hybrid_office",), "remote_ok": ("quiet_workspace",), "shifts": ("shifts",), "travel": ("travel",),
+    "travel_abroad": ("travel_abroad",), "start_immediately": ("start_immediately",), "notice_buyout": ("notice_buyout",),
+    "currently_employed": ("currently_employed",), "degree_completed": ("degree_completed",), "still_studying": ("still_studying",),
+    "computer_science_degree": ("computer_science_degree",), "minimum_qualifications": ("minimum_qualifications",),
+    "employed_here": ("previously_employed_here",), "applied_here": ("previously_applied",), "referred": ("referred",),
+    "relatives": ("relatives",), "government": ("government_employee",), "outside_work": ("outside_work",),
+    "directorship": ("no_board_seat",), "non_compete": ("non_compete",), "bond": ("bond",),
+    "dismissed": ("dismissed_misconduct", "terminated"), "criminal_record": ("criminal_record",), "pending_case": ("court_cases",),
+    "regulator_action": ("regulator_investigation",), "bankruptcy": ("no_litigation",), "background_check": ("background_check",),
+    "disability": ("disability",), "medical_history": ("medical_history",), "accommodation": ("accommodation",),
+    "veteran": ("veteran", "armed_forces"), "other_offers": ("other_offers",), "salary_ok": ("salary_negotiable",),
+    "overseas_citizen": ("no_other_citizenship",), "details_match_id": ("details_match_id",), "future_jobs": ("keep_profile",),
+    "marketing_emails": ("recruiting_texts",),
+}
+_DOCUMENTS = {"pan": "has_pan", "aadhaar": "aadhaar_card", "aadhar": "aadhaar_card", "passport": "indian_passport"}
+#: A written fact -> the matcher's own key for it, which knows the box's units, dates and lists.
+_KEYS = {
+    "first_name": "first_name", "middle_name": "middle_name", "last_name": "last_name", "full_name": "full_name",
+    "preferred_name": "preferred_name", "title": "prefix", "email": "email", "phone": "phone", "address": "address_line1", "address_line2": "address_line2",
+    "phone_country_code": "phone_country_code", "city": "city",
+    "state": "state", "country": "country", "postal_code": "postal_code", "location": "location", "date_of_birth": "date_of_birth",
+    "age": "age", "nationality": "nationality_fact", "gender": "gender_fact", "linkedin": "linkedin", "github": "github",
+    "portfolio": "portfolio", "current_pay": "current_ctc", "expected_pay": "expected_ctc", "notice_days": "notice_period",
+    "start_date": "start_date", "years_total": "years_experience", "years_skill": "years_experience", "self_rating": "self_rating",
+    "current_company": "current_company", "current_title": "current_title", "degree": "degree", "field_of_study": "field_of_study",
+    "university": "university", "how_heard": "how_heard",
+}
+#: A written fact -> the saved answer that is it.
+_ANSWERS = {
+    "pronouns": "pronouns", "sexual_orientation": "sexual_orientation", "marital_status": "marital_status", "father_name": "father_name",
+    "blood_group": "blood_group", "other_account": "no_such_account", "current_variable_pay": "current_variable",
+    "last_working_day": "last_working_day", "reason_for_leaving": "reason_for_leaving", "work_mode": "work_mode",
+    "contact_method": "contact_method", "languages": "languages",
+}
+#: ... by what the question names: the first whose words stand in the label's subject.
+_BY_SUBJECT: dict[str, tuple[tuple[str, str], ...]] = {
+    "languages": ((r"english", "english"), (r"hindi", "hindi"), (r"malayalam", "malayalam")),
+    "marks": ((r"\b(12|12th|xii|twelfth|hsc|higher secondary|intermediate|puc?)\b", "twelfth"),
+              (r"\b(10|10th|x|tenth|ssc|sslc|matric\w*|secondary)\b", "tenth"), (r"\b(percent\w*)\b|%", "degree_percentage"),
+              (r"\b(c?gpa|grade point)\b", "cgpa")),
+    "place_of_birth": ((r"\b(country|nation)\b", "country_of_birth"), (r"\b(state|region|province)\b", "state_of_birth"),
+                       (r"\b(city|town|place)\b", "city_of_birth")),
+    "national_id_number": ((r"\bpan\b", "pan_number"), (r"\baadha?a?r\b|\bnational id", "aadhaar_number")),
+}
+_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
+
+
+@dataclass
+class Answered:
+    status: str  # answer | no_fact | pending | leave
+    value: Any = None
+    fact: str = ""
+
+
+def _saved(facts: Facts, name: str) -> dict[str, Any] | None:
+    """A saved answer the operator gave under this name. ``choose`` holds its other wordings."""
+    for a in facts.answers:
+        if a.get("key") == name and not a.get("company") and a.get("answer") not in (None, ""):
+            return a
+    v = facts.values.get(name)
+    return None if v in (None, "") else {"answer": v, "choose": [], "key": name}
+
+
+def _bool(entry: dict[str, Any] | None) -> bool | None:
+    """The Yes or No a saved answer begins with ("Yes, any shift")."""
+    for said in [entry["answer"], *(entry.get("choose") or [])] if entry else []:
+        if isinstance(said, bool):
+            return said
+        if m := re.match(r"\s*(yes|no)\b", str(said), re.I):
+            return m.group(1).lower() == "yes"
+    return None
+
+
+def _home(facts: Facts) -> str:
+    return str(facts.values.get("citizenship") or "").strip().lower()
+
+
+def _country(place: str) -> str | None:
+    from src.autofill.matcher import countries_in
+    from src.scraper.ats import in_india
+
+    found = countries_in(place)
+    if len(found) == 1:
+        return next(iter(found))
+    return "india" if not found and in_india(place) else None
+
+
+def _about_places(label: Label, facts: Facts, job: dict[str, Any]) -> bool | None:
+    """Citizenship, home, the right to work: true or not of the places named, else of the job's country."""
+    from src.autofill.matcher import _job_countries
+
+    home, there = _home(facts), _job_countries(job)
+    if not home:
+        return None
+    if label.places:
+        named = {_country(p) for p in label.places}
+        if None in named:
+            return None  # a place whose country isn't known is not guessed at
+    else:
+        named = there
+        if len(named) != 1:
+            return None
+    if label.fact == "lives_in" and not label.other_than and home not in named and there and there <= named:
+        # "Are you based in <the job's own place>?" abroad: a filter the operator relocates past, as the rules have it.
+        return None
+    if label.other_than:
+        if label.fact in ("citizenship", "permanent_resident"):
+            # Another one beside home, which the operator has said.
+            other = _bool(_saved(facts, "no_other_citizenship" if label.fact == "citizenship" else "permanent_resident_elsewhere"))
+            return other if home in named else True
+        value = home not in named
+    else:
+        # Any place at home counts as lived in: a filter, and the operator relocates (2026-12-03).
+        value = home in named
+    if label.fact == "sponsorship":
+        value = not value
+    return value
+
+
+def holds(label: Label, facts: Facts, job: dict[str, Any] | None = None, today: date | None = None) -> bool | None:
+    """Whether the label's Yes / No fact is true. None: not known."""
+    from src.autofill.matcher import _as_date, age_on
+
+    job, fact = job or {}, label.fact
+    own = reading.own_facts().get(fact)
+    if own is not None:
+        return own["value"] if isinstance(own.get("value"), bool) else None
+    if fact in ("citizenship", "lives_in", "permanent_resident", "work_right", "sponsorship"):
+        return _about_places(label, facts, job)
+    if fact == "adult":
+        born = _as_date(facts.values.get("date_of_birth"))
+        return None if born is None else age_on(born, today or date.today()) >= (label.number or 18)
+    if fact == "skill":
+        return True  # operator, 2026-12-25: "do you have experience with X?" is always Yes
+    if fact in ("identity_card", "licence"):
+        # The one named, looked up: "holds the named document" said Yes for any document at all.
+        words = re.findall(r"[a-z]+", label.subject.lower())
+        name = next((_DOCUMENTS[w] for w in words if w in _DOCUMENTS), None) if fact == "identity_card" else None
+        return _bool(_saved(facts, name)) if name else None
+    if fact == "backlogs_any":
+        got = re.fullmatch(r"\s*(\d+)\s*", str((_saved(facts, "backlogs") or {}).get("answer") or ""))
+        return int(got.group(1)) > 0 if got else None
+    if fact == "serving_notice":
+        said = str((_saved(facts, "last_working_day") or {}).get("answer") or "")
+        return False if re.match(r"\s*not serving", said, re.I) else None
+    if fact == "employed_here" and label.subject:
+        from src.autofill.matcher import norm
+
+        # A past employer named in the question, or applied to: the profile knows it.
+        named = norm(label.subject)
+        if any(named == norm(e["company"]) for e in facts.values.get("_employers") or []):
+            return True
+    return next((got for name in _SAVED.get(fact, ()) if (got := _bool(_saved(facts, name))) is not None), None)
+
+
+def truth(label: Label, facts: Facts, job: dict[str, Any] | None = None, today: date | None = None) -> bool | None:
+    """Whether the question's own answer is Yes. None: not known, so asked, never guessed."""
+    if label.asks != "yes_no" or not label.enough:
+        return None
+    if label.fact in ("years_skill", "years_total"):
+        value: bool | None = True  # "Do you have 5+ years of X?" is the same filter as "experience with X?"
+    elif label.fact == "notice_days" and label.number is not None and facts.values.get("notice_days") is not None:
+        value = int(facts.values["notice_days"]) <= label.number * _DAYS.get(label.unit.lower().rstrip("s"), 1)
+    elif reading.kind_of(label.fact) == "yes":
+        value = holds(label, facts, job, today)
+    else:
+        value = None
+    return None if value is None else value != label.opposite
+
+
+def _yes_no(label: Label, said: bool, f: dict[str, Any], facts: Facts) -> Any:
+    """Yes or No as this form writes it; None when none of its options is that."""
+    from src.autofill.matcher import Answer, _shape, norm
+
+    options = [str(o) for o in f.get("options") or []]
+    word = "Yes" if said else "No"
+    if options and word.lower() not in {norm(o) for o in options}:
+        at = label.yes_options if said else label.no_options
+        picks = [options[n - 1] for n in at if 0 < n <= len(options)]
+        if len(picks) == 1:
+            return picks if f.get("type") == "checkbox_group" else picks[0]
+        # Several ways to say it ("Yes, I hold a visa" / "Yes, a citizen"): the operator's own words choose, or nobody.
+        entry = next((e for n in _SAVED.get(label.fact, ()) if (e := _saved(facts, n)) and _bool(e) == (said != label.opposite)), None)
+        options = picks or options
+        choose = [c for c in (entry or {}).get("choose") or [] if norm(str(c)) not in ("yes", "no")]
+        if not choose or picks == [] and at:
+            return None
+        got: dict[str, Any] = {}
+        return got.get("value") if _shape(got, {**f, "options": options}, Answer(choose[0], choose), "fill", None, facts) else None
+    got = {}
+    return got.get("value") if _shape(got, f, Answer(word, [word]), "fill", None, facts) and got.get("action") == "fill" else None
+
+
+def _written(label: Label, f: dict[str, Any], facts: Facts, job: dict[str, Any], today: date | None) -> Any:
+    """A written fact in the shape of this box; None when it isn't saved or no option holds it."""
+    from src.autofill.matcher import Answer, _shape, _value_for
+
+    fact, key = label.fact, None
+    own = reading.own_facts().get(fact)
+    if own is not None:
+        value = own.get("value")
+    elif fact in _KEYS:
+        key = _KEYS[fact]
+        value, action = _value_for(key, f, facts, job, False, today)
+        if action != "fill":
+            return None
+        if value is None and (entry := _saved(facts, key)):
+            value = Answer(entry["answer"], entry.get("choose") or [])
+    else:
+        named = f"{label.subject} {f.get('label') or ''}".lower()
+        name = next((n for words, n in _BY_SUBJECT.get(fact, ()) if re.search(words, named)), _ANSWERS.get(fact))
+        entry = _saved(facts, name) if name else None
+        value = Answer(entry["answer"], entry.get("choose") or [], bool(entry.get("only_if_required"))) if entry else None
+    if value in (None, "", []):
+        return None
+    got: dict[str, Any] = {"question": f.get("label")}
+    return got.get("value") if _shape(got, f, value, "fill", key, facts) and got.get("action") == "fill" else None
+
+
+def _which_skills(f: dict[str, Any]) -> list[str] | None:
+    """"Which of these have you used?": the options the operator's own bullets name."""
+    from src.autoapply.drafts import _bullet_keys, _tools
+    from src.scorer.keywords import canonical_key
+
+    mine = frozenset().union(*_bullet_keys())
+    picks = [str(o) for o in f.get("options") or [] if any(canonical_key(t) in mine for t in [str(o), *_tools(str(o))])]
+    return picks or None
+
+
+def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, Any] | None = None,
+           today: date | None = None) -> Answered:
+    """``f``: the box, as the matcher takes it ({"label", "type", "options", "required"})."""
+    job = job or {}
+    if label is None:
+        return Answered("leave")
+    fact, kind = label.fact, reading.kind_of(label.fact)
+    if kind == "special" and fact != "other" or (fact == "other" and label.this_job_only) or label.condition:
+        return Answered("leave", fact=fact)
+    if kind == "yes" and label.asks != "yes_no":
+        # "Which ...?", "Give your employee ID": more than the fact says.
+        if fact == "skill" and label.enough and label.asks == "which" and f.get("type") in ("checkbox_group", "multiselect") and (picks := _which_skills(f)):
+            return Answered("answer", picks, fact)
+        return Answered("leave", fact=fact)
+    if fact == "other" or not label.enough:
+        return Answered("no_fact" if label.statement or fact != "other" else "leave", fact=fact)
+    own = reading.own_facts().get(fact)
+    if own is not None and own.get("value") is None:
+        return Answered("pending", fact=fact)
+    if label.asks == "yes_no":
+        said = truth(label, facts, job, today)
+        if said is None:
+            # A place or a job whose country isn't known is this form's matter, no missing fact.
+            return Answered("leave" if kind != "yes" or fact in ("citizenship", "lives_in", "permanent_resident", "work_right", "sponsorship")
+                            else "no_fact", fact=fact)
+        value = _yes_no(label, said, f, facts)
+    else:
+        value = _written(label, f, facts, job, today)
+    return Answered("leave", fact=fact) if value in (None, "", []) else Answered("answer", value, fact)
