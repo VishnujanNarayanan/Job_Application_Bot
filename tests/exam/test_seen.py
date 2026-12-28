@@ -1327,3 +1327,33 @@ def test_a_list_whose_frame_is_always_there(page, ties, frame, row, put):
     assert len(seen[0]) == 4, seen
     assert f.rows[0]["filled"] and page.evaluate("c.value") == "5,00,000 to 8,00,000 INR", f.rows
     f.close()
+
+
+@pytest.mark.parametrize("shape", ["label", "flat"])
+def test_an_add_button_whose_section_has_no_heading_of_its_own(page, shape):
+    """The boxes above it are the form's, no part of the job: they are still filled."""
+    from src.atsapply.forms.fill import Form
+    job = "<div class=e><p><label>Company name <input class=c></label></p><p><label>Job title <input class=t></label></p></div>"
+    part = {"label": lambda k, w: f"<div><label><b>{k} Details</b></label><div id={w}>{job if w == 'x' else ''}</div><div><a style='cursor:pointer' onclick='add({w})'>+ Add {k} Details</a></div></div>",
+            "flat": lambda k, w: f"<h3>{k} Details</h3><div id={w}>{job if w == 'x' else ''}</div><a style='cursor:pointer' onclick='add({w})'>+ Add {k} Details</a>"}[shape]
+    page.set_content("<!doctype html><h2>Apply for this job</h2><form onsubmit='return false'><p><label>First name * <input required id=n></label></p><p><label>Available to join (in days) <input id=d></label></p>"
+                     + part("Experience", "x") + part("Education", "y") + "<p><label>Anything else <input id=z></label></p></form><script>window.added = 0; const add = w => { added++; w.insertAdjacentHTML('beforeend', `" + job + "`); };</script>")
+    said = {"First name": "Asha", "Available to join (in days)": "15", "Company name": "Acme", "Job title": "Engineer", "Anything else": "No"}
+    f = Form(page, lambda q, *a: said.get(q), jobs={"work": 1})
+    f.page()
+    assert page.evaluate("[n.value, d.value, x.querySelector('.c').value, x.querySelector('.t').value, z.value, added]") == ["Asha", "15", "Acme", "Engineer", "No", 0], f.rows
+    assert [r["section"] for r in f.rows if r["question"] == "Company name"] == ["Work Experience 1"]
+    f.close()
+
+
+def test_a_file_whose_name_the_page_writes_into_a_box(page, tmp_path):
+    """The upload has gone through: its name stands in a line that nobody types in. It is not sent a second time."""
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "Asha_Rao_Resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content("""<!doctype html><form><div id=u><label for=f>Upload resume</label><input type=file id=f onchange="sent++; setTimeout(() => { u.style.display = 'none'; r.hidden = false; r.firstChild.value = f.files[0].name; }, 600)"></div><div id=r hidden><input name=fileName></div>
+<p><label>First name * <input required></label></p></form><script>window.sent = 0;</script>""")
+    f = Form(page, lambda q, *a: "Asha" if "First" in q else None, str(cv))
+    f.page()
+    assert [(r["kind"], r["filled"]) for r in f.rows if r["answer"]] == [("file", True), ("text", True)] and page.evaluate("sent") == 1, f.rows
+    f.close()
