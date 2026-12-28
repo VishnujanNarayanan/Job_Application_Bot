@@ -1,7 +1,7 @@
 """Label the real question wordings and compare the answers with today's rules (#443).
 
     python -m tools.question_compare --data <checkout with data/> collect
-    python -m tools.question_compare --data <...> label [--part tune|final] [--most N] [--pause S]
+    python -m tools.question_compare --data <...> label [--part tune|final] [--most N] [--per-minute N]
     python -m tools.question_compare --data <...> compare [--part tune|final]
 
 Everything read and written stays in <data>/data (gitignored): the wordings hold what forms asked, the results the
@@ -78,31 +78,36 @@ def collect(root: Path, out: Path) -> list[dict[str, Any]]:
     return got
 
 
-def label(rows: list[dict[str, Any]], size: int, pause: float, most: int) -> int:
+def label(rows: list[dict[str, Any]], size: int, per_minute: float, most: int) -> int:
+    """One batch after another, at ``per_minute`` AI calls: the free key allows 15 a minute, for the live bots too."""
     from src.autofill import reading
-    from src.llm.client import LLMBudgetError, LLMError
+    from src.llm import client
 
+    calls = 0
+    ask = client.complete
+
+    def counted(*args: Any, **kw: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        return ask(*args, **kw)
+
+    client.complete = counted
     todo = [w for w in rows if reading.kept_label(w["question"], w["options"]) is None][:most or None]
-    done = failed = 0
+    done, began = 0, time.monotonic()
     for i in range(0, len(todo), size):
         batch = [(w["question"], w["type"], w["options"]) for w in todo[i:i + size]]
-        at = time.monotonic()
         try:
-            labels = reading.check([q for q, *_ in batch], reading.read(batch))
-        except LLMBudgetError as exc:
+            reading.keep(batch, reading.read_well(batch))
+        except client.LLMBudgetError as exc:
             print(f"out of quota: {str(exc)[:160]}", flush=True)
             break
-        except LLMError as exc:
-            failed += 1
-            print(f"batch failed: {str(exc)[:160]}", flush=True)
-            if failed >= 3:
-                break
-            time.sleep(pause * 4)
+        except client.LLMError as exc:
+            print(f"batch failed, left for the next run: {str(exc)[:160]}", flush=True)
             continue
-        reading.keep(batch, labels)
-        done += sum(x is not None for x in labels)
-        print(f"{done}/{len(todo)} labelled, {time.monotonic() - at:.0f}s", flush=True)
-        time.sleep(pause)
+        done += len(batch)
+        print(f"{done}/{len(todo)} labelled, {calls} calls, {time.monotonic() - began:.0f}s", flush=True)
+        if i + size < len(todo):
+            time.sleep(max(0.0, calls * 60 / per_minute - (time.monotonic() - began)))
     return done
 
 
@@ -139,8 +144,8 @@ def main() -> None:
     ap.add_argument("--data", type=Path, default=Path(__file__).resolve().parents[1])
     ap.add_argument("--part", choices=("tune", "final"), default="tune")
     ap.add_argument("--most", type=int, default=0)
-    ap.add_argument("--size", type=int, default=25)
-    ap.add_argument("--pause", type=float, default=45)
+    ap.add_argument("--size", type=int, default=30)
+    ap.add_argument("--per-minute", type=float, default=8)
     a = ap.parse_args()
     from src.autofill import reading
 
@@ -152,7 +157,9 @@ def main() -> None:
     reading.KEPT, reading.OWN = out / "labels.json", out / "own_facts.yaml"
     rows = [w for w in json.loads((out / "wordings.json").read_text(encoding="utf-8")) if w["part"] == a.part]
     if a.what == "label":
-        label(rows, a.size, a.pause, a.most)
+        # Groq's free 100 requests a day are the live bots'.
+        reading.FREE = ["gemini-free"]
+        label(rows, a.size, a.per_minute, a.most)
         return
     got = compare(rows, a.data)
     (out / f"compare-{a.part}.json").write_text(json.dumps(got, ensure_ascii=False, indent=0, default=str), encoding="utf-8")

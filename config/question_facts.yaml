@@ -59,14 +59,23 @@
   identity_card: holds the named identity document (PAN, Aadhaar, home passport, driving licence)
   details_match_id: name and details match the identity document
   licence: holds the named professional licence or certification
+  contract_to_hire: accepts a contract or contract-to-hire job
+  in_person_round: can come to an interview in person
+  assessment_ok: agrees to take a test or assessment as part of the hiring process
+  lower_pay_ok: accepts the job's pay even when it is below the expected pay
+  political_donations: has made political donations
+  deferred_compensation: has deferred pay, unvested stock or a claw back with the present employer
+  provident_fund: has a provident fund (EPF, UAN) account
+  leave_encashment: will be paid out for unused leave
+  aadhaar_mobile_linked: has a mobile number linked to the Aadhaar
   future_jobs: wants to be considered for, or contacted about, other or future jobs, and to have their profile kept for that
   marketing_emails: wants marketing messages, newsletters, job alerts or texts, or to follow the company's page
 value:
-  first_name: first or given name
+  first_name: first or given name, also as written locally
   middle_name: middle name
-  last_name: last or family name
+  last_name: last or family name, also as written locally or the preferred one
   full_name: full name, also as a signature
-  preferred_name: preferred name
+  preferred_name: preferred first name, the name to be called by
   title: Mr, Ms ...
   email: email address
   phone: phone number
@@ -95,7 +104,10 @@ value:
   other_account: another site's account, address or username (X, Twitter, Telegram, Facebook ...)
   current_pay: current pay
   current_fixed_pay: the fixed part of the current pay
-  current_variable_pay: the variable part of the current pay, bonus or stock
+  current_variable_pay: the variable part of the current pay
+  last_bonus: the last bonus paid
+  stock_held: stock, RSUs or options held now
+  other_pay: other parts of the current pay (allowances, benefits)
   expected_pay: expected pay
   notice_days: notice period
   start_date: date available to start

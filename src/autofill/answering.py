@@ -36,7 +36,10 @@ _SAVED: dict[str, tuple[str, ...]] = {
     "disability": ("disability",), "medical_history": ("medical_history",), "accommodation": ("accommodation",),
     "veteran": ("veteran", "armed_forces"), "other_offers": ("other_offers",), "salary_ok": ("salary_negotiable",),
     "overseas_citizen": ("no_other_citizenship",), "details_match_id": ("details_match_id",), "future_jobs": ("keep_profile",),
-    "marketing_emails": ("recruiting_texts",),
+    "marketing_emails": ("marketing_emails", "recruiting_texts"), "contract_to_hire": ("contract_to_hire",),
+    "in_person_round": ("in_person_round",), "lower_pay_ok": ("lower_pay_ok",), "political_donations": ("political_donations",),
+    "deferred_compensation": ("deferred_compensation",), "provident_fund": ("epf_account",), "leave_encashment": ("leave_encashment",),
+    "aadhaar_mobile_linked": ("aadhaar_mobile_linked",),
 }
 _DOCUMENTS = {"pan": "has_pan", "aadhaar": "aadhaar_card", "aadhar": "aadhaar_card", "passport": "indian_passport"}
 #: A written fact -> the matcher's own key for it, which knows the box's units, dates and lists.
@@ -56,7 +59,8 @@ _ANSWERS = {
     "pronouns": "pronouns", "sexual_orientation": "sexual_orientation", "marital_status": "marital_status", "father_name": "father_name",
     "blood_group": "blood_group", "other_account": "no_such_account", "current_variable_pay": "current_variable",
     "last_working_day": "last_working_day", "reason_for_leaving": "reason_for_leaving", "work_mode": "work_mode",
-    "contact_method": "contact_method", "languages": "languages",
+    "contact_method": "contact_method", "languages": "languages", "last_bonus": "last_bonus", "stock_held": "stock_held",
+    "other_pay": "other_salary_components",
 }
 #: ... by what the question names: the first whose words stand in the label's subject.
 _BY_SUBJECT: dict[str, tuple[tuple[str, str], ...]] = {
@@ -181,16 +185,16 @@ def holds(label: Label, facts: Facts, job: dict[str, Any] | None = None, today: 
 
 def truth(label: Label, facts: Facts, job: dict[str, Any] | None = None, today: date | None = None) -> bool | None:
     """Whether the question's own answer is Yes. None: not known, so asked, never guessed."""
-    if label.asks != "yes_no" or not label.enough:
+    if reading.kind_of(label.fact) == "yes":
+        held = holds(label, facts, job, today)
+        return None if held is None else label.follows(held)
+    if label.fact in reading.YEARS:
+        return label.follows(True)  # "Do you have 5+ years of X?" is the same filter as "experience with X?"
+    if label.asks != "yes_no" or not label.gives:
         return None
-    if label.fact in ("years_skill", "years_total"):
-        value: bool | None = True  # "Do you have 5+ years of X?" is the same filter as "experience with X?"
-    elif label.fact == "notice_days" and label.number is not None and facts.values.get("notice_days") is not None:
+    value: bool | None = None
+    if label.fact == "notice_days" and label.number is not None and facts.values.get("notice_days") is not None:
         value = int(facts.values["notice_days"]) <= label.number * _DAYS.get(label.unit.lower().rstrip("s"), 1)
-    elif reading.kind_of(label.fact) == "yes":
-        value = holds(label, facts, job, today)
-    else:
-        value = None
     return None if value is None else value != label.opposite
 
 
@@ -227,6 +231,10 @@ def _written(label: Label, f: dict[str, Any], facts: Facts, job: dict[str, Any],
         value = own.get("value")
     elif fact in _KEYS:
         key = _KEYS[fact]
+        if fact == "address" and (line := re.search(r"\bline (\d)|\baddress (\d)\b", f"{f.get('label') or ''} {label.subject}", re.I)):
+            key = {"1": "address_line1", "2": "address_line2"}.get(line.group(1) or line.group(2), "")
+            if not key:
+                return None
         value, action = _value_for(key, f, facts, job, False, today)
         if action != "fill":
             return None
@@ -241,6 +249,12 @@ def _written(label: Label, f: dict[str, Any], facts: Facts, job: dict[str, Any],
         return None
     got: dict[str, Any] = {"question": f.get("label")}
     return got.get("value") if _shape(got, f, value, "fill", key, facts) and got.get("action") == "fill" else None
+
+
+def _said(f: dict[str, Any]) -> set[str]:
+    from src.autofill.matcher import norm
+
+    return {norm(str(o)) for o in f.get("options") or []}
 
 
 def _which_skills(f: dict[str, Any]) -> list[str] | None:
@@ -262,23 +276,36 @@ def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, 
     fact, kind = label.fact, reading.kind_of(label.fact)
     if kind == "special" and fact != "other" or (fact == "other" and label.this_job_only) or label.condition:
         return Answered("leave", fact=fact)
+    if fact == "start_immediately" and (label.asks != "yes_no" or f.get("options") and not {"yes", "no"} <= _said(f)):
+        # "How soon can you join us?": the notice period, in this box's own steps.
+        label = label.model_copy(update={"fact": "notice_days", "gives": True, "asks": "amount"})
+        fact, kind = "notice_days", "value"
     if kind == "yes" and label.asks != "yes_no":
         # "Which ...?", "Give your employee ID": more than the fact says.
-        if fact == "skill" and label.enough and label.asks == "which" and f.get("type") in ("checkbox_group", "multiselect") and (picks := _which_skills(f)):
+        if fact == "skill" and label.asks == "which" and f.get("type") in ("checkbox_group", "multiselect") and (picks := _which_skills(f)):
             return Answered("answer", picks, fact)
+        if not f.get("options") and truth(label, facts, job, today) is False:
+            return Answered("answer", "No", fact)  # "Any relatives here? Name them": there are none
         return Answered("leave", fact=fact)
     if fact == "other" or not label.enough:
-        return Answered("no_fact" if label.statement or fact != "other" else "leave", fact=fact)
+        # One the second look has also understood; else it is no question a fact answers (a heading, a stray box).
+        return Answered("no_fact" if fact == "other" and label.enough and label.statement else "leave", fact=fact)
     own = reading.own_facts().get(fact)
     if own is not None and own.get("value") is None:
         return Answered("pending", fact=fact)
+    if kind == "value" and label.asks == "yes_no" and label.gives and (not f.get("options") or not {"yes", "no"} & _said(f)) \
+            and not (fact == "notice_days" and label.number):
+        label = label.model_copy(update={"asks": "words"})  # "How did you hear about us?" is no Yes / No, whatever the reading said
     if label.asks == "yes_no":
         said = truth(label, facts, job, today)
         if said is None:
             # A place or a job whose country isn't known is this form's matter, no missing fact.
-            return Answered("leave" if kind != "yes" or fact in ("citizenship", "lives_in", "permanent_resident", "work_right", "sponsorship")
-                            else "no_fact", fact=fact)
+            by_place = fact in ("citizenship", "lives_in", "permanent_resident", "work_right", "sponsorship")
+            known = kind == "yes" and not by_place and holds(label, facts, job, today) is None
+            return Answered("no_fact" if known else "leave", fact=fact)
         value = _yes_no(label, said, f, facts)
+        if value is None and kind == "value":  # "Years of X?": 0-3 / 3+
+            value = _written(label, f, facts, job, today)
     else:
         value = _written(label, f, facts, job, today)
     return Answered("leave", fact=fact) if value in (None, "", []) else Answered("answer", value, fact)

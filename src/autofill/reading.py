@@ -31,6 +31,7 @@ FACTS = _ROOT / "config" / "question_facts.yaml"
 OWN = _ROOT / "data" / "own_facts.yaml"
 KEPT = _ROOT / "data" / "question_labels.json"
 FREE = ["groq", "gemini-free"]  # never the paid key
+YEARS = ("years_skill", "years_total")
 
 _SYSTEM = """You label questions from job application forms. You never answer them. Give one item for every numbered \
 question, with its number as n. Leave out every field that is empty or false.
@@ -64,7 +65,11 @@ Facts:
 class Label(BaseModel):
     n: int = 0
     fact: str = "other"
-    enough: bool = False  # set by check(), never by the reading
+    #: Set by check(), never by the reading: the question's honest answer when the fact is true, and when it isn't
+    #: ("yes", "no" or "cannot_tell"); for a written fact, whether it is what the question wants.
+    if_true: str = ""
+    if_false: str = ""
+    gives: bool = False
     asks: str = "yes_no"
     places: list[str] = Field(default_factory=list)
     other_than: bool = False
@@ -77,7 +82,17 @@ class Label(BaseModel):
     no_options: list[int] = Field(default_factory=list)
     statement: str = ""
     this_job_only: bool = False
-    looked: str = ""  # what the second look said, to read afterwards
+
+    def follows(self, held: bool) -> bool | None:
+        """The answer (Yes: True) to the question, the fact being ``held``; None unless the second look says so and
+        the reading agrees. Only this side counts: "willing to relocate" settles "Would you relocate to Pune?" when it
+        is true, whatever its opposite would leave open; "never convicted" leaves "ever bankrupt?" open."""
+        said = {"yes": True, "no": False}.get(self.if_true if held else self.if_false)
+        return said if said is not None and said == (held != self.opposite) else None
+
+    @property
+    def enough(self) -> bool:
+        return self.gives or self.follows(True) is not None or self.follows(False) is not None
 
 
 class _Read(BaseModel):
@@ -107,6 +122,10 @@ class _Read(BaseModel):
 
     def label(self) -> Label:
         given = {k: v for k, v in self.model_dump().items() if v not in (None, "")}
+        if given["asks"] not in ("yes_no", "which", "amount", "words"):
+            if given["asks"] == "section_box":  # the fact, written in the wrong place
+                given["fact"] = "section_box"
+            given["asks"] = "amount" if given["asks"] in ("number", "date") else "words"
         for k in ("places",):
             if isinstance(given.get(k), str):
                 given[k] = [p.strip() for p in given[k].split(",") if p.strip()]
@@ -121,6 +140,10 @@ class Labels(BaseModel):
 
 
 # ---------------------------------------------------------------- the facts there are
+
+#: Facts about the one thing the question names.
+_NAMED = ("identity_card", "licence")
+
 
 def own_facts() -> dict[str, dict[str, Any]]:
     try:
@@ -156,15 +179,21 @@ def _write(path: Path, text: str) -> None:
 
 
 def add_fact(label: Label) -> str | None:
-    """A new fact, without a value yet, from a label no listed fact fits; its name. In the list at once, so the next
-    wording of the same thing finds it and is not asked again."""
-    says = re.sub(r"\s+", " ", label.statement).strip(" .")
-    name = "_".join(re.findall(r"[a-z0-9]+", says.lower())[:7])
+    """The fact a question needs and nobody has answered, without a value yet; its name. A new one, from a label no
+    listed fact fits, is in the list at once, so the next wording of the same thing finds it and is not asked again.
+    A listed one keeps its name; one of a kind ("holds the named document") is that document's own."""
+    listed = {name: says for facts in catalog().values() for name, says in facts.items()}
+    if label.fact != "other" and not (label.fact in _NAMED and label.subject):
+        name, says = label.fact, listed[label.fact]
+    else:
+        says = label.statement if label.fact == "other" else f"holds this {label.fact.replace('_', ' ')}: {label.subject}"
+        says = re.sub(r"\s+", " ", says).strip(" .")
+        name = "_".join(re.findall(r"[a-z0-9]+", says.lower())[:7])
     if not name:
         return None
     with _locked(OWN):
         facts = own_facts()
-        if name not in facts and kind_of(name) is None:
+        if name not in facts:
             facts[name] = {"kind": "yes" if label.asks == "yes_no" else "value", "says": says, "value": None}
             _write(OWN, yaml.safe_dump(facts, sort_keys=False, allow_unicode=True))
             log.info("own_fact_added", fact=name)
@@ -185,25 +214,27 @@ def settle_fact(name: str, value: Any) -> bool:
 
 # ---------------------------------------------------------------- reading
 
-def _ask(rows: list[tuple[str, str, list[str]]]) -> str:
+def _ask(rows: list[tuple[str, str, list[str]]], avoid: list[str] | None = None) -> str:
     out = []
     for i, (question, box, options) in enumerate(rows, 1):
         said = " / ".join(f"({n}) {str(o)[:120]}" for n, o in enumerate(options[:15], 1))
         text = re.sub(r"\s+", " ", question)[:900]
-        out.append(f"{i}. {text} [{box or 'text'}{': ' + said if said else ''}]")
+        out.append(f"{i}. {text} [{box or 'text'}{': ' + said if said else ''}]"
+                   + (f" (its fact is not {avoid[i - 1]})" if avoid else ""))
     return "\n".join(out)
 
 
-def read(rows: list[tuple[str, str, list[str]]]) -> list[Label | None]:
-    """A label for each (question, kind of box, options); None where the AI gave none."""
+def read(rows: list[tuple[str, str, list[str]]], avoid: list[str] | None = None) -> list[Label | None]:
+    """A label for each (question, kind of box, options); None where the AI gave none. ``avoid``: for each, the fact
+    already found not to decide it."""
     from src.llm.client import complete, only_providers
 
     listed = catalog()
     names = "\n".join(f"- {name}: {says}" for facts in listed.values() for name, says in facts.items())
     known = {name for facts in listed.values() for name in facts}
     with only_providers(FREE):
-        got = {x.n: x.label() for x in complete(Labels, _ask(rows), system=_SYSTEM + names).items}
-    return [x.model_copy(update={"fact": x.fact if x.fact in known else "other", "enough": False}) if (x := got.get(i)) else None
+        got = {x.n: x.label() for x in complete(Labels, _ask(rows, avoid), system=_SYSTEM + names).items}
+    return [x.model_copy(update={"fact": x.fact if x.fact in known else "other"}) if (x := got.get(i)) else None
             for i in range(1, len(rows) + 1)]
 
 
@@ -211,9 +242,11 @@ _CHECK = """Each item has a statement about a job applicant and a question from 
 applicant. For each item, with its number as n:
 if_true: suppose you know for certain the statement IS true. The honest answer to the question: yes, no, or cannot_tell.
 if_false: suppose you know for certain the statement is NOT true, its exact opposite holds ("is NOT a citizen of India", \
-"does NOT need a visa"). The honest answer to the question: yes, no, or cannot_tell. This is a known fact, not missing information.
+"does NOT need a visa", "is NOT willing to relocate"). The honest answer to the question: yes, no, or cannot_tell. This is a known fact, not missing information.
 Say cannot_tell whenever the statement is about a different matter, even a close one: someone never convicted of a crime \
-may still have been bankrupt; someone who may work in a country may never have held a visa."""
+may still have been bankrupt; someone who may work in a country may never have held a visa.
+A company the question names is the company applied to, and a place it names is where the job is, unless it says otherwise. A narrower \
+question follows from a broader statement that is NOT true: with no relative there at all, there is no brother there either."""
 
 _CHECK_VALUE = """Each item has one piece of information about a job applicant and a question from a form. For each item, with its \
 number as n: gives is yes when that piece of information, once known, is itself the complete and direct answer to the question, a change of \
@@ -243,10 +276,17 @@ class ValueChecks(BaseModel):
 def statement(label: Label) -> str:
     """The label's fact as a full statement, with the places and the subject the question names."""
     facts = catalog()
+    if label.fact == "other":
+        return f"The applicant {label.statement}" if label.asks == "yes_no" else label.statement
+    if label.fact in YEARS and label.asks == "yes_no":
+        return f"The applicant has {f'{label.number:g} {label.unit} or more' if label.number else 'years'} of experience " \
+               + (f"with {label.subject}" if label.subject else "with the work the question names")
     says = "The applicant " + facts["yes"][label.fact] if label.fact in facts["yes"] else facts["value"][label.fact]
     if label.subject:  # the thing itself in the sentence, as far as the fact has a place for it
         says, had = re.sub(r"\bthe named [a-z]+(,[^()]*? or [a-z ]+| or [a-z ]+)?$", label.subject, says), says
         if says != had:
+            if label.fact == "skill" and label.number is not None:
+                return f"{says}, for {label.number:g} {label.unit or 'years'} or more"
             label = label.model_copy(update={"subject": ""})
     if label.places:
         says += f" [the place: {'anywhere other than ' if label.other_than else ''}{' or '.join(label.places)}]"
@@ -261,10 +301,10 @@ def check(questions: list[str], labels: list[Label | None]) -> list[Label | None
     from src.llm.client import complete, only_providers
 
     listed = catalog()
-    out = [x and x.model_copy(update={"enough": False}) for x in labels]
-    yes = [i for i, x in enumerate(labels) if x and x.fact in listed["yes"] and x.asks == "yes_no"]
-    # A thing the fact is only the name of ("Which tools have you used?") is no Yes / No: checked as a value.
-    value = [i for i, x in enumerate(labels) if x and i not in yes and (x.fact in listed["yes"] or x.fact in listed["value"])]
+    out = list(labels)
+    yes = [i for i, x in enumerate(labels) if x and (x.fact in listed["yes"] or x.asks == "yes_no" and (
+        x.fact in YEARS or x.fact == "other" and x.statement))]
+    value = [i for i, x in enumerate(labels) if x and i not in yes and (x.fact in listed["value"] or x.fact == "other" and x.statement)]
 
     def asked(at: list[int]) -> str:
         return "\n".join(f"{n}. {'STATEMENT' if at is yes else 'INFORMATION'}: {statement(labels[i])}\n   QUESTION: "
@@ -274,14 +314,36 @@ def check(questions: list[str], labels: list[Label | None]) -> list[Label | None
         if yes:
             said = {x.n: x for x in complete(Checks, asked(yes), system=_CHECK).items}
             for n, i in enumerate(yes, 1):
-                got = said.get(n)
-                fits = got and {got.if_true, got.if_false} == {"yes", "no"} and (got.if_true == "no") == labels[i].opposite
-                out[i] = labels[i].model_copy(update={"enough": bool(fits), "looked": f"{got.if_true}/{got.if_false}" if got else ""})
+                if got := said.get(n):
+                    out[i] = labels[i].model_copy(update={"if_true": got.if_true, "if_false": got.if_false})
         if value:
             gives = {x.n: x.gives for x in complete(ValueChecks, asked(value), system=_CHECK_VALUE).items}
             for n, i in enumerate(value, 1):
-                out[i] = labels[i].model_copy(update={"enough": gives.get(n) == "yes"})
+                out[i] = labels[i].model_copy(update={"gives": gives.get(n) == "yes"})
     return out
+
+
+def decided(label: Label | None) -> bool:
+    """Nothing more to ask the AI: its fact was confirmed, or it is no question about a fact."""
+    return label is not None and (label.enough or kind_of(label.fact) == "special" and not (label.fact == "other" and label.statement))
+
+
+def read_well(rows: list[tuple[str, str, list[str]]]) -> list[Label | None]:
+    """Read and looked at twice. A fact the second look refused is looked at once more, and refused again, the question
+    is read anew without it: another fact, or the statement of a new one."""
+    questions = [q for q, *_ in rows]
+    labels = check(questions, read(rows))
+    for anew in (False, True):
+        at = [i for i, x in enumerate(labels) if not decided(x)]
+        if not at:
+            break
+        some = [rows[i] for i in at]
+        had = [labels[i] for i in at]
+        got = read(some, [x.fact if x else "other" for x in had]) if anew else had
+        for i, x in zip(at, check([questions[i] for i in at], got), strict=True):
+            if x is not None and (x.enough or anew and x.fact == "other"):
+                labels[i] = x
+    return labels
 
 
 # ---------------------------------------------------------------- the labels kept
@@ -322,7 +384,7 @@ def kept_label(question: str, options: list[str]) -> Label | None:
     if row is None:
         return None
     label = Label(**row["label"])
-    if not label.enough and (label.fact == "other" or kind_of(label.fact) != "special") and row.get("facts", 0) < sum(len(v) for v in catalog().values()):
+    if (label.fact == "other" or not label.enough and kind_of(label.fact) != "special") and row.get("facts", 0) < sum(len(v) for v in catalog().values()):
         return None
     here = [norm(str(o)) for o in options]
     then = [norm(o) for o in row.get("options") or []]
@@ -339,6 +401,6 @@ def label_of(question: str, box: str = "", options: list[str] | None = None) -> 
     if (had := kept_label(question, options)) is not None:
         return had
     row = (question, box, options)
-    labels = check([question], read([row]))
+    labels = read_well([row])
     keep([row], labels)
     return labels[0]

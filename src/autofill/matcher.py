@@ -170,7 +170,8 @@ _AUTOCOMPLETE = {
 # Choosing an option
 # ---------------------------------------------------------------------------
 
-_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:-|to|–)\s*(\d+(?:\.\d+)?)")
+# The unit may stand after both numbers: "15 Days - 30 days" was no range, and a 15-day notice took "Immediate".
+_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:(?:days?|weeks?|months?|years?|yrs?)\s*)?(?:-|to|–)\s*(\d+(?:\.\d+)?)")
 _PLUS = re.compile(r"(\d+(?:\.\d+)?)\s*\+|(?:more than|over|above|at least|greater than)\s*(\d+(?:\.\d+)?)")
 _UNDER = re.compile(r"(?:less than|under|below|up to|fewer than)\s*(\d+(?:\.\d+)?)")
 

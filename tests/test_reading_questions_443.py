@@ -31,7 +31,10 @@ def saved(**answers) -> Facts:
 
 def ans(fact, facts=None, options=YN, box="radio", job=JOB, question="q", **label):
     f = {"ref": "q", "label": question, "type": box, "options": options, "required": True}
-    return answering.answer(Label(fact=fact, enough=label.pop("enough", True), **label), f, facts or saved(), job, TODAY)
+    if label.pop("enough", True):
+        no = label.get("opposite", False)
+        label = {"if_true": "no" if no else "yes", "if_false": "yes" if no else "no", "gives": True, **label}
+    return answering.answer(Label(fact=fact, **label), f, facts or saved(), job, TODAY)
 
 
 @pytest.mark.parametrize("label, want", [
@@ -80,8 +83,9 @@ def test_the_options_that_say_yes_and_no():
 def test_no_fact_is_asked_and_never_guessed():
     assert ans("disability").status == "no_fact"
     assert ans("other", statement="owns a boat").status == "no_fact"
+    assert ans("other", statement="has a month", enough=False).status == "leave"
     assert ans("other").status == "leave"
-    assert ans("citizenship", places=["India"], enough=False).status == "no_fact"
+    assert ans("citizenship", places=["India"], enough=False).status == "leave"
     assert ans("identity_card", saved(has_pan="Yes"), subject="voter card").status == "no_fact"
     assert ans("identity_card", saved(has_pan="Yes"), subject="PAN card").value == "Yes"
 
@@ -98,6 +102,12 @@ def test_written_facts_take_the_boxes_shape():
     marks = saved(cgpa="8.1", twelfth="70%")
     assert ans("marks", marks, options=[], box="text", asks="amount", subject="12th", question="12th marks").value == "70%"
     assert ans("marks", marks, options=[], box="text", asks="amount", subject="CGPA", question="CGPA").value == "8.1"
+
+
+def test_how_soon_is_the_notice_period_whatever_the_reading_took_it_for():
+    steps = ["Immediate", "15 Days - 30 days", "30 Days - 45 days"]
+    assert ans("start_immediately", saved(start_immediately="Yes"), options=steps, yes_options=[1], no_options=[2, 3]).value == steps[1]
+    assert ans("start_immediately", saved(start_immediately="Yes")).value == "Yes"
 
 
 def fake(monkeypatch, read=(), checks=(), gives=()):
@@ -125,18 +135,31 @@ def test_read_once_checked_and_kept(monkeypatch):
     assert all(allowed == {"groq", "gemini-free"} for *_, allowed in calls)   # never the paid key
 
 
-@pytest.mark.parametrize("said, opposite, enough", [
-    (("yes", "no"), False, True), (("no", "yes"), True, True), (("no", "yes"), False, False),
-    (("yes", "cannot_tell"), False, False), (("cannot_tell", "cannot_tell"), False, False)])
-def test_the_second_look_decides(monkeypatch, said, opposite, enough):
+@pytest.mark.parametrize("said, opposite, true, false", [
+    (("yes", "no"), False, True, False), (("no", "yes"), True, False, True), (("no", "yes"), False, None, None),
+    (("yes", "cannot_tell"), False, True, None), (("cannot_tell", "no"), False, None, False), (("cannot_tell", "cannot_tell"), False, None, None)])
+def test_the_second_look_decides_by_the_side_that_holds(monkeypatch, said, opposite, true, false):
     fake(monkeypatch, checks=[said])
-    assert reading.check(["q"], [Label(fact="bankruptcy", opposite=opposite)])[0].enough is enough
+    got = reading.check(["q"], [Label(fact="bankruptcy", opposite=opposite)])[0]
+    assert (got.follows(True), got.follows(False)) == (true, false)
+
+
+def test_only_the_side_that_holds_answers():
+    facts = saved(criminal_record="No", willing_to_relocate="Yes")
+    assert ans("criminal_record", facts, if_true="yes", if_false="cannot_tell").status == "leave"
+    assert ans("willing_to_relocate", facts, if_true="yes", if_false="cannot_tell").value == "Yes"
+
+
+def test_a_no_answers_a_request_for_the_details_and_a_yes_does_not():
+    box = dict(options=[], box="text", asks="words")
+    assert ans("relatives", saved(relatives="No"), **box).value == "No"
+    assert ans("relatives", saved(relatives="Yes"), **box).status == "leave"
 
 
 def test_written_facts_are_looked_at_twice_too(monkeypatch):
     calls = fake(monkeypatch, gives=["no", "yes"])
     got = reading.check(["Manager's name", "Your name"], [Label(fact="full_name", asks="words")] * 2)
-    assert [x.enough for x in got] == [False, True] and calls[0][0] is ValueChecks
+    assert [x.gives for x in got] == [False, True] and calls[0][0] is ValueChecks
 
 
 def test_options_in_another_order_keep_their_meaning(monkeypatch):
@@ -146,7 +169,7 @@ def test_options_in_another_order_keep_their_meaning(monkeypatch):
 
 
 def test_a_new_fact_is_asked_once_and_answers_other_wordings(monkeypatch):
-    calls = fake(monkeypatch, [{"fact": "other", "statement": "owns a two-wheeler"}])
+    calls = fake(monkeypatch, [{"fact": "other", "statement": "owns a two-wheeler"}], [("yes", "no")])
     q1, q2 = "Do you own a two-wheeler?", "Are you without a motorbike of your own?"
     label = reading.label_of(q1, "radio", YN)
     f = {"ref": "q", "type": "radio", "options": YN}
@@ -159,7 +182,25 @@ def test_a_new_fact_is_asked_once_and_answers_other_wordings(monkeypatch):
     assert answering.answer(other, {**f, "label": q2}, saved(), JOB).status == "pending"
     assert reading.settle_fact(name, True)
     assert answering.answer(other, {**f, "label": q2}, saved(), JOB).value == "No"
-    assert len(calls) == 1
+    assert len(calls) == 2
+
+
+def test_a_listed_fact_never_answered_is_asked_once():
+    label = Label(fact="disability", if_true="yes", if_false="no")
+    assert reading.add_fact(label) == "disability"
+    assert ans("disability").status == "pending"
+    reading.settle_fact("disability", False)
+    assert ans("disability").value == "No"
+    card = reading.add_fact(Label(fact="identity_card", subject="voter card"))
+    assert card != "identity_card" and "voter card" in reading.catalog()["yes"][card]
+
+
+def test_a_refused_fact_is_read_anew_without_it(monkeypatch):
+    calls = fake(monkeypatch, [{"fact": "criminal_record"}], [("cannot_tell", "cannot_tell")])
+    label = reading.label_of("Have you been bankrupt?", "radio", YN)
+    assert not label.enough
+    assert [m is Labels for m, *_ in calls] == [True, False, False, True, False]
+    assert "its fact is not criminal_record" in calls[3][1]
 
 
 def test_every_fact_named_in_the_code_is_in_the_list():
