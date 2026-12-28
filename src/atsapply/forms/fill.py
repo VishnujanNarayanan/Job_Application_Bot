@@ -390,8 +390,6 @@ class Form:
             secret = self.gate()
             if not self.is_door() and not (making and not sent and any(re.search(r"e-?mail|user", b["question"] + " " + b["input"], re.I) for b in self.p.boxes())):
                 self.made = making and bool(sent)
-                if making and not sent and not self.p.boxes():
-                    return "sign-in"  # nothing was asked and nothing sent: no account came of it
                 return "in"
             if making and sent and EXISTS.search(said) and not turned and self.to_sign_in():  # it knows the address: signed in there, once
                 known, making, first, turned = True, False, None, True

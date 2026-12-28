@@ -349,14 +349,18 @@ class Hand:
         name = want if any(norm(x) == norm(want) for x in self.below) else self.below[0] if len(self.below) == 1 else None
         if name is None:
             raise No("deeper")
+        pressed = False
         for go in range(3):
             got = self.popup(b)
             if not got["open"]:
+                if pressed and self.taken(b, name, was, False):  # the list went with the click: the pick may show a while later
+                    return
                 break
             _, hit = self.all_options(b, got, name)
             self.p.nap(150 + 350 * go)  # a long list draws its options anew where it was scrolled to
             hit = choose(self.popup(b).get("items", []), name, self.home) or hit
             if hit and self.p.click(b["frame"], hit["id"]):
+                pressed = True
                 self.p.nap(90)
                 self.p.quiet(1500)
                 if self.held_now(b, name) or go == 2:
@@ -786,7 +790,10 @@ class Hand:
             elif piece["type"] == "drawn":
                 self.pick({**b, "id": piece["id"], "face": piece["id"], "how": "drawn", "kind": "list", "key": b["key"]}, say[k][0].capitalize())
             else:
-                self.p.click(f, piece["id"])
+                self.p.click(f, piece.get("face") or piece["id"])
+                self.p.nap(60)
+                if not self.p.js(f, "(S, i) => S.el(i) === S.active()", piece["id"]):
+                    self.p.focus(f, piece["id"])
                 self.p.page.keyboard.type({"year": str(y), "month": f"{m:02d}", "day": f"{d or 1:02d}"}[k], delay=30)
             self.p.nap(60)
         self.p.key("Tab")

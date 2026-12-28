@@ -1038,3 +1038,38 @@ window.picks = 0; const go = () => { document.querySelector('ul')?.remove(); con
         f.page()
         assert [(r["question"], r["filled"]) for r in f.rows] == [("Country of citizenship", True)] and page.evaluate("picks") == 1, f.rows
         f.close()
+
+
+def test_a_date_whose_boxes_have_no_size(page):
+    """The month and the year are lines of no size at all; what a person sees are the letters drawn for them."""
+    from src.atsapply.forms.fill import Form
+    piece = lambda k, n, w: f"""<div style="display:inline-block;width:{w}px" onclick="{k}.focus()"><div aria-hidden=true id={k}s>{n}</div><input role=spinbutton aria-label={'Month' if k == 'm' else 'Year'} aria-valuetext={n} aria-required=true id={k} tabindex={0 if k == 'm' else -1} style="position:absolute;width:0;height:0;border:0;padding:0" oninput="{k}s.textContent = value"></div>"""
+    page.set_content("<!doctype html><p><label>Job Title * <input required></label></p><fieldset><legend>From*</legend><div role=group style='width:110px'>" + piece("m", "MM", 24) + "/" + piece("y", "YYYY", 38) + "</div></fieldset><p><label>Role <input></label></p>")
+    f = Form(page, lambda q, *a: "2026-06" if q == "From" else "Engineer")
+    f.page()
+    assert [(r["question"], r["kind"], r["required"], r["filled"]) for r in f.rows][1] == ("From", "date", True, True) and page.evaluate("[m.value, y.value]") == ["06", "2026"], f.rows
+    f.close()
+
+
+def test_the_button_that_deletes_a_file_is_no_box(page):
+    from src.atsapply.forms.page import Page
+    page.set_content("<!doctype html>" + FORM3 + "<div><h4>Resume/CV</h4><div><button type=button>Select files</button><input type=file style='display:none'></div><div><span>Asha_Resume.pdf</span><button type=button aria-label='Delete Asha_Resume.pdf'>x</button></div></div>")
+    p = Page(page)
+    assert len([b for b in p.boxes() if b["kind"] == "file"]) == 1, p.boxes()
+    p.close()
+
+
+def test_a_pick_in_a_group_that_shows_after_the_list_has_shut(page):
+    """The list goes away with the click; the pick stands beside the line only a second later."""
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><div id=w><label for=q>How did you hear about us? *</label><div><input id=q role=combobox aria-haspopup=listbox aria-expanded=false required placeholder=Search autocomplete=off style="width:240px"><ul id=got role=listbox aria-label="items selected"></ul></div></div><p><label>Name <input></label></p><script>
+window.picks = 0; const G = {'Job Board': ['Indeed', 'Naukri'], 'Company Site': ['Corporate Website']};
+const shut = () => { document.getElementById('pop')?.remove(); q.setAttribute('aria-expanded', 'false'); };
+const list = names => { shut(); q.setAttribute('aria-expanded', 'true'); const u = document.createElement('ul'); u.id = 'pop'; u.setAttribute('role', 'listbox'); u.style.cssText = 'position:absolute;top:70px;left:8px;width:240px;background:#fff;margin:0'; for (const n of names) { const x = document.createElement('li'); x.setAttribute('role', 'option'); x.textContent = n; x.onclick = () => { if (G[n]) return setTimeout(() => list(G[n]), 80); shut(); setTimeout(() => { picks++; got.innerHTML = `<li role=option aria-selected=true>${n}</li>`; }, 1000); }; u.append(x); } document.body.append(u); };
+q.onclick = () => list(Object.keys(G)); q.onkeydown = e => { if (e.key === 'Escape') shut(); };</script>""")
+    f = Form(page, lambda q, t, o, *a: None if "hear" not in q else "Corporate Website" if "Corporate Website" in o else "Company Site")
+    f.page()
+    page.wait_for_timeout(1200)
+    row = f.rows[0]
+    assert (row["filled"], page.evaluate("got.innerText"), page.evaluate("picks")) == (True, "Corporate Website", 1), row
+    f.close()

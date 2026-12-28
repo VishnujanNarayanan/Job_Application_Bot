@@ -55,7 +55,7 @@ function face(e) { // what a person sees and presses
       const w = find(e, at(e, 'aria-labelledby')).find(x => holds(p, x) && drawn(x)); if (w) return w; } }
   for (let x = up(e), k = 0; x && k < 6 && x !== document.body; x = up(x), k++) {
     if (A.some(o => o !== e && o.checkVisibility() && !holds(e, o) && !holds(o, e) && holds(x, o) && !(tick && o.matches('[aria-hidden=true]')))) return null;
-    const q = box(x); if (drawn(x) && (tick ? q.width > 8 : q.width > 40) && q.height > 8) return tick && x.querySelector('nav,[role=navigation]') ? null : x;  // the switch of a menu asks nothing
+    const q = box(x); if (drawn(x) && (tick || e.matches('input[role=spinbutton]') ? q.width > 8 : q.width > 40) && q.height > 8) return tick && x.querySelector('nav,[role=navigation]') ? null : x;  // the switch of a menu asks nothing
   }
   return null;
 }
@@ -105,7 +105,7 @@ function gather() {
   if (C.filter(c => c.type !== 'drawn').length > 2) for (const e of every) {  // inside a form: a button that brings its file box only when it is pressed
     if (!(e.localName === 'button' || role(e) === 'button') || !drawn(e) || !usable(e) || C.some(c => holds(c.el, e) || holds(e, c.el))) continue;
     const t = told(e), has = /\.(pdf|docx?|rtf|txt|odt)\b/i.test(t); if (t.length > 160 || /linked ?in|dropbox|google drive|one ?drive/i.test(t) || !(has ? /\b(edit|replace|change|update|delete|remove|download|view)\b/i.test(t) : /\b(upload|attach|browse|choose|select|add)\b.{0,20}\b(resume|résumé|cv|curriculum|file|document|cover ?letter|letter)\b/i.test(t) && !/\b(delete|remove|download|view)\b/i.test(t))) continue;
-    let mine = true; for (let x = up(e), k = 0; x && k < 7; x = up(x), k++) { if (C.some(c => holds(x, c.el))) break; if (x.querySelector('input[type=file]')) { mine = false; break; } }
+    let mine = true; for (let x = up(e), k = 0; x && k < 7; x = up(x), k++) { if (x.querySelector('input[type=file]')) { mine = false; break; } if (C.some(c => holds(x, c.el))) break; }
     if (mine) C.push({el: e, face: e, type: 'opens'});
   }
   { const shy = c => /\b(delete|remove|download|view)\b/i.test(told(c.el)), all = C.filter(c => c.type === 'opens'), twin = (a, b) => { let x = up(a.el); for (let k = 0; x && k < 6 && !holds(x, b.el); k++) x = up(x); return !!x && holds(x, b.el) && [...x.querySelectorAll('label,legend')].filter(drawn).length < 2 && !C.some(c => c.type !== 'opens' && holds(x, c.el)); };
@@ -223,7 +223,7 @@ S.read = () => {
   const parts = C.map(c => [c, part(c)]).filter(x => x[1]);
   for (let i = 0; i < parts.length; i++) { if (done.has(parts[i][0])) continue; const g = [parts[i]]; for (let j = i + 1; j < parts.length && j < i + 3; j++) { if (g.some(x => x[1] === parts[j][1]) || C.indexOf(parts[j][0]) !== C.indexOf(g[g.length - 1][0]) + 1) break; g.push(parts[j]); }
     if (g.length < 2) continue; const els = g.map(x => x[0].el); let r = els[0]; while (r && !els.every(e => holds(r, e))) r = up(r); let raw = ''; for (let x = r; x && !raw && only(x, new Set(els)); x = up(x)) raw = named(x); raw = raw || before(els);
-    g.forEach(x => done.add(x[0])); g[0][0].join = {kind: 'date', how: 'parts', raw, must: els.some(e => e.required || at(e, 'aria-required') === 'true'), parts: Object.fromEntries(g.map(x => [x[1], {id: id(x[0].el), type: x[0].type}])), held: g.map(x => x[0].el.localName === 'select' ? (x[0].el.selectedIndex > 0 ? flat(x[0].el.selectedOptions[0].text) : '') : x[0].el.value ?? flat(x[0].el.innerText)).filter(v => v && !Object.values(PART).some(r => r.test(v))).join(' ')}; }
+    g.forEach(x => done.add(x[0])); g[0][0].join = {kind: 'date', how: 'parts', raw, must: els.some(e => e.required || at(e, 'aria-required') === 'true'), parts: Object.fromEntries(g.map(x => [x[1], {id: id(x[0].el), face: id(x[0].face || x[0].el), type: x[0].type}])), held: g.map(x => x[0].el.localName === 'select' ? (x[0].el.selectedIndex > 0 ? flat(x[0].el.selectedOptions[0].text) : '') : x[0].el.value ?? flat(x[0].el.innerText)).filter(v => v && !Object.values(PART).some(r => r.test(v))).join(' ')}; }
   for (const c of C) {
     if (c.join) { add(c, c.join); continue; } if (done.has(c)) continue; done.add(c); const e = c.el;
     if (c.type === 'press') { const raw = named(c.p) || before(c.all); if (!raw) continue; const st = c.all.map(lit), odd = c.all.filter((x, i) => at(x, 'aria-pressed') === 'true' || at(x, 'aria-checked') === 'true' || st.filter(s => s === st[i]).length === 1 && c.all.length > 2 || false);
