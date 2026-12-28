@@ -316,16 +316,30 @@ class Hand:
         name = want if any(norm(x) == norm(want) for x in self.below) else self.below[0] if len(self.below) == 1 else None
         if name is None:
             raise No("deeper")
-        _, hit = self.all_options(b, self.popup(b), name)
-        if hit and self.p.click(b["frame"], hit["id"]):
-            self.p.nap(90)
-            self.p.quiet(1500)
-            if self.taken(b, name, was, False, False):
-                self.picked = name
-                return
+        for go in range(3):
+            got = self.popup(b)
+            if not got["open"]:
+                break
+            _, hit = self.all_options(b, got, name)
+            self.p.nap(150 + 350 * go)  # a long list draws its options anew where it was scrolled to
+            hit = choose(self.popup(b).get("items", []), name, self.home) or hit
+            if hit and self.p.click(b["frame"], hit["id"]):
+                self.p.nap(90)
+                self.p.quiet(1500)
+                if self.held_now(b, name) or go == 2:
+                    if self.taken(b, name, was, False, False):
+                        return
         self.shut(self.again(b))
         self.undo(b, was)
         raise No("unknown")
+
+    def held_now(self, b, name: str) -> bool:
+        for _ in range(8):
+            now = self.facts(self.again(b))
+            if now and self.shows({"value": now["value"], "shown": now["kept"]}, name, {}):
+                return True
+            self.p.nap(100)
+        return False
 
     def undo(self, b, was: dict) -> None:
         """A pick that went wrong leaves nothing behind: what stood there before is picked again."""

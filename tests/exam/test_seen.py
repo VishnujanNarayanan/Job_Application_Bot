@@ -748,3 +748,19 @@ s.onkeydown = e => { if (e.key !== 'Enter') return; document.querySelector('#p')
     f.page()
     assert page.evaluate("document.querySelector('ul')?.innerText.trim()") == "Python" and f.rows[0]["filled"], f.rows
     f.close()
+
+
+def test_a_long_group_that_is_drawn_anew_as_it_scrolls(page):
+    """The group's own list has 90 options, twelve drawn at a time, each put in place again a moment after a scroll."""
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><style>#p{position:absolute;height:180px;width:260px;overflow:auto;border:1px solid;background:#fff}#p div{height:30px}</style><div><label for=s>How did you hear about us? *</label><div id=w style="height:40px"><input id=s placeholder=Search autocomplete=off></div></div><script>
+const sites = [...Array(90)].map((_, i) => 'Job Site - ' + String(i).padStart(2, '0')); let late;
+const pick = t => { p.remove(); w.insertAdjacentHTML('beforeend', `<ul role=listbox aria-label="items selected"><li>${t}</li></ul>`); };
+const pane = () => { document.querySelector('#p')?.remove(); const d = document.createElement('div'); d.id = 'p'; d.setAttribute('role', 'listbox'); w.append(d); return d; };
+const row = (t, go) => { const o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = t; o.onclick = () => go(t); return o; };
+const deep = () => { const d = pane(), draw = () => { const a = Math.max(0, Math.floor(d.scrollTop / 30) - 2), top = document.createElement('div'), end = document.createElement('div'); top.style.height = a * 30 + 'px'; end.style.height = Math.max(0, 90 - a - 12) * 30 + 'px'; d.replaceChildren(top, ...sites.slice(a, a + 12).map(t => row(t, pick)), end); }; draw(); d.onscroll = () => { clearTimeout(late); late = setTimeout(draw, 120); }; };
+s.onclick = () => { const d = pane(); d.append(row('Referral', pick), row('Job Sites', deep), row('Other', pick)); }; onkeydown = e => { if (e.key === 'Escape') document.querySelector('#p')?.remove(); };</script>""")
+    f = Form(page, lambda q, k, o, *a: "Job Site - 57" if "Job Site - 57" in o else "Job Sites")
+    f.page()
+    assert page.evaluate("document.querySelector('ul')?.innerText.trim()") == "Job Site - 57" and f.rows[0]["filled"], f.rows
+    f.close()
