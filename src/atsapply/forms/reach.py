@@ -23,6 +23,9 @@ LEAD = [re.compile(p, re.I) for p in (
 HIRES = re.compile(r"\b(eligible|authori[sz]ed|right|permit(ted)?) (to|for) work|\bwork (permit|visa|authori[sz]ation)|\bsponsorship\b|\bnotice period\b|\b(expected|minimum|current|desired)\b.{0,30}\b(salary|ctc|pay)\b|\bsalary expectation|\bhereby (declare|certify|confirm)", re.I)
 
 
+LOADING = re.compile(r"^\W*(loading|please wait|one moment)\b.{0,30}$", re.I | re.M)
+
+
 def is_form(boxes: list[dict]) -> bool:
     """Boxes of an application: not a search, a job alert or a newsletter."""
     real = [b for b in boxes if b["input"] != "search" and not re.search(r"\b(search|keyword|filter|sort|subscribe|newsletter|job alerts?|where|what)\b", b["question"], re.I)]
@@ -195,12 +198,14 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     continue
             if not go and not tried and not is_form(boxes):  # nothing at all yet: a slow page gets one more chance
                 p.quiet(15000)
-                for _ in range(10):
-                    if is_form(p.boxes()) or ways(p.gather("buttons")) or f.gate():
+                looks, left = 0, 10
+                while not (is_form(p.boxes()) or ways(p.gather("buttons")) or f.gate()):
+                    if left <= 0 or looks >= 100:
+                        slow = False
                         break
+                    left = 10 if LOADING.search(page.inner_text("body")) else left - 1  # it says itself that more is to come
+                    looks += 1
                     p.nap(400)
-                else:
-                    slow = False
                 if slow:
                     slow = False
                     continue

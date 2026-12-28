@@ -221,6 +221,10 @@ class Form:
             self.uncover()
             break
         if self.jobs:
+            if self.p.gather("entries") and (cv := next((x for x in self.p.boxes() if x["kind"] == "file" and not x["held"] and self.is_resume(x)), None)):
+                self.one(cv)  # first: some sites read it and draw the jobs anew
+                done.add(cv["key"])
+                self.p.quiet(8000)
             done |= self.entries()
         for _ in range(most):
             if not self.p.awake():

@@ -1434,3 +1434,20 @@ def test_oracle_says_something_before_its_form_opens(page, monkeypatch):
     monkeypatch.setattr(oracle, "_until", lambda p, *a: oracle.state(p) or "none")
     oracle.enter(page, "https://jobs.test/job/1", "Acme", "a@b.test", __import__("re").compile("no longer"))
     assert page.title() == "form"
+
+
+def test_the_resume_goes_in_before_the_jobs_it_would_draw_anew(page, tmp_path):
+    """The site reads the resume and makes the entries itself: filled before that, they would be lost and asked again as loose boxes."""
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "Asha_Rao_Resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    job = lambda c, t: f"<div><p><label>Company name <input class=c value='{c}'></label></p><p><label>Job title <input class=t value='{t}'></label></p></div>"
+    page.set_content(f"""<!doctype html><form onsubmit="return false"><div id=u><label for=f>Upload resume</label><input type=file id=f></div><p id=nm></p><p><label>First name * <input required id=n></label></p>
+<div><h3>Experience details</h3><div id=x>{job("", "")}</div><button type=button onclick="x.insertAdjacentHTML('beforeend', `{job("", "")}`)">+ Add experience</button></div></form>
+<script>f.onchange = () => setTimeout(() => {{ nm.textContent = f.files[0].name; x.innerHTML = `{job("Acme Limited", "Dev")}{job("Beta Limited", "Trainee")}`; }}, 500);</script>""")
+    said = {"First name": "Asha", "Company name": "Acme", "Job title": "Engineer"}
+    f = Form(page, lambda q, *a: said.get(q), str(cv), jobs={"work": 1})
+    f.page()
+    assert page.evaluate("[n.value, [...document.querySelectorAll('.c')].map(e => e.value), document.querySelector('.t').value]") == ["Asha", ["Acme", "Beta Limited"], "Engineer"], f.rows
+    assert [r["section"] for r in f.rows if r["question"] == "Company name"] == ["Work Experience 1"], f.rows
+    f.close()
