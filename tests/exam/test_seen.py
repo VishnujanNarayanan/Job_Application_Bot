@@ -652,3 +652,21 @@ def test_a_button_with_an_unseen_box_behind_it_is_one_list(page):
     assert page.evaluate("s.textContent") == "Karnataka" and page.evaluate("n") == 0
     assert [r["question"] for r in f.rows] == ["State"] and f.rows[0]["filled"]
     f.close()
+
+
+def test_a_profile_that_starts_with_the_resume(page, tmp_path):
+    """The door, "Create profile", then a first step that takes the resume: a step of the form, no form for an account."""
+    from src.atsapply.forms.fill import Form
+    from src.atsapply.forms.reach import reach
+    cv = tmp_path / "Asha_Test_Resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content("""<!doctype html><title>t</title><style>.off{display:none}</style><div id=o><h2>Login</h2><label>Email <input type=email></label><label>Password <input type=password></label><button>Login</button><a href="#" onclick="go();return false">Create profile!</a></div>
+<div id=m class=off><h2>Choose any option to start the application process for<br>Data Engineer</h2><ul><li><a role=button tabindex=0>Copy &amp; Paste</a></li><li><a role=button tabindex=0 onclick="p.className=''">From Device</a></li></ul>
+<form onsubmit="return false"><fieldset class=off><label>Copy and paste resume * <textarea required></textarea></label><button>Continue</button></fieldset><fieldset id=p class=off><label for=c>From Device *</label><div><input id=c type=file required style="opacity:0;position:absolute"><span id=n>No file selected</span></div><button>Continue</button></fieldset></form></div>
+<script>const go = () => { o.remove(); m.className = ''; }; c.onchange = () => n.textContent = c.files[0].name;</script>""")
+    enter = lambda pg: Form(pg, lambda *a: None).sign_in("a@b.test", "Pw-1", known=False, may_create=True)
+    assert reach(page, enter=enter)[1] == "form"
+    f = Form(page, lambda *a: None, upload=str(cv))
+    f.page()
+    assert [(r["kind"], r["filled"]) for r in f.rows] == [("file", True)]
+    f.close()

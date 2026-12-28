@@ -15,6 +15,7 @@ LEAD = [re.compile(p, re.I) for p in (
     r"^\W*((apply|continue|fill( (it|this|form))?( in| out)?|enter( details)?) (manually|by hand)|(apply|continue) (as (a )?guest|without .{0,30})|manual(ly)? apply|start from scratch|skip (this|and continue))\W*$",
     r"^\W*(apply|(submit|start|begin|continue|complete|open|send|go to|proceed to|create|fill( (in|out))?)( (us|my|your|the|an?|this|new|online|job))* (application|cv|resume)( form)?|application form|i'?m interested|express interest)( (now|here|online|today|directly|externally|for|to|on|at|via|through|this|that|the|an?|our|your|job|position|role|opening|opportunity|vacancy|post|company|employer|career|careers|web ?site|site|page|portal))*\W*$",
     r"^\W*(application|next|continue|proceed|get started|agree (and|&) (continue|apply)|i agree)\W*$",
+    r"^\W*((from|upload from|choose from|use) (my |your |this )?(device|computer)|(upload|attach|add) (your |my |a )?(resume|résumé|cv))\W*$",
 )]
 
 
@@ -30,6 +31,14 @@ def is_form(boxes: list[dict]) -> bool:
     if not whole and any(re.search(r"\b((original|current|sale|regular) price|add to (cart|bag|basket)|quantity|compare)\b", b["question"], re.I) for b in boxes):
         return False  # a shop
     return len(real) >= 3 and (any(b["kind"] == "file" for b in real) or name(r"e-?mail") and name(r"name|phone|mobile")) or sum(b["kind"] != "tick" for b in real) >= 6 and name(r"e-?mail|\bname\b|phone|mobile")
+
+
+def resume_first(boxes: list[dict], buttons: list[dict]) -> bool:
+    """A first step that takes the resume alone and goes on from there."""
+    from .fill import role
+
+    asks = [b for b in boxes if b["input"] != "search"]
+    return len(asks) == 1 and asks[0]["kind"] == "file" and any(role(x) == "next" for x in buttons)
 
 
 SEND = re.compile(r"\b(submit|send|finish|complete)\b", re.I)
@@ -100,7 +109,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     if p.greyed():  # a form that is not ready: nothing to press
                         p.nap(400)
                         continue
-                    if is_form(boxes) or f.gate() or fresh(ways(p.gather("buttons"))):
+                    if is_form(boxes) or f.gate() or resume_first(boxes, p.gather("buttons")) or fresh(ways(p.gather("buttons"))):
                         break
                     if wait > 6 and CLOSED.search(page.inner_text("body")[:6000]):
                         break
@@ -114,6 +123,8 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                 if is_form(p.boxes()):
                     return page, "form"
                 continue
+            if resume_first(boxes, p.gather("buttons")):
+                return page, "form"
             text = page.inner_text("body")[:8000]
             if CLOSED.search(text) and not ways(p.gather("buttons")):
                 return page, "closed"

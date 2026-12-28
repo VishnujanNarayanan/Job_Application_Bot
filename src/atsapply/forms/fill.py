@@ -348,7 +348,7 @@ class Form:
             if self.p.captcha():
                 return "captcha"
             secret = self.gate()
-            if not self.is_door() and not (making and not sent and self.p.boxes()):
+            if not self.is_door() and not (making and not sent and any(re.search(r"e-?mail|user", b["question"] + " " + b["input"], re.I) for b in self.p.boxes())):
                 self.made = making and bool(sent)
                 return "in"
             if making and sent and EXISTS.search(said) and not turned and self.to_sign_in():  # it knows the address: signed in there, once

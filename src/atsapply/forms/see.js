@@ -76,7 +76,8 @@ function gather() {
   const usable = e => !(e.matches(':disabled') || at(e, 'aria-disabled') === 'true') && !away(e) && !inPop(e) && !cookie(e) && !near(e, '[role=menu],[role=menubar],[role=tablist],nav,[role=navigation],[role=option]');
   A = every.filter(e => e.matches(TYPABLE + ',' + TICK + ',' + ROLES + ',select,input[type=file]'));
   for (const e of A) {
-    if (e.matches('input[type=file]')) { let room = e; for (let k = 0; k < 4 && room && !drawn(room); k++) room = up(room); if (!e.matches(':disabled') && !near(e, '[inert]') && (face(e) || room && drawn(room) || [...(e.labels || [])].some(drawn))) C.push({el: e, face: face(e) || [...(e.labels || [])].find(drawn) || null, type: 'file'}); continue; }
+    if (e.matches('input[type=file]')) { let shut = false; for (let x = up(e), k = 0; x && k < 6 && !shut; x = up(x), k++) shut = getComputedStyle(x).display === 'none' && !![...x.querySelectorAll('button,input[type=submit]')].some(o => !drawn(o)); if (shut) continue;  // a part of the page that is still folded away, with its own button
+      let room = e; for (let k = 0; k < 4 && room && !drawn(room); k++) room = up(room); if (!e.matches(':disabled') && !near(e, '[inert]') && (face(e) || room && drawn(room) || [...(e.labels || [])].some(drawn))) C.push({el: e, face: face(e) || [...(e.labels || [])].find(drawn) || null, type: 'file'}); continue; }
     if (!usable(e) || /captcha/i.test(e.name + ' ' + e.id)) continue;
     if (/^(textbox|searchbox)$/.test(role(e)) && !e.matches(TYPABLE)) continue;  // words dressed as a box
     if (role(e) === 'listbox' && (near(up(e) || e, '[role=combobox]') || !drawn(e) || e.querySelectorAll('[role=option]').length < 2)) continue;
