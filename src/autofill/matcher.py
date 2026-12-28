@@ -718,6 +718,9 @@ def _of_the_jobs_country(question: str) -> str | None:
     return None
 
 
+_EXAMPLES = re.compile(r"\(\s*(e\.?\s?g\b|for (example|instance)\b|such as\b|i\.?\s?e\b|examples?:|including\b)[^)]*\)?", re.I)
+
+
 def _job_countries(job: dict[str, Any] | None) -> set[str]:
     """The countries a job's location names. One may carry only its country's code ("Navi Mumbai (IND)",
     "IND-Pune"; Dow, 2026-12-24) or a city alone ("Bengaluru")."""
@@ -2114,7 +2117,9 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             return None, "unknown"
         # The countries the question names ("the United States or Canada": abroad when none of
         # them is home), else the job's.
-        named = countries_in(question) or _job_countries(job)
+        # One only in an example ("e.g. U.S. F-1, H-1B") is not where the job is: New Relic's in Bangalore got
+        # "needs sponsorship: Yes" (2026-12-28, not sent).
+        named = countries_in(_EXAMPLES.sub(" ", question)) or _job_countries(job) or countries_in(question)
         sure = bool(named) and (home not in named or len(named) == 1)
         abroad = sure and home not in named
         if key == "permit_needed":

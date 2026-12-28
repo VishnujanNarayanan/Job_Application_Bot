@@ -7,6 +7,7 @@ per question of an application, not one per pass over the page. ``python -m tool
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
@@ -20,6 +21,7 @@ log = structlog.get_logger(__name__)
 
 PATH = Path(__file__).resolve().parents[2] / "data" / "logs" / "form_questions.db"
 #: Never written down: a password, and an upload, which is no question.
+_ID_NUMBER = re.compile(r"\b(aadha?a?r|pan (card|number|no)|national id\w*|passport (number|no)|ssn|social security|tax id|driving licen[cs]e (number|no))\b|^\W*pan\W*$", re.I)
 _LEFT_OUT = ("password", "file", "hidden", "uploadbutton", "dropzone")
 
 _TABLE = """CREATE TABLE IF NOT EXISTS questions (
@@ -59,6 +61,11 @@ def _json(value: Any) -> str | None:
     return None if value in (None, "", []) else json.dumps(value, ensure_ascii=False)
 
 
+def _kept(question: str, value: Any) -> Any:
+    """An identity number is never written down here, only that one was given."""
+    return "(ID number, not kept)" if _ID_NUMBER.search(question) and re.search(r"\d{4}", str(value)) else value
+
+
 def form_of(job_id: str | None, url: str) -> str:
     at = urlsplit(url or "")
     return job_id or f"{at.netloc}{at.path}"
@@ -78,7 +85,7 @@ def rows_of(fields: list[dict[str, Any]], decisions: list[dict[str, Any]], url: 
         out.append({"form": form_of(job_id, url), "question": question, "options": json.dumps([str(o) for o in f.get("options") or []], ensure_ascii=False),
                     "above": above[-1] if above else "", "site": site, "company": (job or {}).get("company"), "role": (job or {}).get("role"),
                     "url": (url or "")[:500], "type": f.get("type") or "text", "required": int(bool(f.get("required"))), "bot": int(bot),
-                    "answer": _json(d.get("value")), "source": d.get("source"), "action": d.get("action"), "at": at, "times": times})
+                    "answer": _json(_kept(question, d.get("value"))), "source": d.get("source"), "action": d.get("action"), "at": at, "times": times})
     return out
 
 
@@ -113,7 +120,7 @@ def record_sent(fields: list[dict[str, Any]], url: str, job_id: str | None = Non
     try:
         with closing(connect()) as db, db:
             db.executemany("UPDATE questions SET sent = ? WHERE form = ? AND question = ?",
-                           [(_json(f.get("value")), form_of(job_id, url), (f.get("question") or "").strip())
+                           [(_json(_kept(str(f.get("question") or ""), f.get("value"))), form_of(job_id, url), (f.get("question") or "").strip())
                             for f in fields if f.get("type") not in _LEFT_OUT])
     except Exception as exc:  # noqa: BLE001
         log.warning("question_log_failed", error=str(exc)[:200])
