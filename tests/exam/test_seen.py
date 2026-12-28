@@ -1073,3 +1073,42 @@ q.onclick = () => list(Object.keys(G)); q.onkeydown = e => { if (e.key === 'Esca
     row = f.rows[0]
     assert (row["filled"], page.evaluate("got.innerText"), page.evaluate("picks")) == (True, "Corporate Website", 1), row
     f.close()
+
+
+SKILL_LIST = """<!doctype html><label for=q>Type to Add Skills *</label><div><input id=q role=combobox aria-haspopup=listbox enterkeyhint=search required placeholder=Search autocomplete=off style="width:240px"><div id=got></div></div><p><label>Name <input></label></p><script>
+const K = ['Python (Programming Language)', 'PyTorch', 'Apache Spark', 'Java', 'JavaScript'], mine = [];
+const shut = () => document.getElementById('pop')?.remove();
+const list = names => { shut(); const u = document.createElement('div'); u.id = 'pop'; u.setAttribute('role', 'listbox'); u.style.cssText = 'position:absolute;top:120px;left:8px;width:240px;background:#fff'; if (!names.length) u.innerHTML = '<div role=option>No Items.</div>'; for (const n of names) { const x = document.createElement('div'); x.setAttribute('role', 'option'); x.textContent = n; x.onclick = () => { mine.push(n); q.value = ''; got.innerHTML = '<ul role=listbox aria-label="items selected">' + mine.map(m => `<li role=option>${m}</li>`).join('') + '</ul>'; }; u.append(x); } document.body.append(u); };
+q.onclick = () => list([]); q.onkeydown = e => { if (e.key === 'Escape') shut(); if (e.key === 'Enter') { const w = q.value.toLowerCase(); setTimeout(() => list(w ? K.filter(k => k.toLowerCase().includes(w)) : []), 300); } };</script>"""
+
+
+def test_a_needed_list_of_skills_gets_each_skill_it_knows(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content(SKILL_LIST)
+    f = Form(page, lambda q, *a: "Big Data" if "Skills" in q else None, skills=["Big Data", "Python", "Spark", "Script", "Java"])
+    f.page()
+    assert page.evaluate("mine") == ["Python (Programming Language)", "Apache Spark", "Java"] and f.rows[0]["filled"] and page.evaluate("q.value") == "", f.rows[0]
+    f.close()
+
+
+def test_an_answer_the_site_puts_in_itself_a_while_later(page):
+    from src.atsapply.forms.page import Page
+    from src.atsapply.forms.act import Hand
+    page.set_content("<!doctype html><label id=l>Country *</label><button id=c aria-haspopup=listbox aria-labelledby=l>Select One</button><p><label>Name <input></label></p>")
+    p = Page(page)
+    b = next(x for x in p.boxes() if x["question"] == "Country")
+    page.evaluate("c.textContent = 'India'")
+    assert b["held"] == "" and Hand(p, ()).put(b, "India") == "" and Hand(p, ()).put(b, "Iceland") != ""
+    p.close()
+
+
+def test_the_list_of_what_is_picked_is_no_question_of_its_own(page):
+    """It comes up with the pick, beside the line: that box's answer, whether or not the options say they are chosen."""
+    from src.atsapply.forms.page import Page
+    from src.atsapply.forms.act import Hand
+    page.set_content("""<!doctype html><div><label for=q>How did you hear about us? *</label><div><input id=q role=combobox aria-haspopup=listbox required placeholder=Search style="width:240px"><div><ul role=listbox tabindex=0 aria-label="items selected"><li role=presentation><div role=option aria-label="Job Board, press delete to clear value.">Job Board</div></li></ul></div></div></div><p><label>Name <input></label></p>""")
+    p = Page(page)
+    got = p.boxes()
+    assert [(b["question"], b["held"]) for b in got] == [("How did you hear about us?", "Job Board"), ("Name", "")]
+    assert Hand(p, ()).facts(got[0])["kept"] == ["Job Board"]
+    p.close()

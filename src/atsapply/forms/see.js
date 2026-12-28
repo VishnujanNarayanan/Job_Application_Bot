@@ -90,6 +90,7 @@ function gather() {
     const f = face(e); if (!f) continue;
     { let trap = false; for (let x = e, k = 0; x && k < 4 && !trap; x = up(x), k++) trap = /honey.?pot/i.test(at(x, 'class') + ' ' + at(x, 'id') + ' ' + at(x, 'name')) && x.localName !== 'form'; if (trap) continue; }
     if (LEAVE.test([at(e, 'aria-label'), at(e, 'placeholder'), ...[...(e.labels || [])].map(l => l.textContent)].join(' '))) continue;
+    if (kept_(e)) continue;  // the list of what is picked in a box is that box's answer, no question of its own
     C.push({el: e, face: f, type: e.matches(TICK) ? (e.type === 'radio' || role(e) === 'radio' ? 'radio' : 'check') : e.localName === 'select' ? 'select' : role(e) === 'spinbutton' && e.localName !== 'input' ? 'part' : role(e) === 'listbox' ? 'standing' : 'line'});
   }
   // lists drawn by hand: a button or a pressable box that opens something, or stands empty where an answer goes

@@ -61,10 +61,20 @@ def kind_of(b: dict) -> str:
     return "textarea" if b.get("long") else b["input"] or "text"
 
 
+#: Words a skill's name may carry or not and stay the same skill ("Spark", "Apache Spark").
+EXTRAS = frozenset("apache amazon aws microsoft google programming language software".split())
+
+
+def same_skill(a: str, b: str) -> bool:
+    x, y = ([w for w in re.split(r"[^\w+#.]+", norm(t)) if w] for t in (a, b))
+    return x == y or bool(set(x) - EXTRAS) and set(x) - EXTRAS == set(y) - EXTRAS
+
+
 class Form:
-    def __init__(self, page, answer, upload: str | None = None, home: tuple[str, ...] = (), jobs: dict[str, int] | None = None, password: str = ""):
+    def __init__(self, page, answer, upload: str | None = None, home: tuple[str, ...] = (), jobs: dict[str, int] | None = None, password: str = "", skills: list[str] | None = None):
         """``jobs``: how many entries of each kind there are to give ({"work": 2, "education": 1}); their boxes
         are asked with box["section"] = "Work Experience 1" and so on. ``upload``: the path of the resume."""
+        self.skills = skills or []  # for a needed list of skills that is searched: the best first
         self.secret = password  # for an application that makes the account as well; never in a row
         self.p = Page(page)
         self.hand, self.answer, self.upload, self.jobs = Hand(self.p, home), answer, upload, jobs or {}
@@ -118,6 +128,9 @@ class Form:
                 row["filled"] = True  # it came with the right answer, written shorter than in its list
                 return row
             row["why"] = self.hand.put(b, row["answer"])
+            if row["why"] in ("no-option", "unknown") and self.skills and b["must"] and b["kind"] in ("list", "many") and not row["options"] and re.search(r"\bskills?\b", b["question"], re.I):
+                row["answer"] = self.add_skills(b)
+                row["why"] = "" if row["answer"] else "no-option"
             if row["why"] == "deeper":  # the option is a group: asked again with all that the groups hold
                 was, group = self.hand.facts(self.hand.again(b)) or {}, str(row["answer"])
                 all_ = self.hand.tree(b, group, was)
@@ -140,6 +153,20 @@ class Form:
             row["why"], row["error"] = "unknown", (str(x).splitlines() or [type(x).__name__])[0][:160]
         row["filled"] = not row["why"]
         return row
+
+    def add_skills(self, b: dict, most: int = 8) -> list[str]:
+        """A list of skills that is searched: each of ours it knows, up to ``most``."""
+        there = (self.hand.facts(self.hand.again(b)) or {}).get("kept") or []
+        added, end = [x for x in there if any(same_skill(x, w) for w in self.skills)], time.monotonic() + 60
+        if added:
+            return added  # from before, or from the first time round
+        for word in self.skills:
+            if len(added) >= most or time.monotonic() > end:
+                break
+            got = self.hand.add_like(b, word, same_skill)
+            if got:
+                added.append(got)
+        return added
 
     @staticmethod
     def short_for(held: str, options: list[str]) -> str | None:

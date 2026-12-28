@@ -344,6 +344,42 @@ class Hand:
         hit = self.all_options(b, got, group)[1] if got["open"] else None
         return bool(hit) and self.p.click(b["frame"], hit["id"]) and self.deeper(b, got, hit, was)
 
+    def add_like(self, b, word: str, same) -> str | None:
+        """Search a list for a word and add the option that is the same thing (``same(option, word)``); what was added."""
+        b = self.again(b)
+        f, was = b["frame"], self.facts(b) or {}
+        i = self.p.js(f, "(S, i) => S.typeInto(i)", b["id"])
+        if not i:
+            return None
+        got = self.open(b)
+        i, note = got.get("search") or i, got.get("note") or ""
+        self.p.focus(f, i)
+        self.p.clear()
+        self.p.type(word)
+        if self.p.js(f, "(S, i) => S.enters(i)", i):
+            self.p.key("Enter")
+        old, new = was.get("kept") or [], []
+        for _ in range(12):
+            self.p.nap(300)
+            now = self.facts(self.again(b)) or {}
+            new = [x for x in now.get("kept") or [] if x not in old]
+            got = self.popup(self.again(b))
+            hit = next((x for x in got.get("items", []) if same(x["text"], word)), None) if got["open"] else None
+            if new or hit:
+                break
+        if not new and hit and not hit["on"] and self.p.click(f, hit["id"]):
+            for _ in range(12):
+                self.p.nap(150)
+                now = self.facts(self.again(b)) or {}
+                new = [x for x in now.get("kept") or [] if x not in old]
+                if new:
+                    break
+        self.wipe(b, was)
+        self.shut(self.again(b))
+        if new and not any(same(x, word) for x in new):
+            raise No("unknown")  # the site added something else by itself
+        return next((x for x in new if same(x, word)), None)
+
     def pick_below(self, b, want: str, was: dict) -> None:
         """In the group that is open: the option of the same name, or the only one there is; else it has to be asked."""
         name = want if any(norm(x) == norm(want) for x in self.below) else self.below[0] if len(self.below) == 1 else None
@@ -457,7 +493,8 @@ class Hand:
     def many(self, b, wants: list[str]) -> None:
         f, was = b["frame"], self.facts(b) or {}
         for w in wants:
-            self.pick(b, w, many=True)
+            if norm(w) not in [norm(x) for x in (self.facts(self.again(b)) or {}).get("kept") or []]:  # pressed again it would go, or stand there twice
+                self.pick(b, w, many=True)
         got = self.popup(self.again(b))
         if got["open"]:
             extra = [i for i in got["items"] if i["on"] and not any(norm(i["text"]) == norm(w) for w in wants)]
@@ -912,6 +949,8 @@ class Hand:
         if not (b["kind"] in ("list", "many") and b["how"] != "native" or tuple(b["key"]) in self.listed) or b["kind"] == "date" or as_date(want):
             return False
         now = self.facts(self.again(b))
+        if now and not b["held"] and isinstance(want, str) and norm(now["value"]) == norm(want) and b["how"] == "drawn":
+            return True  # the site put it there itself, a while after the page was read
         if now:
             now["shown"] = now["kept"]  # words above or under the box are its help, no pick
         return bool(now) and not now["value"] and all(self.shows(now, str(w), now) for w in (want if isinstance(want, list) else [want])) and (not isinstance(want, list) or len([y for x in now["shown"] for y in ([x] if x in want else re.split(r"[,;|•]", x)) if y.strip()]) == len(want))
