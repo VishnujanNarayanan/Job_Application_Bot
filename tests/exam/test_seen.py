@@ -549,3 +549,10 @@ def test_a_form_that_is_greyed_out_is_waited_for(page):
     f.page()
     assert [(r["question"], r["filled"]) for r in f.rows] == [("First name", True), ("City", True)]
     f.close()
+
+
+def test_what_stands_there_is_short_for_one_option():
+    from src.atsapply.forms.fill import Form
+    o = ["+91 IN- India", "+1 AG- Antigua", "+1 AI- Anguilla", "Indiana"]
+    assert Form.short_for("+91 IN", o) == o[0]
+    assert Form.short_for("+1", o) is None and Form.short_for("India", o) is None and Form.short_for("", o) is None

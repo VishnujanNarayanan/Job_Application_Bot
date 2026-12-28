@@ -97,6 +97,9 @@ class Form:
             if not b["question"] and b["kind"] != "file":
                 row["why"] = "unknown"
                 return row
+            if b["kind"] == "list" and isinstance(row["answer"], str) and self.short_for(row["held"], row["options"]) == row["answer"]:
+                row["filled"] = True  # it came with the right answer, written shorter than in its list
+                return row
             row["why"] = self.hand.put(b, row["answer"])
         except No as x:
             row["why"] = str(x)
@@ -104,6 +107,13 @@ class Form:
             row["why"], row["error"] = "unknown", (str(x).splitlines() or [type(x).__name__])[0][:160]
         row["filled"] = not row["why"]
         return row
+
+    @staticmethod
+    def short_for(held: str, options: list[str]) -> str | None:
+        """The one option that what stands in the box is the beginning of."""
+        h = norm(held)
+        hits = {o for o in options if len(h) > 2 and norm(o).startswith(h) and not norm(o)[len(h):len(h) + 1].isalnum()}
+        return hits.pop() if len(hits) == 1 else None
 
     def is_resume(self, b: dict) -> bool:
         """The resume goes into the box that asks for it; into an unnamed one only when no other asks."""
