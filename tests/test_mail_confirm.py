@@ -32,3 +32,33 @@ def mail(body, sender="Acme Careers <noreply@acme.test>", subject="Verify your c
 ])
 def test_only_this_sites_own_link_or_code(raw, site, want):
     assert read(raw, site, "Acme") == want
+
+
+def test_a_mailbox_full_of_codes_gives_only_the_one_asked_for(monkeypatch):
+    """Older codes of the same company, newer ones of others, a bank's: none of them is taken, and no code twice."""
+    import imaplib
+    import time
+    from datetime import datetime, timedelta, timezone
+
+    from src.atsapply import mail_confirm as mc
+    now = datetime.now(timezone.utc)
+    other = lambda n: mail(f"Your verification code is {n}. Zenith Careers", "Zenith Careers <no-reply@zenith.test>")
+    acme = lambda n: mail(f"Your verification code is {n}. Acme Careers")
+    box = [(-3600, acme("111111")), (-600, acme("222222")), (5, other("333333")), (10, acme("444444")), (12, mail("Your OTP is 555555", "My Bank <otp@bank.test>")), *[(20 + i, other(str(600000 + i))) for i in range(20)]]
+
+    class Box:
+        def __init__(self, *a, **k): pass
+        def login(self, *a): pass
+        def select(self, name, readonly=False): assert readonly
+        def logout(self): pass
+        def search(self, *a): return "OK", [b" ".join(str(i).encode() for i in range(len(box)))]
+        def fetch(self, i, what):
+            assert "PEEK" in what
+            at = time.strftime('"%d-%b-%Y %H:%M:%S +0000"', time.gmtime(now.timestamp() + box[int(i)][0]))
+            return "OK", [(f"{i} (INTERNALDATE {at} BODY[] {{1}}".encode(), box[int(i)][1]), b")"]
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", Box)
+    monkeypatch.setenv("ORACLE_MAIL_USER", "x")
+    monkeypatch.setenv("ORACLE_MAIL_PASSWORD", "y")
+    monkeypatch.setattr(mc, "_USED", set())
+    assert mc.wait("jobs.acme.test", "Acme", now, limit_s=0) == ("code", "444444")
+    assert mc.wait("jobs.acme.test", "Acme", now, limit_s=0) is None

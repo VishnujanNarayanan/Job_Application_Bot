@@ -96,12 +96,12 @@ def wait(site: str, company: str, asked: datetime, *, limit_s: float = 100, ever
                 box.login(user, password)
                 box.select("INBOX", readonly=True)
                 ok, got = box.search(None, "SINCE", (asked - timedelta(days=1)).strftime("%d-%b-%Y"))
-                for uid in reversed(((got[0] or b"").split() if ok == "OK" else [])[-12:]):
+                for uid in reversed(((got[0] or b"").split() if ok == "OK" else [])[-100:]):  # the newest first, as far back as the asking
                     ok, part = box.fetch(uid.decode(), "(INTERNALDATE BODY.PEEK[])")
                     whole = next((g for g in part or [] if isinstance(g, tuple)), None)
                     when = whole and imaplib.Internaldate2tuple(whole[0] + b" ".join(g for g in part if isinstance(g, bytes)))
                     if not when or datetime.fromtimestamp(time.mktime(when), timezone.utc) < asked - CLOCK_SLACK:
-                        continue
+                        break
                     hit = read(whole[1], site, company)
                     if hit and hit[1] not in _USED:
                         _USED.add(hit[1])
