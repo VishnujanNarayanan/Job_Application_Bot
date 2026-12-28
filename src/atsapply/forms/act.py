@@ -146,6 +146,20 @@ class Hand:
             self.p.wheel(f, got["scroll"]["id"], -100000)
             self.p.nap(150)
             got = self.wait(b, first=200)
+        sc, n = got.get("scroll"), len(got["items"])
+        if sc and n > 7 and self.p.js(f, "(S, a) => S.drawnAll(a[0], a[1], a[2])", [sc["id"], got["items"][0]["id"], got["items"][-1]["id"]]):
+            # all of them are there already: one look at the end, where some fetch more, instead of going down row by row
+            for i in got["items"]:
+                seen.setdefault(norm(i["text"]), i)
+            if stop and (hit := choose(got["items"], stop, self.home)):
+                return list(seen.values()), hit
+            self.p.wheel(f, sc["id"], 1000000)
+            self.p.nap(450)
+            self.p.quiet(2500)
+            end = self.wait(b, first=200)
+            if end["open"] and [norm(i["text"]) for i in end["items"]] == [norm(i["text"]) for i in got["items"]]:
+                return list(seen.values()), None
+            got = end if end["open"] else got
         for turn in range(150):
             for i in got["items"]:
                 seen.setdefault(norm(i["text"]), i)
@@ -221,7 +235,8 @@ class Hand:
                 i = i or self.p.js(f, "(S, i) => S.typeInto(i)", b["id"])
                 if not i:
                     continue
-                for text in ([half, want] if half != want else [want]):
+                lead = re.split(r"\s*[(\[+]|\s[-–—|/]\s|,", want)[0].strip()  # "India (भारत) +91" is looked for as "India"
+                for text in dict.fromkeys(([lead] if len(lead) > 2 else []) + [half, want]):
                     if not self.p.js(f, "(S, i) => S.el(i) === S.active()", i):
                         self.p.focus(f, i)
                     self.p.clear()

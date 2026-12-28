@@ -329,6 +329,9 @@ S.shows = n => {  // the file went up, said in another way than by its whole nam
   if (own.some(e => cut(flat(e.innerText)))) return true;
   const came = own.filter(e => !was.has(e)).map(e => flat(e.innerText)).filter(t => t.length < 120), bad = /\b(fail\w*|error|invalid|unable|could ?n.t|cannot|can.t|not|no|too (large|big)|exceed\w*|unsupported|must|should|try again|please|only|max\w*|to be)\b/i;
   return !came.some(t => /\b(fail\w*|error|invalid|unable|too (large|big)|unsupported|try again)\b/i.test(t)) && came.some(t => !bad.test(t) && /\b(uploaded|attached)\b|\bupload(ing)? (is )?(complete|completed|successful|done|finished)\b/i.test(t)); };
+S.drawnAll = (i, a, b) => { // the rows drawn fill all there is to scroll, from top to bottom: nothing is drawn only later
+  const s = S.el(i), x = S.el(a), y = S.el(b); if (!s || !x || !y) return false; const r = box(s), p = box(x), q = box(y), h = Math.max(p.height, q.height, 12);
+  return p.top - r.top + s.scrollTop < 3 * h + 60 && s.scrollHeight - (q.bottom - r.top + s.scrollTop) < 2 * h; };
 S.fresh = () => { const n = deep().filter(x => drawn(x) && !was.has(x)), set = new Set(n); return n.filter(x => !set.has(up(x))); };  // all that came up, for a person who looks into a failure
 const SEARCH = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]),[contenteditable=true]';
 function rowsOf(root) {

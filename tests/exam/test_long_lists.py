@@ -1,0 +1,48 @@
+"""Long lists, with a search box of their own or without (#444)."""
+import time
+
+import pytest
+
+from tests.exam.test_seen import browser_, page  # noqa: F401
+
+NAMES = [f"Land {i:03}" for i in range(190)] + ["Suriname", "Sweden (Sverige)", "British Indian Ocean Territory", "Indonesia", "India (भारत)"]
+
+
+def long_list(how: str) -> str:
+    """all: every row is there. drawn: only the rows in sight. more: the rest is fetched at the end. asked: rows only for what is typed."""
+    return f"""<!doctype html><main><p><label id=lb>Current Country *</label></p><div id=b role=combobox aria-labelledby=lb aria-required=true aria-expanded=false tabindex=0 style="width:300px;border:1px solid;cursor:pointer">Select none</div>
+<div id=w style="display:none;position:absolute;background:#fff;width:300px;z-index:5"><input id=s placeholder="Search country"><div id=l role=listbox style="height:260px;overflow:auto;position:relative"></div></div></main><script>
+const N = {NAMES!r}, how = {how!r}, H = 30; let have = how == 'more' ? 60 : N.length; window.typed = [];
+const row = (n, y) => `<div role=option class=o data-n="${{n}}" style="height:${{H}}px;cursor:pointer;${{y == null ? '' : 'position:absolute;top:' + y + 'px'}}">${{n}}</div>`;
+const draw = () => {{ const q = s.value.toLowerCase(), m = N.slice(0, have).filter(n => n.toLowerCase().includes(q));
+  if (how == 'asked' && !q) l.innerHTML = '';
+  else if (how == 'drawn') {{ const a = Math.floor(l.scrollTop / H); l.innerHTML = `<div style="height:${{m.length * H}}px"></div>` + m.slice(a, a + 12).map((n, i) => row(n, (a + i) * H)).join(''); }}
+  else l.innerHTML = m.map(n => row(n)).join(''); }};
+s.oninput = () => {{ typed.push(s.value); have = how == 'more' && s.value ? N.length : have; l.scrollTop = 0; draw(); }};
+l.onscroll = () => {{ if (how == 'drawn') draw(); if (how == 'more' && have < N.length && l.scrollTop + l.clientHeight > l.scrollHeight - 5) setTimeout(() => {{ have = Math.min(N.length, have + 60); draw(); }}, 250); }};
+b.onclick = () => {{ const o = w.style.display == 'none'; w.style.display = o ? 'block' : 'none'; b.setAttribute('aria-expanded', o); if (o) {{ s.value = ''; draw(); s.focus(); }} }};
+l.onclick = e => {{ const o = e.target.closest('.o'); if (o) {{ b.innerText = o.dataset.n; w.style.display = 'none'; b.setAttribute('aria-expanded', false); }} }};
+document.addEventListener('keydown', e => {{ if (e.key == 'Escape') {{ w.style.display = 'none'; b.setAttribute('aria-expanded', false); }} }});
+</script>"""
+
+
+@pytest.mark.parametrize("how", ["all", "drawn", "more"])
+def test_every_option_of_a_long_list_is_read(page, how):
+    from src.atsapply.forms.fill import Form
+    page.set_content(long_list(how))
+    seen, t = [], time.time()
+    f = Form(page, lambda q, k, o, b: seen.append(o) or next((x for x in o if x.startswith("India ")), None))
+    f.page()
+    took = time.time() - t
+    assert seen[0] == NAMES and page.inner_text("#b") == "India (भारत)"
+    assert how != "all" or took < 9, took  # read at once, not row by row
+    f.close()
+
+
+def test_a_name_with_more_behind_it_is_looked_for_by_the_name(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content(long_list("asked"))
+    f = Form(page, lambda *a: "India (भारत)")
+    f.page()
+    assert page.inner_text("#b") == "India (भारत)" and page.evaluate("typed[0]") != ""
+    f.close()
