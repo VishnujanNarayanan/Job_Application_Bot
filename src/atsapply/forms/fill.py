@@ -72,6 +72,8 @@ def same_skill(a: str, b: str) -> bool:
     return x == y or bool(set(x) - EXTRAS) and set(x) - EXTRAS == set(y) - EXTRAS
 
 
+#: A file box that reads the resume to fill the form, and is not where the resume is handed in.
+IMPORTS = re.compile(r"\b(import|auto-?fill|pre-?fill|parse|populate)\b|\bfill\b.{0,30}\b(from|with|using)\b", re.I)
 DONE = re.compile(r"\b(is|been|now|successfully) (verified|confirmed|activated|signed in|logged in)|(verified|confirmed|activated) successfully|\bthank you for (verifying|confirming)|(verification|activation|confirmation) (is )?(complete|successful)", re.I)
 LIVES = re.compile(r"\b(city|town|location|place|address|resid\w*|live|living|based)\b", re.I)
 OTHER_PLACE = re.compile(r"\b(prefer\w*|desired|willing|relocat\w*|work(ing)? (location|place)|job|office|interview|birth|born|compan\w*|employer|school|universit\w*|college)\b", re.I)
@@ -87,6 +89,7 @@ class Form:
         self.hand, self.answer, self.upload, self.jobs = Hand(self.p, home), answer, upload, jobs or {}
         self.rows: list[dict] = []
         self.asked: dict = {}
+        self.passed = ""  # an upload box that was left, as it only reads the resume to guess at the boxes
 
     def close(self) -> None:
         self.p.close()
@@ -196,6 +199,9 @@ class Form:
         """The resume goes into the box that asks for it; into an unnamed one only when no other asks."""
         files = [x for x in self.p.boxes() if x["kind"] == "file"]
         cv = re.compile(r"resume|résumé|\bc\.?v\b|curriculum|lebenslauf", re.I)
+        if IMPORTS.search(b["question"]) and not b["must"] and (any(cv.search(x["question"]) for x in files if x["key"] != b["key"]) or any(role(x) == "next" for x in self.p.gather("buttons"))):
+            self.passed = b["question"]  # it only lets the site guess at the boxes; the resume itself is asked for elsewhere, or on a later page
+            return False
         put = [Path(str(r["answer"])).stem[:9] for r in self.rows if r["kind"] == "file" and r["filled"]]
         if put:  # it is in: once more only where a box of its own insists on it, not where the first one is drawn anew under the file's name
             return bool(cv.search(b["question"])) and b["must"] and not any(p in b["question"] for p in put)
@@ -342,7 +348,7 @@ class Form:
                 continue
             f, name = area["frame"], "Work Experience" if kind == "work" else "Education"
             mine = lambda: [b for b in self.p.boxes() if b["frame"] == f and self.p.js(f, "(S, a, i) => S.inside(a, i)", area["area"], b["id"]) and b["key"] not in area.get("not", ())]
-            for i in range(n):
+            for i in range(min(n, area.get("cards") or 0), n):  # those that stand there already are not given twice
                 was = mine()
                 groups = self.split(was)
                 if i >= len(groups):
@@ -382,6 +388,8 @@ class Form:
         stood = {b["key"] for b in area["before"]}
         for turn in range(50):
             self.p.nap(100)
+            if turn in (8, 24) and len(mine()) <= n:
+                self.uncover(door=True)  # something is said first, over the page: it is answered, as after Apply
             if turn > 5 and len(mine()) <= n and str(area["area"]).count("|") == 2 and not str(area["area"]).endswith("|") and any(b["frame"] == f and b["key"] not in stood for b in self.p.boxes()):
                 area["area"], area["not"] = area["area"].rsplit("|", 1)[0] + "|", stood - {b["key"] for b in mine()}  # it drew them below its button
             if len(mine()) > n:
@@ -668,6 +676,9 @@ class Form:
                 break
             go = [x for x in self.p.gather("buttons") if role(x) == "next" and not x["link"] and not x["window"]] or [x for x in self.p.gather("buttons") if role(x) == "next"]
             if not go:
+                if self.passed and self.upload and not any(r["kind"] == "file" and r["filled"] for r in self.rows):
+                    why = "unknown"  # no page asked for the resume after all
+                    self.rows.append({"question": self.passed, "section": "", "kind": "file", "type": "", "required": True, "held": "", "options": [], "answer": "", "filled": False, "why": why, "key": ("file", "passed", 0), "page": n})
                 break
             why = self.onward(go[-1])
             if why:

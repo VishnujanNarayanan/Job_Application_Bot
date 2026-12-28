@@ -219,7 +219,7 @@ S.read = () => {
   // buttons of which one is pressed: brothers of one make, with a question before them
   const press = new Map(); for (const e of deep()) { if (!(e.localName === 'button' || role(e) === 'button' || pointer(e)) || !drawn(e) || e.matches('a[href],label,input,select') || away(e) || inPop(e) || near(e, 'nav,[role=tablist],[role=toolbar],[role=menu],header,footer') || C.some(c => holds(c.el, e) || holds(e, c.el) || c.face && c.type !== 'file' && holds(c.face, e))) continue;
     const p = up(e), t = flat(e.innerText); if (!p || pointer(p) || !t || t.length > 60 || ACT.test(t) || e.type === 'submit') continue; if (!press.has(p)) press.set(p, []); press.get(p).push(e); }
-  for (const [p, g] of press) if (!C.some(c => c.type === 'line' && (up(c.el) === p || up(up(c.el)) === p)) && g.length > 1 && g.length < 16 && g.every(e => e.localName === g[0].localName) && new Set(g.map(e => flat(e.innerText))).size === g.length) C.push({el: g[0], face: g[0], type: 'press', all: g, p});
+  for (const [p, g] of press) if (!C.some(c => c.type === 'line' && (up(c.el) === p || up(up(c.el)) === p)) && g.length > 1 && g.length < 16 && g.every(e => e.localName === g[0].localName) && !g.some(e => /^[×✕✖✗]$/.test(flat(e.innerText)) || /^(close|dismiss)\b/i.test(at(e, 'aria-label'))) && new Set(g.map(e => flat(e.innerText))).size === g.length) C.push({el: g[0], face: g[0], type: 'press', all: g, p});
   C.sort((a, b) => a.el === b.el ? 0 : order(a.el, b.el));
   // dates in three pieces
   const parts = C.map(c => [c, part(c)]).filter(x => x[1]);
@@ -408,7 +408,9 @@ S.entries = () => { const out = []; gather(); const calls = e => { const t = fla
     const other = adds.some(o => o !== b && holds(x, o) && hs.some(h => order(h, o) * order(h, b) < 0 || order(o, h) < 0 && order(h, b) < 0)), later = adds.some(o => o !== b && holds(x, o) && order(b, o) < 0), near_ = hs.filter(h => JOBPART.test(flat(h.innerText))), first = near_.length === 1 && hs[0] !== near_[0] ? near_[0] : hs[0];
     const kids = C.filter(c => holds(x, c.el)), h = other || later ? hs[hs.length - 1] : first, ahead = kids.some(c => order(c.el, h) < 0), past = kids.filter(c => order(b, c.el) < 0), foreign = past.length > 0 && !past.some(c => { const q = S.read().find(q => q.id === id(c.el)); return !q || JOBASK.test(q.question); });
     const span = other || later || foreign;  // one container for several sections, or for the rest of the form too: this one lies between its title and its button
-    const area = span || ahead ? [id(x), id(h), span ? id(b) : ''].join('|') : id(x); out.push({add: id(b), says: t, title: flat(h.innerText), boxes: C.filter(c => S.inside(area, id(c.el))).map(c => id(c.el)), area}); break; } } return out; };
+    const area = span || ahead ? [id(x), id(h), span ? id(b) : ''].join('|') : id(x); // entries that stand there already, shown as cards: each with its own button to change it, and no boxes
+    const from = String(area).includes('|') || ahead ? h : null, cards = C.some(c => S.inside(area, id(c.el))) ? 0 : deep(x).filter(g => (g.localName === 'button' || role(g) === 'button' || g.localName === 'a') && drawn(g) && /^\W*(edit|modify|change)\b/i.test(calls(g)) && order(g, b) < 0 && (!from || order(from, g) < 0)).length;
+    out.push({cards, add: id(b), says: t, title: flat(h.innerText), boxes: C.filter(c => S.inside(area, id(c.el))).map(c => id(c.el)), area}); break; } } return out; };
 const e_ = b => b.innerText || at(b, 'aria-label');
 S.inside = (a, i) => { const [x, from, to] = String(a).split('|').map(k => k === '' ? null : S.el(+k)), y = S.el(i); return !!(x && y && holds(x, y) && (!from || order(from, y) < 0) && (!to || order(y, to) < 0)); };
 const DOORS = /\b(sign|log)[ -]?(in|on|up)\b|\bregister\b|\bcreate\b.{0,20}\b(account|profile)\b|\bcontinue with\b|\bsso\b|^\W*(google|linked ?in|facebook|apple|microsoft|indeed)\W*$/i;
