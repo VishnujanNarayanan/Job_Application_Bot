@@ -2873,6 +2873,8 @@ _ASKS_QUANTITY = re.compile(r"\b(how (many|much|long)|years?|yrs?|months?|number
 _PHONE_BOX = re.compile(r"\b(phone|telephone|whatsapp|(mobile|cell|contact|cellular)( phone| telephone)? (number|no|num))\b")
 #: "Supervisor Title" got the applicant's own title (Oracle, 2026-12-27), "Previous job title" the current one.
 _SOMEONE_ELSES = re.compile(r"\b(supervisors?|managers?|reporting|referees?|references?|recruiters?)( s)?( \w+)? (job )?(title|designation|position|role)\b")
+#: "May we contact your current employer?" got the employer's name.
+_MAY_CONTACT = re.compile(r"\b(may|can|could|should) (we|i|the company)\b.{0,30}\bcontact\b|\b(permission|consent|ok|okay) to contact\b")
 _EARLIER = re.compile(r"\b(previous|prior|former|past)\b")
 _EARLIER_NAME = re.compile(r"(\w+ ){0,2}(previous|prior|former|past) (\w+ )?(company|employer|organi[sz]ation|title|designation|position|role)( name)?")
 _OR_NOW = re.compile(r"\b(current|present|recent|last|latest)\b")
@@ -2909,7 +2911,9 @@ def _fact_fits(f: dict[str, Any], key: str) -> bool:
     if key == "phone":
         return bool(_PHONE_BOX.search(n)) or len(n.split()) <= 6
     if key in ("current_company", "current_title"):
-        return not _ANOTHER_DAY.search(n) and not _SOMEONE_ELSES.search(n) and not (_EARLIER.search(n) and not _OR_NOW.search(n))
+        return not _ANOTHER_DAY.search(n) and not _MAY_CONTACT.search(n) and not _SOMEONE_ELSES.search(n) and not (_EARLIER.search(n) and not _OR_NOW.search(n))
+    if key == "preferred_name":
+        return not re.match(r"(do|does|have) you (have|go by|use|got)\b", n)  # "Do you have a preferred name?": Yes or No, not the name
     if key == "how_heard":
         return not re.search(r"\bfamiliar with\b", n)
     return True

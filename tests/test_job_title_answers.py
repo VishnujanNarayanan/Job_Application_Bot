@@ -27,3 +27,14 @@ def test_whose_title_and_which_job(label, want):
 
 def test_the_list_it_was_picked_from_still_gets_it():
     assert said("Current Designation", PICKED["options"]) == "Experienced Professional"
+
+
+def test_whether_they_may_contact_the_employer_is_not_its_name():
+    assert said("May we contact your current employer?") is None
+    assert said("Name of your current employer") == "Acme"
+
+
+def test_whether_there_is_a_preferred_name_is_not_the_name():
+    facts = Facts(values={"preferred_name": "Asha"}, answers=[])
+    ask = lambda q: match_form([{"ref": "1", "label": q, "type": "text", "options": [], "required": True}], facts, {}, auto=True)[0].get("value")  # noqa: E731
+    assert ask("Preferred first name") == "Asha" and ask("Do you have a preferred name?") is None
