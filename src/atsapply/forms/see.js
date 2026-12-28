@@ -350,7 +350,11 @@ S.popup = i => {
   tops = tops.filter(t => over(t) || beside_(t));  // what merely comes into view elsewhere is no list of this box
   tops = tops.filter(t => over(t) || ![t, ...deep(t)].some(x => x.matches(SEARCH + ',textarea,select') && (named(x) || before([x]))));
   const see = tops.map(t => { const cal = monthDays(t); return {t, cal, rows: cal ? [] : rowsOf(t)}; }).filter(x => x.cal || x.rows.length > 1 || (over(x.t) || x.rows.some(r => /^(option|menuitem|treeitem)/.test(role(r)) || r.localName === 'li' || NOTE.test(flat(r.innerText)))) && (x.rows.length || x.t.querySelector(SEARCH)));  // one new word in the flow is the pick shown, no list
-  const best = see.sort((a, b) => !!b.cal - !!a.cal || b.rows.length - a.rows.length)[0]; if (!best) { S.open = []; return {open: false}; }
+  // a list whose frame is always there: only its options came, side by side. Together they are the list
+  const alone = x => !x.cal && x.rows.length && !x.t.matches('[role=listbox],[role=menu],[role=dialog],dialog,ul,ol') && !x.t.querySelector('[role=listbox],[role=menu],ul,ol') && up(x.t) && up(x.t) !== document.body;
+  const kin = (a, b) => up(a.t) === up(b.t) && a.t.localName === b.t.localName && (role(a.rows[0]) === role(b.rows[0]) && (role(a.rows[0]) || a.rows[0].localName === 'li') || a.rows.length + b.rows.length > 1 && b.rows.length === 1 && at(a.t, 'class') === at(b.t, 'class'));
+  const whole = []; for (const x of see) { const y = alone(x) && whole.find(z => alone(z) && kin(z, x)); if (y) y.rows = [...y.rows, ...x.rows]; else whole.push({...x}); }
+  const best = whole.sort((a, b) => !!b.cal - !!a.cal || b.rows.length - a.rows.length)[0]; if (!best) { S.open = []; return {open: false}; }
   tops = see.map(x => x.t); S.open = tops; const {t, cal} = best, notes = best.rows.map(r => flat(r.innerText)).filter(x => NOTE.test(x)), rows = best.rows.filter(r => !NOTE.test(flat(r.innerText)) && flat(r.innerText || at(r, 'aria-label')));
   const every2 = tops.flatMap(x => [x, ...deep(x)]).filter(drawn), done = every2.find(x => (x.localName === 'button' || role(x) === 'button') && /^\W*(done|ok|okay|apply|confirm|set|select|save)\W*$/i.test(flat(x.innerText))), search = every2.find(x => x.matches(SEARCH) && !x.readOnly && x !== e);
   let sc = null; const seed = rows[0] || t; for (let x = seed; x && x !== document.body; x = up(x)) { const o = getComputedStyle(x).overflowY; if (x.scrollHeight > x.clientHeight + 4 && /auto|scroll/.test(o) || o === 'hidden' && x.clientHeight > 80 && x.scrollHeight > x.clientHeight + 24) { sc = x; break; } }

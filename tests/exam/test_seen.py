@@ -1305,3 +1305,25 @@ def test_a_number_the_site_writes_out(page):
     f.page()
     assert [(r["filled"], r["why"]) for r in f.rows] == [(True, ""), (True, ""), (False, "unknown"), (False, "unknown")], f.rows
     f.close()
+
+
+FRAME = """<!doctype html><label for=c>Annual pay *</label><div style="position:relative;width:300px"><input id=c role=combobox aria-expanded=false %s readonly required style="width:280px"><div id=l %s style="position:absolute;top:30px;width:280px;min-height:6px;background:#fff"></div></div><p style="margin-top:300px"><button type=button>Next</button></p>
+<script>const O = ['0 to 200000 INR', '2,00,000 to 5,00,000 INR', '5,00,000 to 8,00,000 INR', '8,00,000 to 11,00,000 INR'];
+const shut = () => { l.replaceChildren(); c.setAttribute('aria-expanded', 'false'); }; c.onclick = () => { if (l.children.length) return shut(); c.setAttribute('aria-expanded', 'true'); for (const t of O) { const w = document.createElement('div'); w.innerHTML = %s; w.firstChild.append(t); w.onclick = () => { c.value = t; shut(); }; l.append(%s); } };
+c.onkeydown = e => { if (e.key === 'Escape') shut(); };</script>"""
+
+
+@pytest.mark.parametrize("ties, frame, row, put", [
+    ("", "", "'<div role=option></div>'", "w.firstChild"), ("", "", "'<div role=option></div>'", "w"),
+    ("aria-controls=l", "role=listbox", "'<div role=option></div>'", "w.firstChild"), ("", "", "'<li></li>'", "w.firstChild"), ("", "", "'<div class=row></div>'", "w.firstChild")])
+def test_a_list_whose_frame_is_always_there(page, ties, frame, row, put):
+    """Only the options come and go: together they are one list, not each a list of its own."""
+    from src.atsapply.forms.fill import Form
+    html = FRAME % (ties, frame, row, put)
+    page.set_content(html.replace("w.onclick =", "w.firstChild.onclick ="))
+    seen = []
+    f = Form(page, lambda q, k, o, *a: (seen.append(o), "5,00,000 to 8,00,000 INR")[1])
+    f.page()
+    assert len(seen[0]) == 4, seen
+    assert f.rows[0]["filled"] and page.evaluate("c.value") == "5,00,000 to 8,00,000 INR", f.rows
+    f.close()
