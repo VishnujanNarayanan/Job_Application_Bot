@@ -1451,3 +1451,31 @@ def test_the_resume_goes_in_before_the_jobs_it_would_draw_anew(page, tmp_path):
     assert page.evaluate("[n.value, [...document.querySelectorAll('.c')].map(e => e.value), document.querySelector('.t').value]") == ["Asha", ["Acme", "Beta Limited"], "Engineer"], f.rows
     assert [r["section"] for r in f.rows if r["question"] == "Company name"] == ["Work Experience 1"], f.rows
     f.close()
+
+
+SEALED = """<!doctype html><style>x-option{display:block}</style><h2>Preliminary questions</h2><form-part></form-part><p><label>Notice <input id=z></label></p><script>
+const el = (n, html, after) => customElements.define(n, class extends HTMLElement { connectedCallback() { if (this.shadowRoot) return; this.attachShadow({mode: 'open'}).innerHTML = html; if (after) after(this, this.shadowRoot); } });
+el('x-tip', `<style>:host{display:block}.w{display:none;opacity:0;position:absolute}</style><span class=c-tip><span class=c-tip-slot><slot></slot></span><div role=tooltip class=w><div><x-text></x-text></div></div></span>`, (h, r) => { r.querySelector('x-text').textContent = h.textContent; });
+el('x-text', `<p style="margin:0"><slot></slot></p>`);
+el('x-cut', `<style>:host{display:block}</style><x-tip><div class=cut><slot></slot></div></x-tip>`);
+el('x-item', `<style>:host{display:block}div{display:flex;padding:8px 16px}div.active{background:#eef3ee}</style><div role=option class="item"><slot name=pre></slot><x-text class=content><slot name=text></slot></x-text></div><span style="visibility:hidden;position:absolute;width:0;height:0;overflow:hidden"><slot></slot></span>`);
+el('x-option', `<x-item><x-cut class=copy></x-cut><div slot=text class=default><div class=oc><x-text><x-cut class=t></x-cut></x-text></div></div></x-item>`, (h, r) => { for (const x of r.querySelectorAll('x-cut')) x.textContent = h.getAttribute('label'); });
+el('form-part', `<style>.grid{position:relative}.menu{POSITION;left:0;right:0;top:60px;max-height:280px;overflow:auto;background:#fff}</style><div class=grid><label for=q>Please enter your Annual Current CTC in INR *</label><div><input id=q role=combobox aria-expanded=false autocomplete=off style="width:600px"></div><div id=menu role=listbox class=menu></div></div>`, (h, r) => {
+  const q = r.getElementById('q'), m = r.getElementById('menu'), all = BANDS;
+  const show = w => { m.innerHTML = ''; for (const o of all.filter(o => o.toLowerCase().includes(w.toLowerCase()))) { const x = document.createElement('x-option'); x.setAttribute('label', o); x.onclick = () => { q.value = o; m.innerHTML = ''; q.setAttribute('aria-expanded', false); }; m.append(x); } const f = m.firstChild; if (f) f.shadowRoot.querySelector('x-item').shadowRoot.querySelector('div').classList.add('active'); q.setAttribute('aria-expanded', true); };
+  q.onfocus = q.onclick = () => m.firstChild || show(''); q.oninput = () => show(q.value); q.onblur = () => setTimeout(() => { m.innerHTML = ''; if (!all.includes(q.value)) q.value = ''; }, 150); q.onkeydown = e => { if (e.key === 'Escape') m.innerHTML = ''; }; });
+</script>"""
+
+
+@pytest.mark.parametrize("where", ["position:absolute", "position:relative"])
+def test_a_list_whose_options_are_each_sealed_in_a_part_of_their_own(page, where):
+    """A box is only as good as the options seen: the first band alone was taken for the whole list, and picked (NielsenIQ, 2026-12-28)."""
+    import json
+    from src.atsapply.forms.fill import Form
+    bands = ["0 to 200000 INR", "2,00,000 to 5,00,000 INR", "5,00,000 to 8,00,000 INR"] + [f"{k},00,000 to {k + 5},00,000 INR" for k in range(8, 60, 5)]
+    page.set_content(SEALED.replace("BANDS", json.dumps(bands)).replace("POSITION", where))
+    seen = []
+    f = Form(page, lambda q, k, o, b: seen.append(o) or ("2,00,000 to 5,00,000 INR" if "CTC" in q else None))
+    f.page()
+    assert seen[0] == bands and page.evaluate("document.querySelector('form-part').shadowRoot.getElementById('q').value") == "2,00,000 to 5,00,000 INR", (seen[0], f.rows[0])
+    f.close()

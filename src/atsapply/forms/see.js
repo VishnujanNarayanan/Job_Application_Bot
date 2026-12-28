@@ -335,6 +335,8 @@ function monthDays(root) { const cells = [root, ...deep(root)].filter(e => drawn
 S.popup = i => {
   const e = S.el(i), every = deep().filter(x => drawn(x) && !was.has(x) && !(e && (holds(x, e) || x === e))), set = new Set(every); let tops = every.filter(x => { const p = up(x); return !p || !set.has(p); });
   if (e) for (const x of find(e, at(e, 'aria-controls') + ' ' + at(e, 'aria-owns'))) if (drawn(x) && !tops.some(t => holds(t, x)) && at(e, 'aria-expanded') !== 'false') tops.push(x);
+  // what came is an option, or lies in one (each can be sealed in a part of its own): the list it belongs to is what opened, also when its empty frame was always there
+  tops = [...new Set(tops.map(t => { const o = role(t) === 'option' ? t : near(t, '[role=option]') || deep(t).find(x => role(x) === 'option'), l = o && near(up(o), '[role=listbox]'); return l && l !== t && holds(l, t) && drawn(l) && !(e && holds(l, e)) ? l : t; }))]; tops = tops.filter(t => !tops.some(x => x !== t && holds(x, t)));
   tops = tops.filter(t => !cookie(t) && !(/\bcookies\b/i.test(t.textContent) && [...t.querySelectorAll('button,[role=button]')].some(b => OKS.test(flat(b.innerText))) && t.querySelectorAll('[role=option]').length < 2));
   const hintOf = t => near(t, '[role=tooltip]') || [t, ...deep(t)].some(x => role(x) === 'tooltip' || /tool-?tip/i.test(x.getAttribute('class') || '')) || e && find(e, at(e, 'aria-describedby')).some(x => holds(t, x) && !t.querySelector('li'));  // the bubble that explains a box
   tops = tops.filter(t => !hintOf(t) || [t, ...deep(t)].some(x => /^(option|listbox|dialog|grid)$/.test(role(x))));
@@ -355,7 +357,7 @@ S.popup = i => {
   const kin = (a, b) => up(a.t) === up(b.t) && a.t.localName === b.t.localName && (role(a.rows[0]) === role(b.rows[0]) && (role(a.rows[0]) || a.rows[0].localName === 'li') || a.rows.length + b.rows.length > 1 && b.rows.length === 1 && at(a.t, 'class') === at(b.t, 'class'));
   const whole = []; for (const x of see) { const y = alone(x) && whole.find(z => alone(z) && kin(z, x)); if (y) y.rows = [...y.rows, ...x.rows]; else whole.push({...x}); }
   const best = whole.sort((a, b) => !!b.cal - !!a.cal || b.rows.length - a.rows.length)[0]; if (!best) { S.open = []; return {open: false}; }
-  tops = see.map(x => x.t); S.open = tops; const {t, cal} = best, notes = best.rows.map(r => flat(r.innerText)).filter(x => NOTE.test(x)), rows = best.rows.filter(r => !NOTE.test(flat(r.innerText)) && flat(r.innerText || at(r, 'aria-label')));
+  tops = see.map(x => x.t); S.open = tops; const {t, cal} = best, says = r => flat(r.innerText) || text(r) /* handed in from outside its sealed part */ || flat(at(r, 'aria-label')), notes = best.rows.map(says).filter(x => NOTE.test(x)), rows = best.rows.filter(r => says(r) && !NOTE.test(says(r)));
   const every2 = tops.flatMap(x => [x, ...deep(x)]).filter(drawn), done = every2.find(x => (x.localName === 'button' || role(x) === 'button') && /^\W*(done|ok|okay|apply|confirm|set|select|save)\W*$/i.test(flat(x.innerText))), search = every2.find(x => x.matches(SEARCH) && !x.readOnly && x !== e);
   let sc = null; const seed = rows[0] || t; for (let x = seed; x && x !== document.body; x = up(x)) { const o = getComputedStyle(x).overflowY; if (x.scrollHeight > x.clientHeight + 4 && /auto|scroll/.test(o) || o === 'hidden' && x.clientHeight > 80 && x.scrollHeight > x.clientHeight + 24) { sc = x; break; } }
   const active = e && find(S.active() || e, at(S.active() || e, 'aria-activedescendant'))[0];
