@@ -1414,3 +1414,23 @@ def test_a_town_of_the_same_name_in_another_country_is_never_the_applicants(page
     row = f.page()[0]
     assert (page.inner_text("#a"), row["filled"], row["why"]) == (took or "Select", bool(took), "" if took else "no-option"), row
     f.close()
+
+
+def test_a_door_that_shows_no_box_until_an_account_is_asked_for(page):
+    """Only other companies' accounts, which are not used, and a button to make one's own: that one, never the others."""
+    from src.atsapply.forms.reach import reach
+    door = "<h2>Sign in</h2><p>Employees: <a href=/in target=_blank>Sign in here</a></p>" + "".join(f"<button type=button onclick='bad++'>Sign in using {x}</button>" for x in ("Microsoft", "Google")) + "<p>First time here? <button type=button onclick=\"d.innerHTML=m.innerHTML\">Create an account</button></p>"
+    make = "<h2>Create an account</h2><label>Email <input type=email></label><label>Password <input type=password></label><label>Confirm password <input type=password></label><button type=button>Create account</button>"
+    page.route("https://jobs.test/**", lambda r: r.fulfill(content_type="text/html", body="<!doctype html><script>window.bad = 0;</script>" + (f"<div id=d>{door}</div><template id=m>{make}</template>" if "/g" in r.request.url else "<h1>Data Engineer</h1><p>Build pipelines.</p><a href=/g>Apply now</a>")))
+    page.goto("https://jobs.test/")
+    seen = []
+    assert reach(page, enter=lambda p: seen.append(p.locator("input[type=password]").count()) or "no account")[1] == "sign-in" and seen == [2] and page.evaluate("bad") == 0
+
+
+def test_oracle_says_something_before_its_form_opens(page, monkeypatch):
+    from src.atsapply import oracle
+    page.route("https://jobs.test/**", lambda r: r.fulfill(content_type="text/html", body="""<!doctype html><button onclick="setTimeout(() => w.show(), 700)">Apply Now</button><dialog id=w><h2>Before you apply</h2><button aria-label=Close onclick="w.close()">×</button><button onclick="w.close(); document.title = 'form'">OK</button></dialog>"""))
+    monkeypatch.setattr(oracle, "state", lambda p: "form" if p.title() == "form" else "")
+    monkeypatch.setattr(oracle, "_until", lambda p, *a: oracle.state(p) or "none")
+    oracle.enter(page, "https://jobs.test/job/1", "Acme", "a@b.test", __import__("re").compile("no longer"))
+    assert page.title() == "form"

@@ -88,7 +88,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
     ``enter(page)``: called once on a page that wants a sign-in; (once more when the job, opened again
     after that, still wants it); returns "in" when it is through,
     "joined" when the application itself makes the account."""
-    from .fill import Form, role
+    from .fill import WITH_OTHER, Form, role
 
     last, opened = "", set()
     signed, back, again, known = False, False, False, list(page.context.pages)
@@ -124,7 +124,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                 except Exception:  # noqa: BLE001 - it is going to another page
                     pass
                 p.nap(400)
-            f.uncover()
+            f.uncover(door=bool(tried))
             boxes = p.boxes()
             if is_form(boxes):
                 p.nap(400)  # a first part that is about to be replaced
@@ -162,6 +162,16 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     p.quiet(8000)
                     continue
                 return page, "sign-in"
+            others = [b for b in p.gather("buttons") if WITH_OTHER.search(b["text"]) and re.search(r"\b(sign|log) ?in\b|\bcontinue with\b", b["text"], re.I)]
+            if not go and tried and others:  # a door that shows no box: other companies' accounts, which are not used, and maybe a way to make one's own
+                make = [b for b in p.gather("buttons") if role(b) == "create" and not b["off"]]
+                if not enter or signed or not make or "make" in opened:
+                    return page, "sign-in"
+                opened.add("make")
+                p.click(make[0]["frame"], make[0]["id"])
+                p.nap(800)
+                p.quiet(8000)
+                continue
             if not go and tried:  # what was pressed may still be on its way, in this tab or a new one
                 for _ in range(30):
                     late = [x for x in page.context.pages if x not in known]

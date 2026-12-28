@@ -121,6 +121,13 @@ def enter(page, url: str, company: str, email: str, closed: re.Pattern) -> str:
         time.sleep(0.5)
     if not now:
         apply_button.click()
+        for _ in range(8):  # some say something first ("Before you apply ...", Oracle itself, 2026-12-28)
+            if state(page):
+                break
+            if (ok := _button(page, re.compile(r"^\s*(ok|okay|got it|i understand)\s*$", re.I))) is not None:
+                ok.click()
+                break
+            time.sleep(0.5)
     now = _until(page, ("email", "form", "code", "applied", "down", "locked"), 30)
     asked = datetime.now(timezone.utc)
     if now == "email":

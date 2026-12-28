@@ -259,11 +259,12 @@ class Form:
         self.last_look(start)
         return self.rows[start:]
 
-    def uncover(self) -> None:
+    def uncover(self, door: bool = False) -> None:
+        """``door``: Apply was pressed, so a window with ways to sign in is the way on, and stays."""
         for _ in range(4):
             hit = False
             for f in self.p.frames():
-                for i in self.p.js(f, "S => S.cover()"):
+                for i in self.p.js(f, "(S, d) => S.cover(d)", door):
                     hit = self.p.click(f, i) or hit
                     self.p.nap(350)
                     break
