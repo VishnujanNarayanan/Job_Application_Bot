@@ -297,7 +297,7 @@ class Hand:
         gone = 0
         for _ in range(30):
             got, now = self.popup(b), self.facts(self.again(b)) or {}
-            if now.get("kept") != was.get("kept") or now.get("value") != was.get("value") or now.get("hidden") != was.get("hidden"):
+            if set(now.get("kept") or []) - set(was.get("kept") or []) or now.get("value") != was.get("value") or now.get("hidden") != was.get("hidden"):
                 return False
             if not got["open"] or got["kind"] != "options":  # one list goes before the next one comes
                 gone += 1

@@ -140,6 +140,8 @@ class Form:
                 leaf = next((x for x in all_ if norm(x) == norm(str(row["answer"]))), None)
                 if leaf is None:
                     row["why"] = "no-answer" if row["answer"] in (None, "", []) else "no-option"
+                elif self.hand.stands(b, leaf):
+                    row["why"] = ""  # from a draft: pressed again it might go
                 elif all_[leaf] is None:
                     row["why"] = self.hand.put(b, leaf)
                 elif not self.hand.into(b, all_[leaf], was):
