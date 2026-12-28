@@ -31,7 +31,7 @@ def test_a_date_of_three_lists_is_one_date(page, order, days, named):
 @pytest.mark.parametrize("words", ["Use the English alphabet only", "By typing your name you sign this form"])
 def test_words_that_come_up_beside_a_line_make_it_no_list(page, words):
     from src.atsapply.forms.fill import Form
-    page.set_content(f"<!doctype html><main><p><label for=a>Full Name *</label><br><input id=a required oninput=\"h.style.display='block'\" onblur=\"h.style.display='none'\"></p><ul id=h style='display:none;position:absolute;background:#fff;border:1px solid'><li>{words}</li></ul></main>")
+    page.set_content(f"<!doctype html><main><p><label for=a>Full Name *</label><br><input id=a required onfocus=\"h.style.display='block'\" onblur=\"h.style.display='none'\"></p><ul id=h style='display:none;position:absolute;background:#fff;border:1px solid'><li>{words}</li></ul></main>")
     f = Form(page, lambda *a: "Asha Rao")
     rows = f.page()
     assert page.input_value("#a") == "Asha Rao" and rows[0]["filled"], rows[0]["why"]

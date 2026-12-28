@@ -22,6 +22,7 @@ class Page:
         self.page = getattr(page, "page", None) or page
         self._open: dict = {}  # what the page asked of a server, and since when
         self._mute: dict = {}  # frames that gave no answer, and when: a question to one would wait for ever
+        self.lines: dict = {}  # frames that run apart from the page, each with its own line to the browser
         self._long: set = set()  # addresses that once stayed open for long: a line kept open, no answer to a press
         for event, act in (("request", self._asked), ("requestfinished", self._told), ("requestfailed", self._told)):
             self.page.on(event, act)
@@ -44,6 +45,12 @@ class Page:
     def close(self) -> None:
         for event, act in (("request", self._asked), ("requestfinished", self._told), ("requestfailed", self._told)):
             self.page.remove_listener(event, act)
+        for d in self.lines.values():
+            try:
+                d.detach()
+            except Exception:  # noqa: BLE001 - it went with its frame
+                pass
+        self.lines.clear()
 
     # -- looking
     def js(self, frame, code: str, *args):
@@ -179,6 +186,37 @@ class Page:
     def handle(self, frame, i):
         return frame.evaluate_handle("i => window.__see.el(i)", i).as_element()
 
+    def place(self, frame, e) -> dict | None:
+        """Where it is drawn in the window. A frame can be drawn smaller or larger than it takes itself for (a screen
+        at 125 %), and then the browser's own word for the place is wrong."""
+        if frame == self.page.main_frame:
+            return e.bounding_box()
+        x, y, w, h = e.evaluate("e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }")
+        k = 1.0
+        while frame.parent_frame:
+            inner = frame.evaluate("innerWidth")
+            ox, oy, z = frame.frame_element().evaluate("""(e, inner) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e), t = e.offsetWidth ? r.width / e.offsetWidth : 1, p = parseFloat(s.paddingLeft) || 0, q = parseFloat(s.paddingTop) || 0;
+                const w = e.clientWidth - p - (parseFloat(s.paddingRight) || 0), k = inner && w && Math.abs(w / inner - 1) > .03 ? w / inner : 1; return [r.x + (e.clientLeft + p) * t, r.y + (e.clientTop + q) * t, t * k]; }""", inner)
+            x, y, w, h, k = ox + x * z, oy + y * z, w * z, h * z, k * z
+            frame = frame.parent_frame
+        return {"x": x, "y": y, "width": w, "height": h, "scale": k}
+
+    def line(self, frame, e):
+        """The frame's own line to the browser, and where the element's corner lies on it. A form from another site runs
+        apart from the page around it, and a press given to that page need not get through. None: it has no line of its own."""
+        x, y = e.evaluate("e => { const r = e.getBoundingClientRect(); return [r.x, r.y]; }")
+        while frame.parent_frame:
+            if frame not in self.lines:
+                try:
+                    self.lines[frame] = self.page.context.new_cdp_session(frame)
+                except Exception:  # noqa: BLE001 - it runs together with the page around it
+                    pass
+            if frame in self.lines:
+                return self.lines[frame], x, y
+            ox, oy = frame.frame_element().evaluate("e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return [r.x + e.clientLeft + (parseFloat(s.paddingLeft) || 0), r.y + e.clientTop + (parseFloat(s.paddingTop) || 0)]; }")
+            x, y, frame = x + ox, y + oy, frame.parent_frame
+        return None
+
     def in_sight(self, frame, e) -> None:
         """A form inside another page: what is brought into view in its own frame can still lie far below the edge of
         the window, as not every browser scrolls the page around it. That page is scrolled then, from the inside out."""
@@ -186,7 +224,7 @@ class Page:
             return
         try:
             for _ in range(3):
-                box = e.bounding_box()
+                box = self.place(frame, e)
                 w, h = self.page.evaluate("[innerWidth, innerHeight]")
                 if not box:
                     return
@@ -218,25 +256,35 @@ class Page:
         at = self.js(frame, "(S, i) => S.point(i)", i)
         if not at and (over := self.js(frame, "(S, i) => S.over(i)", i)):
             e, at = self.handle(frame, over), self.js(frame, "(S, i) => S.point(i)", over)
+        if at and frame != self.page.main_frame and self._through(frame, e, at, seen=True):
+            return True  # the ready-made click scrolls the page around the frame once more, and away from the box
         try:
             e.click(position=at, timeout=2500) if at else e.click(timeout=1500)
             return True
         except Exception:  # noqa: BLE001 - covered or gone
             return bool(at) and self._through(frame, e, at)
 
-    def _through(self, frame, e, at) -> bool:
+    def _through(self, frame, e, at, seen: bool = False) -> bool:
         """The element lets the mouse through to the row it sits in (S.point has seen that nothing else lies there): press that very spot."""
         try:
-            r = e.bounding_box()
-            x, y = r["x"] + at["x"], r["y"] + at["y"]
+            r = self.place(frame, e)
+            k = r.get("scale", 1)
+            x, y = r["x"] + at["x"] * k, r["y"] + at["y"] * k
             inside = "([x, y]) => { const t = document.elementFromPoint(x, y); return !!t && /^i?frame$/.test(t.localName); }"
             if frame != self.page.main_frame and not self.page.main_frame.evaluate(inside, [x, y]):
                 return False
-            if not e.evaluate("e => { for (let x = e; x && x.nodeType === 1; x = x.parentElement) if (getComputedStyle(x).pointerEvents === 'none') return true; return false; }"):
+            if not seen and not e.evaluate("e => { for (let x = e; x && x.nodeType === 1; x = x.parentElement) if (getComputedStyle(x).pointerEvents === 'none') return true; return false; }"):
                 return False
+            if frame != self.page.main_frame and (own := self.line(frame, e)):
+                d, x, y = own[0], own[1] + at["x"], own[2] + at["y"]
+                d.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+                for t in ("mousePressed", "mouseReleased"):
+                    d.send("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": "left", "clickCount": 1})
+                return True
             self.page.mouse.click(x, y)
             return True
         except Exception:  # noqa: BLE001 - gone
+            self.lines.pop(frame, None)  # the frame may have gone on to another page, and its line with it
             return False
 
     def focus(self, frame, i) -> None:
@@ -267,8 +315,14 @@ class Page:
         e = self.handle(frame, i)
         if e:
             self.in_sight(frame, e)
-        b = e and e.bounding_box()
-        if b:
+        b = e and self.place(frame, e)
+        if b and frame != self.page.main_frame and (own := self.line(frame, e)):
+            w, h = e.evaluate("e => [e.offsetWidth, e.offsetHeight]")
+            try:
+                own[0].send("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": own[1] + w / 2, "y": own[2] + min(h / 2, 80), "deltaX": 0, "deltaY": by})
+            except Exception:  # noqa: BLE001 - gone on to another page
+                self.lines.pop(frame, None)
+        elif b:
             self.page.mouse.move(b["x"] + b["width"] / 2, b["y"] + min(b["height"] / 2, 80))
             self.page.mouse.wheel(0, by)
 

@@ -158,12 +158,15 @@ class Hand:
             if stop and (hit := choose(got["items"], stop, self.home)):
                 return list(seen.values()), hit
             self.p.wheel(f, sc["id"], 1000000)
-            self.p.nap(450)
-            self.p.quiet(2500)
-            end = self.wait(b, first=200)
+            for _ in range(4):  # the next part may be on its way
+                self.p.nap(350)
+                self.p.quiet(2500)
+                end = self.wait(b, first=200)
+                if [norm(i["text"]) for i in end.get("items", [])] != [norm(i["text"]) for i in got["items"]]:
+                    break
             if end["open"] and [norm(i["text"]) for i in end["items"]] == [norm(i["text"]) for i in got["items"]]:
                 return list(seen.values()), None
-            got = end if end["open"] else got
+            got = end if end["open"] else self.open(self.again(b))  # some go away when their end is reached
         for turn in range(150):
             for i in got["items"]:
                 seen.setdefault(norm(i["text"]), i)
@@ -173,7 +176,8 @@ class Hand:
             if not sc:
                 break
             n = len(seen)
-            box = self.p.handle(f, sc["id"]).bounding_box() or {"height": 200}
+            e = self.p.handle(f, sc["id"])  # drawn anew meanwhile: the next look finds the new one
+            box = e and e.bounding_box() or {"height": 200}
             self.p.wheel(f, sc["id"], max(40, box["height"] * 0.8))
             self.p.nap(90)
             self.p.quiet(2500)
@@ -274,7 +278,7 @@ class Hand:
                 if not i:
                     continue
                 lead = LEAD.split(want)[0].strip()  # "India (भारत) +91" is looked for as "India"
-                for text in dict.fromkeys(([lead] if len(lead) > 2 else []) + [half, want]):
+                for text in dict.fromkeys(([lead] if len(lead) > 2 and lead != want else []) + [half, want]):
                     if not self.p.js(f, "(S, i) => S.el(i) === S.active()", i):
                         self.p.focus(f, i)
                     self.p.clear()
@@ -646,6 +650,7 @@ class Hand:
             i = self.p.js(f, "(S, i) => S.typeInto(i)", b["id"]) or b["id"]
             if not self.p.js(f, "(S, i) => S.el(i) === S.active()", i):
                 self.p.focus(f, i)
+            before = [x["text"] for x in self.popup(b).get("items") or []]  # what came up on entering, before a word was typed
             self.p.clear()
             self.p.type(want, slow=go > 0)
             self.p.nap(60)
@@ -653,7 +658,7 @@ class Hand:
             got = self.popup(b)
             if not b["long"] and b["input"] not in ("email", "tel", "number", "password", "url"):
                 got = self.wait(b, first=2800 if self.p.js(f, "(S, i) => S.lure(i)", b["id"]) else 1000)  # suggestions come a moment after the last key; some ask only when the typing has stopped
-                if (got["open"] and got["kind"] == "options" or got.get("note")) and not self.only_words(b, got, want):  # it is a list after all
+                if (got["open"] and got["kind"] == "options" or got.get("note")) and not self.only_words(b, got, want, before):  # it is a list after all
                     b["kind"] = "list"
                     self.listed.add(tuple(b["key"]))
                     self.p.clear()  # so that what stands there afterwards comes from the pick
@@ -921,10 +926,11 @@ class Hand:
             if not any(norm(x).lstrip("0") in [norm(t).lstrip("0") for t in [got, *re.split(r"\s*\|\s*|\s+[-–]\s+", got)]] for x in say[k]):
                 raise No("unknown")
 
-    def only_words(self, b, got: dict, want: str) -> bool:
-        """What came up beside a plain line explains it, and offers nothing: a line or two, no options, and nothing of what was typed."""
+    def only_words(self, b, got: dict, want: str, before: list[str]) -> bool:
+        """What came up beside a plain line explains it, and offers nothing: a sentence or two,
+        there before a word was typed and the same after it. A list answers to what is typed."""
         items = got.get("items") or []
-        if got.get("note") or not 0 < len(items) < 3 or any(norm(want)[:3] in norm(x["text"]) for x in items):
+        if got.get("note") or not 0 < len(items) < 3 or [x["text"] for x in items] != before or any(len(x["text"].split()) < 4 or norm(want)[:3] in norm(x["text"]) for x in items):
             return False
         return self.p.js(b["frame"], """(S, a) => { const e = S.el(a[0]); return !!e && e.getAttribute('role') !== 'combobox' && !['aria-haspopup', 'aria-controls', 'aria-owns', 'list'].some(k => e.hasAttribute(k))
             && a[1].every(i => { const r = S.el(i); return !!r && !r.closest('[role=option],[role=listbox],[role=menuitem]') && !r.querySelector('[role=option],a,button') && getComputedStyle(r).cursor !== 'pointer'; }); }""", [b["id"], [x["id"] for x in items]])
