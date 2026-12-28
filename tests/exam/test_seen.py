@@ -1370,3 +1370,20 @@ def test_an_emailed_link_is_given_the_time_it_needs(page):
     assert f.sign_in("a@b.test", "Pw-1", known=True, post=lambda *a: ("link", "https://jobs.test/?mode=signIn&oobCode=Ab12Cd34Ef56Gh78")) == "in"
     assert page.evaluate("localStorage.inside") == "1" and page.url == "https://jobs.test/home"
     f.close()
+
+
+@pytest.mark.parametrize("taken", [True, False])
+def test_the_old_note_to_verify_stands_over_the_sign_in_once_the_link_was_opened(page, monkeypatch, taken):
+    """The account is confirmed, and its sign-in page still says to: signed in, once. Still said after that: it is so."""
+    from src.atsapply import apply as ap
+    from src.autofill import facts
+    note = "<div role=alert data-automation-id=errorMessage>An email has been sent to you. Please verify your account.</div>"
+    door = note + "<input data-automation-id=email><input type=password data-automation-id=password><button data-automation-id=signInSubmitButton onclick='go()'>Sign In</button>"
+    inside = "<button data-automation-id=pageFooterNextButton>Next</button>" if taken else door
+    page.route("https://acme.wd3.myworkdayjobs.com/**", lambda r: r.fulfill(content_type="text/html", body="<!doctype html><body>" + door + "<script>window.sent = 0; const go = () => { sent++; setTimeout(() => { document.body.innerHTML = " + repr(inside) + "; }, 900); };</script>"))
+    page.goto("https://acme.wd3.myworkdayjobs.com/en-US/Jobs/login")
+    for name, what in {"_wd_known": lambda *a: None, "_wd_remember": lambda *a: None, "_wd_is_refused": lambda *a: False, "_wd_clear_refused": lambda *a: None,
+                       "_wd_note_refused": lambda *a: pytest.fail("no refusal"), "_wd_confirm": lambda *a, **k: True, "wd_password": lambda: "Pw-1"}.items():
+        monkeypatch.setattr(ap, name, what)
+    monkeypatch.setattr(facts, "load_facts", lambda *a: type("F", (), {"values": {"email": "a@b.test"}})())
+    assert ap.wd_sign_in(page, page.url) == ("form" if taken else "verify") and page.evaluate("sent") == 1

@@ -2169,11 +2169,11 @@ WD_ACCOUNTS = BASE / "workday_accounts.json"
 #: Longest a sign-in may take, Google's pages and Workday's loading included.
 WD_SIGNIN_LIMIT_S = 150
 
-_WD_STATE_JS = """() => {
+_WD_STATE_JS = """(confirmed) => {
     const shown = (sel) => [...document.querySelectorAll(sel)].some((e) => e.offsetWidth || e.offsetHeight);
     if (shown('[data-automation-id=pageFooterNextButton]')) return 'form';
     const text = (document.body && document.body.innerText) || '';
-    if (/verify your (email|account)|verification (email|link)|check your (email|inbox)|confirm your email/i.test(text)) return 'verify';
+    if (!confirmed && /verify your (email|account)|verification (email|link)|check your (email|inbox)|confirm your email/i.test(text)) return 'verify';
     if (shown('[data-automation-id=createAccountSubmitButton]')) return 'create';
     if (shown('[data-automation-id=signInSubmitButton]')) return 'signin';
     if (shown('[data-automation-id=GoogleSignInButton]')) return 'google';
@@ -2443,6 +2443,11 @@ def wd_sign_in(page, url: str, log=None) -> str:
             if used == "email":
                 _wd_clear_refused(company)
             return "form"
+        shown = state
+        if state == "verify" and posted and not tries.get("signin-sent"):
+            # The link was opened, and the sign-in page still shows the old note (ABB, 2026-12-28): signed in, once.
+            under = page.evaluate(_WD_STATE_JS, True)
+            state = under if under in ("signin", "create", "choose") else state
         if state == "verify":
             _wd_remember(tenant, "email")  # made: the next job here signs in, never creates again
             if not posted and _wd_confirm(page, company, since, made=tries.get("create", 0) > 0 and known != "email", log=log):
@@ -2464,7 +2469,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
             return "login"  # only Google here, tried twice, still not in
         if state == "choose":
             _safe_click(page.locator("[data-automation-id=SignInWithEmailButton]").first)
-            _wd_settled_after(page, state)
+            _wd_settled_after(page, shown)
             continue
         if not email or not password:
             return "login"
@@ -2477,7 +2482,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
                 if link.count() and tries.get("to-signin", 0) < 2:
                     tries["to-signin"] = tries.get("to-signin", 0) + 1
                     _safe_click(link.first)
-                    _wd_settled_after(page, state)
+                    _wd_settled_after(page, shown)
                     continue
             if n >= 2:
                 # Signing in was refused before an account was tried for, and none was made.
@@ -2490,7 +2495,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
                 _safe_click(tick.first)
             _wd_press_create(page, log)
             used = "email"
-            _wd_settled_after(page, state)
+            _wd_settled_after(page, shown)
             continue
         if state == "signin":
             sent = tries.get("signin-sent", 0)
@@ -2504,7 +2509,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
                 # Signing in was refused and no account is known here: one is made (LSEG).
                 tries["to-create"] = 1
                 _safe_click(page.locator("[data-automation-id=createAccountLink]").first)
-                _wd_settled_after(page, state)
+                _wd_settled_after(page, shown)
                 continue
             if sent >= 2 or (sent and WD_WRONG.search(_wd_said(page, email))):
                 return refused(_wd_said(page, email))  # said so once: not sent again
@@ -2513,7 +2518,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
             _wd_fill(page, "password", password)
             _safe_click(page.locator(WD_SIGNIN).first)
             used = "email"
-            _wd_settled_after(page, state)
+            _wd_settled_after(page, shown)
             continue
     if page.locator(WD_FORM).count():
         return "form"
