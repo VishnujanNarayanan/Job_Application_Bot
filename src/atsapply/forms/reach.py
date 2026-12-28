@@ -19,6 +19,10 @@ LEAD = [re.compile(p, re.I) for p in (
 )]
 
 
+#: What only an application asks: a draft that goes on at a later step has no name and no e-mail to know it by.
+HIRES = re.compile(r"\b(eligible|authori[sz]ed|right|permit(ted)?) (to|for) work|\bwork (permit|visa|authori[sz]ation)|\bsponsorship\b|\bnotice period\b|\b(expected|minimum|current|desired)\b.{0,30}\b(salary|ctc|pay)\b|\bsalary expectation|\bhereby (declare|certify|confirm)", re.I)
+
+
 def is_form(boxes: list[dict]) -> bool:
     """Boxes of an application: not a search, a job alert or a newsletter."""
     real = [b for b in boxes if b["input"] != "search" and not re.search(r"\b(search|keyword|filter|sort|subscribe|newsletter|job alerts?|where|what)\b", b["question"], re.I)]
@@ -30,7 +34,7 @@ def is_form(boxes: list[dict]) -> bool:
         return False  # a page to look for jobs
     if not whole and any(re.search(r"\b((original|current|sale|regular) price|add to (cart|bag|basket)|quantity|compare)\b", b["question"], re.I) for b in boxes):
         return False  # a shop
-    return len(real) >= 3 and (any(b["kind"] == "file" for b in real) or name(r"e-?mail") and name(r"name|phone|mobile")) or sum(b["kind"] != "tick" for b in real) >= 6 and name(r"e-?mail|\bname\b|phone|mobile")
+    return len(real) >= 3 and (any(b["kind"] == "file" for b in real) or name(r"e-?mail") and name(r"name|phone|mobile")) or sum(b["kind"] != "tick" for b in real) >= 6 and name(r"e-?mail|\bname\b|phone|mobile") or len(real) >= 3 and any(b.get("must") for b in real) and any(HIRES.search(b["question"]) for b in real)
 
 
 def resume_first(boxes: list[dict], buttons: list[dict]) -> bool:

@@ -396,6 +396,9 @@ class Hand:
         name = want if any(norm(x) == norm(want) for x in self.below) else self.below[0] if len(self.below) == 1 else None
         if name is None:
             raise No("deeper")
+        if norm(name) in [norm(x) for x in was.get("kept") or []]:  # in the box from before: pressed again it might go
+            self.shut(self.again(b))
+            return
         pressed = False
         for go in range(3):
             got = self.popup(b)

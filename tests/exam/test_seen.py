@@ -1,6 +1,7 @@
 """What real forms taught: a piece of a page, and what the reader must make of it. Each failed once."""
 from __future__ import annotations
 
+from pathlib import Path
 import pytest
 
 from src.atsapply.forms.act import choose
@@ -1247,3 +1248,25 @@ document.onkeydown = e => { if (e.key === 'Escape') shut(); };</script>""")
         counts.append(page.evaluate("draws"))
         p.close()
     assert counts[0] >= 6 and counts[1] == 1 and counts[2] >= 6  # another list is read for itself
+
+
+def test_a_draft_that_goes_on_at_a_later_step(page):
+    """Back at the job, "Complete application" opens the questions of step two: no name and no e-mail there, and still the form."""
+    from src.atsapply.forms.reach import is_form, reach
+    page.set_content("""<!doctype html><title>t</title><div id=o><h1>Data Engineer</h1><p>Your draft is saved.</p><button type=button onclick="go()">Complete application</button></div><script>window.onward_ = 0;
+const go = () => { o.innerHTML = `<h1>Data Engineer</h1><label><input type=checkbox required> I hereby declare that all the information is true. *</label><p>Do you work for our auditor?</p><label><input type=checkbox> Yes</label><p><label>Are you legally eligible to work in the country in which this job is located? * <select required><option value="">Select an option<option>Yes<option>No</select></label></p><p><label>Expected minimum annual salary * <input required></label></p><button type=button onclick="onward_++">Continue</button>`; };</script>""")
+    assert reach(page)[1] == "form" and page.evaluate("onward_") == 0
+    box = lambda q, k="list": {"question": q, "kind": k, "input": "", "must": False}
+    assert not is_form([box("Salary range"), box("Department"), box("Country"), box("Work type")])  # what a page of jobs is narrowed by
+
+
+def test_the_only_option_of_a_group_that_is_in_the_box_already(page):
+    from src.atsapply.forms.fill import Form
+    s = Path(__file__).read_text()
+    s = s[s.index("def test_a_group_whose_option_is_in_the_box_already"):]
+    html = s[s.index('"""<!doctype') + 3:s.index('</script>"""')] + "</script>"
+    page.set_content(html.replace("Site - Indeed", "Careers Site").replace("'Job Sites': ['Careers Site', 'Site - Naukri']", "'Job Sites': ['Careers Site']"))
+    f = Form(page, lambda q, k, o, *a: None if "hear" not in q else "Job Sites" if "Job Sites" in o else "Careers Site")
+    f.page()
+    assert f.rows[0]["filled"] and page.evaluate("[t.textContent, picks]") == ["Careers Site", 0], f.rows[0]
+    f.close()
