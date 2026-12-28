@@ -727,3 +727,24 @@ def test_back_to_the_job_after_signing_in(page):
     job = "https://jobs.acme.test/jobs/data-engineer-123"
     page.goto(job)
     assert reach(page, enter=lambda pg: Form(pg, lambda *a: None).sign_in("a@b.test", "Pw-1"), link=job)[1] == "form"
+
+
+def test_the_question_is_in_the_legend_not_in_the_label_of_the_pick(page):
+    from src.atsapply.forms.fill import Form
+    ask = lambda n, q, v: f"<fieldset><legend><div><p><b>{q}</b><abbr title=required>*</abbr></p></div></legend><div><div><button type=button id=b{n} aria-haspopup=listbox aria-label=' {v} Required' onclick='show(this)'>{v}</button></div></div></fieldset>"
+    page.set_content("<!doctype html><h3>Application Questions</h3>" + ask(1, "Are you legally authorized to work in India?", "Yes") + ask(2, "Do you hold a passport?", "Select One") + """<script>const show = b => { document.querySelector('ul')?.remove(); const u = document.createElement('ul'); u.setAttribute('role', 'listbox'); for (const t of ['Select One', 'Yes', 'No']) { const l = document.createElement('li'); l.setAttribute('role', 'option'); l.textContent = t; l.onclick = () => { b.textContent = t; b.setAttribute('aria-label', ' ' + t + ' Required'); u.remove(); }; u.append(l); } b.after(u); }; onkeydown = e => { if (e.key === 'Escape') document.querySelector('ul')?.remove(); };</script>""")
+    f = Form(page, lambda q, *a: "Yes" if "authorized" in q else "No" if "passport" in q else None)
+    f.page()
+    assert [(r["question"], r["required"], r["filled"]) for r in f.rows] == [("Are you legally authorized to work in India?", True, True), ("Do you hold a passport?", True, True)]
+    assert page.evaluate("[b1.textContent, b2.textContent]") == ["Yes", "No"]
+    f.close()
+
+
+def test_a_line_that_looks_up_on_enter(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><div style="height:60px"><label for=s>Skills *</label><div id=w><input id=s placeholder=Search enterkeyhint=search autocomplete=off></div></div><script>
+s.onkeydown = e => { if (e.key !== 'Enter') return; document.querySelector('#p')?.remove(); const hit = ['Python', 'Python Flask'].filter(t => t.includes(s.value)); const p = document.createElement('div'); p.id = 'p'; p.setAttribute('role', 'listbox'); for (const t of hit) { const o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = t; o.onclick = () => { s.value = ''; p.remove(); w.insertAdjacentHTML('beforeend', `<ul role=listbox aria-label="items selected"><li>${t}</li></ul>`); }; p.append(o); } w.append(p); };</script>""")
+    f = Form(page, lambda *a: "Python")
+    f.page()
+    assert page.evaluate("document.querySelector('ul')?.innerText.trim()") == "Python" and f.rows[0]["filled"], f.rows
+    f.close()

@@ -220,6 +220,16 @@ class Hand:
                         self.p.nap(100)
                         got = self.wait(b, first=3000, need=note)
                     hit = choose(got["items"], want, self.home) if got["open"] else None
+                    if not hit and text == want and self.p.js(f, "(S, i) => S.enters(i)", i):
+                        self.p.key("Enter")
+                        self.p.nap(400)
+                        self.p.quiet(5000)
+                        now = self.facts(self.again(b))
+                        if now and now["kept"] != was.get("kept") and self.shows({"value": "", "shown": now["kept"]}, want, was):
+                            self.shut(self.again(b))
+                            return  # the only match is picked at once
+                        got = self.wait(b, first=3000)
+                        hit = choose(got["items"], want, self.home) if got["open"] else None
                     if not hit and got["open"] and got.get("scroll"):
                         hit = self.all_options(b, got, want)[1]
                     if hit:
