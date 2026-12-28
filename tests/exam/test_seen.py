@@ -1387,3 +1387,12 @@ def test_the_old_note_to_verify_stands_over_the_sign_in_once_the_link_was_opened
         monkeypatch.setattr(ap, name, what)
     monkeypatch.setattr(facts, "load_facts", lambda *a: type("F", (), {"values": {"email": "a@b.test"}})())
     assert ap.wd_sign_in(page, page.url) == ("form" if taken else "verify") and page.evaluate("sent") == 1
+
+
+def test_a_date_in_parts_does_not_go_by_the_name_of_its_first_part(page):
+    """Asked as a whole date: under the name of its month box it would be taken for a month."""
+    page.set_content("""<!doctype html><fieldset><legend>From *</legend><div role=group><input role=spinbutton aria-label=Month placeholder=MM id=job-7--startDate-dateSectionMonth-input style="width:40px">/<input role=spinbutton aria-label=Year placeholder=YYYY id=job-7--startDate-dateSectionYear-input style="width:60px"></div></fieldset><p><label>City <input id=city></label></p>""")
+    p = Page(page)
+    b = {x["question"]: x for x in p.boxes()}
+    assert next(x for q, x in b.items() if q.startswith("From"))["kind"] == "date" and [x["ident"].strip() for x in b.values()] == ["", "city"], b
+    p.close()

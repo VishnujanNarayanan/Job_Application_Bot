@@ -202,7 +202,7 @@ function optionNames(g) {
 }
 S.read = () => {
   gather(); const out = [], done = new Set(); owner = new Map();
-  const add = (c, o) => { const b = {id: id(c.el), face: id(c.face || c.el), hint: hint(c.el), max: +at(c.el, 'maxlength') || null, invalid: at(c.el, 'aria-invalid') === 'true', auto: at(c.el, 'autocomplete'), input: c.el.type || '', ident: flat(at(c.el, 'name') + ' ' + at(c.el, 'id')), ...o}; b.must = b.must || c.el.required || at(c.el, 'aria-required') === 'true' || MUST.test(b.raw || ''); b.question = bare(b.raw || ''); delete b.raw; out.push(b); return b; };
+  const add = (c, o) => { const b = {id: id(c.el), face: id(c.face || c.el), hint: hint(c.el), max: +at(c.el, 'maxlength') || null, invalid: at(c.el, 'aria-invalid') === 'true', auto: at(c.el, 'autocomplete'), input: c.el.type || '', ident: o.how === 'parts' ? '' : flat(at(c.el, 'name') + ' ' + at(c.el, 'id')), ...o}; b.must = b.must || c.el.required || at(c.el, 'aria-required') === 'true' || MUST.test(b.raw || ''); b.question = bare(b.raw || ''); delete b.raw; out.push(b); return b; };
   // ticks and round buttons that answer one question together
   const ticks = C.filter(c => c.type === 'radio' || c.type === 'check'), long = c => optionName(c).length > 70 || /\b(i|you|by) .{0,30}\b(agree|consent|acknowledge|certify|confirm|understand)|terms|privacy policy/i.test(optionName(c));
   const together = (c, set) => { const g = ticks.filter(o => set(o) && o.type === c.type); return g; };
