@@ -1131,3 +1131,19 @@ def test_the_window_that_offers_the_ways_to_apply_is_not_closed(page):
     page.evaluate("document.querySelectorAll('[role=dialog] a').forEach(x => x.remove())")
     assert len(p.gather("cover")) == 1  # with nothing to choose it is only in the way
     p.close()
+
+
+def test_a_page_that_takes_its_time_to_go_on_has_not_refused(page):
+    """Nothing is marked wrong and the next step comes after six seconds: pressed once, and waited for."""
+    from src.atsapply.forms.fill import Form, role
+    page.set_content("""<!doctype html><div id=o><label><input type=checkbox required> I give consent *</label></div><button id=n onclick="window.n_ = (window.n_ || 0) + 1; setTimeout(() => { o.innerHTML = '<h2>Review</h2><p>All you said.</p>'; n.textContent = 'Submit'; }, 6000)">Next</button>""")
+    f = Form(page, lambda *a: True)
+    f.page()
+    assert f.onward(next(b for b in f.p.gather("buttons") if role(b) == "next")) == "" and page.evaluate("window.n_") == 1, (f.said(), f.rows, page.evaluate("window.n_"))
+    f.close()
+
+
+def test_what_a_page_says_while_it_saves_is_no_complaint():
+    from src.atsapply.forms.fill import Form
+    assert not Form.complains("Name\nRequired *", "Name\nRequired *\nSaving...")
+    assert Form.complains("Name", "Name\nThe field From is required and must have a value.")

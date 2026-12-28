@@ -634,13 +634,17 @@ class Form:
             if go["off"]:
                 return "refused"
             self.p.click(go["frame"], go["id"])
-            for _ in range(30):
+            for turn_ in range(150):
                 self.p.nap(100)
-                now = {b["key"] for b in self.p.boxes()}
-                if (now != was or not was and self.said() != words) and not self.p.busy:
+                text = self.said() if turn_ >= 29 or not was else ""  # read before the boxes: the page may go on between the two
+                there = self.p.boxes()
+                now = {b["key"] for b in there}
+                if (now != was or not was and text != words) and not self.p.busy:
                     self.p.nap(250)
                     self.arrive()
                     return ""
+                if turn_ >= 29 and not self.p.busy and (self.complains(words, text) or any(b["invalid"] or b["must"] and not b["held"] for b in there)):
+                    break  # it says something is wrong; while it says nothing it may still be saving
             wrong = [b for b in self.p.boxes() if b["invalid"] or b["must"] and not b["held"]]
             if turn or not wrong:
                 break
@@ -650,6 +654,12 @@ class Form:
                     r["why"] = self.hand.put(b, r["answer"])
                     r["filled"] = not r["why"]
         return "refused"
+
+    @staticmethod
+    def complains(before: str, now: str) -> bool:
+        """Words that came up since say that something is wrong ("Saving..." does not)."""
+        old = {x.strip() for x in before.splitlines()}
+        return any(re.search(r"\b(errors?|required|invalid|incorrect|missing|must|please|cannot|can't|could not|failed|went wrong|try again)\b", x, re.I) for x in now.splitlines() if x.strip() not in old)
 
     def report(self, why: str) -> dict:
         return {"filled": [r for r in self.rows if r["filled"]], "stopped": bool(why), "why": why or None, "rows": self.rows}
