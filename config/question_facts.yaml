@@ -71,8 +71,8 @@
   has_preferred_name: goes by another name than the legal one
   employment_discrepancies: has overlapping jobs, provident fund (UAN) discrepancies, or has left a job without notice
   future_jobs: wants to be considered for, or contacted about, other or future jobs, and to have their profile kept for that
-  marketing_emails: wants marketing messages by email or text, newsletters or job alerts, or to follow the company's page
-  application_texts: agrees to be texted (SMS, WhatsApp) or called by recruiters about this application
+  marketing_emails: wants marketing messages by email or text (nothing about the application), newsletters or job alerts, or to follow the company's page
+  application_texts: agrees to be texted (SMS, WhatsApp) or called about the application, by recruiters or the company
 value:
   first_name: first or given name, also as written locally
   middle_name: middle name

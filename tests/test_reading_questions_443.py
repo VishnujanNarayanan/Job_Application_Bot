@@ -267,3 +267,14 @@ def test_a_fact_named_in_the_wrong_place_is_still_that_fact(monkeypatch):
 
 def test_all_the_years_offered_are_too_many():
     assert ans("years_skill", question="How many years of SQL?", options=["3 to 4 years", "4 to 5 years", "5+ years"], asks="amount").value == "3 to 4 years"
+
+
+def test_a_language_never_named_is_never_claimed():
+    facts = saved(languages="English", english="Fluent")
+    offered = ["Spanish: professional / native fluency", "Portuguese: professional / native fluency"]
+    assert ans("languages", facts, question="Which languages do you speak at a professional level?", options=offered, box="checkbox_group", asks="which").status == "leave"
+
+
+def test_one_thing_is_ticked_once():
+    got = ans("notice_days", question="Your notice period?", options=["Immediate", "15 to 30 days", "60 days"], box="checkbox_group", asks="amount")
+    assert got.value == ["15 to 30 days"]

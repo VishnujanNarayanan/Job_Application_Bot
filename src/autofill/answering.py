@@ -66,7 +66,7 @@ _ANSWERS = {
 #: ... by what the question names: the first whose words stand in the label's subject.
 _BY_SUBJECT: dict[str, tuple[tuple[str, str], ...]] = {
     "languages": ((r"english", "english"), (r"hindi", "hindi"), (r"malayalam", "malayalam"),
-                  (r"written|spoken|fluen|profici|level", "english")),
+                  (r"^\W*(written|spoken)\b", "english")),
     "marks": ((r"\b(12|12th|xii|twelfth|hsc|higher secondary|intermediate|puc?)\b", "twelfth"),
               (r"\b(10|10th|x|tenth|ssc|sslc|matric\w*|secondary)\b", "tenth"), (r"\b(percent\w*)\b|%", "degree_percentage"),
               (r"\b(c?gpa|grade point)\b", "cgpa")),
@@ -234,7 +234,7 @@ def _yes_no(label: Label, said: bool, f: dict[str, Any], facts: Facts) -> Any:
 
 def _written(label: Label, f: dict[str, Any], facts: Facts, job: dict[str, Any], today: date | None) -> Any:
     """A written fact in the shape of this box; None when it isn't saved or no option holds it."""
-    from src.autofill.matcher import Answer, _shape, _value_for
+    from src.autofill.matcher import Answer, _duration_option, _shape, _value_for
 
     fact, key = label.fact, None
     own = reading.own_facts().get(fact)
@@ -264,8 +264,32 @@ def _written(label: Label, f: dict[str, Any], facts: Facts, job: dict[str, Any],
         return None
     got: dict[str, Any] = {"question": f.get("label")}
     if _shape(got, f, value, "fill", key, facts) and got.get("action") == "fill":
-        return got.get("value")
+        picks = got.get("value")
+        if fact == "languages" and any(_foreign(str(p), facts) for p in (picks if isinstance(picks, list) else [picks])):
+            return None  # "Fluent" had ticked "Spanish: native fluency"
+        if isinstance(picks, list) and len(picks) > 1 and fact not in _SEVERAL:
+            # Boxes to tick for one thing: "15 to 30 days" and "Immediate" can't both be so.
+            days = facts.values.get("notice_days")
+            one = _duration_option(picks, float(days)) if fact == "notice_days" and days is not None else None
+            return [one or picks[0]]
+        return picks
     return _lowest(f, facts) if fact in reading.YEARS else None
+
+
+#: Facts that can be several things at once.
+_SEVERAL = ("languages", "race", "preferred_location", "contact_method", "nationality")
+_LANGUAGES = re.compile(r"\b(english|hindi|malayalam|tamil|telugu|kannada|marathi|bengali|gujarati|punjabi|urdu|spanish|portuguese|french|"
+                        r"german|italian|dutch|polish|russian|ukrainian|turkish|arabic|hebrew|mandarin|cantonese|chinese|japanese|korean|"
+                        r"vietnamese|thai|indonesian|malay|swedish|danish|norwegian|finnish|czech|hungarian|romanian|greek)\b", re.I)
+
+
+def _foreign(option: str, facts: Facts) -> bool:
+    """An option naming a language the operator never named, unless it says none of them ("Neither Spanish nor ...")."""
+    if re.match(r"\W*(neither|none|no)\b", option, re.I):
+        return False
+    mine = " ".join(str((_saved(facts, n) or {}).get("answer") or "") for n in ("languages",)).lower() \
+        + "".join(f" {n}" for n in ("english", "hindi", "malayalam") if _saved(facts, n))
+    return any(m.group().lower() not in mine for m in _LANGUAGES.finditer(option))
 
 
 def _lowest(f: dict[str, Any], facts: Facts) -> str | None:
