@@ -1044,6 +1044,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "was_referred"
     # "Are you currently based out of Bengaluru?" / "Are you currently in Chennai?": a
     # location filter, answered Yes for any place (_based_in_answer).
+    if asks_preferred_place(f):
+        return "preferred_place"
     if is_place_filter(f.get("label") or f.get("context") or "", f.get("options")):
         return "based_in_place"
     # "Does this (salary range / hybrid setup) fit your expectations?" Yes / No: Yes (operator,
@@ -1390,6 +1392,9 @@ def _unit_of(text: str) -> tuple[str, str]:
     return code, period
 
 
+_CODE_LANGUAGES = re.compile(r"\b(programming|scripting|coding|query|computer|markup)( or \w+| and \w+|/\w+)? languages?\b", re.I)
+
+
 def _operator_answer(question: str, options: Any, facts: Facts,
                      site: str = "", asked_only: bool = False,
                      companies: Any = (), own_only: bool = False) -> tuple[dict[str, Any] | None, float]:
@@ -1417,6 +1422,8 @@ def _operator_answer(question: str, options: Any, facts: Facts,
         if entry.get("asked") and not str(entry.get("source") or "").startswith("answers:") and len(norm(question).split()) > 1 \
                 and all(len(norm(a).split()) == 1 for a in entry["asks"]):
             continue  # a one-word label ("Experience": Fresher / Experience) is no part of a longer question (Synechron, 2026-12-25)
+        if entry.get("key") in ("languages", "english") and _CODE_LANGUAGES.search(question):
+            continue  # "Which programming languages have you used?": "English" was the answer
         if own_only and entry.get("by") and not (named and any(countries_in(a) == named for a in entry["asks"])):
             continue
         if _yes_no_into_box(entry, question, options):
@@ -1870,7 +1877,7 @@ _LOCAL_TO = re.compile(r"\b(are you|you are|is your|currently) (currently |based
 _PLACE_WORDS = re.compile(r"\b(based|located|location|living|live|reside|residing|staying|work from|currently)\b")
 _NO_PLACE = re.compile(r"^(no|none|not|neither|other|others|prefer|n a|na)\b|\bnot (located|based|in)\b|\bnone of\b")
 #: The same city by its other names.
-_PLACE_ALIASES = (("bengaluru", "bangalore"), ("gurugram", "gurgaon"), ("mumbai", "bombay"),
+_PLACE_ALIASES = (("bengaluru", "bangalore", "bangaluru"), ("gurugram", "gurgaon"), ("mumbai", "bombay"),
                   ("chennai", "madras"), ("kolkata", "calcutta"), ("delhi", "new delhi", "ncr"),
                   ("thiruvananthapuram", "trivandrum"), ("kochi", "cochin"), ("pune", "poona"),
                   ("mysuru", "mysore"), ("vadodara", "baroda"))
@@ -1900,6 +1907,50 @@ def _same_place(option: str, where: str) -> bool:
         if any(f" {a} " in o for a in names) and any(f" {a} " in w for a in names):
             return True
     return any(f" {word} " in w for word in norm(option).split() if len(word) >= 4)
+
+
+#: "Preferred work location", "Location preference", "Which office would you like to work from?".
+_PREFERRED_PLACE = re.compile(
+    r"\b(prefer(red|ence|ences)?|desired)\b( [a-z]+){0,4} (locations?|offices?|city|cities|sites?|places?|located)\b|"
+    r"\b(locations?|office|city|site) (preferences?|of choice)\b|"
+    r"\b(which|what|where)\b.{0,40}\b(would|do) you (like|prefer|want)\b.{0,20}\b(work|based|located)\b")
+_NOT_PREFERRED_PLACE = re.compile(r"\b(relocat\w*|if (yes|no|so)|hybrid|remote|travel|current|commut\w*|shift|contact\w*|reach)\b")
+
+
+def asks_preferred_place(f: dict[str, Any]) -> bool:
+    n = norm(f.get("label") or f.get("context") or "")
+    return bool(_PREFERRED_PLACE.search(n)) and not _NOT_PREFERRED_PLACE.search(n) and len(n.split()) <= 25 \
+        and not {"yes", "no"} & {norm(str(o)) for o in f.get("options") or []}
+
+
+def _city(place: str) -> str:
+    """"Pune" of "Pune, Maharashtra, India"; "" for a country, a state's worth or "Remote"."""
+    first = re.split(r"[,(|]| - ", place or "")[0].strip()
+    return "" if not first or countries_in(first) or re.search(r"\b(remote|anywhere|multiple|various)\b", first, re.I) else first
+
+
+def preferred_place(f: dict[str, Any], job: dict[str, Any] | None, cities: list[str], known_only: bool = False) -> tuple[Any, str] | None:
+    """The job's own city whenever it is offered; else a city the operator likes; else any (operator, 2026-12-28:
+    fine with being anywhere, "Pune" had gone to a job in Hyderabad). None: neither is known; ``known_only``: or no
+    option is the job's place, a liked one or one in India."""
+    places = [p.strip() for p in re.split(r"[;|/\n]| or ", str((job or {}).get("location") or "")) if _city(p)]
+    options = [str(o) for o in f.get("options") or [] if not re.match(r"\W*(select|choose|please)\b|\W*$", str(o), re.I)]
+    if not options:
+        if places:
+            return Answer(places[0], [places[0], _city(places[0])]), "fill"
+        return (Answer(", ".join(cities), list(cities)), "fill") if cities else None
+    if not places and not cities:
+        return None
+    here = next((o for p in places for o in options if _same_place(o, _city(p))), None)
+    liked = [o for c in cities for o in options if _same_place(o, c)]
+    if here is None and liked and (f.get("type") or "") in ("checkbox_group", "multiselect"):
+        return Answer(liked[0], list(dict.fromkeys(liked))), "fill"
+    pick = here or next(iter(liked), None) or next((o for o in options if "india" in countries_in(o)), None)
+    if pick is None and known_only:
+        return None
+    pick = pick or next((o for o in options if re.search(r"\b(any|anywhere|no preference|flexible|open to all)\b", o, re.I)), None) \
+        or next((o for o in options if not _NO_PLACE.search(norm(o))), options[0])
+    return Answer(pick, [pick]), "fill"
 
 
 def _based_in_answer(question: str, v: dict[str, Any], f: dict[str, Any] | None = None,
@@ -2186,6 +2237,11 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         # Not referred (the operator applies alone): the question's own "N/A" form.
         m = _SAYS_NA.search(question)
         return (_na_form(m.group("val")) if m else "N/A"), "fill"
+    if key == "preferred_place":
+        from src.autofill.reading import own_facts
+
+        liked = (own_facts().get("preferred_location") or {}).get("value") or []
+        return preferred_place(f, job, [str(c) for c in (liked if isinstance(liked, list) else [liked])]) or (None, "unknown")
     if key == "based_in_place":
         return _based_in_answer(question, v, f, job) or (None, "unknown")
     if key == "graduation_year_in":
@@ -2691,6 +2747,8 @@ _UPLOAD_ONLY = re.compile(r"^((drag|drop|select|choose|browse|upload|attach|clic
                           r"docx|pdf|rtf|odt|txt|allowed|types?|formats?|accepted|supported)\b ?)*$")
 
 
+#: "If yes, please describe": for a parent answered Yes.
+_IF_YES = re.compile(r"^if (yes|so)\b|^if you (have )?(answered|selected|said|chose|chosen|replied) (\w+ )?yes\b")
 #: "If No, then please provide further detail below": the mirror of "If yes, ...", for a parent answered No.
 _IF_NO = re.compile(r"^if (your answer (is|was) |you (answered|selected|said|chose) |answered )?no\b")
 
@@ -3073,7 +3131,7 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
         not_bots = (by_place and not at_home) or key in _DATED_KEYS
         asked, asked_score = _operator_answer(question, f.get("options"), facts, site, asked_only=True, companies=names,
                                               own_only=not_bots or key in _BY_COUNTRY_KEYS or key == "pay_basis") \
-            if question and key not in ("based_in_place", "fits_expectations", "consent_box") else (None, 0.0)
+            if question and key not in ("based_in_place", "preferred_place", "fits_expectations", "consent_box") else (None, 0.0)
         if asked is not None and ftype in _CHOICE_TYPES and f.get("options") and asked.get("answer") != LEAVE_EMPTY \
                 and pick_option([str(o) for o in f["options"]], [*(asked.get("choose") or []), asked["answer"]]) is None:
             # The saved answer isn't one of this field's options ("360000" saved over a Yes/No
@@ -3161,6 +3219,13 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
                 continue
             if parent:
                 value, action, source = (Answer("N/A", ["N/A", "Not Applicable", "None"]), "fill", "rule:if_no")
+        if parent == "no" and (value is None or action != "fill") and _IF_YES.match(norm(f.get("label") or "")):
+            # Nothing to tell: the question it follows was answered No.
+            if not f.get("required"):
+                out.append({"ref": ref, "key": None, "question": question, "source": None, "action": "skip",
+                            "reason": "only for a Yes above"})
+                continue
+            value, action, source = Answer("N/A", ["N/A", "Not Applicable", "None", "None of the above"]), "fill", "rule:if_yes"
         decision: dict[str, Any] = {"ref": ref, "key": key, "question": question, "source": source}
         if f.get("required"):
             # Told back: a box the page shows as optional can be required by the bot (a site that

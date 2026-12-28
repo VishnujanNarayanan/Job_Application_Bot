@@ -19,6 +19,8 @@ from typing import Any
 
 import structlog
 
+from src.autofill import question_log
+
 log = structlog.get_logger()
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -145,7 +147,8 @@ def fit(answers: list[dict[str, Any]], question: str, f: dict[str, Any]) -> Any:
 def fill_unknown(page_request: dict[str, Any], reply: dict[str, Any], answers: list[dict[str, Any]]) -> dict[str, Any]:
     """The endpoint's reply to a match request, its unknown boxes filled from ``answers``."""
     try:
-        fields = {f.get("ref"): f for f in json.loads(page_request["data"]).get("fields") or []}
+        asked = json.loads(page_request["data"])
+        fields, given = {f.get("ref"): f for f in asked.get("fields") or []}, []
         out = json.loads(reply.get("text") or "{}")
         for d in out.get("decisions") or []:
             f = fields.get(d.get("ref")) or {}
@@ -153,9 +156,12 @@ def fill_unknown(page_request: dict[str, Any], reply: dict[str, Any], answers: l
             if value is not None:
                 d.update(action="fill", value=value, source="run:llm")
                 d.pop("reason", None)
+                given.append(d)
     except (ValueError, AttributeError) as exc:  # not the endpoint's JSON (an error page): passed on as it is
         log.info("run_answers_skipped", error=str(exc)[:120])
         return reply
+    if given:
+        question_log.record(list(fields.values()), given, asked.get("url") or "", job_id=asked.get("job_id"), bot=True, times=0)
     return dict(reply, text=json.dumps(out))
 
 

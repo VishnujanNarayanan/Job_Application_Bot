@@ -40,7 +40,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from src.autofill import bank
+from src.autofill import bank, question_log
 from src.autofill.facts import load_facts
 from src.autofill.learn import record_submission
 from src.autofill.matcher import ats_of, match_form
@@ -359,6 +359,7 @@ def match(req: MatchRequest, request: Request,
     except Exception as exc:  # noqa: BLE001 - recording must never cost the fill
         log.warning("autofill_record_failed", error=str(exc)[:200])
         added = 0
+    question_log.record(fields, decisions, req.url, job_id=req.job_id, job=job, site=seen_at, bot=req.auto)
 
     resume = None
     if any(d["action"] == "resume" for d in decisions):
@@ -398,6 +399,7 @@ def learn(req: LearnRequest, x_jab: str | None = Header(None)) -> dict[str, int]
     """The userscript reports a submitted page; answers worth keeping are learned."""
     if x_jab != "1":
         raise HTTPException(status_code=403, detail="X-JAB header required")
+    question_log.record_sent([f.model_dump() for f in req.fields], req.url, req.job_id)
     job = _job_facts(req.job_id)
     if req.missed:
         try:

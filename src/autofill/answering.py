@@ -205,12 +205,20 @@ def truth(label: Label, facts: Facts, job: dict[str, Any] | None = None, today: 
     return None if value is None else value != label.opposite
 
 
+_NO_STRINGS = re.compile(r"\b(permanent\w*|citizen|without restrictions?|unrestricted|any employer|(do|does|will) not (need|require))\b", re.I)
+_STRINGS = re.compile(r"\b(temporary|in the future|later|limited|only|but|not (a |authori[sz]ed|eligible|permanent))\b", re.I)
+
+
 def _yes_no(label: Label, said: bool, f: dict[str, Any], facts: Facts) -> Any:
     """Yes or No as this form writes it; None when none of its options is that."""
     from src.autofill.matcher import Answer, _shape, norm
 
     options = [str(o) for o in f.get("options") or []]
     word = "Yes" if said else "No"
+    if label.fact == "work_right" and said and len(options) > 2 and not any(re.match(r"\W*(yes|no)\b", o, re.I) for o in options):
+        # "I have permanent work rights" / "temporary" / "I require sponsorship": the one with no strings to it.
+        free = [o for o in options if _NO_STRINGS.search(o) and not _STRINGS.search(o)]
+        return free[0] if len(free) == 1 else None
     begin = [o for o in options if re.match(rf"\W*{word}\b", o, re.I)]
     if len(begin) == 1 and word.lower() not in {norm(o) for o in options}:
         return begin if f.get("type") == "checkbox_group" else begin[0]  # "Yes, I do" / "No, I don't"
@@ -237,6 +245,14 @@ def _written(label: Label, f: dict[str, Any], facts: Facts, job: dict[str, Any],
     from src.autofill.matcher import Answer, _duration_option, _shape, _value_for
 
     fact, key = label.fact, None
+    if fact == "preferred_location":
+        from src.autofill.matcher import asks_preferred_place, preferred_place
+
+        value, _ = _value_for("preferred_place", f, facts, job, False, today)
+        if value is None or f.get("options") and not asks_preferred_place(f) and not preferred_place(f, job, [
+                str(c) for c in (reading.own_facts().get(fact) or {}).get("value") or []], known_only=True):
+            return None  # "Where will you be working from?" over the states of the US: any of them would be untrue
+        return value.choose if (f.get("type") or "") in ("checkbox_group", "multiselect") else value.text
     own = reading.own_facts().get(fact)
     if own is not None:
         value = own.get("value")
@@ -364,6 +380,10 @@ def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, 
     if label is None or bare_date_box(str(f.get("label") or "")):
         return Answered("leave")  # "Date: day" beside a signature is no date of birth
     fact, kind = label.fact, reading.kind_of(label.fact)
+    from src.autofill.matcher import _CODE_LANGUAGES
+
+    if fact == "languages" and _CODE_LANGUAGES.search(text):
+        return Answered("leave", fact=fact)
     if kind == "special" and fact != "other" or (fact == "other" and label.this_job_only) or label.condition \
             or _FOLLOW_UP.match(str(f.get("label") or "")):
         return Answered("leave", fact=fact)

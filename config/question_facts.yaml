@@ -46,7 +46,10 @@
   pending_case: has a court case or criminal charge open now
   regulator_action: was investigated or disciplined by a regulator or professional body
   bankruptcy: has been bankrupt or in financial default
-  background_check: agrees to a background or reference check
+  background_check: agrees to a background or reference check, or to a government one (public trust, security clearance) if hired
+  clearance_refused: has had a security clearance denied, suspended or revoked, or would be found unfit for a government position of trust
+  age_proof: can show proof of age or identity if hired
+  tribe_member: enrolled member of a Native American tribe or nation
   drug_test: agrees to a drug or medical test
   disability: has a disability
   medical_history: has a medical condition that matters for the job
@@ -103,7 +106,7 @@ value:
   blood_group: blood group
   linkedin: LinkedIn address
   github: GitHub address
-  portfolio: own website or portfolio address (a bare "Website" too)
+  portfolio: own website or portfolio address (a bare "Website" too; no company's address)
   other_account: another site's account, address or username (X, Twitter, Telegram, Facebook ...)
   current_pay: current pay (CTC, salary)
   current_fixed_pay: the fixed part of the current pay
@@ -115,23 +118,24 @@ value:
   notice_days: notice period
   start_date: date available to start
   last_working_day: last working day
-  years_total: years (or months) of work experience, overall, professional or relevant to the job
+  years_total: years (or months) of work experience, overall, professional or relevant to the job (not the years of a course)
   years_skill: years of experience with the named technology or kind of work ("Do you have 3+ years of ...?" too)
   self_rating: own rating of the named skill
   current_company: current or last employer
   current_title: current or last job title
   reason_for_leaving: reason for leaving a job
   degree: degree or highest education
-  field_of_study: subject studied
+  field_of_study: subject studied (the main one, not a minor)
   university: university or school
   graduation_date: when the degree was or will be finished
   marks: marks, percentage or GPA
-  languages: languages, or level in the named language
+  languages: spoken languages, or level in the named one (programming languages are a skill)
   work_mode: preferred work mode
   preferred_location: preferred place or places of work, or the city, office or country to work from
   how_heard: where the job was found
   national_id_number: number of the national ID, or of the named identity document
   contact_method: preferred way to be contacted
+  security_clearance: level of government security clearance held now, none included
   phone_type: kind of phone (mobile, landline)
   pay_currency: currency the pay is in
   time_zone: time zone lived in

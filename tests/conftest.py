@@ -160,3 +160,11 @@ def _who_applies_offline(monkeypatch, tmp_path):
         raise RuntimeError("no AI in tests")
     monkeypatch.setattr(who_applies, "_ask", offline)
     monkeypatch.setattr(who_applies, "KEPT", tmp_path / "who_applies.json")
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _question_log_elsewhere(tmp_path_factory):
+    """The operator's record of every question asked never gets a test's made-up one."""
+    from src.autofill import question_log
+
+    question_log.PATH = tmp_path_factory.mktemp("log") / "form_questions.db"
