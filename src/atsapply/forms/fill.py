@@ -92,6 +92,7 @@ class Form:
         self.secret = password  # for an application that makes the account as well; never in a row
         self.p = Page(page)
         self.hand, self.answer, self.upload, self.jobs = Hand(self.p, home), answer, upload, jobs or {}
+        self.hand.clear_way, self.cleared = self.clear_way, 0
         self.rows: list[dict] = []
         self.asked: dict = {}
         self.saved = None  # (question, box) -> the saved answer, asked for without AI: long lists are searched for it first
@@ -322,10 +323,23 @@ class Form:
                 # asked twice, one answer: which of them it belongs to is a guess
                 self.rows.append({"question": b["question"], "section": "", "kind": b["kind"], "type": kind_of(b), "required": b["must"], "held": "", "options": [], "answer": None, "filled": False, "why": "unknown", "key": b["key"], "page": 0, "twice": True})
                 continue
+            if self.clear_way():  # a notice that came up since: nothing under it can be reached
+                b = next((x for x in self.p.boxes() if x["key"] == b["key"]), b)
             row, last = self.one(b), b
+            if row["why"] in ("unknown", "no-option", "refused") and self.clear_way():  # it came while this box was filled
+                self.rows.remove(row)
+                b = next((x for x in self.p.boxes() if x["key"] == b["key"]), b)
+                row, last = self.one(b), b
             self.mend(boxes, b)
         self.last_look(start)
         return self.rows[start:]
+
+    def clear_way(self) -> bool:
+        if self.cleared >= 8 or not self.p.gather("cover"):
+            return False
+        self.cleared += 1
+        self.uncover()
+        return not self.p.gather("cover")
 
     def uncover(self, door: bool = False) -> None:
         """``door``: Apply was pressed, so a window with ways to sign in is the way on, and stays."""

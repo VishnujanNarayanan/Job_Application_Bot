@@ -60,6 +60,7 @@ class Hand:
     def __init__(self, page: Page, home: tuple[str, ...] = ()):
         self.slow = self.undoing = False
         self.below: list[str] = []
+        self.clear_way = lambda: False  # closes a notice that lies over the form; True: there was one
         self.p, self.home, self.listed = page, home, set()  # listed: text boxes that turned out to be lists
 
     # -- lists ------------------------------------------------------------------------------------------------------
@@ -658,6 +659,8 @@ class Hand:
             got = self.popup(b)
             if not b["long"] and b["input"] not in ("email", "tel", "number", "password", "url"):
                 got = self.wait(b, first=2800 if self.p.js(f, "(S, i) => S.lure(i)", b["id"]) else 1000)  # suggestions come a moment after the last key; some ask only when the typing has stopped
+                if (got["open"] or got.get("note")) and len(got.get("items") or []) < 4 and not choose(got.get("items") or [], want, self.home) and self.clear_way():
+                    continue  # no list: a notice that came up meanwhile
                 if (got["open"] and got["kind"] == "options" or got.get("note")) and not self.only_words(b, got, want, before):  # it is a list after all
                     b["kind"] = "list"
                     self.listed.add(tuple(b["key"]))
