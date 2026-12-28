@@ -28,6 +28,8 @@ def mail(body, sender="Acme Careers <noreply@acme.test>", subject="Verify your c
     (mail(f"<a href='https://{WD}/passwordreset/abc'>Verify</a>"), WD, None),  # it would change the password
     (mail("<a href='https://wd5.myworkdaysite.com/recruiting/other/activate/abc'>Verify</a>", "Other <other@otp.workday.com>"), "wd5.myworkdaysite.com", None),  # one host, many companies
     (mail("Confirm your identity using the one-time pass code : 518395 Note : This code will expire in 10 minutes. Acme Careers", "Acme Human Resources <x.fa.sender@workflow.mail.us2.cloud.oracle.com>"), "x.fa.us2.oraclecloud.com", ("code", "518395")),
+    (mail("<a href='https://jobs.acme.test/login?key=9f8e7d6c5b4a39281706aa'>Sign in now</a>", subject="Your sign-in link"), "jobs.acme.test", ("link", "https://jobs.acme.test/login?key=9f8e7d6c5b4a39281706aa")),
+    (mail("<a href='https://jobs.acme.test/login'>Sign in</a>", subject="New jobs for you"), "jobs.acme.test", None),  # no key in it: it lets nobody in
     (mail("Thank you for applying at Acme, reference 483920", subject="Thanks"), "jobs.acme.test", None),
 ])
 def test_only_this_sites_own_link_or_code(raw, site, want):

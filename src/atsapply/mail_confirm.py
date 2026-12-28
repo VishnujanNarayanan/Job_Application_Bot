@@ -27,6 +27,9 @@ SHARED = ("myworkdayjobs.com", "myworkdaysite.com", "successfactors.com", "succe
           "taleo.net", "avature.net", "oraclecloud.com", "darwinbox.in", "darwinbox.com", "brassring.com", "ultipro.com", "workable.com",
           "oracle.com", "workday.com", "myworkday.com", "greenhouse-mail.io")
 CONFIRMS = re.compile(r"verif|confirm|activat|validat|token|magic|complete.?(registration|setup)|register", re.I)
+#: A way in that is emailed instead of a password: only with a key of its own in the address, never a plain "Sign in".
+WAY_IN = re.compile(r"\b(sign|log).?in\b", re.I)
+KEY = re.compile(r"(?=[\w.-]*\d)(?=[\w.-]*[a-z])[\w.-]{20,}", re.I)
 #: Never opened: a link that changes a password is not one that confirms an address.
 RESET = re.compile(r"reset|forgot|change.?password", re.I)
 OTHER = re.compile(r"unsubscrib|privacy|preferences|terms|opt.?out|support|help", re.I)
@@ -64,7 +67,8 @@ def read(raw: bytes, site: str, company: str) -> tuple[str, str] | None:
         found = [(html.unescape(a), re.sub(r"<[^>]+>", " ", t)) for a, t in re.findall(r"<a\b[^>]*?href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", body, re.S | re.I)]
         found += [(html.unescape(a).rstrip(".,)>"), "") for a in re.findall(r"https://[^\s\"'<>]+", re.sub(r"<a\b.*?</a>", " ", body, flags=re.S | re.I))]
         for a, t in found:
-            if _same_site(a, site, names) and CONFIRMS.search(unquote(a.split("://", 1)[-1].partition("/")[2]) + " " + t) and not OTHER.search(t) and not RESET.search(unquote(a) + " " + t):
+            path = unquote(a.split("://", 1)[-1].partition("/")[2])
+            if _same_site(a, site, names) and (CONFIRMS.search(path + " " + t) or WAY_IN.search(path + " " + t) and KEY.search(path)) and not OTHER.search(t) and not RESET.search(unquote(a) + " " + t):
                 links[a.rstrip("/")] = a
     if len(links) == 1:
         return "link", links.popitem()[1]

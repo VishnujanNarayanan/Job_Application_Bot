@@ -18,6 +18,7 @@ SAVE = re.compile(r"^\W*(save|done|ok|add|save (and|&) close|save entry|update)\
 SIGNIN = re.compile(r"^\W*(sign ?in|log ?in|login|submit|continue|next)\W*$", re.I)
 CREATE = re.compile(r"^\W*((not (a )?registered( yet)?|new( (here|user|candidate|applicant))?|no account|(do not|don.?t) have an account)( yet)?\W+)?((please )?(create|make|set up|open)( (an|a|a new|my|your|new))?( (user|candidate|applicant))?( account| profile| login)?|sign ?up|register( (now|here|today|as .{3,20}))?|join now|new user\??.*|(do not|don.?t) have an account( yet)?)( (now|here|today))?\W*$", re.I)
 VERIFY = re.compile(r"verify your (e-?mail|account)|verification (e-?mail|link|code)|check your (e-?mail|inbox)|confirm your e-?mail|(activation|confirmation) (e-?mail|link)|(sent|emailed) (you )?an? .{0,30}(link|code|e-?mail)", re.I)
+MAIL_ME = re.compile(r"^\W*(send|e-?mail|get)\b.{0,20}\b(sign|log).?in\b.{0,8}\b(link|code)", re.I)  # a door without a password
 LACKS = re.compile(r"complete all (the )?(required|mandatory)|require a valid (input|entry)|(field|this|answer)s? (is|are) (required|mandatory)", re.I)  # a form not finished, no password refused
 EXISTS = re.compile(r"already (exists?|in use|registered|taken|have an account|been used)", re.I)
 ASKS_CAPTCHA = re.compile(r"\b(perform|complete|solve|verify|invalid|missing|fill)\b.{0,25}\bcaptcha\b|\bcaptcha\b.{0,30}\b(required|failed|invalid|missing)\b", re.I)
@@ -340,7 +341,7 @@ class Form:
         words = [x for x in b if x["kind"] in ("text", "list") and x["input"] != "password"]
         if any(x["input"] == "password" for x in b):
             return True
-        go = [x for x in self.p.gather("buttons") if (role(x) in ("sign-in", "next") or re.search(r"^\W*(send|e-?mail|get)\b.{0,20}\b(sign|log).?in\b.{0,8}\b(link|code)", x["text"], re.I)) and not x["link"]]
+        go = [x for x in self.p.gather("buttons") if (role(x) in ("sign-in", "next") or MAIL_ME.search(x["text"])) and not x["link"]]
         return len(b) == len(words) == 1 and bool(re.search(r"e-?mail|user ?name|user id", words[0]["question"], re.I)) and bool(go) and bool(re.search(r"sign ?in|log ?in|authenticat|verify (your|it)|one.?time|do(n.t| not) (need|have) .{0,20}account", self.p.page.inner_text("body"), re.I))
 
     def sign_in(self, email: str, password: str, known: bool = True, may_create: bool = False, post=None) -> str:
@@ -350,7 +351,7 @@ class Form:
         are one form: it is filled and sent like any application, by whoever may send). One password a page and two in all: accounts get locked.
         ``post(host, since)``: ("link", address) or ("code", digits) the site emailed since then, or None."""
         asked, door = datetime.now(timezone.utc), self.p.page.url
-        sent, self.made, making, first, turned = 0, False, False, None, False
+        sent, self.made, making, first, turned, mailed = 0, False, False, None, False, False
         for _ in range(8):
             said = self.said()
             if making and VERIFY.search(said):
@@ -384,6 +385,21 @@ class Form:
                     self.press(mk[0])
                     making = True
                     continue
+            mail = [x for x in self.p.gather("buttons") if MAIL_ME.search(x["text"] or x["label"]) and not x["off"]]
+            if mail and not secret and not making:  # no password here: the site emails a way in, to new and old alike
+                if not post or mailed:
+                    return "verify"
+                left, mailed, asked = self.enter(email, password), True, datetime.now(timezone.utc)
+                if left:
+                    return left
+                self.press(mail[0])
+                got = post(self.p.page.url.split("/")[2], asked)
+                if not got or not self.confirm(got):
+                    return "captcha" if self.p.captcha() else "verify"
+                self.made = not known
+                if got[0] == "link" and not self.is_door():
+                    return "in"
+                continue
             if not known and len(secret) < 2 and not making:
                 return "sign-in"  # no account, and no way to make one
             if known and len(secret) > 1:

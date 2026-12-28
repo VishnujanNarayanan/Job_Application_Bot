@@ -904,3 +904,42 @@ def test_a_needed_question_without_a_box_we_know_is_told(page):
     p = Page(page)
     assert any("Signature" in str(x) for x in p.gather("orphans"))
     p.close()
+
+
+def test_a_door_with_a_way_to_fill_it_in_oneself(page):
+    from src.atsapply.forms.reach import reach
+    page.set_content("""<!doctype html><h2>Already registered?</h2><label>Email <input type=email></label><label>Password <input type=password></label><button type=button>Log in</button><h2>Create an account using any of the following options:</h2><button type=button>Upload file</button><button type=button onclick="document.body.innerHTML = '<label>First name <input></label><label>Email <input></label><label>Phone <input></label><button type=button>Continue</button>'">Self-complete</button>""")
+    got = reach(page, enter=lambda p: "sign-in")[1]
+    assert got == "form", page.content()
+
+
+def test_a_door_that_emails_a_way_in_instead_of_asking_a_password(page):
+    from src.atsapply.forms.fill import Form
+    page.route("https://jobs.test/**", lambda r: r.fulfill(content_type="text/html", body="<!doctype html><h1>Welcome</h1><p>Your application</p>" if "token" in r.request.url else """<!doctype html><h1>Sign in to discover your future</h1><label>Email Address* <input type=email id=e></label><button type=button onclick="document.title = e.value; document.body.innerHTML = '<p>We sent you a link</p>'">Send me a sign-in link</button><button type=button>Sign in with Google</button>"""))
+    page.goto("https://jobs.test/login")
+    f, asked = Form(page, lambda *a: None), []
+    def post(host, since):
+        asked.append((host, page.title()))
+        return "link", "https://jobs.test/in?token=1"
+    assert f.sign_in("a@b.test", "Pw-1", known=False, may_create=True, post=post) == "in" and asked == [("jobs.test", "a@b.test")] and f.made
+    page.goto("https://jobs.test/login")
+    assert f.sign_in("a@b.test", "Pw-1", known=False, may_create=True, post=lambda h, s: None) == "verify"
+    f.close()
+
+
+def test_a_page_that_only_tells_to_register_leads_to_the_door(page):
+    from src.atsapply.forms.reach import reach
+    page.route("https://jobs.test/**", lambda r: r.fulfill(content_type="text/html", body="<!doctype html><h1>Login</h1><label>Email <input type=email></label><label>Password <input type=password></label><button>Log in</button>" if r.request.url.endswith("door") else "<!doctype html><p>To apply for a position, you must first register. If you have already registered, please <a href='/door'>log in</a>. If not, please <a href='/new'>create a new account</a>.</p>"))
+    page.goto("https://jobs.test/job")
+    asked = []
+    assert reach(page, enter=lambda p: asked.append(p.url) or "refused")[1] == "sign-in" and asked == ["https://jobs.test/door"]
+
+
+def test_a_box_folded_away_with_its_question_is_not_there(page):
+    """Two ways to give the resume, pasted or as a file: only the part that is open asks."""
+    from src.atsapply.forms.page import Page
+    from src.atsapply.forms.reach import resume_first
+    page.set_content("""<!doctype html><h2>Choose any option to start</h2><form><fieldset style="display:none"><label for=t>Copy and paste resume *</label><div><textarea id=t aria-required=true></textarea></div><button>Continue</button></fieldset><fieldset><label for=f>From Device *</label><div><input id=f type=file required></div><button type=button>Continue</button></fieldset></form>""")
+    p = Page(page)
+    assert [b["kind"] for b in p.boxes()] == ["file"] and resume_first(p.boxes(), p.gather("buttons"))
+    p.close()

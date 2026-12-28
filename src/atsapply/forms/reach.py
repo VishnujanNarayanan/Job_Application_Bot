@@ -12,7 +12,7 @@ BLOCKED = re.compile(r"access denied|you have been blocked|verify(ing)? (that )?
 WITH = re.compile(r"\b(linked ?in|indeed|seek|google|facebook|xing|github|apple|whats ?app|naukri|glassdoor|monster|dropbox|autofill|my ?greenhouse)\b", re.I)
 #: What leads on, best first. Each is the whole text of the button, not words somewhere in it.
 LEAD = [re.compile(p, re.I) for p in (
-    r"^\W*((apply|continue|fill( (it|this|form))?( in| out)?|enter( details)?) (manually|by hand)|(apply|continue) (as (a )?guest|without .{0,30})|manual(ly)? apply|start from scratch|skip (this|and continue))\W*$",
+    r"^\W*((apply|continue|fill( (it|this|form))?( in| out)?|enter( details)?) (manually|by hand)|(apply|continue) (as (a )?guest|without .{0,30})|manual(ly)? apply|start from scratch|self.?complete( upload (cv|resume) later)?|(fill|complete)( (it|this|the form))?( in| out)? (yourself|myself)|skip (this|and continue))\W*$",
     r"^\W*(apply|(submit|start|begin|continue|complete|open|send|go to|proceed to|create|fill( (in|out))?)( (us|my|your|the|an?|this|new|online|job))* (application|cv|resume)( form)?|application form|i'?m interested|express interest)( (now|here|online|today|directly|externally|for|to|on|at|via|through|this|that|the|an?|our|your|job|position|role|opening|opportunity|vacancy|post|company|employer|career|careers|web ?site|site|page|portal))*\W*$",
     r"^\W*(application|next|continue|proceed|get started|agree (and|&) (continue|apply)|i agree)\W*$",
     r"^\W*((from|upload from|choose from|use) (my |your |this )?(device|computer)|(upload|attach|add) (your |my |a )?(resume|résumé|cv))\W*$",
@@ -84,7 +84,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
     ``enter(page)``: called once on a page that wants a sign-in; (once more when the job, opened again
     after that, still wants it); returns "in" when it is through,
     "joined" when the application itself makes the account."""
-    from .fill import Form
+    from .fill import Form, role
 
     last, opened = "", set()
     signed, back, again, known = False, False, False, list(page.context.pages)
@@ -149,6 +149,14 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                 return page, "blocked"
             go = fresh(ways(p.gather("buttons")))
             if re.search(r"\b(must|need to|have to|please)\b.{0,30}\b(register|sign.?in|log.?in|create an? .{0,10}account)\b.{0,60}|\bto apply\b.{0,60}\b(register|sign.?in|log.?in|create an?)\b", text, re.I) and not go:
+                door = [b for want in ("sign-in", "create") for b in p.gather("buttons") if role(b) == want and b["link"] and b["href"].startswith("http") and "door" not in opened]
+                if enter and not signed and door:  # only words and a link to the door
+                    opened.add("door")
+                    if not p.click(door[0]["frame"], door[0]["id"]):
+                        page.goto(door[0]["href"], wait_until="domcontentloaded", timeout=45000)
+                    p.nap(800)
+                    p.quiet(8000)
+                    continue
                 return page, "sign-in"
             if not go and tried:  # what was pressed may still be on its way, in this tab or a new one
                 for _ in range(30):
@@ -194,7 +202,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                 return page, "lost" if tried else "closed" if front else "no-apply"
             if p.greyed():
                 return page, "lost"
-            go = [b for b in go if leads(b)] or (go if empty(p) else [])  # "Submit application" is the way in on some pages, and the end of the form on most
+            go = [b for b in go if leads(b) or LEAD[0].match(b["text"]) and f.is_door()] or (go if empty(p) else [])  # "Submit application" is the way in on some pages, and the end of the form on most
             if not go:
                 if is_form(p.boxes()):
                     continue
