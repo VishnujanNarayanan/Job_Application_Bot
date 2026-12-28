@@ -30,6 +30,7 @@ from pathlib import Path
 from src.autofill.who_applies import asks_who_applies
 from src.atsapply import demanded, sites
 from src.atsapply import oracle as oracle_site
+from src.autoapply.reader import asked_as
 from src.autoapply.linkedin import ENDPOINT, GM_SHIM, SCRIPT, Outcome, _forward
 from src.config import settings
 from urllib.parse import quote  # a job id may hold a space ("ashby-par technology-...", 2026-12-23)
@@ -892,7 +893,7 @@ def smartrecruiters_questions(page, job_id: str, log=None, only: list[str] | Non
     ``only``: these questions and no others, when an answer came in after the page was filled. The
     rest hold their answers: filling them again spoilt right ones (Sutherland, 2026-12-26: Bachelor's
     became "Higher Degree")."""
-    wanted = None if only is None else {_asked_as(q) for q in only}
+    wanted = None if only is None else {asked_as(q) for q in only}
     hosts = page.locator(_SR_HOSTS)
     defs = _sr_definition(page)
     found = []
@@ -906,7 +907,7 @@ def smartrecruiters_questions(page, job_id: str, log=None, only: list[str] | Non
             if not text:
                 text = re.sub(r"^select\s+", "", h.get_attribute("aria-label") or "", flags=re.I).strip()
             text = _sr_label(h, text, defs)
-            if not text or (wanted is not None and _asked_as(text) not in wanted):
+            if not text or (wanted is not None and asked_as(text) not in wanted):
                 continue
             required = h.get_attribute("required") is not None
             if tag == "spl-autocomplete":
@@ -1590,7 +1591,7 @@ def _sr_fill(page, host, f: dict, value, log=None) -> bool:
                 page.keyboard.press("Escape")
                 return why("no listed option matches the value" if texts else "the list never opened",
                            listed=[t[:40] for t in texts[:12]])
-            if _asked_as(box.input_value()) == _asked_as(texts[j]):
+            if asked_as(box.input_value()) == asked_as(texts[j]):
                 page.keyboard.press("Escape")  # in the box already: a click on the chosen option takes it off
                 return True
             return _sr_choose(page, box, items, j, texts[j]) or why("the option would not take", listed=[texts[j][:40]])
@@ -1610,6 +1611,13 @@ def _sr_fill(page, host, f: dict, value, log=None) -> bool:
 #: The AI's answers for the job being applied to ({"question", "value"}): some hold for this job only
 #: and are never saved, and all of them must reach this form. Emptied when the next job starts.
 _RUN_ANSWERS: list[dict] = []
+#: The fact each question of this application lacks (#443), by asked_as: asked for with the ones the job waits for.
+_RUN_FACTS: dict[str, dict] = {}
+
+
+def with_facts(asks: list[dict]) -> list[dict]:
+    """The asks a job waits for, each with the fact its answer is to be saved as."""
+    return [{**a, "fact": fact} if (fact := _RUN_FACTS.get(asked_as(a.get("question") or ""))) else a for a in asks]
 
 
 def _oracle_enter(page, job: dict) -> str:
@@ -1647,33 +1655,11 @@ def oracle_questions(page, job_id: str, log=None) -> list[dict]:
     return oracle_site.questions(page, job_id, _forward_ats, ENDPOINT, _sr_pick, log)
 
 
-def _asked_as(question: str) -> str:
-    return re.sub(r"\s+", " ", (question or "").lower()).strip(" *")
-
-
 def _run_answer(question: str, f: dict):
     """This run's answer to the question, as this field takes it; None when there is none."""
-    from src.autofill.matcher import norm
+    from src.autoapply.reader import fit
 
-    ftype, options = (f.get("type") or ""), [str(o) for o in f.get("options") or []]
-    if ftype in ("checkbox", "file") or not (question or "").strip():
-        return None
-    for a in reversed(_RUN_ANSWERS):
-        if _asked_as(a["question"]) != _asked_as(question):
-            continue
-        picks = a["value"] if isinstance(a["value"], list) else [a["value"]]
-        if options:
-            picks = [next((o for o in options if norm(o) == norm(str(p))), None) for p in picks]
-        if not picks or None in picks:
-            continue
-        if ftype in ("checkbox_group", "multiselect"):
-            return picks
-        value = str(picks[0]) if len(picks) == 1 else None if options else ", ".join(map(str, picks))
-        # A number box, or one part of a split date, takes digits only.
-        digits = ftype == "number" or "dateSection" in f"{f.get('automation_id') or ''} {f.get('id') or ''}"
-        if value and not (digits and not re.fullmatch(r"\s*\d+(\.\d+)?\s*", value)):
-            return value
-    return None
+    return fit(_RUN_ANSWERS, question, f)
 
 
 def _forward_ats(page_request: dict) -> dict:
@@ -1683,21 +1669,15 @@ def _forward_ats(page_request: dict) -> dict:
     if matching:
         page_request = dict(page_request, data=demanded.mark(page_request["data"]))
     reply = _forward(page_request)
+    if matching:
+        from src.autoapply.reader import heard
+
+        heard(page_request, reply)
     if not (matching and _RUN_ANSWERS):
         return reply
-    try:
-        fields = {f.get("ref"): f for f in json.loads(page_request["data"]).get("fields") or []}
-        out = json.loads(reply.get("text") or "{}")
-        for d in out.get("decisions") or []:
-            f = fields.get(d.get("ref")) or {}
-            value = _run_answer(d.get("question") or f.get("label") or "", f) if d.get("action") == "unknown" else None
-            if value is not None:
-                d.update(action="fill", value=value, source="run:llm")
-                d.pop("reason", None)
-    except (ValueError, AttributeError) as exc:  # not the endpoint's JSON (an error page): passed on as it is
-        log.info("atsapply_run_answers_skipped", error=str(exc)[:120])
-        return reply
-    return dict(reply, text=json.dumps(out))
+    from src.autoapply.reader import fill_unknown
+
+    return fill_unknown(page_request, reply, _RUN_ANSWERS)
 
 
 def _fail(page, job: dict, tag: str, status: str, detail: str, questions: list[str] | None = None) -> Outcome:
@@ -2949,14 +2929,14 @@ def essays_text(most: int = 3, length: int = 500) -> str:
     return "\n\n".join(said[:most]) + more
 
 
-def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
+def ai_answer(asks: list[dict], job: dict, url: str, log, practice: bool = False) -> list[dict]:
     """Each ask, essays too (operator, 2026-12-27), answered by the AI (drafts.draft: saved answers, profile, resume;
     one of the form's options), so the userscript fills it on its next pass (_RUN_ANSWERS). It is
     also saved as far as it holds (drafts.scope): for every form, for this company only, or, when it
     depends on this job or its place, not at all. A doubt (a rule's answer already in the box, not
     yet trusted) goes as it stands and is never saved: "No sponsorship needed", unsure because the
     job named no place, would answer for a job abroad. Returns the asks answered."""
-    from src.autoapply import drafts
+    from src.autoapply import drafts, questions, reader
     from src.autofill.learn import record_submission
     from src.autofill.matcher import bare_date_box
 
@@ -2977,20 +2957,29 @@ def ai_answer(asks: list[dict], job: dict, url: str, log) -> list[dict]:
             # Whose date is not said: the AI answered Jabil's "To month" with the wanted pay (2026-12-26).
             log.info("atsapply_ai_skipped", job_id=job["job_id"], question=question[:120], kind="date", options=[], type=q["type"])
             continue
-        got = drafts.draft(q, job)  # k None: only from a saved fact (known_facts)
+        read = reader.solve(q, job)
+        got = read if read and read.get("answer") is not None else drafts.draft(q, job)  # k None: only from a saved fact (known_facts)
         answer = got.get("answer") if got else None
+        if read and read.get("ask"):
+            if answer in (None, "", []):
+                _RUN_FACTS[asked_as(question)] = read["ask"]
+            elif not practice:  # a practice run asks the operator nothing
+                questions.ask([{**d, "options": q["options"], "answer": answer, "fact": read["ask"], "goes_on": True}], job)
         if answer in (None, "", []):
             log.info("atsapply_ai_skipped", job_id=job["job_id"], question=question[:120], kind=k,
                      options=q["options"][:12], type=q["type"])
             continue
-        holds = drafts.scope(question, answer, job, url)
+        # From a fact: the fact is what is kept. With no fact yet: this job's answer only (#443).
+        holds = "job" if read else drafts.scope(question, answer, job, url)
         if holds == "company" and not job.get("company"):
             holds = "job"  # no company to keep it for
         if holds != "job":
             rows.append({"question": question, "value": answer, "options": q["options"],
                          "type": q["type"] or ("radio" if q["options"] else "text"), "source": "", "filled": None,
                          "asked": True, "by": "llm", "company_only": holds == "company"})
-        _RUN_ANSWERS.append({"question": question, "value": answer, "essay": k == "essay"})
+        _RUN_ANSWERS.append({"question": question, "value": answer, "essay": (k == "essay" or bool(got.get("follows"))) and not read})
+        if read and read.get("ask"):
+            reader.assume(job["job_id"], read["ask"], answer)
         d["ai_answer"] = answer
         done.append(d)
         log.info("atsapply_ai_answered", job_id=job["job_id"], question=question[:120], answer=str(answer)[:80], holds=holds)
@@ -3056,8 +3045,8 @@ def put_answers(page, job_id: str, answered: list[dict], read_again, log) -> lis
                   [g["question"] for g in given if g["question"] not in left])
     parts = [d for d in mine if d.get("component")]
     if parts:
-        still = {_asked_as(d.get("question") or "") for d in read_again()}
-        out += [d for d in parts if _asked_as(d.get("question") or "") in still]
+        still = {asked_as(d.get("question") or "") for d in read_again()}
+        out += [d for d in parts if asked_as(d.get("question") or "") in still]
     for d in out:
         said = ", ".join(map(str, d["ai_answer"])) if isinstance(d["ai_answer"], list) else str(d["ai_answer"])
         log.info("atsapply_answer_not_in", job_id=job_id, question=(d.get("question") or "")[:120], answer=said[:80])
@@ -3130,6 +3119,7 @@ def apply(page, job: dict, *, dry_run: bool, log) -> Outcome:
         return Outcome("skipped", "a practice run left placeholders in this application")
     note: dict = {}
     _RUN_ANSWERS.clear()
+    _RUN_FACTS.clear()
     said = None
     try:
         outcome = _apply(page, job, dry_run=dry_run, log=log, note=note)
@@ -3274,7 +3264,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
             # questions should be answered by AI on its own ... that's the whole point"): from the
             # saved answers, the profile and the resume, one of the form's own options. Kept with
             # the saved answers (by "llm"), filled, and never asked. Essays as well (operator, 2026-12-27).
-            answered = ai_answer(asks, job, page.url, log)
+            answered = ai_answer(asks, job, page.url, log, practice=dry_run)
             if answered:
                 # The boxes asked about were seen already: looked at again, now with an answer
                 # (JLL 2026-12-18: answered, saved, and left empty). A question leaves the asks

@@ -843,7 +843,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
             state["backlog"] = load_state().get("backlog", state.get("backlog", {}))  # where the backlog got to
 
         # Answers given on the questions bot since the last run (the endpoint polls too).
-        from src.autoapply import questions
+        from src.autoapply import questions, reader
 
         questions.resolve_known()  # waiting questions a newer rule or answer settles
         # Dry runs keep their own list: each one moves to a new job, and none blocks a real apply later.
@@ -961,7 +961,13 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                         # Answered already, asked again: the answer didn't go in; never asked twice.
                         outcome.status = "error"
                         outcome.detail = "a known answer didn't go in: " + "; ".join(q[:80] for q in again[:3])
-                    if outcome.status == "waiting" and not any((a.get("question") or "").strip() for a in outcome.asks):
+                    if outcome.status == "waiting" and reader.on():
+                        # Answered from the facts, or for this job alone; what is left holds it (#443).
+                        asked_all, outcome.asks = outcome.asks, reader.handle(outcome.asks, job)
+                        outcome.questions = [a.get("question") or "" for a in outcome.asks]
+                        if asked_all and not outcome.asks:
+                            log.info("autoapply_all_read", job_id=job["job_id"], questions=len(asked_all))
+                    if outcome.status == "waiting" and outcome.asks and not any((a.get("question") or "").strip() for a in outcome.asks):
                         # Nothing to ask: waiting would count as answered and try it for ever.
                         outcome.status, outcome.detail = "error", "a question without its text couldn't be asked"
                     if outcome.status == "waiting":
