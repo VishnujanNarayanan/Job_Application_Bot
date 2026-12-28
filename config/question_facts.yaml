@@ -145,5 +145,5 @@ special:
   is_a_bot: whether a person or an AI is filling in this application
   option_only: only one choice's text, not a question
   not_a_question: a heading, a search box, a button or page text
-  section_box: one box of a work, education or certificate entry ("From month", "To year", "End date", "Start date year", "Role description", "Employer city", "Years completed", "I currently work here"), or the date beside a signature
+  section_box: one box of a work, education or certificate entry ("From month", "To year", "End date", "Start date year", "Role description", "Employer city", "Years completed", "Care of", "Company URL", "Supervisor title", "Minor", "I currently work here"), or the date beside a signature
   other: a real question that none of these fits

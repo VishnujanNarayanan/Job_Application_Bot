@@ -231,3 +231,39 @@ def test_where_one_lives_written_out_is_the_part_asked_for(question, fact):
 @pytest.mark.parametrize("question", ["If yes, please provide the name", "If you answered \"Yes\" to the previous question, which studio was it?"])
 def test_a_follow_up_is_no_question_of_its_own(question):
     assert ans("other", statement="provides a name", question=question, box="text", options=[], asks="words").status == "leave"
+
+
+def test_a_plain_answer_in_a_box_for_words():
+    box = {"options": [], "box": "textarea", "asks": "words"}
+    assert ans("skill", question="Do you have experience with Rust?", **box).value == "Yes"
+    assert ans("skill", question="Have you tuned a model? Describe the data.", **box).status == "leave"
+    assert ans("relatives", saved(relatives="No"), question="Do you have relatives here?", **box).value == "No"
+    assert ans("relatives", saved(relatives="No"), question="Name of relative(s):", **box).value == "N/A"
+
+
+def test_yes_in_the_words_of_the_form():
+    assert ans("travel", saved(travel="Yes"), options=["Select One", "Yes, I do", "No, I don't"]).value == "Yes, I do"
+
+
+def test_a_company_is_no_place():
+    job = {**JOB, "location": "Pune, India"}
+    asked = "Will you now or later require sponsorship for employment at Acme?"
+    assert ans("sponsorship", question=asked, places=["Acme"], job=job).value == "No"
+    assert ans("sponsorship", question="Will you require sponsorship to work in Atlantis?", places=["Atlantis"], job=job).status == "leave"
+
+
+def test_the_years_asked_for_are_given_whatever_the_second_look_said():
+    got = ans("years_skill", question="How many years of experience do you have with Terraform?", options=["None", "1+ years", "5+ years"], enough=False)
+    assert got.value == "1+ years"
+
+
+def test_a_fact_named_in_the_wrong_place_is_still_that_fact(monkeypatch):
+    import src.llm.client as client
+
+    reply = Labels(items=[{"n": 1, "asks": "words", "subject": "phone_type"}, {"n": 2, "asks": "words", "subject": "Rust"}])
+    monkeypatch.setattr(client, "complete", lambda *a, **k: reply)
+    assert [x.fact for x in reading.read([("Phone type", "text", []), ("Rust?", "text", [])])] == ["phone_type", "other"]
+
+
+def test_all_the_years_offered_are_too_many():
+    assert ans("years_skill", question="How many years of SQL?", options=["3 to 4 years", "4 to 5 years", "5+ years"], asks="amount").value == "3 to 4 years"

@@ -263,7 +263,19 @@ def _written(label: Label, f: dict[str, Any], facts: Facts, job: dict[str, Any],
     if value in (None, "", []):
         return None
     got: dict[str, Any] = {"question": f.get("label")}
-    return got.get("value") if _shape(got, f, value, "fill", key, facts) and got.get("action") == "fill" else None
+    if _shape(got, f, value, "fill", key, facts) and got.get("action") == "fill":
+        return got.get("value")
+    return _lowest(f, facts) if fact in reading.YEARS else None
+
+
+def _lowest(f: dict[str, Any], facts: Facts) -> str | None:
+    """Every choice of years above the operator's own ("3 to 4", "4 to 5", "5+"): the lowest one (operator, 2026-12-25)."""
+    real = [str(o) for o in f.get("options") or [] if not re.match(r"\W*(select|choose|please)\b", str(o), re.I)]
+    least = [float(m.group()) if (m := re.search(r"\d+(?:\.\d+)?", o)) else None for o in real]
+    mine = float(facts.values.get("years_experience") or 0)
+    if len(real) < 2 or None in least or min(least) <= mine:
+        return None
+    return real[least.index(min(least))]
 
 
 def _written_as(fact: str, f: dict[str, Any]) -> str | None:
@@ -335,6 +347,9 @@ def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, 
         # "How soon can you join us?": the notice period, in this box's own steps.
         label = label.model_copy(update={"fact": "notice_days", "gives": True, "asks": "amount"})
         fact, kind = "notice_days", "value"
+    if fact == "location" and (part := _written_as("lives_in", f)) != "location" and re.match(r"\W*(which|what|select)\b", text, re.I):
+        fact = part  # "Which country are you currently located in?"
+        label = label.model_copy(update={"fact": fact})
     if label.asks in ("words", "which") and not {"yes", "no"} & _said(f) and (written := _written_as(fact, f)):
         fact, kind = written, "value"  # "Select the country you live in": the same fact, written out
         label = label.model_copy(update={"fact": fact, "gives": True})
@@ -354,7 +369,9 @@ def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, 
             return Answered("answer", picks, fact)
         said = None if f.get("options") else truth(label, facts, job, today)
         if said is False:
-            return Answered("answer", "No", fact)  # "Any relatives here? Name them": there are none
+            # "Any relatives here? Name them": there are none. A box for the name itself takes N/A.
+            named = re.search(r"\b(names?|relationship|specify|org|team|rank|id)\b", text, re.I) and not _ASKS_YES_NO.match(norm(text))
+            return Answered("answer", "N/A" if named else "No", fact)
         if said and _ASKS_YES_NO.match(norm(text)) and not wants_words(text):
             return Answered("answer", "Yes", fact)  # "Do you have experience with X?" beside a box to type in
         return Answered("leave", fact=fact)

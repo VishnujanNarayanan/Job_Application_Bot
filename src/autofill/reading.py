@@ -37,7 +37,7 @@ YEARS = ("years_skill", "years_total")
 _SYSTEM = """You label questions from job application forms. You never answer them. Give one item for every numbered \
 question, with its number as n. Leave out every field that is empty or false.
 
-fact: the one name from the list below that decides the answer. Choose by meaning, not by shared words. When none does, "other".
+fact: always given: the one name from the list below that decides the answer, written here and never as the subject. Choose by meaning, not by shared words. When none does, "other".
 places: the countries, states or cities it names, as full English names ("Indian" is India, "US" is United States). \
 Empty when it names none ("this country", "the job's location"). Never the places in its options.
 other_than: true when it asks about any place OTHER than those named.
@@ -267,8 +267,15 @@ def read(rows: list[tuple[str, str, list[str]]], avoid: list[str] | None = None)
     known = {name for facts in listed.values() for name in facts}
     with only_providers(FREE):
         got = {x.n: x.label() for x in complete(Labels, _ask(rows, avoid), system=_SYSTEM + names).items}
-    return [x.model_copy(update={"fact": x.fact if x.fact in known else "other"}) if (x := got.get(i)) else None
-            for i in range(1, len(rows) + 1)]
+
+    def named(x: Label) -> Label:
+        """The fact's name is sometimes left out and written as the subject: 235 of 474 by one small model (2026-12-28)."""
+        if x.fact in known and x.fact != "other":
+            return x
+        at = re.sub(r"\W+", "_", x.subject.strip().lower())
+        return x.model_copy(update={"fact": at, "subject": "", "statement": ""} if at in known else {"fact": "other"})
+
+    return [named(x) if (x := got.get(i)) else None for i in range(1, len(rows) + 1)]
 
 
 _CHECK = """Each item has a statement about a job applicant and a question from a form. You know NOTHING else about the \
