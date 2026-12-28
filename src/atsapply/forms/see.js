@@ -99,7 +99,8 @@ function gather() {
     if (e.localName === 'a' && e.href || !(e.localName === 'button' || role(e) === 'button' || e.hasAttribute('aria-haspopup') || pointer(e) && !(up(e) && pointer(up(e))))) continue;
     if (/^(html|body|label|form|option|summary)$/.test(e.localName) || !drawn(e) || !usable(e) || inC(e) || e.querySelector('button,a[href]') && !/button/.test(e.localName)) continue;
     const t = flat(e.innerText), pop = /^(listbox|true|dialog|grid|tree)$/.test(at(e, 'aria-haspopup')), r = box(e);
-    if (t.length > 120 || r.height > 120 || r.width < 20 || /^\W*(remove|delete|clear)\b/i.test(at(e, 'aria-label'))) continue;
+    const sure = e.localName === 'button' && at(e, 'aria-haspopup') === 'listbox';  // its pick can be a whole sentence
+    if ((sure ? t.length > 1200 || r.height > 500 : t.length > 120 || r.height > 120) || r.width < 20 || /^\W*(remove|delete|clear)\b/i.test(at(e, 'aria-label'))) continue;
     { const h = near(e, 'header,[role=banner]'); if (h && !near(e, 'form') && !A.some(o => o !== e && holds(h, o) && drawn(o) && !/search/i.test(o.type + ' ' + at(o, 'placeholder') + ' ' + at(o, 'aria-label')) && o.localName !== 'button' && role(o) !== 'combobox')) continue; }  // the language and the account at the top of the site ask nothing
     if (lists.has(e) || pop && !ACT.test(t || at(e, 'aria-label')) || /[a-z-]/i.test(t) && EMPTY.test(t) && !ACT.test(t)) lists.add(e), C.push({el: e, face: e, type: 'drawn', pop});
   }
@@ -201,7 +202,7 @@ function optionNames(g) {
 }
 S.read = () => {
   gather(); const out = [], done = new Set(); owner = new Map();
-  const add = (c, o) => { const b = {id: id(c.el), face: id(c.face || c.el), hint: hint(c.el), max: +at(c.el, 'maxlength') || null, invalid: at(c.el, 'aria-invalid') === 'true', auto: at(c.el, 'autocomplete'), input: c.el.type || '', ...o}; b.must = b.must || c.el.required || at(c.el, 'aria-required') === 'true' || MUST.test(b.raw || ''); b.question = bare(b.raw || ''); delete b.raw; out.push(b); return b; };
+  const add = (c, o) => { const b = {id: id(c.el), face: id(c.face || c.el), hint: hint(c.el), max: +at(c.el, 'maxlength') || null, invalid: at(c.el, 'aria-invalid') === 'true', auto: at(c.el, 'autocomplete'), input: c.el.type || '', ident: flat(at(c.el, 'name') + ' ' + at(c.el, 'id')), ...o}; b.must = b.must || c.el.required || at(c.el, 'aria-required') === 'true' || MUST.test(b.raw || ''); b.question = bare(b.raw || ''); delete b.raw; out.push(b); return b; };
   // ticks and round buttons that answer one question together
   const ticks = C.filter(c => c.type === 'radio' || c.type === 'check'), long = c => optionName(c).length > 70 || /\b(i|you|by) .{0,30}\b(agree|consent|acknowledge|certify|confirm|understand)|terms|privacy policy/i.test(optionName(c));
   const together = (c, set) => { const g = ticks.filter(o => set(o) && o.type === c.type); return g; };

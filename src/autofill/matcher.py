@@ -919,6 +919,17 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "start_date" if _date_part(f) or f.get("type") == "date" else "notice_period"
     if _pay_basis(f):
         return "pay_basis"
+    # "Country/Region of citizenship" (Siemens), "Phone Country/Region": the country, never the state
+    # that "region" means on its own (operator, 2026-12-28).
+    if re.match(r"(your |current |primary )*country( or)? region of (citizenship|nationality)\b", glab):
+        return "nationality_fact"
+    if re.fullmatch(r"(phone|mobile|telephone)( number)? country( or)? region", glab):
+        return "country"
+    # Walmart labels its box for the local LAST name "Local Given Name(s)", beside "Local First Name"
+    # (operator, 2026-12-28): the box's own name says which it is.
+    if re.fullmatch(r"local (given|first) names?( s)?", glab) and re.search(
+            r"last name|family name|surname", norm(re.sub(r"([a-z])([A-Z])", r"\1 \2", f"{f.get('name') or ''} {f.get('id') or ''}"))):
+        return "last_name"
     # "In which country/region do you have citizenship?" (Amazon, 2026-12-24) was read as the state.
     if re.fullmatch(r"(your )?((primary |current )?nationality|citizenship|country of citizenship)"
                     r"|(in )?(which|what) (country|countries)( or region| region)? (do you (have|hold)( your)? citizenship( in)?|are you a citizen of)", glab):

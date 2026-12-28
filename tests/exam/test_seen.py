@@ -1270,3 +1270,27 @@ def test_the_only_option_of_a_group_that_is_in_the_box_already(page):
     f.page()
     assert f.rows[0]["filled"] and page.evaluate("[t.textContent, picks]") == ["Careers Site", 0], f.rows[0]
     f.close()
+
+
+def test_each_box_tells_its_own_name(page):
+    """For a box whose label is wrong; it is no part of what a box is known by, which an id drawn anew would change."""
+    page.set_content("<!doctype html><p><label for=lastNameLocal>Local Given Name(s)</label><input name=x id=lastNameLocal></p>")
+    p = Page(page)
+    b = p.boxes()[0]
+    assert b["ident"] == "x lastNameLocal" and "lastNameLocal" not in str(b["key"])
+    p.close()
+
+
+def test_lists_whose_options_are_whole_sentences(page):
+    """What was picked is 220 characters long and makes the button high: still that list, and nothing of it in the next one."""
+    from src.atsapply.forms.fill import Form
+    say = lambda k: f"By checking this box, I consent to the use of tools in the recruitment process and to the processing of my personal information in accordance with the Notice in evaluating my application, part {k}, and I can take this back at any time."
+    one = lambda k: f"""<div><fieldset><legend>Question {k} about consent<abbr>*</abbr></legend><div style="width:344px"><button type=button aria-haspopup=listbox aria-label=" Select One Required" id=b{k} style="width:300px" onclick="go({k})">Select One</button><input type=text id=i{k} tabindex=-1 style="position:absolute;opacity:0;width:1px"></div></fieldset></div>"""
+    page.set_content("<!doctype html>" + "".join(one(k) for k in (1, 2, 3)) + """<script>const S = %s;
+const shut = () => document.getElementById('u')?.remove(); const go = k => { if (document.getElementById('u')) return shut(); const u = document.createElement('ul'); u.id = 'u'; u.setAttribute('role', 'listbox'); u.style.cssText = 'position:absolute;background:#fff;width:340px;left:360px;margin:0;top:' + document.getElementById('b' + k).getBoundingClientRect().top + 'px'; for (const t of ['Select One', S[k - 1], 'I do not consent.']) { const x = document.createElement('li'); x.setAttribute('role', 'option'); x.textContent = t; x.onclick = () => { const o = document.getElementById('b' + k), n = o.cloneNode(); n.textContent = t; n.setAttribute('aria-label', ' ' + t + ' Required'); n.setAttribute('onclick', `go(${k})`); o.replaceWith(n); document.getElementById('i' + k).value = t; shut(); }; u.append(x); } document.body.append(u); };
+document.onkeydown = e => { if (e.key === 'Escape') shut(); };</script>""" % [say(k) for k in (1, 2, 3)])
+    f = Form(page, lambda q, *a: None if "3" in q else say(1 if "1" in q else 2))
+    f.page()
+    assert [(r["filled"], r["why"]) for r in f.rows] == [(True, ""), (True, ""), (False, "no-answer")], f.rows
+    assert [(b["question"], b["held"]) for b in f.p.boxes()] == [("Question 1 about consent", say(1)), ("Question 2 about consent", say(2)), ("Question 3 about consent", "")]
+    f.close()
