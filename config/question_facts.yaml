@@ -69,7 +69,8 @@
   leave_encashment: will be paid out for unused leave
   aadhaar_mobile_linked: has a mobile number linked to the Aadhaar
   future_jobs: wants to be considered for, or contacted about, other or future jobs, and to have their profile kept for that
-  marketing_emails: wants marketing messages, newsletters, job alerts or texts, or to follow the company's page
+  marketing_emails: wants marketing messages by email or text, newsletters or job alerts, or to follow the company's page
+  application_texts: agrees to be texted (SMS, WhatsApp) or called by recruiters about this application
 value:
   first_name: first or given name, also as written locally
   middle_name: middle name

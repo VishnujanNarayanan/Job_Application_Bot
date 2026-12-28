@@ -36,7 +36,7 @@ _SAVED: dict[str, tuple[str, ...]] = {
     "disability": ("disability",), "medical_history": ("medical_history",), "accommodation": ("accommodation",),
     "veteran": ("veteran", "armed_forces"), "other_offers": ("other_offers",), "salary_ok": ("salary_negotiable",),
     "overseas_citizen": ("no_other_citizenship",), "details_match_id": ("details_match_id",), "future_jobs": ("keep_profile",),
-    "marketing_emails": ("marketing_emails", "recruiting_texts"), "contract_to_hire": ("contract_to_hire",),
+    "marketing_emails": ("marketing_emails",), "application_texts": ("application_texts",), "contract_to_hire": ("contract_to_hire",),
     "in_person_round": ("in_person_round",), "lower_pay_ok": ("lower_pay_ok",), "political_donations": ("political_donations",),
     "deferred_compensation": ("deferred_compensation",), "provident_fund": ("epf_account",), "leave_encashment": ("leave_encashment",),
     "aadhaar_mobile_linked": ("aadhaar_mobile_linked",),

@@ -99,7 +99,7 @@ def label(rows: list[dict[str, Any]], size: int, per_minute: float, most: int) -
         try:
             reading.keep(batch, reading.read_well(batch))
         except client.LLMBudgetError as exc:
-            print(f"out of quota: {str(exc)[:160]}", flush=True)
+            print(f"out of quota: {str(exc)[:900]}", flush=True)
             break
         except client.LLMError as exc:
             print(f"batch failed, left for the next run: {str(exc)[:160]}", flush=True)
