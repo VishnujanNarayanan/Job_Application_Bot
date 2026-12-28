@@ -307,7 +307,8 @@ class Form:
                     else:
                         for r in self.rows[start:]:
                             r["filled"], r["why"] = False, "refused"
-            out |= {b["key"] for b in mine()}
+            asked = {tuple(r["key"]) for r in self.rows if isinstance(r["key"], tuple)}
+            out |= {b["key"] for b in mine() if b["held"] or not b["must"] or b["key"] in asked}  # one that is needed and was passed over is asked with the rest of the page
         return out
 
     def press_add(self, f, area: dict, n: int, mine) -> bool:

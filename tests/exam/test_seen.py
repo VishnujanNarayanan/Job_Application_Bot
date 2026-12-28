@@ -943,3 +943,44 @@ def test_a_box_folded_away_with_its_question_is_not_there(page):
     p = Page(page)
     assert [b["kind"] for b in p.boxes()] == ["file"] and resume_first(p.boxes(), p.gather("buttons"))
     p.close()
+
+
+WD_DATE = """<div><fieldset><legend><label><span>{q}<abbr aria-hidden=true>*</abbr></span></label></legend><div><div aria-hidden=true id=h{n} hidden>current value is MM/YYYY</div><div id=g{n} aria-labelledby="h{n} ERROR" role=group><input role=spinbutton aria-label=Month aria-valuetext=MM aria-required=true id=m{n} size=2 oninput="say({n})">/<input role=spinbutton aria-label=Year aria-valuetext=YYYY aria-required=true id=y{n} size=4 oninput="say({n})"></div></div></fieldset></div>"""
+
+
+def test_a_date_is_named_by_its_question_not_by_what_it_holds(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><div><h3>Work Experience</h3><h4>Work Experience 1</h4><p><label>Job Title * <input required></label></p><p><label><input type=checkbox onchange='to.hidden = this.checked'> I currently work here</label></p>" + WD_DATE.format(q="From", n=1) + "<div id=to>" + WD_DATE.format(q="To", n=2) + "</div><button type=button>Add Another</button></div><script>const say = n => { for (const k of ['m', 'y']) { const e = document.getElementById(k + n); e.setAttribute('aria-valuetext', e.value); } document.getElementById('h' + n).textContent = 'current value is ' + document.getElementById('m' + n).value + '/' + document.getElementById('y' + n).value; };</script>")
+    asked = []
+
+    def answer(q, *a):
+        asked.append(q)
+        return {"Job Title": "Engineer", "I currently work here": True, "From": "03/2024"}.get(q)
+    f = Form(page, answer, jobs={"work": 1})
+    f.page()
+    assert asked == ["Job Title", "I currently work here", "From"] and all(r["filled"] for r in f.rows), f.rows
+    assert page.evaluate("[m1.value, y1.value]") == ["03", "2024"]
+    f.close()
+
+
+TWO_FILES = "<!doctype html>" + FORM3 + """<div id=one></div><p>.</p><div id=two></div><script>
+const held = {one: '', two: ''}, ask = {one: '*&nbsp;Resume', two: 'Cover Letter'};
+const paint = k => { document.getElementById(k).innerHTML = `<label>${ask[k]}</label><div><span>${held[k] || 'Upload a file'}</span><button type=button aria-label="${held[k] ? 'Edit document ' + held[k] : 'Upload a file'}" onclick="go('${k}')">+</button></div>`; };
+const go = k => { window.presses = (window.presses || 0) + 1; const i = document.createElement('input'); i.type = 'file'; i.onchange = () => { const to = WRONG ? 'two' : k; held[to] = i.files[0].name; paint(to); }; i.click(); };
+paint('one'); paint('two');</script>"""
+
+
+@pytest.mark.parametrize("wrong", [False, True])
+def test_a_file_lands_once_and_only_in_its_own_place(page, tmp_path, wrong):
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "Asha_Rao_Resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content(TWO_FILES.replace("WRONG", str(wrong).lower()))
+    for go in range(2):  # the second look at a page that is filled already changes nothing
+        f = Form(page, lambda *a: "Kochi", upload=str(cv))
+        got = f.run()
+        f.close()
+        if wrong:
+            assert got["why"]
+            return
+        assert not got["why"] and page.evaluate("[held.one, held.two, window.presses]") == [cv.name, "", 1], (go, got)

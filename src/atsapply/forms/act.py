@@ -21,6 +21,8 @@ def as_date(want) -> tuple[int, int, int | None] | None:
     t = str(want or "").strip()
     if m := re.fullmatch(r"(\d{4})-(\d\d)(?:-(\d\d))?", t):
         return int(m[1]), int(m[2]), int(m[3]) if m[3] else None
+    if (m := re.fullmatch(r"(\d{1,2})[/-](\d{4})", t)) and 1 <= int(m[1]) <= 12:
+        return int(m[2]), int(m[1]), None
     m = re.fullmatch(r"(?:(\d{1,2})(?:st|nd|rd|th)? )?([A-Za-z]{3,9})\.?,? (\d{4})", t) or re.fullmatch(r"(?:)()([A-Za-z]{3,9}) (\d{4})", t)
     at = m and next((i for i, x in enumerate(MONTHS) if x.startswith(m[2].lower())), None)
     return (int(m[3]), at + 1, int(m[1]) if m[1] else None) if m and at is not None else None
@@ -304,7 +306,7 @@ class Hand:
                 self.p.nap(100)
                 continue
             new, had = {norm(i["text"]) for i in got["items"]}, {norm(i["text"]) for i in old.get("items", [])}
-            if new and new != had and not (new - {norm(hit["text"])}) & had and not any(i["on"] and not any(norm(i["text"]) in norm(k) for k in was.get("kept") or []) for i in got["items"]):  # marked: picked just now, or held from before
+            if new and new != had and not (new - {norm(hit["text"])}) & had and not any(i["on"] and norm(i["text"]) == norm(hit["text"]) for i in got["items"]):  # it is marked itself: that was the pick. Any other mark is from before, or only where the keyboard stands
                 got = self.wait(b)
                 self.below = [i["text"] for i in self.all_options(b, got)[0]]
                 return bool(self.below)
@@ -800,7 +802,14 @@ class Hand:
         f = b["frame"]
         self.p.js(f, "S => S.mark()")
         if b.get("how") == "opens":
+            if (b.get("held") or "") == Path(path).name:
+                return  # it is in already: a second one would go somewhere else
+            if b.get("shy"):
+                raise No("unknown")  # another file stands there, and the only button takes it away
+            before = {x["key"]: x["held"] for x in self.p.boxes() if x["kind"] == "file"}
             self.bring(b, path)
+            self.landed(b, path, before)
+            return
         else:
             self.p.handle(f, b["id"]).set_input_files(path)
         self.p.nap(150)
@@ -829,6 +838,20 @@ class Hand:
         if no := self.p.js(f, "S => S.cancel()"):  # what came up lies over the rest of the form
             self.p.click(f, no)
             self.p.nap(300)
+        raise No("unknown")
+
+    def landed(self, b, path: str, before: dict) -> None:
+        """The file shows in the part of the page that asked for it, and in no other."""
+        from pathlib import Path
+        name, end = Path(path).name, time.time() + 40
+        while time.time() < end:
+            self.p.nap(300)
+            now = {x["key"]: x for x in self.p.boxes() if x["kind"] == "file"}
+            if any(k != b["key"] and x["held"] and x["held"] != before.get(k) for k, x in now.items()):
+                raise No("unknown")  # it went into another box
+            held = (now.get(b["key"]) or {}).get("held") or ""
+            if held and (held == name or len(held) > 12 and name.startswith(held[:12])):
+                return
         raise No("unknown")
 
     def bring(self, b, path: str) -> None:
