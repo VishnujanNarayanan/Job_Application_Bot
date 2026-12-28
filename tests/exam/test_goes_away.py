@@ -43,3 +43,22 @@ def test_a_part_that_goes_away_while_it_is_asked(page):
     f.uncover(door=True)
     assert [b["question"] for b in f.p.boxes()] == ["Name"]
     f.close()
+
+
+@pytest.mark.parametrize("listed, held", [
+    (["Kochi, Kochi-Ken, Japan", "Kochi, Kerala, India"], "Kochi, Kerala, India"),
+    (["Kochi, Kochi-Ken, Japan", "Koch Bihar, West Bengal, India"], ""),
+])
+@pytest.mark.parametrize("native", [True, False])
+def test_the_town_of_that_name_in_the_own_country(page, listed, held, native):
+    """The answer names the one abroad: the one at home is taken when it is there, else none."""
+    import json
+
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><p><label>Current location * <select id=c required><option value=''></option>" + "".join(f"<option>{x}</option>" for x in listed) + "</select></label></p>" if native
+                     else TOWN.replace("__ALL__", json.dumps(listed)).replace("c.value.length > 2", "true").replace("c.onblur", "c.onclick = () => c.oninput(); c.onblur"))
+    f = Form(page, lambda *a: "Kochi, Kochi-Ken, Japan", home=("Ernakulam", "Kerala", "India"))
+    r = f.one(f.p.boxes()[0])
+    assert page.input_value("#c") == held, r
+    assert r["filled"] == bool(held), r
+    f.close()

@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .act import Hand, No, as_date
+from .act import Hand, No, as_date, choose
 from .page import Page, norm
 
 NEXT = re.compile(r"^\W*(next( step| page)?|continue( to .{0,30})?|proceed|save (and|&) (continue|next|proceed)|review( (my |your )?application)?)\W*$", re.I)
@@ -146,8 +146,11 @@ class Form:
                 row["why"] = "unknown"
                 return row
             if b["kind"] == "list" and not section and isinstance(row["answer"], str) and row["answer"] in row["options"] and self.elsewhere(b["question"], row["answer"]):
-                row["why"] = "no-option"
-                return self.renamed(b, row)
+                here = choose([{"text": o} for o in row["options"]], row["answer"].split(",")[0].strip(), self.hand.home)
+                if not here or self.elsewhere(b["question"], here["text"]):
+                    row["why"] = "no-option"
+                    return self.renamed(b, row)
+                row["answer"] = here["text"]  # the town of that name at home is in the list as well
             if b["kind"] == "list" and isinstance(row["answer"], str) and self.short_for(row["held"], row["options"]) == row["answer"]:
                 row["filled"] = True  # it came with the right answer, written shorter than in its list
                 return row
