@@ -204,6 +204,7 @@ def main() -> None:
     ap.add_argument("--most", type=int, default=0)
     ap.add_argument("--size", type=int, default=30)
     ap.add_argument("--per-minute", type=float, default=8)
+    ap.add_argument("--provider", default="gemini-free", help="the paid \"gemini\" only when the operator says so")
     ap.add_argument("--calls", type=int, default=150, help="AI calls at most")
     ap.add_argument("--again", action="store_true", help="read the labels again that gave no answer")
     a = ap.parse_args()
@@ -219,7 +220,7 @@ def main() -> None:
     rows = saved_answers(a.data, every) if a.part == "saved" or a.what == "facts" else [w for w in every if w["part"] == a.part]
     if a.what == "label":
         # Groq's free 100 requests a day are the live bots'.
-        reading.FREE = ["gemini-free"]
+        reading.FREE = [a.provider]
         if a.again:
             print(forget_unanswered(out, a.part), "labels to read again", flush=True)
         label(rows, a.size, a.per_minute, a.most, a.calls)
