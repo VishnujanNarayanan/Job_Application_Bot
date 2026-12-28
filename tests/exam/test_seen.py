@@ -1195,3 +1195,28 @@ q.onclick = () => list(Object.keys(G)); q.onkeydown = e => { if (e.key === 'Esca
         f.page()
         assert f.rows[0]["filled"] and page.evaluate("t.textContent") == want, f.rows[0]
         f.close()
+
+
+def test_a_new_account_that_has_to_be_confirmed_first(page):
+    """The note about the email comes up a moment after the page; at the door later the site only offers to send it again."""
+    from src.atsapply.forms.fill import Form
+    new = """<!doctype html><div id=o><h1>Register</h1><label>Email * <input type=email></label><label>Password * <input type=password></label><label>Confirm password * <input type=password></label><button type=button onclick="o.innerHTML = '<h1>Find a job</h1><label>City <input></label>'; setTimeout(() => o.insertAdjacentHTML('beforeend', '<p>Your account has been created. Please verify your email address using the link in the validation email we just sent.</p>'), 900)">Create account</button></div>"""
+    page.set_content(new)
+    f = Form(page, lambda *a: None)
+    assert f.sign_in("a@b.test", "Pw-1", known=False, may_create=True) == "verify" and f.made
+    f.close()
+    door = """<!doctype html><div id=o><h1>Login</h1><label>Email <input type=email></label><label>Password <input type=password></label><button type=button onclick="o.innerHTML = '<h2>Please validate your account</h2><button type=button onclick=&quot;window.again = (window.again || 0) + 1&quot;>Re-send validation email</button>'">Log in</button></div>"""
+    page.set_content(door)
+    f, asked = Form(page, lambda *a: None), []
+    assert f.sign_in("a@b.test", "Pw-1", known=True, post=lambda *a: asked.append(a)) == "verify" and page.evaluate("window.again") == 1 and len(asked) == 1
+    f.close()
+
+
+def test_a_code_in_a_picture_is_for_a_person(page):
+    from src.atsapply.forms.page import Page
+    page.set_content("<!doctype html><p>User name: <input name=username></p><p>Please enter the security code from the picture above: <input name=captchaUserInput></p><textarea name=g-recaptcha-response style='display:none'></textarea>")
+    p = Page(page)
+    assert p.captcha()
+    page.evaluate("document.querySelector('[name=captchaUserInput]').remove()")
+    assert not p.captcha()
+    p.close()

@@ -8,6 +8,7 @@ import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .act import Hand, No, as_date
 from .page import Page, norm
@@ -17,7 +18,8 @@ SUBMIT = re.compile(r"^\W*(submit|send|finish|complete|apply)( (&|and) (submit|s
 SAVE = re.compile(r"^\W*(save|done|ok|add|save (and|&) close|save entry|update)\W*$", re.I)
 SIGNIN = re.compile(r"^\W*(sign ?in|log ?in|login|submit|continue|next)\W*$", re.I)
 CREATE = re.compile(r"^\W*((not (a )?registered( yet)?|new( (here|user|candidate|applicant))?|no account|(do not|don.?t) have an account)( yet)?\W+)?((please )?(create|make|set up|open)( (an|a|a new|my|your|new))?( (user|candidate|applicant))?( account| profile| login)?|sign ?up|register( (now|here|today|as .{3,20}))?|join now|new user\??.*|(do not|don.?t) have an account( yet)?)( (now|here|today))?\W*$", re.I)
-VERIFY = re.compile(r"verify your (e-?mail|account)|verification (e-?mail|link|code)|check your (e-?mail|inbox)|confirm your e-?mail|(activation|confirmation) (e-?mail|link)|(sent|emailed) (you )?an? .{0,30}(link|code|e-?mail)", re.I)
+VERIFY = re.compile(r"(verify|validate) your (e-?mail|account)|(verification|validation) (e-?mail|link|code)|check your (e-?mail|inbox)|confirm your e-?mail|(activation|confirmation) (e-?mail|link)|(sent|emailed) (you )?an? .{0,30}(link|code|e-?mail)", re.I)
+AGAIN = re.compile(r"^\W*(re-?send|send (a )?(new|another)|request (a )?new)\b.{0,20}\b(validation|verification|confirmation|activation)\b", re.I)
 MAIL_ME = re.compile(r"^\W*(send|e-?mail|get)\b.{0,20}\b(sign|log).?in\b.{0,8}\b(link|code)", re.I)  # a door without a password
 LACKS = re.compile(r"complete all (the )?(required|mandatory)|require a valid (input|entry)|(field|this|answer)s? (is|are) (required|mandatory)", re.I)  # a form not finished, no password refused
 EXISTS = re.compile(r"already (exists?|in use|registered(?!\s*\?)|taken|have an account(?!\s*\?)|been used)", re.I)
@@ -390,12 +392,12 @@ class Form:
         are one form: it is filled and sent like any application, by whoever may send). One password a page and two in all: accounts get locked.
         ``post(host, since)``: ("link", address) or ("code", digits) the site emailed since then, or None."""
         asked, door = datetime.now(timezone.utc), self.p.page.url
-        sent, self.made, making, first, turned, mailed, terms = 0, False, False, None, False, False, 0
+        sent, self.made, making, first, turned, mailed, terms, settled = 0, False, False, None, False, False, 0, False
         for _ in range(8):
             said = self.said()
             if making and VERIFY.search(said):
                 self.made = True
-                got = post(self.p.page.url.split("/")[2], asked) if post else None
+                got = post(urlsplit(self.p.page.url).netloc, asked) if post else None
                 if not got or not self.confirm(got):
                     return "verify"
                 post = None  # one email, one try
@@ -419,6 +421,25 @@ class Form:
             secret = self.gate()
             if not self.is_door() and not (making and not sent and any(re.search(r"e-?mail|user", b["question"] + " " + b["input"], re.I) for b in self.p.boxes())):
                 self.made = making and bool(sent)
+                if self.made and not settled:  # the note that an email has to be confirmed can come after the page
+                    settled = True
+                    self.p.nap(1500)
+                    self.p.quiet(4000)
+                    continue
+                again = [x for x in self.p.gather("buttons") if AGAIN.search(x["text"] or x["label"]) and not x["off"]]
+                if sent and again and VERIFY.search(said):  # known here, never confirmed: asked for once more
+                    if mailed or not post:
+                        return "verify"
+                    mailed, asked = True, datetime.now(timezone.utc)
+                    self.press(again[0])
+                    got = post(urlsplit(self.p.page.url).netloc, asked)
+                    if not got or not self.confirm(got):
+                        return "verify"
+                    if got[0] == "link":
+                        self.p.page.goto(door, wait_until="domcontentloaded")
+                        self.p.quiet(8000)
+                        known, making, sent, first, turned = True, False, sent, None, False
+                    continue
                 return "in"
             if making and sent and EXISTS.search(said) and not turned and self.to_sign_in():  # it knows the address: signed in there, once
                 known, making, first, turned = True, False, None, True
@@ -442,7 +463,7 @@ class Form:
                 if left:
                     return left
                 self.press(mail[0])
-                got = post(self.p.page.url.split("/")[2], asked)
+                got = post(urlsplit(self.p.page.url).netloc, asked)
                 if not got or not self.confirm(got):
                     return "captcha" if self.p.captcha() else "verify"
                 self.made = not known

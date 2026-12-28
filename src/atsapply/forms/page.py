@@ -127,7 +127,7 @@ class Page:
             except Exception:  # noqa: BLE001
                 continue
         ask = re.compile(r"captcha|(enter|type) .{0,30}(characters|letters|text|code) .{0,30}(image|picture|shown|see)", re.I)
-        return any(b["kind"] == "text" and ask.search(b["question"]) for b in self.boxes())
+        return any(b["kind"] == "text" and ask.search(b["question"]) for b in self.boxes()) or any(self.gather("puzzles"))
 
     def _title(self, f) -> str:
         try:
