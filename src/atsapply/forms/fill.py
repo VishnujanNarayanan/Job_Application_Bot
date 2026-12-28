@@ -463,6 +463,8 @@ class Form:
                 self.uncover(door=True)  # something is said first, over the page: it is answered, as after Apply
             if turn > 5 and len(mine()) <= n and str(area["area"]).count("|") == 2 and not str(area["area"]).endswith("|") and any(b["frame"] == f and b["key"] not in stood for b in self.p.boxes()):
                 area["area"], area["not"] = area["area"].rsplit("|", 1)[0] + "|", stood - {b["key"] for b in mine()}  # it drew them below its button
+            if turn > 7 and len(mine()) <= n and (new := [b for b in self.p.boxes() if b["frame"] == f and b["key"] not in stood]) and (at := self.p.js(f, "(S, a, n) => S.around(a, n)", add, [b["id"] for b in new])):
+                area["area"], area["not"] = at, stood  # it drew them beside its own part
             if len(mine()) > n:
                 self.p.still(f, 1500)
                 return True

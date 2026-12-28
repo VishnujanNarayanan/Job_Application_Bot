@@ -933,7 +933,7 @@ class Hand:
         """What came up beside a plain line explains it, and offers nothing: a sentence or two,
         there before a word was typed and the same after it. A list answers to what is typed."""
         items = got.get("items") or []
-        if got.get("note") or not 0 < len(items) < 3 or [x["text"] for x in items] != before or any(len(x["text"].split()) < 4 or norm(want)[:3] in norm(x["text"]) for x in items):
+        if got.get("note") or not 0 < len(items) < 3 or [x["text"] for x in items] != before or any(len(x["text"].split()) < 4 and len(items) > 1 or norm(want)[:3] in norm(x["text"]) for x in items):
             return False
         return self.p.js(b["frame"], """(S, a) => { const e = S.el(a[0]); return !!e && e.getAttribute('role') !== 'combobox' && !['aria-haspopup', 'aria-controls', 'aria-owns', 'list'].some(k => e.hasAttribute(k))
             && a[1].every(i => { const r = S.el(i); return !!r && !r.closest('[role=option],[role=listbox],[role=menuitem]') && !r.querySelector('[role=option],a,button') && getComputedStyle(r).cursor !== 'pointer'; }); }""", [b["id"], [x["id"] for x in items]])

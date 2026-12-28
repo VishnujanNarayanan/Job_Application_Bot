@@ -426,6 +426,9 @@ S.cover = door => { // something that lies over the page and is not the form
     if (!hit && !cookie && !/are you sure|\b(discard|delete|unsaved)\b|\blose your\b/i.test(t)) { const own = b.filter(x => x.localName !== 'a'); if (own.length === 1 && nm(own[0]) && !ASIDE.test(nm(own[0])) && !DOORS.test(nm(own[0]))) hit = own[0]; }  // a notice with one button: that one, whatever it says
     if (hit) out.push(id(hit)); }
   return out; };
+S.around = (a, news) => { // what a press on "Add" brought up beside its own part: the nearest part that holds both, from the button on
+  const b = S.el(a), n = news.map(S.el).filter(Boolean); if (!b || !n.length) return null; let x = up(b); while (x && !n.every(e => holds(x, e))) x = up(x);
+  return x && n.every(e => order(b, e) < 0) ? [id(x), id(b), ''].join('|') : null; };
 S.orphans = () => { // questions marked as needed that belong to no box we know
   const known = S.read().map(b => b.question).join(' \n '); return deep().filter(e => drawn(e) && !away(e) && !inPop(e) && !e.matches('button,a') && [...e.childNodes].some(n => n.nodeType === 3 && /[*✱]\s*$/.test(n.data) && n.data.trim().length > 3)).map(e => bare(text(e))).filter(t => t && t.length < 200 && !known.includes(t) && !/required|mandatory|indicates/i.test(t)).concat(deep().filter(e => e.localName === 'label' && drawn(e) && !away(e) && !inPop(e) && !e.control && !e.querySelector(ASKS) && (/^[*✱]/.test(text(e)) || /[*✱]$/.test(text(e)))).map(e => bare(text(e))).filter(t => t && t.length < 200 && !known.includes(t) && !/required|mandatory|indicates/i.test(t))); };
 S.sign = () => C.map(c => id(c.el)).join() + '|' + flat(document.body ? document.body.innerText : '').length;
