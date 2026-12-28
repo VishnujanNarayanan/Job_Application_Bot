@@ -556,3 +556,14 @@ def test_what_stands_there_is_short_for_one_option():
     o = ["+91 IN- India", "+1 AG- Antigua", "+1 AI- Anguilla", "Indiana"]
     assert Form.short_for("+91 IN", o) == o[0]
     assert Form.short_for("+1", o) is None and Form.short_for("India", o) is None and Form.short_for("", o) is None
+
+
+def test_a_file_named_in_a_line_that_is_shut(page, tmp_path):
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "Asha_Test_Resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content("<!doctype html><form><div><label>Upload Resume</label><input type=text disabled id=o placeholder='Please upload resume'><button type=button>Choose File <input type=file id=c style='display:none'></button></div><label>Name <input></label></form><script>c.onchange = () => o.value = c.files[0].name</script>")
+    f = Form(page, lambda *a: None, upload=str(cv))
+    f.page()
+    assert [r["filled"] for r in f.rows if r["kind"] == "file"] == [True]
+    f.close()
