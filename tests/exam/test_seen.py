@@ -1091,6 +1091,16 @@ def test_a_needed_list_of_skills_gets_each_skill_it_knows(page):
     f.close()
 
 
+def test_a_note_for_a_screen_reader_is_no_skill(page):
+    """The box says "Expanded" about itself while its list is open, in words its description points to."""
+    from src.atsapply.forms.fill import Form
+    page.set_content(SKILL_LIST.replace("autocomplete=off", "autocomplete=off aria-describedby=say").replace("<div id=got></div>", "<div id=say aria-hidden=true style=\"position:absolute;left:300px;top:28px\">0 items selected</div><div id=got></div>").replace("const list = names => { shut();", "const list = names => { shut(); say.textContent = 'Expanded';").replace("const shut = () => document.getElementById('pop')?.remove();", "const shut = () => { document.getElementById('pop')?.remove(); say.textContent = mine.length + ' items selected'; };"))
+    f = Form(page, lambda q, *a: "Big Data" if "Skills" in q else None, skills=["Big Data", "Python", "Java"])
+    f.page()
+    assert page.evaluate("mine") == ["Python (Programming Language)", "Java"] and f.rows[0]["filled"], f.rows[0]
+    f.close()
+
+
 def test_an_answer_the_site_puts_in_itself_a_while_later(page):
     from src.atsapply.forms.page import Page
     from src.atsapply.forms.act import Hand
@@ -1220,3 +1230,20 @@ def test_a_code_in_a_picture_is_for_a_person(page):
     page.evaluate("document.querySelector('[name=captchaUserInput]').remove()")
     assert not p.captcha()
     p.close()
+
+
+def test_a_very_long_list_is_read_through_once(page):
+    from src.atsapply.forms.act import Hand
+    from src.atsapply.forms.page import Page
+    page.set_content("""<!doctype html><label id=l>Skills</label><button id=c aria-haspopup=listbox aria-labelledby=l>Select One</button><script>window.draws = 0; window.kind = 'Skill';
+const shut = () => document.getElementById('u')?.remove(); c.onclick = () => { if (document.getElementById('u')) return shut(); const u = document.createElement('ul'); u.id = 'u'; u.setAttribute('role', 'listbox'); u.style.cssText = 'height:200px;overflow:auto;position:absolute;background:#fff;margin:0;width:200px'; let n = 0; const more = () => { draws++; for (let k = 0; k < 50 && n < 300; k++, n++) { const x = document.createElement('li'); x.setAttribute('role', 'option'); x.textContent = kind + ' ' + n; u.append(x); } }; more(); u.onscroll = () => { if (u.scrollTop + 260 > u.scrollHeight) more(); }; document.body.append(u); };
+document.onkeydown = e => { if (e.key === 'Escape') shut(); };</script>""")
+    counts = []
+    for kind in ("Skill", "Skill", "Tool"):
+        page.evaluate("k => { kind = k; draws = 0; }", kind)
+        p = Page(page)
+        got = Hand(p, ()).options(p.boxes()[0])
+        assert len(got) == 300 and got[299] == f"{kind} 299"
+        counts.append(page.evaluate("draws"))
+        p.close()
+    assert counts[0] >= 6 and counts[1] == 1 and counts[2] >= 6  # another list is read for itself

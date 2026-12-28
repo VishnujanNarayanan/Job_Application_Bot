@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 import time
 from datetime import date
+from urllib.parse import urlsplit
 
 from .page import Page, norm
 
@@ -45,6 +46,9 @@ def choose(items: list[dict], want: str, home: tuple[str, ...] = ()) -> dict | N
         if len({norm(i["text"]) for i in more}) >= 1:
             return max(more, key=lambda i: len(i["text"]))
     return None
+
+
+LONG: dict[tuple, list[dict]] = {}  # the longest lists, as they were read
 
 
 class Hand:
@@ -170,7 +174,14 @@ class Hand:
         if b.get("options"):
             return [o["text"] for o in b["options"]]
         got = self.open(b)
-        items = self.all_options(b, got)[0] if got["open"] and got["kind"] == "options" else []
+        items = []
+        if got["open"] and got["kind"] == "options":
+            seen = (urlsplit(b["frame"].url).netloc, norm(b["question"]), tuple(i["text"] for i in got["items"][:40]), bool(got.get("scroll")))
+            items = LONG.get(seen) if len(got["items"]) > 7 else None
+            if items is None:
+                items = self.all_options(b, got)[0]
+                if len(items) > 200:  # read through once: the same list on the form after the sign-up is not read again
+                    LONG[seen] = items
         b["calendar"] = got.get("kind") == "calendar"
         b["many"] = bool(got.get("many"))
         self.shut(b)
