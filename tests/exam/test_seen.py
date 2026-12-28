@@ -791,3 +791,30 @@ def test_a_page_that_is_still_loading_is_waited_for(page):
     got = f.run()
     assert [r["question"] for r in f.rows if r["filled"]] == ["First name", "I agree to the terms"] and not got["why"] and page.evaluate("n.textContent") == "Submit"
     f.close()
+
+
+@pytest.mark.parametrize("last,cv", [("Apply", False), ("Submit", True), ("Submit application", False)])
+def test_a_sign_up_that_is_the_application_itself_is_never_sent_by_the_sign_in(page, last, cv):
+    """One page asks for a password and for the application: its last button sends the application."""
+    from src.atsapply.forms.fill import Form
+    from src.atsapply.forms.reach import reach
+    page.set_content(f"""<!doctype html><h2>Career Opportunities: Sales Engineer</h2><p><label>Email Address * <input type=email id=e required></label></p><p><label>Choose Password * <input type=password id=a required></label></p><p><label>Retype Password * <input type=password id=b required></label></p>
+<p><label>City * <input id=c required></label></p>{'<p><label>Resume <input type=file></label></p>' if cv else ''}<button type=button onclick="window.sent = 1">{last}</button>""")
+    f = Form(page, lambda q, *a: "Kochi" if "City" in q else None)
+    assert f.sign_in("a@b.test", "Pw-1", known=False, may_create=True) == "joined"
+    assert page.evaluate("[window.sent || 0, e.value, a.value, b.value, c.value]") == [0, "a@b.test", "Pw-1", "Pw-1", "Kochi"]
+    f.close()
+    if not cv:
+        assert reach(page, enter=lambda p: "joined")[1] == "form"
+        f = Form(page, lambda q, *a: "Kochi" if "City" in q else None)
+        f.run()
+        assert page.evaluate("[window.sent || 0, a.value]") == [0, "Pw-1"]
+        f.close()
+
+
+def test_a_plain_sign_up_with_submit_is_still_pressed(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><h2>Create your account</h2><p><label>Email * <input type=email required></label></p><p><label>Choose Password * <input type=password required></label></p><p><label>Retype Password * <input type=password required></label></p><button type=button onclick="window.sent = 1; document.body.innerHTML = '<h1>Welcome</h1>'">Submit</button>""")
+    f = Form(page, lambda *a: None)
+    assert f.sign_in("a@b.test", "Pw-1", known=False, may_create=True) == "in" and page.evaluate("window.sent") == 1
+    f.close()

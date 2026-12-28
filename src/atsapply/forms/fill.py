@@ -346,7 +346,8 @@ class Form:
     def sign_in(self, email: str, password: str, known: bool = True, may_create: bool = False, post=None) -> str:
         """"in" (``self.made``: with a new account), or why not: "verify" (the site emailed something to confirm), "exists"
         (it knows the address, with another password), "refused", "captcha", "no-answer" (its form asks what nobody
-        answered), "sign-in" (no way in). One password a page and two in all: accounts get locked.
+        answered), "sign-in" (no way in), "joined" (sign-up and application
+        are one form: it is filled and sent like any application, by whoever may send). One password a page and two in all: accounts get locked.
         ``post(host, since)``: ("link", address) or ("code", digits) the site emailed since then, or None."""
         asked, door = datetime.now(timezone.utc), self.p.page.url
         sent, self.made, making, first, turned = 0, False, False, None, False
@@ -399,8 +400,15 @@ class Form:
             btn.sort(key=lambda x: (x["link"], not x["submits"]))
             if not btn:
                 return "sign-in"
+            if role(btn[0]) == "submit" and self.sends_application(btn[0]):
+                return "joined"  # the account is made by sending the application itself: never pressed here
             self.press(btn[0])
         return "sign-in"
+
+    def sends_application(self, b: dict) -> bool:
+        """The last button of a page that is sign-up and application in one: it says so, or a resume goes with it."""
+        t = b["text"] or b["label"]
+        return bool(re.search(r"\b(apply|application|cv|resume|job|position|role)\b", t, re.I)) or any(x["kind"] == "file" for x in self.p.boxes())
 
     def confirm(self, got: tuple[str, str]) -> bool:
         """What the site emailed is given back to it: its link opened, or its code typed where it asks for one."""
@@ -516,7 +524,7 @@ class Form:
         self.uncover()
         if login and self.is_door():
             got = self.sign_in(**login)
-            if got != "in":
+            if got not in ("in", "joined"):
                 return self.report("sign-in")
         for n in range(pages):
             rows = self.page()

@@ -81,7 +81,8 @@ def ways(buttons: list[dict]) -> list[dict]:
 def reach(page, turns: int = 7, enter=None, link: str = ""):
     """(page, state): "form", "sign-in", "captcha", "closed", "blocked", "no-apply" or "lost". The page can be another tab.
     ``link``: the address of the job; a site that answers it with its front page has taken the job down.
-    ``enter(page)``: called once on a page that wants a sign-in; returns "in" when it is through."""
+    ``enter(page)``: called once on a page that wants a sign-in; returns "in" when it is through,
+    "joined" when the application itself makes the account."""
     from .fill import Form
 
     last, opened = "", set()
@@ -137,6 +138,8 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                         return page, "sign-in"
                     signed = True
                     got = enter(page)
+                    if got == "joined":  # signing up is part of the application's own form
+                        return page, "form"
                     if got != "in":
                         return page, "sign-in"
                     continue
