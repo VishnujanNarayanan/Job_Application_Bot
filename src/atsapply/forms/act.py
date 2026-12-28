@@ -282,10 +282,17 @@ class Hand:
 
     def deeper(self, b, old: dict, hit: dict, was: dict) -> bool:
         """The option was only the name of a group: its own options stand in the list now, and nothing is picked yet."""
-        for _ in range(12):
+        gone = 0
+        for _ in range(30):
             got, now = self.popup(b), self.facts(self.again(b)) or {}
-            if not got["open"] or got["kind"] != "options" or now.get("kept") != was.get("kept") or now.get("value") != was.get("value"):
+            if now.get("kept") != was.get("kept") or now.get("value") != was.get("value") or now.get("hidden") != was.get("hidden"):
                 return False
+            if not got["open"] or got["kind"] != "options":  # one list goes before the next one comes
+                gone += 1
+                if gone > 8 and not self.p.busy and not got.get("busy"):
+                    return False
+                self.p.nap(100)
+                continue
             new, had = {norm(i["text"]) for i in got["items"]}, {norm(i["text"]) for i in old.get("items", [])}
             if new and new != had and not (new - {norm(hit["text"])}) & had and not any(i["on"] for i in got["items"]):
                 got = self.wait(b)
