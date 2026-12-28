@@ -109,3 +109,55 @@ def test_a_programming_language_is_not_english(question, known):
     facts = Facts(values={}, answers=[{"key": "languages", "asks": ["which languages", "languages you speak"], "answer": "English"}])
     got = match_form([{"ref": "1", "label": question, "type": "text", "options": [], "required": True}], facts, {}, auto=True)[0]
     assert (got.get("value") == "English") is known
+
+
+# ---------------------------------------------------------------- "If yes, please explain": explained by the AI
+
+EXPLAIN = "If yes, please explain:"
+
+
+@pytest.fixture
+def ai(monkeypatch):
+    from src.autoapply import drafts, known_facts, reader
+
+    asked = []
+    monkeypatch.setattr(known_facts, "answer", lambda q, job: None)
+    monkeypatch.setattr(reader, "_FOLLOWS", {})
+    monkeypatch.setattr(drafts, "_llm", lambda q, job, k: asked.append((q["question"], k)) or {"answer": "I ran it for a year.", "source": "", "by": "llm"})
+    return asked
+
+
+def heard(question, answer):
+    from src.autoapply import reader
+
+    form = [{"ref": "1", "label": question, "type": "radio", "options": ["Yes", "No"], "required": True},
+            {"ref": "2", "label": EXPLAIN, "type": "text", "options": [], "required": True}]
+    got = match_form(form, Facts(values={}, answers=[{"key": "k", "asks": [question], "answer": answer}]), {"company": "Acme"}, auto=True)
+    reader.heard({"data": json.dumps({"job_id": "j1"})}, {"text": json.dumps({"decisions": got})})
+
+
+def test_a_yes_is_explained_with_the_question_it_is_about(ai):
+    from src.autoapply import drafts
+
+    heard("Have you run a server farm?", "Yes")
+    got = drafts.draft({"question": EXPLAIN, "type": "text", "options": [], "jobs": ["j1"]}, {"job_id": "j1"})
+    assert got["answer"] == "I ran it for a year." and got["follows"] == "Have you run a server farm?"
+    assert ai == [("Have you run a server farm? My answer: Yes. Now answer only this: please explain:", "essay")]
+    assert drafts.scope(EXPLAIN, got["answer"]) == "job"  # never kept for the next form's "If yes"
+
+
+@pytest.mark.parametrize("question, answer", [("Do you have relatives here?", "Yes"), ("Have you run a server farm?", "No")])
+def test_a_private_matter_or_a_no_is_never_explained(ai, question, answer):
+    from src.autoapply import drafts
+
+    heard(question, answer)
+    assert drafts.draft({"question": EXPLAIN, "type": "text", "options": [], "jobs": ["j1"]}, {"job_id": "j1"}) is None and ai == []
+
+
+def test_a_box_read_by_itself_finds_the_yes_above_in_the_record(ai):
+    from src.autoapply import drafts
+
+    ql.record([{"ref": "1", "label": "Have you run a server farm?", "type": "radio"}, {"ref": "2", "label": EXPLAIN, "before": ["Have you run a server farm?"]}],
+              [{"ref": "1", "action": "fill", "value": "Yes"}, {"ref": "2", "action": "unknown"}], "https://x.com", job_id="j2")
+    assert drafts.draft({"question": EXPLAIN, "type": "text", "options": [], "jobs": ["j2"]}, {"job_id": "j2"})["follows"] == "Have you run a server farm?"
+    assert drafts.draft({"question": EXPLAIN, "type": "text", "options": [], "jobs": ["other"]}, {"job_id": "other"}) is None

@@ -1669,6 +1669,10 @@ def _forward_ats(page_request: dict) -> dict:
     if matching:
         page_request = dict(page_request, data=demanded.mark(page_request["data"]))
     reply = _forward(page_request)
+    if matching:
+        from src.autoapply.reader import heard
+
+        heard(page_request, reply)
     if not (matching and _RUN_ANSWERS):
         return reply
     from src.autoapply.reader import fill_unknown
@@ -2936,7 +2940,7 @@ def ai_answer(asks: list[dict], job: dict, url: str, log, practice: bool = False
             rows.append({"question": question, "value": answer, "options": q["options"],
                          "type": q["type"] or ("radio" if q["options"] else "text"), "source": "", "filled": None,
                          "asked": True, "by": "llm", "company_only": holds == "company"})
-        _RUN_ANSWERS.append({"question": question, "value": answer, "essay": k == "essay" and not read})
+        _RUN_ANSWERS.append({"question": question, "value": answer, "essay": (k == "essay" or bool(got.get("follows"))) and not read})
         if read and read.get("ask"):
             reader.assume(job["job_id"], read["ask"], answer)
         d["ai_answer"] = answer

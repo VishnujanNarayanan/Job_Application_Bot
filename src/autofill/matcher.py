@@ -3108,6 +3108,7 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
         _key_for({"label": label}, extra) == "phone_country_code" for label in prefilled or [])
     out = []
     parent: str | None = None  # what the Yes / No question above was answered
+    parent_asked = ""
     for f, key in matched:
         ref = f.get("ref")
         if _MACHINERY.search(" ".join(str(f.get(a) or "") for a in ("name", "id", "label"))):
@@ -3243,6 +3244,8 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
                 continue
         if action in ("resume", "skip") or value is None:
             decision["action"] = action
+            if action == "unknown" and parent == "yes" and _IF_YES.match(norm(f.get("label") or "")):
+                decision["follows"] = parent_asked  # what the Yes was to: the AI can't explain it otherwise
             out.append(decision)
             continue
         ok = _shape(decision, f, value, action, key, facts)
@@ -3258,7 +3261,7 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
                     decision = retry
         out.append(decision)
         if {"yes", "no"} <= _option_set(f.get("options")):
-            parent = norm(str(decision.get("value") or "")) or None
+            parent, parent_asked = norm(str(decision.get("value") or "")) or None, question
     return _one_resume_box(fields, out)
 
 

@@ -144,6 +144,26 @@ def fit(answers: list[dict[str, Any]], question: str, f: dict[str, Any]) -> Any:
     return None
 
 
+#: (job, follow-up) -> the question whose Yes it is about.
+_FOLLOWS: dict[tuple[str, str], str] = {}
+
+
+def heard(page_request: dict[str, Any], reply: dict[str, Any]) -> None:
+    """The endpoint's reply to a match request: which question each "If yes, ..." is about."""
+    try:
+        job_id = json.loads(page_request["data"]).get("job_id") or ""
+        for d in json.loads(reply.get("text") or "{}").get("decisions") or []:
+            if d.get("follows"):
+                _FOLLOWS[(job_id, asked_as(d.get("question") or ""))] = d["follows"]
+    except (ValueError, AttributeError, KeyError):
+        return  # not the endpoint's JSON
+
+
+def follows(question: str, job_id: str) -> str | None:
+    """The question answered Yes that this "If yes, ..." is about; None when it isn't known."""
+    return _FOLLOWS.get((job_id, asked_as(question))) or question_log.yes_above(job_id, question)
+
+
 def fill_unknown(page_request: dict[str, Any], reply: dict[str, Any], answers: list[dict[str, Any]]) -> dict[str, Any]:
     """The endpoint's reply to a match request, its unknown boxes filled from ``answers``."""
     try:
@@ -247,6 +267,9 @@ def handle(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[dict[str, An
              "type": a.get("type") or "", "note": a.get("note"), "section": a.get("section") or "", "company": job.get("company"),
              "jobs": [job["job_id"]] if job.get("job_id") else []}
         got = solve(q, job) if question and job.get("job_id") and not a.get("doubt") else None
+        if got is None and question and job.get("job_id") and drafts.about_a_yes(q, job) and (made := drafts.draft(q, job)):
+            keep_for_job(job["job_id"], question, made["answer"], None)
+            continue
         if got is None:
             left.append(a)
             continue

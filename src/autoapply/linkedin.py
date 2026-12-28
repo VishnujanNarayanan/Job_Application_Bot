@@ -102,11 +102,13 @@ def _forward(page_request: dict) -> dict:
 
 def _forward_job(job_id: str):
     """:func:`_forward`, with the answers kept for this job alone (#443) in the boxes no saved answer fits."""
-    from src.autoapply.reader import fill_unknown, job_answers
+    from src.autoapply.reader import fill_unknown, heard, job_answers
 
     def forward(page_request: dict) -> dict:
         reply = _forward(page_request)
         matching = (page_request.get("url") or "").endswith("/autofill/match") and page_request.get("data")
+        if matching:
+            heard(page_request, reply)
         mine = job_answers(job_id) if matching else []
         return fill_unknown(page_request, reply, mine) if mine else reply
 

@@ -96,6 +96,18 @@ def record(fields: list[dict[str, Any]], decisions: list[dict[str, Any]], url: s
         log.warning("question_log_failed", error=str(exc)[:200])
 
 
+def yes_above(job_id: str, question: str) -> str | None:
+    """The question just above this one on this job's form, if it was answered Yes."""
+    try:
+        with closing(connect()) as db:
+            got = db.execute("""SELECT up.question, up.answer FROM questions q JOIN questions up ON up.form = q.form AND up.question = q.above
+                WHERE q.form = ? AND q.question = ? ORDER BY up.last_seen DESC LIMIT 1""", (job_id, question)).fetchone()
+        return got["question"] if got and str(json.loads(got["answer"] or "null")).strip().lower() in ("yes", "true") else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning("question_log_failed", error=str(exc)[:200])
+        return None
+
+
 def record_sent(fields: list[dict[str, Any]], url: str, job_id: str | None = None) -> None:
     """What the submitted form held: the operator's own answer where a form was finished by hand."""
     try:
