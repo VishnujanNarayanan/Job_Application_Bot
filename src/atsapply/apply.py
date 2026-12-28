@@ -1670,8 +1670,10 @@ def _forward_ats(page_request: dict) -> dict:
         page_request = dict(page_request, data=demanded.mark(page_request["data"]))
     reply = _forward(page_request)
     if matching:
+        from src.autoapply.order import put_first
         from src.autoapply.reader import heard
 
+        reply = put_first(page_request, reply)
         heard(page_request, reply)
     if not (matching and _RUN_ANSWERS):
         return reply

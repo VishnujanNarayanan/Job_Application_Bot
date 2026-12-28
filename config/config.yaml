@@ -1166,6 +1166,8 @@ autoapply:
   ignore_applicants: true   # the bot's runs: applicant count neither skips nor marks down a job
   read_questions: false     # both bots: a question the rules can't answer is read once by the AI and answered by code from
                             # the saved facts; no fact: asked once on Telegram (#443). false: the AI answers it, as before
+  read_first: false         # with read_questions: that reading goes before the rules, after your own answer to the same wording; a
+                            # rule's answer about something else is taken back (#443, step 2). false: the rules first
   question_drafts: true     # the questions bot comes with a suggested answer to take or edit (#330); false: plain questions
   targets_only: true        # apply only to target jobs (target_jobs above; operator, 2026-12-27)
   schedule: [fresh, backlog]   # between the fresh searches, older target postings (operator, 2026-12-27: before

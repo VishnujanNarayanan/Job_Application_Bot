@@ -18,7 +18,7 @@ from pathlib import Path
 from src.autofill import question_log as ql
 
 _WHO = """CASE WHEN answer IS NULL THEN CASE WHEN action = 'seen' THEN 'older record: answer not kept' ELSE 'nobody' END
-  WHEN source LIKE 'run:llm%' THEN 'AI or saved fact' WHEN source LIKE 'learned%' THEN 'saved answer'
+  WHEN source LIKE 'run:%' THEN 'AI or saved fact' WHEN source LIKE 'learned%' THEN 'saved answer'
   WHEN source LIKE 'answers%' OR source LIKE 'asked%' THEN 'your own answer' ELSE 'rule' END"""
 
 

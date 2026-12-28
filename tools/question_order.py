@@ -13,33 +13,6 @@ import argparse
 import json
 from collections import Counter
 from pathlib import Path
-from typing import Any
-
-#: A rule's typed answer that is one of the operator's own details: right only where that detail is asked.
-DETAILS = {"full_name", "first_name", "last_name", "email", "phone", "current_company", "current_title", "location", "city", "state",
-           "address", "address_line1", "postal_code", "degree", "university"}
-ALIKE = {"location": {"city", "state", "country", "lives_in", "address", "preferred_location"}, "city": {"location", "lives_in"},
-         "state": {"location", "lives_in"}, "full_name": {"preferred_name", "consent"}, "postal_code": {"address"},
-         "address": {"address_line2"}}
-
-
-def about_something_else(source: str | None, box: str, fact: str) -> bool:
-    """"Which email platforms have you used?" answered with the email address: the rule read a word, not the question."""
-    key = (source or "").removeprefix("fact:")
-    return (source or "").startswith("fact:") and key in DETAILS and box in ("text", "textarea", "") \
-        and fact != key and fact not in ALIKE.get(key, ())
-
-
-def in_order(own_exact: bool, rule: Any, source: str | None, box: str, fact: str, read: Any) -> tuple[Any, str]:
-    """(answer, which of the three gave it); (None, "stopped") for a rule's answer about something else."""
-    if own_exact and rule not in (None, "", []):
-        return rule, "own"
-    if read not in (None, "", []):
-        return read, "read"
-    if rule in (None, "", []):
-        return None, "nobody"
-    return (None, "stopped") if about_something_else(source, box, fact) else (rule, "rule")
-
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -52,7 +25,8 @@ def main() -> None:
 
     import shutil
 
-    from src.autofill import answering, question_log, reading
+    from src.autoapply import order
+    from src.autofill import question_log, reading
     from src.autofill.facts import load_facts
     from src.autofill.matcher import norm
     from src.endpoint.autofill import _job_facts
@@ -63,7 +37,7 @@ def main() -> None:
     if not reading.KEPT.exists():
         shutil.copy2(a.data / "data" / "question_labels.json", reading.KEPT)
     facts = load_facts(a.data / "master_profile.json", a.data / "data" / "ats_answers.yaml", a.data / "data" / "ats_learned.yaml")
-    own = {norm(q) for e in facts.answers if e.get("by") != "llm" for q in e.get("asks") or []}
+    own = order.own_words(facts)
     with question_log.connect(a.data / "data" / "logs" / "form_questions.db") as db:
         rows = [dict(r) for r in db.execute("SELECT * FROM questions WHERE bot = 1 AND url != '' AND last_seen >= ? ORDER BY last_seen", (a.since,))]
     rows = [{**r, "options": json.loads(r["options"])} for r in rows if r["source"] != "fact:profile" and r["action"] != "skip"]
@@ -76,9 +50,10 @@ def main() -> None:
             count["not read yet"] += 1
             continue
         f = {"ref": "q", "label": r["question"], "type": r["type"], "options": r["options"], "required": bool(r["required"])}
-        said = answering.answer(got, f, facts, _job_facts(r["form"]))
         sent = json.loads(r["answer"]) if r["answer"] else None
-        new, by = in_order(norm(r["question"]) in own, sent, r["source"], r["type"], got.fact, said.value if said.status == "answer" else None)
+        source = r["source"] or ""
+        d = {"question": r["question"], "value": sent, "source": source, "key": source.removeprefix("fact:") if source.startswith("fact:") else None, "action": r["action"]}
+        new, by = order.decide(d, f, got, facts, _job_facts(r["form"])) if order.may_change(d, f, own) else (sent, "kept")
         side = "same" if norm(str(new)) == norm(str(sent)) else by
         count[side] += 1
         out.append({**{k: r[k] for k in ("company", "question", "options", "type", "source")}, "sent": sent, "new": new, "by": by, "fact": got.fact, "side": side})
