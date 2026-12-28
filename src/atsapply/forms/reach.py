@@ -85,7 +85,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
     from .fill import Form
 
     last, opened = "", set()
-    signed, known = False, list(page.context.pages)
+    signed, back, known = False, False, list(page.context.pages)
     tried: list = []
     slow = True
     def fresh(found: list[dict]) -> list[dict]:
@@ -98,7 +98,9 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                 out.append(b)
         return out
 
-    for _ in range(turns):
+    n = 0
+    while n < turns:
+        n += 1
         f, here = Form(page, lambda *a: None), page.url
         p: Page = f.p
         try:
@@ -178,6 +180,10 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             if not go and p.captcha():  # many a page carries one that nobody has to solve yet
                 return page, "captcha"
             if not go:
+                if signed and link and not back:  # signed in, and left on a page of the account: to the job again
+                    back, n, tried = True, 0, []
+                    page.goto(link, wait_until="domcontentloaded", timeout=60000)
+                    continue
                 path = lambda u: re.sub(r"^https?://[^/]+|[?#].*$", "", u).strip("/")
                 front = link and len(path(link)) > 8 and len(path(page.url)) < 4
                 return page, "lost" if tried else "closed" if front else "no-apply"

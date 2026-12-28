@@ -707,3 +707,23 @@ def test_a_search_line_that_keeps_its_pick_as_a_tag(page, stands, source, want):
     f.page()
     assert page.evaluate("held") == {"src": want, "code": "India (+91)"} and all(r["filled"] for r in f.rows), f.rows
     f.close()
+
+
+def test_back_to_the_job_after_signing_in(page):
+    """The door leaves a new member on the page of the account: the job is opened again, its Apply leads to the form now."""
+    from src.atsapply.forms.fill import Form
+    from src.atsapply.forms.reach import reach
+    inside = []
+
+    def serve(r):
+        u = r.request.url
+        if u.endswith("/in"):
+            inside.append(1)
+        body = "<h1>Data Engineer</h1><p>A job.</p><a href='/apply'>Apply now</a>" if "/jobs/" in u else "<h1>Welcome</h1><p>Your profile</p><a href='/jobs/'>Search</a>" if u.endswith("/in") else \
+            "<form><label>First name <input></label><label>E-mail <input type=email></label><label>Phone <input type=tel></label><label>Resume <input type=file></label><button>Submit</button></form>" if inside else \
+            "<h2>Sign in</h2><form action='/in' method=post><label>Email <input type=email></label><label>Password <input type=password></label><button>Sign in</button></form>"
+        r.fulfill(content_type="text/html", body="<!doctype html><title>t</title>" + body)
+    page.route("https://jobs.acme.test/**", serve)
+    job = "https://jobs.acme.test/jobs/data-engineer-123"
+    page.goto(job)
+    assert reach(page, enter=lambda pg: Form(pg, lambda *a: None).sign_in("a@b.test", "Pw-1"), link=job)[1] == "form"
