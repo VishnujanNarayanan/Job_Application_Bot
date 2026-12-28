@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 
 import structlog
 
+from src.atsapply.forms.fill import Form
 from src.atsapply import mail_code
 
 log = structlog.get_logger(__name__)
@@ -124,9 +125,9 @@ def enter(page, url: str, company: str, email: str, closed: re.Pattern) -> str:
         for _ in range(8):  # some say something first ("Before you apply ...", Oracle itself, 2026-12-28)
             if state(page):
                 break
-            if (ok := _button(page, re.compile(r"^\s*(ok|okay|got it|i understand)\s*$", re.I))) is not None:
-                ok.click()
-                break
+            form = Form(page, lambda *a: None)
+            form.uncover(door=True)
+            form.close()
             time.sleep(0.5)
     now = _until(page, ("email", "form", "code", "applied", "down", "locked"), 30)
     asked = datetime.now(timezone.utc)

@@ -23,7 +23,10 @@ LEAD = [re.compile(p, re.I) for p in (
 HIRES = re.compile(r"\b(eligible|authori[sz]ed|right|permit(ted)?) (to|for) work|\bwork (permit|visa|authori[sz]ation)|\bsponsorship\b|\bnotice period\b|\b(expected|minimum|current|desired)\b.{0,30}\b(salary|ctc|pay)\b|\bsalary expectation|\bhereby (declare|certify|confirm)", re.I)
 
 
-LOADING = re.compile(r"^\W*(loading|please wait|one moment)\b.{0,30}$", re.I | re.M)
+LOADING = re.compile(r"^\W*(loading|please wait|one moment)\b.{0,30}$|^.{3,60}(\.\.\.|…)\s*$", re.I | re.M)
+#: Buttons of a door: an account at another company, and one's own address.
+OTHERS = re.compile(r"\b((sign|log)[ -]?(in|on|up)|continue|connect|register) (with|using|via)\b(?!.{0,12}\b(e-?mail|password))|\bsso\b|^\W*(google|linked ?in|facebook|apple|microsoft|indeed)\W*$", re.I)
+OWN_WAY = re.compile(r"\b((sign|log)[ -]?(in|on|up)|continue|register|use)\b.{0,20}\b(e-?mail|password)\b", re.I)
 
 
 def is_form(boxes: list[dict]) -> bool:
@@ -91,7 +94,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
     ``enter(page)``: called once on a page that wants a sign-in; (once more when the job, opened again
     after that, still wants it); returns "in" when it is through,
     "joined" when the application itself makes the account."""
-    from .fill import WITH_OTHER, Form, role
+    from .fill import Form, role
 
     last, opened = "", set()
     signed, back, again, known = False, False, False, list(page.context.pages)
@@ -165,16 +168,18 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     p.quiet(8000)
                     continue
                 return page, "sign-in"
-            others = [b for b in p.gather("buttons") if WITH_OTHER.search(b["text"]) and re.search(r"\b(sign|log) ?in\b|\bcontinue with\b", b["text"], re.I)]
-            if not go and tried and others:  # a door that shows no box: other companies' accounts, which are not used, and maybe a way to make one's own
-                make = [b for b in p.gather("buttons") if role(b) == "create" and not b["off"]]
-                if not enter or signed or not make or "make" in opened:
-                    return page, "sign-in"
-                opened.add("make")
-                p.click(make[0]["frame"], make[0]["id"])
-                p.nap(800)
-                p.quiet(8000)
-                continue
+            if not go and tried and not [b for b in boxes if b["kind"] != "tick" and b["input"] != "search"]:
+                # a door that shows no box yet, known by what it offers: other companies' accounts, which are not used, and somewhere a way with one's own address
+                offers = [b for b in p.gather("buttons") if not b["off"]]
+                own = [b for b in offers if OWN_WAY.search(b["text"] or b["label"])] + [b for b in offers if role(b) == "create"]
+                if [b for b in offers if OTHERS.search(b["text"] or b["label"])] or own and len(text) < 1500:
+                    if not enter or signed or not own or "make" in opened:
+                        return page, "sign-in"
+                    opened.add("make")
+                    p.click(own[0]["frame"], own[0]["id"])
+                    p.nap(800)
+                    p.quiet(8000)
+                    continue
             if not go and tried:  # what was pressed may still be on its way, in this tab or a new one
                 for _ in range(30):
                     late = [x for x in page.context.pages if x not in known]
@@ -203,7 +208,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     if left <= 0 or looks >= 100:
                         slow = False
                         break
-                    left = 10 if LOADING.search(page.inner_text("body")) else left - 1  # it says itself that more is to come
+                    left = 10 if LOADING.search(page.inner_text("body")) or any(p.js(x, "S => S.working()") for x in p.frames()) else left - 1  # it says itself that more is to come
                     looks += 1
                     p.nap(400)
                 if slow:

@@ -72,6 +72,7 @@ def same_skill(a: str, b: str) -> bool:
     return x == y or bool(set(x) - EXTRAS) and set(x) - EXTRAS == set(y) - EXTRAS
 
 
+DONE = re.compile(r"\b(is|been|now|successfully) (verified|confirmed|activated|signed in|logged in)|(verified|confirmed|activated) successfully|\bthank you for (verifying|confirming)|(verification|activation|confirmation) (is )?(complete|successful)", re.I)
 LIVES = re.compile(r"\b(city|town|location|place|address|resid\w*|live|living|based)\b", re.I)
 OTHER_PLACE = re.compile(r"\b(prefer\w*|desired|willing|relocat\w*|work(ing)? (location|place)|job|office|interview|birth|born|compan\w*|employer|school|universit\w*|college)\b", re.I)
 
@@ -93,7 +94,7 @@ class Form:
     # -- one box
     def elsewhere(self, question: str, option: str) -> bool:
         """Where the applicant lives is asked, and the option says of its town that it lies in none of their own places: one of the same name."""
-        own, parts = {norm(h) for h in self.hand.home}, [x.strip() for x in norm(option).split(",")]
+        own, parts = {norm(h) for h in self.hand.home}, [norm(x) for x in re.split(r"\s*[,()\[\]/|;·>]\s*|\s+[-–—]+\s+", option) if x.strip()]
         return bool(own) and 1 < len(parts) < 6 and not own & set(parts) and bool(LIVES.search(question)) and not OTHER_PLACE.search(question)
 
     def one(self, b: dict, section: str = "") -> dict:
@@ -265,10 +266,15 @@ class Form:
 
     def uncover(self, door: bool = False) -> None:
         """``door``: Apply was pressed, so a window with ways to sign in is the way on, and stays."""
+        pressed: set = set()
         for _ in range(4):
             hit = False
             for f in self.p.frames():
-                for i in self.p.js(f, "(S, d) => S.cover(d)", door):
+                over = self.p.js(f, "(S, d) => S.cover(d)", door)
+                if door and any((f, i) in pressed for i in over):
+                    over = self.p.js(f, "S => S.cover()")  # pressed, and the window is still there: that was not the way on
+                for i in over:
+                    pressed.add((f, i))
                     hit = self.p.click(f, i) or hit
                     self.p.nap(350)
                     break
@@ -335,7 +341,7 @@ class Form:
             if not n:
                 continue
             f, name = area["frame"], "Work Experience" if kind == "work" else "Education"
-            mine = lambda: [b for b in self.p.boxes() if b["frame"] == f and self.p.js(f, "(S, a, i) => S.inside(a, i)", area["area"], b["id"])]
+            mine = lambda: [b for b in self.p.boxes() if b["frame"] == f and self.p.js(f, "(S, a, i) => S.inside(a, i)", area["area"], b["id"]) and b["key"] not in area.get("not", ())]
             for i in range(n):
                 was = mine()
                 groups = self.split(was)
@@ -370,10 +376,14 @@ class Form:
 
     def press_add(self, f, area: dict, n: int, mine) -> bool:
         add = next((x["add"] for x in self.p.gather("entries") if x["frame"] == f and x["title"] == area["title"] and x["says"] == area["says"]), area["add"])
+        area["before"] = self.p.boxes()
         if not self.p.click(f, add):
             return False
-        for _ in range(50):
+        stood = {b["key"] for b in area["before"]}
+        for turn in range(50):
             self.p.nap(100)
+            if turn > 5 and len(mine()) <= n and str(area["area"]).count("|") == 2 and not str(area["area"]).endswith("|") and any(b["frame"] == f and b["key"] not in stood for b in self.p.boxes()):
+                area["area"], area["not"] = area["area"].rsplit("|", 1)[0] + "|", stood - {b["key"] for b in mine()}  # it drew them below its button
             if len(mine()) > n:
                 self.p.still(f, 1500)
                 return True
@@ -520,8 +530,9 @@ class Form:
             self.p.page.goto(what, wait_until="domcontentloaded")
             self.p.quiet(8000)
             self.p.nap(1500)
-            for _ in range(24):  # the key stands in the address until the site has used it: left before that, nobody is signed in
-                if not re.search(r"[?&#](oob_?code|[\w-]*token|otp|ticket|magic\w*)=", self.p.page.url, re.I) or self.p.boxes():
+            keys = [k for k in re.split(r"[/?&#=]", what.split("://", 1)[-1]) if len(k) > 11 and re.search(r"\d", k) and re.search(r"[A-Za-z]", k)]  # whatever the site calls it: the long word nobody could guess
+            for _ in range(24):  # it stands in the address until the site has used it: left before that, nobody is signed in
+                if not any(k in self.p.page.url for k in keys) or self.p.boxes() or DONE.search(self.said()):
                     break
                 self.p.nap(500)
             self.p.quiet(4000)
