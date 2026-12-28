@@ -2376,6 +2376,34 @@ def _wd_said(page, email: str = "") -> str:
     return (said.replace(email, "(email)") if email else said)[:300]
 
 
+def _wd_confirm(page, company: str, since: datetime, *, made: bool, log=None) -> bool:
+    """The link this Workday emailed to confirm the account, opened, and the sign-in page back again. An account
+    made before now had its email long ago: a new one is asked for."""
+    from src.atsapply import mail_confirm
+    from src.autofill.facts import load_facts
+
+    door, host = page.url, urllib.parse.urlparse(page.url).hostname or ""
+    name = company.split("/")[-1].split(".")[0]
+    got = mail_confirm.wait(host, name, since) if made else None
+    if not got:
+        more = page.get_by_role("button", name=re.compile(r"^\W*(resend|send again|request)\b.{0,30}(verif|email|link)", re.I))
+        if not more.count() or not mail_confirm.ready():
+            return False
+        since = datetime.now(timezone.utc)
+        _wd_fill(page, "email", str((load_facts().values or {}).get("email") or ""))  # it is sent to the address there
+        _safe_click(more.first)
+        got = mail_confirm.wait(host, name, since)
+    if not got or got[0] != "link":
+        return False
+    page.goto(got[1], wait_until="domcontentloaded")
+    _wd_state(page)
+    page.wait_for_timeout(2000)
+    if log:
+        log.info("atsapply_wd_confirmed", company=company)
+    page.goto(door, wait_until="domcontentloaded")
+    return True
+
+
 def wd_sign_in(page, url: str, log=None) -> str:
     """From the page after Apply to the form, however this company's Workday asks to be signed in
     to: Google, or its own account (made with the operator's email and WORKDAY_PASSWORD, or signed
@@ -2402,6 +2430,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
             log.info("atsapply_wd_password_refused", company=company, said=said)
         return "refused"
 
+    since, posted = datetime.now(timezone.utc), False
     end = time.time() + WD_SIGNIN_LIMIT_S
     while time.time() < end:
         state = _wd_state(page)
@@ -2416,6 +2445,9 @@ def wd_sign_in(page, url: str, log=None) -> str:
             return "form"
         if state == "verify":
             _wd_remember(tenant, "email")  # made: the next job here signs in, never creates again
+            if not posted and _wd_confirm(page, company, since, made=tries.get("create", 0) > 0 and known != "email", log=log):
+                posted, known, tries, end = True, "email", {}, time.time() + WD_SIGNIN_LIMIT_S
+                continue
             return "verify"  # the company's email holds a link to press
         n = tries.get(state, 0)
         tries[state] = n + 1

@@ -78,6 +78,10 @@ def read(raw: bytes, site: str, company: str) -> tuple[str, str] | None:
     return None
 
 
+def ready() -> bool:
+    return bool(os.environ.get("ORACLE_MAIL_USER") and os.environ.get("ORACLE_MAIL_PASSWORD"))
+
+
 def wait(site: str, company: str, asked: datetime, *, limit_s: float = 100, every_s: float = 5) -> tuple[str, str] | None:
     """What the site emailed since ``asked`` (with its zone); None when nothing came."""
     user, password = os.environ.get("ORACLE_MAIL_USER", ""), re.sub(r"\s", "", os.environ.get("ORACLE_MAIL_PASSWORD", ""))

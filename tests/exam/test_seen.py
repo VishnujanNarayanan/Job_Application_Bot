@@ -577,7 +577,7 @@ const job = () => show('<h1>Your application</h1>' + box('First name') + box('Ci
 const door = (say = '') => show(`<h2>Sign in</h2><p>${say}</p>` + box('Email', 'email') + box('Password', 'password') + '<button onclick="doorOf.other++">Sign in with Google</button><button onclick="enter()">Sign in</button><p>New here?</p><a href="#" onclick="make();return false">Create your profile</a>');
 const enter = () => { doorOf.sent.push(val(1)); doorOf.known[val(0)] === val(1) ? job() : door('The password is incorrect'); };
 const make = (say = '') => show(`<h2>Create your profile</h2><p>${say}</p>` + box('Email', 'email') + box('Choose a password', 'password') + box('Retype password', 'password') + box('First name *', 'text', 'required') + box('I agree to the privacy notice *', 'checkbox', 'required') + box('Send me offers', 'checkbox') + '<button onclick="made()">Create account</button><p>Already have an account? <a href="#" onclick="door();return false">Sign in</a></p>');
-const made = () => { doorOf.sent.push(val(1)); doorOf.form = [val(1) === val(2), val(3), o.querySelectorAll('input')[4].checked, o.querySelectorAll('input')[5].checked]; HOW.startsWith('exists') ? make('This email is already registered') : HOW === 'verify' ? show('<p>We sent you a confirmation link. Check your inbox.</p>') : job(); };
+const made = () => { doorOf.sent.push(val(1)); doorOf.form = [val(1) === val(2), val(3), o.querySelectorAll('input')[4].checked, o.querySelectorAll('input')[5].checked]; HOW.startsWith('exists') ? make('This email is already registered') : HOW === 'code' ? show('<p>We sent a verification code to your email.</p>' + box('Verification code') + '<button>Resend code</button><button onclick="doorOf.code = val(0); job()">Verify</button>') : HOW === 'verify' ? show('<p>We sent you a confirmation link. Check your inbox.</p>') : job(); };
 </script>"""
 
 
@@ -590,6 +590,35 @@ def test_signing_in_with_the_address_and_a_password(page, how, known, want):
     assert f.sign_in("a@b.test", "Pw-1", known=known, may_create=True) == want
     d = page.evaluate("doorOf")
     assert d["sent"] == ["Pw-1"] * (2 if how.startswith("exists") else 1) and not d["other"] and (known or d["form"] == [True, "Asha", True, False]) and f.made == (how in ("new", "verify"))
+    f.close()
+
+
+@pytest.mark.parametrize("mail,want", [(("code", "4821"), "in"), (None, "verify")])
+def test_the_code_a_site_emails_is_typed_where_it_asks(page, mail, want):
+    from src.atsapply.forms.fill import Form
+    page.route("https://jobs.acme.test/*", lambda r: r.fulfill(content_type="text/html", body=DOOR + "<script>window.HOW = 'code'; door();</script>"))
+    page.goto("https://jobs.acme.test/apply")
+    f = Form(page, lambda q, *a: "Asha" if "name" in q else True if "privacy" in q else None)
+    seen = []
+    assert f.sign_in("a@b.test", "Pw-1", known=False, may_create=True, post=lambda host, since: seen.append(host) or mail) == want
+    assert seen == ["jobs.acme.test"] and f.made and page.evaluate("doorOf.code || null") == (mail and mail[1])
+    f.close()
+
+
+def test_the_link_a_site_emails_is_opened_then_signed_in(page):
+    from src.atsapply.forms.fill import Form
+    open_ = []
+
+    def serve(r):
+        if "activate" in r.request.url:
+            open_.append(1)
+            return r.fulfill(content_type="text/html", body="<p>Thank you, your address is confirmed.</p>")
+        return r.fulfill(content_type="text/html", body=DOOR + f"<script>window.HOW = 'verify'; {'doorOf.known[`a@b.test`] = `Pw-1`;' if open_ else ''} door();</script>")
+    page.route("https://jobs.acme.test/*", serve)
+    page.goto("https://jobs.acme.test/apply")
+    f = Form(page, lambda q, *a: "Asha" if "name" in q else True if "privacy" in q else None)
+    assert f.sign_in("a@b.test", "Pw-1", known=False, may_create=True, post=lambda *a: ("link", "https://jobs.acme.test/activate")) == "in"
+    assert open_ == [1] and page.url.endswith("/apply") and page.evaluate("doorOf.sent") == ["Pw-1"]
     f.close()
 
 

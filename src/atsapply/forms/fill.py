@@ -5,6 +5,7 @@ pressed: ``run`` ends on it. Every stop carries a reason: unknown, no-option, no
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .act import Hand, No, as_date
@@ -324,16 +325,26 @@ class Form:
         go = [x for x in self.p.gather("buttons") if (role(x) in ("sign-in", "next") or re.search(r"^\W*(send|e-?mail|get)\b.{0,20}\b(sign|log).?in\b.{0,8}\b(link|code)", x["text"], re.I)) and not x["link"]]
         return len(b) == len(words) == 1 and bool(re.search(r"e-?mail|user ?name|user id", words[0]["question"], re.I)) and bool(go) and bool(re.search(r"sign ?in|log ?in|authenticat|verify (your|it)|one.?time|do(n.t| not) (need|have) .{0,20}account", self.p.page.inner_text("body"), re.I))
 
-    def sign_in(self, email: str, password: str, known: bool = True, may_create: bool = False) -> str:
+    def sign_in(self, email: str, password: str, known: bool = True, may_create: bool = False, post=None) -> str:
         """"in" (``self.made``: with a new account), or why not: "verify" (the site emailed something to confirm), "exists"
         (it knows the address, with another password), "refused", "captcha", "no-answer" (its form asks what nobody
-        answered), "sign-in" (no way in). One password a page and two in all: accounts get locked."""
+        answered), "sign-in" (no way in). One password a page and two in all: accounts get locked.
+        ``post(host, since)``: ("link", address) or ("code", digits) the site emailed since then, or None."""
+        asked, door = datetime.now(timezone.utc), self.p.page.url
         sent, self.made, making, first, turned = 0, False, False, None, False
         for _ in range(8):
             said = self.said()
             if making and VERIFY.search(said):
                 self.made = True
-                return "verify"
+                got = post(self.p.page.url.split("/")[2], asked) if post else None
+                if not got or not self.confirm(got):
+                    return "verify"
+                post = None  # one email, one try
+                if got[0] == "link":  # confirmed on a page of its own: back to the door, as one who has an account
+                    self.p.page.goto(door, wait_until="domcontentloaded")
+                    self.p.quiet(8000)
+                    known, making, first, turned = True, False, None, False
+                continue
             if self.p.captcha():
                 return "captcha"
             secret = self.gate()
@@ -372,6 +383,28 @@ class Form:
                 return "sign-in"
             self.press(btn[0])
         return "sign-in"
+
+    def confirm(self, got: tuple[str, str]) -> bool:
+        """What the site emailed is given back to it: its link opened, or its code typed where it asks for one."""
+        kind, what = got
+        if kind == "link":
+            self.p.page.goto(what, wait_until="domcontentloaded")
+            self.p.quiet(8000)
+            self.p.nap(1500)
+            return not re.search(r"(link|token|code).{0,40}(expired|invalid|not valid|no longer)|(expired|invalid) (link|token)", self.said(), re.I)
+        boxes = [b for b in self.p.boxes() if b["kind"] == "text" and not b["held"]]
+        want = [b for b in boxes if re.search(r"code|passcode|otp|one.?time|\bpin\b", b["question"] + " " + b["hint"], re.I)] or (boxes if len(boxes) == 1 else [])
+        one = [b for b in boxes if b["max"] == 1]  # a box for each figure
+        if len(one) == len(what):
+            if any(self.hand.put(b, c) for b, c in zip(one, what)):
+                return False
+        elif len(want) != 1 or self.hand.put(want[0], what):
+            return False
+        go = [x for x in self.p.gather("buttons") if not x["off"] and not WITH_OTHER.search(x["text"] + " " + x["label"]) and re.search(r"^\W*(verify|confirm|continue|next|submit|activate|validate|sign.?in|create)\b", x["text"] or x["label"], re.I) and not re.search(r"resend|again|new code", x["text"], re.I)]
+        go.sort(key=lambda x: (x["link"], not x["submits"]))
+        if go:
+            self.press(go[0])
+        return True
 
     def to_sign_in(self) -> bool:
         """From the form for a new account to the one for those who have one: the control nearest to its password."""
