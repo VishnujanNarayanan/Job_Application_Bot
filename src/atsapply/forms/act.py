@@ -783,8 +783,8 @@ class Hand:
             return
         fmt = b.get("format") or ""
         order = self.order(fmt)
-        if b.get("typable") and order and (d is None or "d" in order):
-            text = self.written(fmt, y, m, d)
+        if b.get("typable") and order and (d is None or "d" in order or "m" in order):
+            text = self.written(fmt, y, m, d if "d" in order else None)  # a box for the month alone takes no day
             for go in range(2):
                 self.p.js(f, "S => S.mark()")
                 self.p.click(f, b["id"])
@@ -803,7 +803,7 @@ class Hand:
                     self.p.key("Tab")
                 self.p.nap(200)
                 now = self.facts(self.again(b))
-                if now and self.is_day(now["value"], y, m, d, order) and not now["invalid"]:
+                if now and self.is_day(now["value"], y, m, d if "d" in order else None, order) and not now["invalid"]:
                     return
         got = self.open(b)
         if not got["open"] and not order and b.get("typable") and b["how"] == "line":
