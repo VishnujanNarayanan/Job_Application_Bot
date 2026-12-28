@@ -1112,3 +1112,22 @@ def test_the_list_of_what_is_picked_is_no_question_of_its_own(page):
     assert [(b["question"], b["held"]) for b in got] == [("How did you hear about us?", "Job Board"), ("Name", "")]
     assert Hand(p, ()).facts(got[0])["kept"] == ["Job Board"]
     p.close()
+
+
+def test_a_list_whose_options_are_letters_is_no_date(page):
+    """The box holds "M" and its title says it again: no day and month of a date."""
+    from src.atsapply.forms.page import Page
+    page.set_content("<!doctype html><p><input aria-label=Gender type=text placeholder='No Selection' title=M role=combobox aria-required=true aria-controls=u value=M></p><p><label>Start <input placeholder='MM/YYYY'></label></p>")
+    p = Page(page)
+    assert [(b["question"], b["kind"]) for b in p.boxes()] == [("Gender", "list"), ("Start", "date")]
+    p.close()
+
+
+def test_the_window_that_offers_the_ways_to_apply_is_not_closed(page):
+    from src.atsapply.forms.page import Page
+    page.set_content("""<!doctype html><h1>Data Engineer</h1><button>Apply</button><div role=dialog aria-label="Start Your Application" style="position:fixed;top:50px;left:50px;width:300px;height:200px;background:#fff"><button aria-label=Close>x</button><h2>Start Your Application</h2><a role=button href="#a">Autofill with Resume</a><a role=button href="#b">Apply Manually</a></div>""")
+    p = Page(page)
+    assert p.gather("cover") == []
+    page.evaluate("document.querySelectorAll('[role=dialog] a').forEach(x => x.remove())")
+    assert len(p.gather("cover")) == 1  # with nothing to choose it is only in the way
+    p.close()
