@@ -95,6 +95,8 @@ class Form:
         self.rows: list[dict] = []
         self.asked: dict = {}
         self.saved = None  # (question, box) -> the saved answer, asked for without AI: long lists are searched for it first
+        self.ahead = None  # ([(question, type, options, box)]) -> None: all a page asks, told once before its boxes are filled, so that the answers can be fetched together
+        self.lists: dict = {}  # the options of the boxes told ahead
         self.passed = ""  # an upload box that was left, as it only reads the resume to guess at the boxes
 
     def close(self) -> None:
@@ -110,6 +112,7 @@ class Form:
         b["section"] = section
         row = {"question": b["question"], "section": section, "kind": b["kind"], "type": kind_of(b), "required": b["must"], "held": b["held"], "options": [o["text"] for o in b.get("options") or []], "answer": None, "filled": False, "why": "", "key": b["key"], "page": 0}
         self.rows.append(row)
+        early = None
         try:
             if b["input"] == "password":
                 if self.secret and not b["held"]:
@@ -128,7 +131,8 @@ class Form:
                         if row["answer"] and self.hand.holds(b, row["answer"]):
                             row["filled"] = True
                             return row
-                    row["options"] = self.hand.options(b, (lambda: self.saved(b["question"], b)) if self.saved else None)
+                    early = self.lists.pop(b["key"], None)
+                    row["options"] = early or self.options(b)
                     b = self.hand.again(b)
                     if b.get("many"):
                         row["kind"] = b["kind"] = "many"
@@ -158,6 +162,11 @@ class Form:
             if row["why"] in ("no-option", "unknown") and self.skills and b["must"] and b["kind"] in ("list", "many") and not row["options"] and re.search(r"\bskills?\b", b["question"], re.I):
                 row["answer"] = self.add_skills(b)
                 row["why"] = "" if row["answer"] else "no-option"
+            if row["why"] == "no-option" and early:  # its list has changed since, with another answer
+                b = self.hand.again(b)
+                row["options"] = self.options(b)
+                row["answer"] = self.answer(b["question"], row["type"], row["options"], b)
+                row["why"] = "no-answer" if row["answer"] in (None, "", []) else self.hand.put(self.hand.again(b), row["answer"])
             self.renamed(b, row)
             if row["why"] == "deeper":  # the option is a group: asked again with all that the groups hold
                 was, group = self.hand.facts(self.hand.again(b)) or {}, str(row["answer"])
@@ -183,6 +192,29 @@ class Form:
             row["why"], row["error"] = "unknown", (str(x).splitlines() or [type(x).__name__])[0][:160]
         row["filled"] = not row["why"]
         return row
+
+    def options(self, b: dict) -> list[str]:
+        return self.hand.options(b, (lambda: self.saved(b["question"], b)) if self.saved else None)
+
+    def tell_ahead(self, boxes: list[dict]) -> None:
+        """Every question of the page with all its options, before the first is answered."""
+        asks = []
+        for b in boxes:
+            if b["kind"] == "file" or b["input"] == "password" or not b["question"] or b["held"] and b["kind"] != "choice":
+                continue
+            b = dict(b)
+            got = [o["text"] for o in b.get("options") or []]
+            try:
+                if (b["kind"] == "list" or b.get("readonly") and b["kind"] == "text") and b["how"] != "native":
+                    got = self.lists[b["key"]] = self.options(b)
+                    b = self.hand.again(b)
+                    if b.get("many"):
+                        b["kind"] = "many"
+            except Exception:  # noqa: BLE001 - it is looked at again when its turn comes
+                continue
+            asks.append((b["question"], kind_of(b), got, b))
+        if asks:
+            self.ahead(asks)
 
     def renamed(self, b: dict, row: dict) -> dict:
         """A town that is not in the list by its name may be there by the other one it is known by."""
@@ -243,7 +275,7 @@ class Form:
     # -- the boxes of a page
     def page(self, most: int = 120) -> list[dict]:
         """Every box now on the page, one at a time; what an answer brings up is taken in as well."""
-        start, done, waited, row = len(self.rows), set(), 0, None
+        start, done, waited, row, told = len(self.rows), set(), 0, None, False
         for w in self.p.gather("cover"):  # numbers, one per frame: closed below
             self.uncover()
             break
@@ -277,6 +309,11 @@ class Form:
                 self.p.quiet()
                 continue
             waited = 0
+            if self.ahead and not told and b["kind"] != "file":
+                told = True
+                self.tell_ahead([x for x in boxes if x["key"] not in done])
+                boxes = self.p.boxes()
+                b = next((x for x in boxes if x["key"] == b["key"]), b)
             done.add(b["key"])
             if b["kind"] == "file" and any(r["kind"] == "file" and r["filled"] and Path(str(r["answer"])).name in (b["held"], b["question"]) for r in self.rows):
                 continue  # the box that was just filled, drawn anew under the file's name

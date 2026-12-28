@@ -22,10 +22,16 @@ def answerer(answers: dict, used: dict):
     return answer, jobs
 
 
-def fill(page, answers, know) -> dict:
+def fill_ahead(page, answers, know) -> dict:
+    """The same with every question of a page told at once first; the answers may only come from there, for what was told."""
+    return fill(page, answers, know, ahead=True)
+
+
+def fill(page, answers, know, ahead: bool = False) -> dict:
     used: dict = {}
     answer, jobs = answerer(answers, used); case = know["case"]; login = case.get("login")
     form = Form(page, lambda q, k, o, b: know["files"].get(a) if k == "file" and (a := answer(q, k, o, b)) else answer(q, k, o, b), jobs={"work": len(jobs)} if jobs else None)
+    if ahead: form.ahead = lambda asks: [answer(*a) for a in asks]
     got = form.run({**login, "known": case["spec"]["gate"]["kind"] != "create", "may_create": True} if login else None); form.close()
     for r in got["rows"]:
         if r["why"] == "unknown": print("  row", case["name"], "|", r["question"], "|", r["answer"], "|", r.get("error"), "| held", r.get("held"), file=sys.stderr, flush=True)  # to look into; no part of the mark
