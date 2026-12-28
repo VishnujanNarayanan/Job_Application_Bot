@@ -192,6 +192,7 @@ def profile_facts(profile: dict[str, Any]) -> dict[str, Any]:
     out["_work"] = work_entries(profile)
     out["_employers"] = employers(profile)
     out["_education"] = education_entries(profile)
+    out["_certificates"] = [str(c.get("name") or "") for c in profile.get("certifications") or [] if isinstance(c, dict)]
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
