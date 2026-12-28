@@ -174,8 +174,8 @@ def test_a_new_fact_is_asked_once_and_answers_other_wordings(monkeypatch):
     label = reading.label_of(q1, "radio", YN)
     f = {"ref": "q", "type": "radio", "options": YN}
     assert answering.answer(label, {**f, "label": q1}, saved(), JOB).status == "no_fact"
-    name = reading.add_fact(label)
-    assert reading.add_fact(label) == name                       # the same thing is one fact
+    name = reading.add_fact(reading.missing_fact(label))
+    assert reading.add_fact(reading.missing_fact(label)) == name                       # the same thing is one fact
     assert reading.kept_label(q1, YN) is None                    # read again now that a fact may fit
     fake(monkeypatch, [{"fact": name, "opposite": True}], [("no", "yes")])
     other = reading.label_of(q2, "radio", YN)
@@ -187,11 +187,11 @@ def test_a_new_fact_is_asked_once_and_answers_other_wordings(monkeypatch):
 
 def test_a_listed_fact_never_answered_is_asked_once():
     label = Label(fact="disability", if_true="yes", if_false="no")
-    assert reading.add_fact(label) == "disability"
+    assert reading.add_fact(reading.missing_fact(label)) == "disability"
     assert ans("disability").status == "pending"
     reading.settle_fact("disability", False)
     assert ans("disability").value == "No"
-    card = reading.add_fact(Label(fact="identity_card", subject="voter card"))
+    card = reading.add_fact(reading.missing_fact(Label(fact="identity_card", subject="voter card")))
     assert card != "identity_card" and "voter card" in reading.catalog()["yes"][card]
 
 

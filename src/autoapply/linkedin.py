@@ -100,6 +100,19 @@ def _forward(page_request: dict) -> dict:
     return {"status": status, "text": body.decode("utf-8", "replace"), "b64": None, "type": ctype}
 
 
+def _forward_job(job_id: str):
+    """:func:`_forward`, with the answers kept for this job alone (#443) in the boxes no saved answer fits."""
+    from src.autoapply.reader import fill_unknown, job_answers
+
+    def forward(page_request: dict) -> dict:
+        reply = _forward(page_request)
+        matching = (page_request.get("url") or "").endswith("/autofill/match") and page_request.get("data")
+        mine = job_answers(job_id) if matching else []
+        return fill_unknown(page_request, reply, mine) if mine else reply
+
+    return forward
+
+
 def page_state(page) -> str:
     """What the job page offers: easy | external | applied | closed | login | unknown."""
     url = page.url
@@ -799,7 +812,7 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
         return Outcome(state if state in ("login", "closed") else "not_easy_apply",
                        "apply happens on the company site" if state == "external" else "")
     try:
-        page.expose_function("__jabRequest", _forward)
+        page.expose_function("__jabRequest", _forward_job(job_id))
     except Exception:  # noqa: BLE001 - already exposed on this page
         pass
     button = _easy_button(page)

@@ -286,14 +286,20 @@ def _who(q: dict[str, Any]) -> dict[str, Any]:
 def _message(q: dict[str, Any], job: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
     if q.get("doubt") and not is_multi(q):
         return _doubt_message(q, job)
-    text = (f"❓ {q['question']}{_suggested(q)}\n\n"
-            f"Asked by {job.get('company', '?')} — {job.get('role', '?')}. That job waits, unapplied, "
-            f"until you answer; the answer is kept for every later form.")
+    asked_by = f"Asked by {job.get('company', '?')} — {job.get('role', '?')}. "
+    if q.get("goes_on"):  # a fact to know from now on (#443); this application did not wait for it
+        text = (f"❓ {q['question']}\n\n{asked_by}No saved fact answers it. That application goes on with the AI's "
+                f"answer, not saved: {_shown(q.get('guess'))[:300]}")
+    else:
+        text = (f"❓ {q['question']}{_suggested(q)}\n\n{asked_by}That job waits, unapplied, "
+                f"until you answer; the answer is kept for every later form.")
+    if q.get("fact"):
+        text += f"\nYour answer is saved as a fact, for every wording of it: “{q['fact']['says']}”."
     if q.get("note"):
         text += f"\n{q['note']}. What should it enter?"
     # The old word-rule guess, only while there is no suggestion: beside one it only confused
     # ("Its guess would have been: 2" under an essay, 2026-12-16).
-    if q.get("guess") and not (q.get("draft") or {}).get("answer"):
+    if q.get("guess") and not q.get("goes_on") and not (q.get("draft") or {}).get("answer"):
         text += f"\n(Its guess would have been: {q['guess']})"
     opts = [o for o in q.get("options") or [] if o and not o.lower().startswith("select")]
     if opts:
@@ -330,7 +336,8 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
             # A doubt from a rule (the CTC rule, work rights...) is one question, whatever the wording.
             rule = (a.get("key") or "") if a.get("doubt") else ""
             q = next((x for x in state["questions"] if x.get("answer") is None
-                      and (x["key"] == key or (rule and x.get("rule") == rule))), None)
+                      and (x["key"] == key or (rule and x.get("rule") == rule)
+                           or a.get("fact") and (x.get("fact") or {}).get("name") == a["fact"]["name"])), None)
             if q is None:
                 q = {"id": f"q{state['next']}", "key": key, "question": question,
                      "options": [str(o) for o in a.get("options") or []], "type": a.get("type") or "",
@@ -343,6 +350,11 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
                     q["picked"] = [o for o in q["options"] if o in g]
                 if a.get("required") is False:
                     q["optional"] = True  # offered "Leave it empty"
+                if a.get("fact"):
+                    from src.autofill.reading import add_fact
+
+                    add_fact(a["fact"])
+                    q.update(fact=a["fact"], goes_on=bool(a.get("goes_on")))
                 if pre.get(key) and not q.get("doubt"):
                     q["draft"] = pre[key]
                     if is_multi(q):  # the suggested ticks come ticked, to keep or change
@@ -353,7 +365,7 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
                     q["company"] = str(job["company"])
                 if job.get("apply_url") or job.get("url"):
                     q["url"] = str(job.get("apply_url") or job.get("url"))
-                if auto_answer_on() and _auto_answer(q):
+                if not q.get("fact") and auto_answer_on() and _auto_answer(q):
                     # Answered on the spot (operator, 2026-12-23): saved like their own answer,
                     # and they are told what was answered, with a button to change it.
                     state["next"] += 1
@@ -381,6 +393,8 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
                 if sent is None:  # no picture (or it failed): the question as text
                     sent = _call("sendMessage", chat_id=_chat(), text=text, reply_markup=markup)
                 q["message_id"] = sent.get("message_id") if sent else None
+            if q.get("goes_on") and not a.get("goes_on"):
+                q["goes_on"] = False  # this job does wait for it
             if job.get("job_id") and job["job_id"] not in q["jobs"]:
                 q["jobs"].append(job["job_id"])
             ids.append(q["id"])
@@ -437,7 +451,7 @@ def answer_open() -> tuple[int, int]:
     with _locked():
         state = load()
         for q in state["questions"]:
-            if q.get("answer") is not None or q.get("changing") or q.get("editing"):
+            if q.get("answer") is not None or q.get("changing") or q.get("editing") or q.get("fact"):
                 continue
             if not _auto_answer(q):
                 continue
@@ -475,7 +489,7 @@ def _drafts_for(asks: list[dict[str, Any]], job: dict[str, Any]) -> dict[str, di
     for a in asks:
         question = (a.get("question") or "").strip()
         key = _norm(question) if question else ""
-        if not key or key in open_keys or key in out or a.get("doubt"):
+        if not key or key in open_keys or key in out or a.get("doubt") or a.get("fact"):
             continue
         q = {"id": "new", "question": question, "options": [str(o) for o in a.get("options") or []],
              "type": a.get("type") or "", "note": a.get("note"), "company": job.get("company"),
@@ -505,7 +519,7 @@ def suggest_open(only: list[str] | None = None) -> int:
     from src.autoapply import drafts
 
     todo = [q for q in load()["questions"] if q.get("answer") is None and not q.get("draft")
-            and not q.get("doubt") and not q.get("changing") and (only is None or q["id"] in only)]
+            and not q.get("doubt") and not q.get("fact") and not q.get("changing") and (only is None or q["id"] in only)]
     made: dict[str, dict[str, Any]] = {}
     for q in todo:  # the LLM calls, outside the lock
         job = next((j for j in (_job_of(x) for x in q.get("jobs") or []) if j), {})
@@ -543,14 +557,17 @@ def answered_before(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str
     jid = job.get("job_id")
     if not jid:
         return []
+    from src.autoapply.reader import job_answers
+
     done = {q["key"] for q in load()["questions"] if q.get("answer") is not None and jid in (q.get("jobs") or [])}
+    done |= {_norm(a["question"]) for a in job_answers(jid)}
     return [a.get("question") or "" for a in asks if _norm(a.get("question") or "") in done]
 
 
 def unanswered(ids: list[str]) -> list[str]:
     state = load()
     have = {q["id"]: q for q in state["questions"]}
-    return [i for i in ids if i in have and have[i].get("answer") is None]
+    return [i for i in ids if i in have and have[i].get("answer") is None and not have[i].get("goes_on")]
 
 
 def clean_answer(text: str, q: dict[str, Any]) -> str:
@@ -589,6 +606,15 @@ def _keep(q: dict[str, Any], answer: str, *, by: str | None = None, company_only
         q["by"] = by
     if company_only:
         q["company_only"] = True
+    elif q.get("fact"):
+        from src.autoapply import reader
+
+        if reader.settle(q, answer):
+            log.info("questions_fact_settled", id=q["id"], fact=q["fact"]["name"])
+    if q.get("fact"):  # a reply for one company, or neither Yes nor No: this wording has its answer, the fact none
+        from src.autofill.reading import drop_unanswered
+
+        drop_unanswered(q["fact"]["name"])
     record_submission([{"question": q["question"], "value": answer, "options": q.get("options") or [],
                         "type": q.get("type") or ("radio" if q.get("options") else "text"),
                         "source": "", "filled": None, "asked": True, "by": by, "company_only": company_only}],

@@ -178,10 +178,8 @@ def _write(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def add_fact(label: Label) -> str | None:
-    """The fact a question needs and nobody has answered, without a value yet; its name. A new one, from a label no
-    listed fact fits, is in the list at once, so the next wording of the same thing finds it and is not asked again.
-    A listed one keeps its name; one of a kind ("holds the named document") is that document's own."""
+def missing_fact(label: Label) -> dict[str, str] | None:
+    """The fact a question needs and nobody has answered: {"name", "says", "kind"}. A listed one keeps its name; one of a kind ("holds the named document") is that document's own."""
     listed = {name: says for facts in catalog().values() for name, says in facts.items()}
     if label.fact != "other" and not (label.fact in _NAMED and label.subject):
         name, says = label.fact, listed[label.fact]
@@ -189,15 +187,30 @@ def add_fact(label: Label) -> str | None:
         says = label.statement if label.fact == "other" else f"holds this {label.fact.replace('_', ' ')}: {label.subject}"
         says = re.sub(r"\s+", " ", says).strip(" .")
         name = "_".join(re.findall(r"[a-z0-9]+", says.lower())[:7])
-    if not name:
+    return {"name": name, "says": says, "kind": "yes" if label.asks == "yes_no" else "value"} if name else None
+
+
+def add_fact(fact: dict[str, Any] | None) -> str | None:
+    """A :func:`missing_fact` put in the list, without a value yet, once the operator is asked for it: the next wording
+    of the same thing finds it and is not asked again. Its name."""
+    if not fact:
         return None
     with _locked(OWN):
         facts = own_facts()
-        if name not in facts:
-            facts[name] = {"kind": "yes" if label.asks == "yes_no" else "value", "says": says, "value": None}
+        if fact["name"] not in facts:
+            facts[fact["name"]] = {"kind": fact["kind"], "says": fact["says"], "value": None}
             _write(OWN, yaml.safe_dump(facts, sort_keys=False, allow_unicode=True))
-            log.info("own_fact_added", fact=name)
-    return name
+            log.info("own_fact_added", fact=fact["name"])
+    return fact["name"]
+
+
+def drop_unanswered(name: str) -> None:
+    """A fact whose reply said nothing about it: off the list, or no other wording of it would ever be asked."""
+    with _locked(OWN):
+        facts = own_facts()
+        if name in facts and facts[name].get("value") is None:
+            del facts[name]
+            _write(OWN, yaml.safe_dump(facts, sort_keys=False, allow_unicode=True))
 
 
 def settle_fact(name: str, value: Any) -> bool:

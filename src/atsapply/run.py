@@ -321,7 +321,7 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
         outcome.status, outcome.detail = "error", "a known answer didn't go in: " + "; ".join(q[:80] for q in again[:3])
     if outcome.status == "waiting":
         # Unapplied until answered: not "tried", so it is applied once every answer is in.
-        qids = questions.ask(outcome.asks, job)
+        qids = questions.ask(ats.with_facts(outcome.asks), job)
         if questions.unanswered(qids):  # nothing could answer these: the operator is asked
             tell(job["job_id"], f"❓ Job Bot ({_label(job)}) is waiting on your answer on the questions bot:\n"
                  + "\n".join("• " + plain(q[:120]) for q in outcome.questions[:5]),
