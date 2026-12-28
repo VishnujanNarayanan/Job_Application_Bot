@@ -461,7 +461,8 @@ class Hand:
             raise No("no-option")
         self.p.handle(f, b["id"]).select_option(index=[h["at"] for h in hit], timeout=3000)
         self.p.nap(80)
-        now = next((x for x in self.p.boxes() if x["key"] == b["key"]), None)
+        boxes = self.p.boxes()
+        now = next((x for x in boxes if x["frame"] == f and x["id"] == b["id"]), None) or next((x for x in boxes if x["key"] == b["key"]), None)
         if not now or sorted(norm(h["text"]) for h in hit) != sorted(norm(x) for x in now["held"].split("; ")):
             raise No("unknown")
 

@@ -488,8 +488,8 @@ class Form:
 
     def terms(self) -> None:
         """Terms that are not a tick but a link: it opens them, and they are accepted in the window that comes up."""
-        ask = re.compile(r"^\W*((please )?(read|review|open|view)\b.{0,20}\b)?(accept|agree)\b.{0,40}\b(terms|privacy|notice|policy|statement|conditions|agreement|consent)\b", re.I)
-        yes = re.compile(r"^\W*(i )?(have read and )?(accept|agree|consent)( (and|&) (continue|close))?( (to )?(the )?(terms|all|privacy (policy|notice|statement)))?\W*$", re.I)
+        ask = re.compile(r"^\W*((please )?(read|review|open|view)\b.{0,20}\b)?(accept|agree|acknowledge)\b.{0,40}\b(terms|privacy|notice|policy|statement|conditions|agreement|consent)\b", re.I)
+        yes = re.compile(r"^\W*(i )?(have read and )?(accept|agree|consent|acknowledge)( (and|&) (continue|close))?( (to )?(the )?(terms|all|privacy (policy|notice|statement)))?\W*$", re.I)
         shown = lambda: {(b["id"]) for b in self.p.gather("buttons") if yes.search(b["text"] or b["label"])}
         for x in [b for b in self.p.gather("buttons") if ask.search(b["text"] or b["label"]) and not yes.search(b["text"] or b["label"]) and not b["submits"]][:3]:
             if x["link"] and x["href"].startswith("http") and x["href"].split("#")[0] != self.p.page.url.split("#")[0]:

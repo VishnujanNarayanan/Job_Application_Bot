@@ -672,11 +672,12 @@ def test_a_profile_that_starts_with_the_resume(page, tmp_path):
     f.close()
 
 
-def test_terms_behind_a_link_are_accepted_in_their_window(page):
+@pytest.mark.parametrize("words", ["Read and accept the Privacy Notice and consent to the processing of my personal data for recruitment purposes.", "Read and acknowledge the data privacy statement by clicking here."])
+def test_terms_behind_a_link_are_accepted_in_their_window(page, words):
     from src.atsapply.forms.fill import Form
     page.set_content("""<!doctype html><h2>Create your profile</h2><p>Email <input type=email aria-label=Email></p><p><label>Choose Password <input type=password></label></p><p><label>Retype Password <input type=password></label></p>
 <p>Terms of Use:* <a href="javascript:void(0)" onclick="setTimeout(() => { w.style.display = 'block'; }, 300)">Read and accept the Privacy Notice and consent to the processing of my personal data for recruitment purposes.</a></p><button type=button onclick="window.done = window.ok ? 1 : 0; if (window.ok) document.body.innerHTML = '<h1>Welcome</h1>'">Create Account</button>
-<style>.lid{position:absolute;left:0;width:900px;height:30px;margin-top:-34px}</style><div class=lid></div><div id=w role=dialog style="display:none;position:fixed;top:40px;left:40px;width:400px;height:200px;background:#fff;border:1px solid"><p>Privacy</p><button type=button onclick="window.ok = 1; w.remove()">Accept</button><button type=button onclick="w.remove()">Close</button></div>""")
+<style>.lid{position:absolute;left:0;width:900px;height:30px;margin-top:-34px}</style><div class=lid></div><div id=w role=dialog style="display:none;position:fixed;top:40px;left:40px;width:400px;height:200px;background:#fff;border:1px solid"><p>Privacy</p><button type=button onclick="window.ok = 1; w.remove()">Accept</button><button type=button onclick="w.remove()">Close</button></div>""".replace("Read and accept the Privacy Notice and consent to the processing of my personal data for recruitment purposes.", words))
     f = Form(page, lambda *a: None)
     assert f.sign_in("a@b.test", "Pw-1", known=False, may_create=True) == "in" and page.evaluate("window.ok") == 1 and f.made
     f.close()
@@ -763,4 +764,13 @@ s.onclick = () => { const d = pane(); d.append(row('Referral', pick), row('Job S
     f = Form(page, lambda q, k, o, *a: "Job Site - 57" if "Job Site - 57" in o else "Job Sites")
     f.page()
     assert page.evaluate("document.querySelector('ul')?.innerText.trim()") == "Job Site - 57" and f.rows[0]["filled"], f.rows
+    f.close()
+
+
+def test_a_country_code_that_is_only_told_by_its_options(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><p><label>Country/Region Code:* <select id=s required><option value=''>- Select -</option><option>NEPAL (+977)</option><option>INDIA (+91)</option></select></label></p><p><label>Phone Number:* <input required></label></p>")
+    f = Form(page, lambda q, k, o, *a: next((x for x in o if "+91" in x), None) if "code" in q.lower() else "9999999999")
+    f.page()
+    assert page.evaluate("s.value") == "INDIA (+91)" and all(r["filled"] for r in f.rows), f.rows
     f.close()
