@@ -101,6 +101,12 @@ function gather() {
     { const h = near(e, 'header,[role=banner]'); if (h && !near(e, 'form') && !A.some(o => o !== e && holds(h, o) && drawn(o) && !/search/i.test(o.type + ' ' + at(o, 'placeholder') + ' ' + at(o, 'aria-label')) && o.localName !== 'button' && role(o) !== 'combobox')) continue; }  // the language and the account at the top of the site ask nothing
     if (lists.has(e) || pop && !ACT.test(t || at(e, 'aria-label')) || /[a-z-]/i.test(t) && EMPTY.test(t) && !ACT.test(t)) lists.add(e), C.push({el: e, face: e, type: 'drawn', pop});
   }
+  if (C.filter(c => c.type !== 'drawn').length > 2) for (const e of every) {  // inside a form: a button that brings its file box only when it is pressed
+    if (!(e.localName === 'button' || role(e) === 'button') || !drawn(e) || !usable(e) || C.some(c => holds(c.el, e) || holds(e, c.el))) continue;
+    const t = told(e); if (t.length > 120 || !/\b(upload|attach|browse|choose|select|add)\b.{0,20}\b(resume|résumé|cv|curriculum|file|document|cover ?letter|letter)\b/i.test(t) || /linked ?in|dropbox|drive|delete|remove|download|view/i.test(t)) continue;
+    let mine = true; for (let x = up(e), k = 0; x && k < 7; x = up(x), k++) { if (C.some(c => holds(x, c.el))) break; if (x.querySelector('input[type=file]')) { mine = false; break; } }
+    if (mine) C.push({el: e, face: e, type: 'opens'});
+  }
   C = C.filter(c => { if (c.type !== 'drawn' || !/\b(pick|choose|open|select|change|show)\b.{0,14}\b(date|calendar)|calendar|current (value|date)/i.test(at(c.el, 'aria-label') + ' ' + at(c.el, 'title'))) return true;  // opens the calendar of the line beside it
     for (let x = up(c.el), k = 0; x && k < 4; x = up(x), k++) { const n = C.filter(o => o !== c && holds(x, o.el)); if (n.length) return !(n.length === 1 && n[0].type === 'line'); } return true; });
   C = C.filter(c => { if (c.type !== 'drawn') return true; const mate = C.find(o => o !== c && /^(line|select)$/.test(o.type) && up(o.el) === up(c.el)); return !mate || /country|dial|code|\+\d/i.test(at(c.el, 'aria-label') + ' ' + c.el.innerText); });
@@ -147,6 +153,7 @@ function before(els, parts, over) {  // over: words that lie on this are what st
   return '';
 }
 const wrong = x => x.nodeType === 1 && /(^|[\s_-])(error|invalid|validation|feedback)([\s_-]|$)/i.test(at(x, 'class'));  // tells that an answer is refused
+const told = e => flat([...find(e, at(e, 'aria-labelledby')).map(x => x.textContent), at(e, 'aria-label'), e.innerText, at(e, 'title')].join(' '));  // all a button is called, also by words only a screen reader is given
 function named(e, own = '') { // by the page's own marks
   const l = find(e, at(e, 'aria-labelledby')).filter(x => !holds(e, x)).map(x => text(x)).join(' ').trim(); if (l && !PLAIN.test(l)) return l;
   const L = e.labels ? [...e.labels] : e.id ? [...e.getRootNode().querySelectorAll('label[for]')].filter(x => at(x, 'for') === e.id) : [], sound = L.filter(x => !wrong(x)), f = (sound.length ? sound : L).map(x => { const no = y => y === e || y.matches && y.matches('[role=alert]'); return text(x, y => no(y) || y !== x && wrong(y)) || text(x, no); }).filter(Boolean).join(' '); if (f && !PLAIN.test(f)) return f;
@@ -224,6 +231,7 @@ S.read = () => {
       const nm = optionNames(g), o = g.map((x, k) => ({id: id(x.el), face: id(x.face), text: nm[k], on: ticked(x)}));
       add(c, {kind: c.type === 'check' ? 'checks' : 'choice', how: 'tick', raw, must: els.some(x => x.required || at(x, 'aria-required') === 'true') || !!near(e, '[role=radiogroup][aria-required=true],[role=group][aria-required=true]'), options: o, held: o.filter(x => x.on).map(x => x.text).join('; ')}); continue;
     }
+    if (c.type === 'opens') { let r = up(e); for (let k = 0; r && k < 9 && up(r) && !C.some(o => o !== c && holds(up(r), o.el)) && text(up(r)).length < 400; k++) r = up(r); const l = [...r.querySelectorAll('label,legend')].filter(drawn).map(x => text(x)).find(Boolean) || '', n = told(e); add(c, {kind: 'file', how: 'opens', raw: l || n, must: /\brequired\b/i.test(n) || MUST.test(l) || /^\W*[*✱]/.test(l) || !!r.querySelector('[aria-required=true]') || /\b(resume|cv|file|document)\b.{0,20}\brequired\b/i.test(r.textContent), held: (text(r).match(/[^\s:|]+\.(pdf|docx?|rtf|txt|odt)\b/i) || [''])[0]}); continue; }
     if (c.type === 'file') { add(c, {kind: 'file', raw: asks(c), held: e.files && e.files.length ? e.files[0].name : '', dom: at(e, 'name') || at(e, 'id'), accept: at(e, 'accept')}); continue; }
     if (c.type === 'select') { const chosen = [...e.selectedOptions].filter(o => o.value !== '' && !EMPTY.test(o.text)); add(c, {kind: e.multiple ? 'many' : 'list', how: 'native', raw: asks(c), options: [...e.options].filter(o => !o.disabled && flat(o.text) && !(o.value === '' && EMPTY.test(o.text)) && !(o.index === 0 && /^\W*(select|choose|please|-)/i.test(o.text))).map(o => ({at: o.index, text: flat(o.text)})), held: chosen.map(o => flat(o.text)).join('; ')}); continue; }
     if (c.type === 'standing') { add(c, {kind: at(e, 'aria-multiselectable') === 'true' ? 'checks' : 'choice', how: 'press', raw: asks(c), options: [...e.querySelectorAll('[role=option]')].filter(drawn).map(o => ({id: id(o), face: id(o), text: text(o), on: at(o, 'aria-selected') === 'true'})), held: [...e.querySelectorAll('[role=option][aria-selected=true]')].map(o => text(o)).join('; ')}); continue; }
@@ -299,6 +307,8 @@ S.cancel = () => { // the way out of a window that came up and was not agreed to
 S.loads = () => deep().some(e => (e.localName === 'progress' || role(e) === 'progressbar' || /(^|[\s_-])(progress-?bar|uploading|spinner)([\s_-]|$)/i.test(at(e, 'class'))) && !was.has(e) && drawn(e));  // something came up that shows work going on
 S.above = i => { const e = S.el(i); if (!e) return ''; const h = deep().filter(x => /^(h[1-6]|legend)$/.test(x.localName) || role(x) === 'heading').filter(x => flat(x.innerText) && order(x, e) < 0); return h.slice(-2).map(x => text(x)).join(' | '); };  // the headings a box stands under
 S.plainFile = i => { const e = S.el(i); return !!e && e.matches('input[type=file]') && !e.matches(':disabled') && drawn(e); };  // the browser itself shows what it holds
+S.files0 = () => { window.__files = new WeakSet(deep().filter(e => e.matches('input[type=file]'))); };
+S.file1 = () => { const e = deep().find(e => e.matches('input[type=file]:not(:disabled)') && !(window.__files && window.__files.has(e))); return e ? id(e) : null; };  // a file box that was not there before
 S.says = t => text(document.body).includes(t) || deep().some(e => e.localName === 'input' && (e.readOnly || e.matches(':disabled')) && drawn(e) && e.value.includes(t));
 S.fresh = () => { const n = deep().filter(x => drawn(x) && !was.has(x)), set = new Set(n); return n.filter(x => !set.has(up(x))); };  // all that came up, for a person who looks into a failure
 const SEARCH = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]),[contenteditable=true]';
@@ -373,6 +383,6 @@ S.cover = () => { // something that lies over the page and is not the form
     const b = [e, ...deep(e)].filter(x => (x.localName === 'button' || role(x) === 'button' || x.localName === 'a') && drawn(x) && !near(x, '[inert]')), nm = x => flat(at(x, 'aria-label') || x.innerText || x.value); let hit = null; for (const r of [/^\W*(reject|decline|deny|refuse)( all)?( cookies| optional.*)?\W*$/i, /^\W*(only|use|accept)? ?(strictly )?(necessary|essential)( cookies)?( only)?\W*$/i, ...(cookie ? [/^\W*(accept|allow|agree)( all)?( cookies)?\W*$|^i (agree|accept)$|^got it|^ok(ay)?$|^continue$/i] : []), /^\W*(close|dismiss|no,? thanks?|not now|maybe later|skip|cancel|got it|ok(ay)?|×|✕|x)\b.{0,12}$|^[×✕✖]$/i]) if ((hit = b.find(x => r.test(nm(x))))) break; if (hit) out.push(id(hit)); }
   return out; };
 S.orphans = () => { // questions marked as needed that belong to no box we know
-  const known = S.read().map(b => b.question).join(' \n '); return deep().filter(e => drawn(e) && !away(e) && !inPop(e) && !e.matches('button,a') && [...e.childNodes].some(n => n.nodeType === 3 && /[*✱]\s*$/.test(n.data) && n.data.trim().length > 3)).map(e => bare(text(e))).filter(t => t && t.length < 200 && !known.includes(t) && !/required|mandatory|indicates/i.test(t)); };
+  const known = S.read().map(b => b.question).join(' \n '); return deep().filter(e => drawn(e) && !away(e) && !inPop(e) && !e.matches('button,a') && [...e.childNodes].some(n => n.nodeType === 3 && /[*✱]\s*$/.test(n.data) && n.data.trim().length > 3)).map(e => bare(text(e))).filter(t => t && t.length < 200 && !known.includes(t) && !/required|mandatory|indicates/i.test(t)).concat(deep().filter(e => e.localName === 'label' && drawn(e) && !away(e) && !inPop(e) && !e.control && !e.querySelector(ASKS) && (/^[*✱]/.test(text(e)) || /[*✱]$/.test(text(e)))).map(e => bare(text(e))).filter(t => t && t.length < 200 && !known.includes(t) && !/required|mandatory|indicates/i.test(t))); };
 S.sign = () => C.map(c => id(c.el)).join() + '|' + flat(document.body ? document.body.innerText : '').length;
 })();

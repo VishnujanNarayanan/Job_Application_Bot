@@ -81,12 +81,13 @@ def ways(buttons: list[dict]) -> list[dict]:
 def reach(page, turns: int = 7, enter=None, link: str = ""):
     """(page, state): "form", "sign-in", "captcha", "closed", "blocked", "no-apply" or "lost". The page can be another tab.
     ``link``: the address of the job; a site that answers it with its front page has taken the job down.
-    ``enter(page)``: called once on a page that wants a sign-in; returns "in" when it is through,
+    ``enter(page)``: called once on a page that wants a sign-in; (once more when the job, opened again
+    after that, still wants it); returns "in" when it is through,
     "joined" when the application itself makes the account."""
     from .fill import Form
 
     last, opened = "", set()
-    signed, back, known = False, False, list(page.context.pages)
+    signed, back, again, known = False, False, False, list(page.context.pages)
     tried: list = []
     slow = True
     def fresh(found: list[dict]) -> list[dict]:
@@ -134,8 +135,9 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             if f.is_door():
                 by_hand = [b for b in p.gather("buttons") if LEAD[0].match(b["text"])]
                 if not by_hand:
-                    if signed or not enter:
+                    if not enter or signed and (again or not back):
                         return page, "sign-in"
+                    again = signed  # asked once more after the job was opened anew: a new account may have to sign in first
                     signed = True
                     got = enter(page)
                     if got == "joined":  # signing up is part of the application's own form
@@ -165,7 +167,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     continue
                 if page.url != here or is_form(p.boxes()):
                     continue
-                if last.startswith("http") and last not in opened:  # the link was pressed and nothing came of it: its address is known
+                if last.startswith("http") and last not in opened and not (signed and link and not back):  # the link was pressed and nothing came of it: its address is known
                     opened.add(last)
                     page.goto(last, wait_until="domcontentloaded", timeout=45000)
                     continue

@@ -304,7 +304,7 @@ class Hand:
                 self.p.nap(100)
                 continue
             new, had = {norm(i["text"]) for i in got["items"]}, {norm(i["text"]) for i in old.get("items", [])}
-            if new and new != had and not (new - {norm(hit["text"])}) & had and not any(i["on"] for i in got["items"]):
+            if new and new != had and not (new - {norm(hit["text"])}) & had and not any(i["on"] and not any(norm(i["text"]) in norm(k) for k in was.get("kept") or []) for i in got["items"]):  # marked: picked just now, or held from before
                 got = self.wait(b)
                 self.below = [i["text"] for i in self.all_options(b, got)[0]]
                 return bool(self.below)
@@ -501,6 +501,8 @@ class Hand:
     def same_text(self, b, held: str, want: str) -> bool:
         if b["input"] in ("tel", "number") or re.fullmatch(r"[\d\s().+,-]{6,}", want):
             h, w = re.sub(r"[^\d.]", "", held), re.sub(r"[^\d.]", "", want)
+            if re.fullmatch(r"[\d,\s]+\.0+", held.strip()) and re.fullmatch(r"\d+", w):
+                h = h.split(".")[0]  # written out by the site: 360000 as 360,000.00
             if (b["input"] == "tel" or want.strip().startswith("+")) and len(h) != len(w) and min(len(h), len(w)) >= 7:
                 long, short = (held, w) if len(h) > len(w) else (want, h)  # one of them has the country's code in front
                 return long.strip().startswith("+") and re.sub(r"\D", "", long).endswith(short) and abs(len(h) - len(w)) <= 3
@@ -797,7 +799,10 @@ class Hand:
         from pathlib import Path
         f = b["frame"]
         self.p.js(f, "S => S.mark()")
-        self.p.handle(f, b["id"]).set_input_files(path)
+        if b.get("how") == "opens":
+            self.bring(b, path)
+        else:
+            self.p.handle(f, b["id"]).set_input_files(path)
         self.p.nap(150)
         self.p.quiet(15000)
         for _ in range(8):  # some ask for a yes to the privacy notice first, in a window over the form
@@ -824,6 +829,36 @@ class Hand:
         if no := self.p.js(f, "S => S.cancel()"):  # what came up lies over the rest of the form
             self.p.click(f, no)
             self.p.nap(300)
+        raise No("unknown")
+
+    def bring(self, b, path: str) -> None:
+        """A button that brings the file box: the browser's own window for a file, a file box that was not there before,
+        or first a choice of where the file is (this device)."""
+        page, came = self.p.page, []
+        for x in page.frames:
+            self.p.js(x, "S => S.files0()")
+        device = re.compile(r"^\W*((from|upload from|choose from|use|browse) )?(my |your |this |local )?(device|computer|file|files)\W*$|^\W*(browse|choose|select)( (a|your))? files?\W*$", re.I)
+        here = lambda x: came.append(x)  # noqa: E731 - the browser library takes no built-in
+        page.on("filechooser", here)
+        try:
+            if not self.p.click(b["frame"], b["id"]):
+                raise No("covered")
+            end, asked = time.time() + 10, False
+            while time.time() < end:
+                self.p.nap(200)
+                if came:
+                    came[0].set_files(path)
+                    return
+                for x in page.frames:
+                    if i := self.p.js(x, "S => S.file1()"):
+                        self.p.handle(x, i).set_input_files(path)
+                        return
+                go = [] if asked else [x for x in self.p.gather("buttons") if device.match(x["text"] or x["label"]) and x["id"] != b["id"]]
+                if go:
+                    asked = True
+                    self.p.click(go[0]["frame"], go[0]["id"])
+        finally:
+            page.remove_listener("filechooser", here)
         raise No("unknown")
 
     # -- the one way in -------------------------------------------------------------------------------------------------------------

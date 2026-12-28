@@ -710,6 +710,21 @@ def test_a_search_line_that_keeps_its_pick_as_a_tag(page, stands, source, want):
     f.close()
 
 
+def test_a_pick_from_before_that_stands_in_a_group_is_replaced(page):
+    """The draft still holds an option of the group that is opened: it is marked there, though nothing was picked now."""
+    from src.atsapply.forms.fill import Form
+    page.set_content(TAGS.replace("held = {src: ''", "held = {src: 'Referral'").replace("String(deep && !i)", "String(held[k] === t)").replace("CODE}", "'India (+91)'}"))
+
+    def answer(q, kind, options, *a):
+        if "Hear" in q:
+            return "LinkedIn" if "LinkedIn" in options else "Agencies"
+        return next((o for o in options if "+91" in o), "+91") if "ode" in q else "9999999999"
+    f = Form(page, answer)
+    f.page()
+    assert page.evaluate("held.src") == "LinkedIn" and f.rows[0]["filled"], f.rows
+    f.close()
+
+
 def test_back_to_the_job_after_signing_in(page):
     """The door leaves a new member on the page of the account: the job is opened again, its Apply leads to the form now."""
     from src.atsapply.forms.fill import Form
@@ -818,3 +833,74 @@ def test_a_plain_sign_up_with_submit_is_still_pressed(page):
     f = Form(page, lambda *a: None)
     assert f.sign_in("a@b.test", "Pw-1", known=False, may_create=True) == "in" and page.evaluate("window.sent") == 1
     f.close()
+
+
+FORM3 = "<p><label>First name * <input id=n1 required></label></p><p><label>City * <input required></label></p><p><label>State * <input required></label></p>"
+
+
+@pytest.mark.parametrize("way", ["chooser", "box", "device"])
+def test_a_drawn_upload_button_is_a_file_box(page, tmp_path, way):
+    """No file box is on the page: pressing the button brings the browser's window, a file box, or a choice of places."""
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "Asha_Rao_Resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content("<!doctype html>" + FORM3 + """<div class=field><label id=l><span>*</span>&nbsp;Resume</label><div><div><span id=t hidden>Upload a CV Required</span><div><span id=name>Upload a CV</span></div><span id=u role=button tabindex=0 aria-labelledby="l t" onclick="go()">+</span></div></div></div><div id=w></div><button type=button onclick="window.sent=1">Apply</button><script>
+const got = i => { window.file = i.files[0].name; name.textContent = file; document.getElementById('name').textContent = file; w.innerHTML = ''; };
+const box = () => { w.innerHTML = '<div role=dialog><input type=file onchange="got(this)"></div>'; };
+const go = () => { if (WAY === 'chooser') { const i = document.createElement('input'); i.type = 'file'; i.onchange = () => got(i); i.click(); } else if (WAY === 'box') setTimeout(box, 400); else w.innerHTML = '<div role=dialog>Select a source<button type=button>Dropbox</button><button type=button onclick="box()">Upload from Device</button></div>'; };</script>""".replace("WAY", repr(way)))
+    f = Form(page, lambda *a: "Kochi", upload=str(cv))
+    got = f.run()
+    row = next(r for r in f.rows if r["kind"] == "file")
+    assert row["question"] == "Resume" and row["required"] and row["filled"] and page.evaluate("window.file") == cv.name, (row, got)
+    assert not page.evaluate("window.sent || 0")
+    f.close()
+
+
+def test_a_drawn_upload_button_that_does_nothing_stops_the_form(page, tmp_path):
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "Asha_Rao_Resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content("<!doctype html>" + FORM3 + "<div><label>* Resume</label><div><button type=button>Upload a CV</button></div></div><button type=button>Apply</button>")
+    f = Form(page, lambda *a: "Kochi", upload=str(cv))
+    assert f.run()["why"]
+    f.close()
+
+
+def test_a_number_the_site_writes_out_is_the_same_number(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><label>Current CTC * <input id=c required onblur=\"this.value = Number(this.value.replaceAll(',', '')).toLocaleString('en-US', {minimumFractionDigits: 2})\"></label>")
+    f = Form(page, lambda *a: "360000")
+    f.page()
+    assert page.evaluate("c.value") == "360,000.00" and f.rows[0]["filled"], f.rows
+    f.close()
+
+
+def test_a_new_account_that_has_to_sign_in_at_the_job_once_more(page):
+    from src.atsapply.forms.reach import reach
+    pages = {"job": "<h1>Engineer</h1><a href='https://jobs.test/door'>Apply now</a>",
+             "door": "<h1>Sign in</h1><label>Email <input type=email></label><label>Password <input type=password></label><button>Sign in</button>",
+             "home": "<h1>Welcome</h1><p>Your account</p>",
+             "form": "<h1>Application</h1><label>Email <input type=email></label><label>First name <input></label><label>Phone <input></label><button type=button>Submit</button>"}
+    page.route("https://jobs.test/**", lambda r: r.fulfill(content_type="text/html", body="<!doctype html>" + pages[r.request.url.split("/")[-1]]))
+    page.goto("https://jobs.test/job")
+    asked = []
+    def enter(p):
+        asked.append(1)
+        p.goto("https://jobs.test/" + ("home" if len(asked) == 1 else "form"))
+        return "in"
+    assert reach(page, enter=enter, link="https://jobs.test/job")[1] == "form" and len(asked) == 2
+    asked.clear()
+    page.goto("https://jobs.test/job")
+    def never(p):
+        asked.append(1)
+        p.goto("https://jobs.test/home")
+        return "in"
+    assert reach(page, enter=never, link="https://jobs.test/job")[1] != "form" and len(asked) <= 2
+
+
+def test_a_needed_question_without_a_box_we_know_is_told(page):
+    from src.atsapply.forms.page import Page
+    page.set_content("<!doctype html><p><label>First name * <input required></label></p><div><label><span>*</span>&nbsp;Signature</label><canvas width=200 height=60></canvas></div>")
+    p = Page(page)
+    assert any("Signature" in str(x) for x in p.gather("orphans"))
+    p.close()
