@@ -123,6 +123,9 @@ class Form:
         """The resume goes into the box that asks for it; into an unnamed one only when no other asks."""
         files = [x for x in self.p.boxes() if x["kind"] == "file"]
         cv = re.compile(r"resume|résumé|\bc\.?v\b|curriculum|lebenslauf", re.I)
+        put = [Path(str(r["answer"])).stem[:9] for r in self.rows if r["kind"] == "file" and r["filled"]]
+        if put:  # it is in: once more only where a box of its own insists on it, not where the first one is drawn anew under the file's name
+            return bool(cv.search(b["question"])) and b["must"] and not any(p in b["question"] for p in put)
         if cv.search(b["question"]):
             return True
         if re.search(r"cover|letter|photo|picture|image|certificate|transcript|portfolio|passport|other|additional|supporting", b["question"], re.I):

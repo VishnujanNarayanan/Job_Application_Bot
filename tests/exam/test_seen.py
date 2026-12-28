@@ -591,3 +591,15 @@ def test_signing_in_with_the_address_and_a_password(page, how, known, want):
     d = page.evaluate("doorOf")
     assert d["sent"] == ["Pw-1"] and not d["other"] and (known or d["form"] == [True, "Asha", True, False]) and f.made == (how in ("new", "verify"))
     f.close()
+
+
+def test_the_resume_goes_in_once(page, tmp_path):
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "Asha_Test_Resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content("""<!doctype html><form><label>Name <input></label><div id=z></div></form><script>window.n = 0;
+const draw = q => { z.innerHTML = `<div><label>${q} <input type=file></label></div>`; z.querySelector('input').onchange = () => { n++; draw('Asha_Test_Re...pdf remove ' + 'x'.repeat(n)); z.append('Asha_Test_Resume.pdf'); }; }; draw('Total 0 file selected');</script>""")
+    f = Form(page, lambda *a: "Asha", upload=str(cv))
+    f.page()
+    assert page.evaluate("n") == 1
+    f.close()
