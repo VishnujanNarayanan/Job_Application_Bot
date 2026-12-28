@@ -203,6 +203,7 @@ class Hand:
         f, was = b["frame"], was or self.facts(self.again(b)) or {}  # was: before anything was typed
         half = want[:-1] if len(want) > 3 else want
         found = asked = wrote = False
+        ended = None  # how the box stood after the last try
         for way in ("open", "type", "scroll", "keys"):
             b = self.again(b)
             got = self.popup(b) if way != "open" or many else {"open": False}
@@ -299,6 +300,11 @@ class Hand:
                             return
                         break
             self.shut(b)
+            now = self.facts(self.again(b)) or {}
+            now = [now.get(k) for k in ("value", "shown", "kept", "hidden")]
+            if ended == now:
+                break  # pressed twice, the second time with a pause, and it came to the same: so it would again
+            ended = now
         self.shut(self.again(b))
         self.wipe(b, was)
         self.undo(b, was)
@@ -307,7 +313,7 @@ class Hand:
     def deeper(self, b, old: dict, hit: dict, was: dict) -> bool:
         """The option was only the name of a group: its own options stand in the list now, and nothing is picked yet."""
         gone = 0
-        for _ in range(30):
+        for turn in range(30):
             got, now = self.popup(b), self.facts(self.again(b)) or {}
             if set(now.get("kept") or []) - set(was.get("kept") or []) or now.get("value") != was.get("value") or now.get("hidden") != was.get("hidden"):
                 return False
@@ -318,6 +324,8 @@ class Hand:
                 self.p.nap(100)
                 continue
             new, had = {norm(i["text"]) for i in got["items"]}, {norm(i["text"]) for i in old.get("items", [])}
+            if turn > 9 and got.get("done") and new == had and not self.p.busy and not got.get("busy"):
+                return False  # it waits for its own button to be pressed: nothing more comes by itself
             if new and new != had and not (new - {norm(hit["text"])}) & had and not any(i["on"] and norm(i["text"]) == norm(hit["text"]) for i in got["items"]):  # it is marked itself: that was the pick. Any other mark is from before, or only where the keyboard stands
                 got = self.wait(b)
                 self.below = [i["text"] for i in self.all_options(b, got)[0]]
