@@ -137,6 +137,25 @@ class Page:
     def nap(self, ms: float) -> None:
         self.page.wait_for_timeout(ms)
 
+    def greyed(self) -> bool:
+        """A form is there, and the page keeps most of it shut."""
+        for f in self.frames():
+            try:
+                if self.js(f, "S => S.greyed()"):
+                    return True
+            except Exception:  # noqa: BLE001 - a frame that is no page
+                continue
+        return False
+
+    def awake(self, most: float = 20000) -> bool:
+        """Until the page lets one fill its form."""
+        end = time.time() + most / 1000
+        while self.greyed():
+            if time.time() > end:
+                return False
+            self.nap(250)
+        return True
+
     def quiet(self, most: float = 3000) -> None:
         """Until nothing asked of a server is open."""
         end = time.time() + most / 1000

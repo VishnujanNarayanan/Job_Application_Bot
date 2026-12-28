@@ -705,7 +705,7 @@ class Hand:
             if time.time() < late and self.p.js(f, "S => S.loads()"):  # it shows that it is still sending; what it says comes after
                 end = max(end, time.time() + 2)
             now = self.facts(b) or {}
-            if name in (now.get("files") or []) or self.p.js(f, "(S, n) => S.says(n)", stem if len(stem) > 9 else name):
+            if name in (now.get("files") or []) and self.p.js(f, "(S, i) => S.plainFile(i)", b["id"]) or self.p.js(f, "(S, n) => S.says(n)", stem if len(stem) > 9 else name):
                 return
             self.p.nap(300)
         if no := self.p.js(f, "S => S.cancel()"):  # what came up lies over the rest of the form

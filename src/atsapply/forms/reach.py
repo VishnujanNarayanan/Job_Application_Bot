@@ -32,9 +32,32 @@ def is_form(boxes: list[dict]) -> bool:
     return len(real) >= 3 and (any(b["kind"] == "file" for b in real) or name(r"e-?mail") and name(r"name|phone|mobile")) or sum(b["kind"] != "tick" for b in real) >= 6 and name(r"e-?mail|\bname\b|phone|mobile")
 
 
+SEND = re.compile(r"\b(submit|send|finish|complete)\b", re.I)
+
+
+def leads(b: dict) -> bool:
+    """A link to another page, or a button that cannot send a form."""
+    return b["link"] and b["href"].startswith("http") and "#" not in b["href"] or not b["sends"] and not SEND.search(b["text"] + " " + b["label"])
+
+
+def empty(p, calm: float = 3.0) -> bool:
+    """A settled page without one box, seen or unseen: nothing there could be sent."""
+    p.quiet(15000)
+    end = time.time() + calm
+    while time.time() < end:
+        for f in p.frames():
+            try:
+                if p.js(f, "S => S.holdsBoxes()"):
+                    return False
+            except Exception:  # noqa: BLE001 - cannot be looked at: not known to be empty
+                return False
+        p.nap(250)
+    return True
+
+
 def ways(buttons: list[dict]) -> list[dict]:
     """The buttons that may lead to the form, best first. Several jobs, each with its own Apply: none of them."""
-    live = [b for b in buttons if not b["off"] and not re.match("(mailto|tel):", b["href"] or "") and not WITH.search(b["text"] + " " + b["label"])]
+    live = [b for b in buttons if not b["off"] and not b["sends"] and not re.match("(mailto|tel):", b["href"] or "") and not WITH.search(b["text"] + " " + b["label"])]
     for lead in LEAD:
         hit = [b for b in live if lead.match(b["text"]) or b["label"] and not b["text"] and lead.match(b["label"])]
         if not hit:
@@ -74,6 +97,9 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             for wait in range(24):  # pages that draw themselves late
                 try:
                     boxes = p.boxes()
+                    if p.greyed():  # a form that is not ready: nothing to press
+                        p.nap(400)
+                        continue
                     if is_form(boxes) or f.gate() or fresh(ways(p.gather("buttons"))):
                         break
                     if wait > 6 and CLOSED.search(page.inner_text("body")[:6000]):
@@ -144,6 +170,13 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                 path = lambda u: re.sub(r"^https?://[^/]+|[?#].*$", "", u).strip("/")
                 front = link and len(path(link)) > 8 and len(path(page.url)) < 4
                 return page, "lost" if tried else "closed" if front else "no-apply"
+            if p.greyed():
+                return page, "lost"
+            go = [b for b in go if leads(b)] or (go if empty(p) else [])  # "Submit application" is the way in on some pages, and the end of the form on most
+            if not go:
+                if is_form(p.boxes()):
+                    continue
+                return page, "lost" if tried else "no-apply"
             b = go[0]
             tried.append((page.url, b["text"], b["href"]))
             last = b["href"] or ""

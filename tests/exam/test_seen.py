@@ -529,3 +529,23 @@ def test_ticks_in_a_dress_that_never_says_ticked(page):
     f.page()
     assert page.evaluate("[...document.querySelectorAll('input')].map(e => e.checked)") == [False, True, True] and [(r["question"], r["kind"], r["filled"]) for r in f.rows] == [("Required services", "checks", True)]
     f.close()
+
+
+def test_a_hidden_file_box_the_page_takes_no_notice_of(page, tmp_path):
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "Asha_Test_Resume.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    page.set_content("<!doctype html><form><div><p>Resume</p><button type=button disabled>Upload file</button><input type=file aria-label=Resume style='opacity:0;position:absolute'></div></form>")
+    f = Form(page, lambda *a: None, upload=str(cv))
+    f.page()
+    assert [(r["filled"], r["why"]) for r in f.rows if r["kind"] == "file"] == [(False, "unknown")]
+    f.close()
+
+
+def test_a_form_that_is_greyed_out_is_waited_for(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><form><fieldset disabled id=s><label>First name <input id=a></label><label>City <input id=b></label></fieldset></form><script>setTimeout(() => s.disabled = false, 3000)</script>")
+    f = Form(page, lambda *a: "Asha")
+    f.page()
+    assert [(r["question"], r["filled"]) for r in f.rows] == [("First name", True), ("City", True)]
+    f.close()

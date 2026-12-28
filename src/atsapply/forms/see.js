@@ -73,10 +73,10 @@ function cookie(e) { // part of a cookie notice: named so, or ticks beside words
   baked.set(e, r); return r; }
 function gather() {
   const every = deep(); C = []; baked = new WeakMap();
-  const usable = e => !(e.disabled || at(e, 'aria-disabled') === 'true') && !away(e) && !inPop(e) && !cookie(e) && !near(e, '[role=menu],[role=menubar],[role=tablist],nav,[role=navigation],[role=option]');
+  const usable = e => !(e.matches(':disabled') || at(e, 'aria-disabled') === 'true') && !away(e) && !inPop(e) && !cookie(e) && !near(e, '[role=menu],[role=menubar],[role=tablist],nav,[role=navigation],[role=option]');
   A = every.filter(e => e.matches(TYPABLE + ',' + TICK + ',' + ROLES + ',select,input[type=file]'));
   for (const e of A) {
-    if (e.matches('input[type=file]')) { let room = e; for (let k = 0; k < 4 && room && !drawn(room); k++) room = up(room); if (!e.disabled && !near(e, '[inert]') && (face(e) || room && drawn(room) || [...(e.labels || [])].some(drawn))) C.push({el: e, face: face(e) || [...(e.labels || [])].find(drawn) || null, type: 'file'}); continue; }
+    if (e.matches('input[type=file]')) { let room = e; for (let k = 0; k < 4 && room && !drawn(room); k++) room = up(room); if (!e.matches(':disabled') && !near(e, '[inert]') && (face(e) || room && drawn(room) || [...(e.labels || [])].some(drawn))) C.push({el: e, face: face(e) || [...(e.labels || [])].find(drawn) || null, type: 'file'}); continue; }
     if (!usable(e) || /captcha/i.test(e.name + ' ' + e.id)) continue;
     if (/^(textbox|searchbox)$/.test(role(e)) && !e.matches(TYPABLE)) continue;  // words dressed as a box
     if (role(e) === 'listbox' && (near(up(e) || e, '[role=combobox]') || !drawn(e) || e.querySelectorAll('[role=option]').length < 2)) continue;
@@ -287,6 +287,7 @@ S.cancel = () => { // the way out of a window that came up and was not agreed to
   return null; };
 S.loads = () => deep().some(e => (e.localName === 'progress' || role(e) === 'progressbar' || /(^|[\s_-])(progress-?bar|uploading|spinner)([\s_-]|$)/i.test(at(e, 'class'))) && !was.has(e) && drawn(e));  // something came up that shows work going on
 S.above = i => { const e = S.el(i); if (!e) return ''; const h = deep().filter(x => /^(h[1-6]|legend)$/.test(x.localName) || role(x) === 'heading').filter(x => flat(x.innerText) && order(x, e) < 0); return h.slice(-2).map(x => text(x)).join(' | '); };  // the headings a box stands under
+S.plainFile = i => { const e = S.el(i); return !!e && e.matches('input[type=file]') && !e.matches(':disabled') && drawn(e); };  // the browser itself shows what it holds
 S.says = t => text(document.body).includes(t) || deep().some(e => e.localName === 'input' && e.readOnly && drawn(e) && e.value.includes(t));
 S.fresh = () => { const n = deep().filter(x => drawn(x) && !was.has(x)), set = new Set(n); return n.filter(x => !set.has(up(x))); };  // all that came up, for a person who looks into a failure
 const SEARCH = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]),[contenteditable=true]';
@@ -346,7 +347,10 @@ S.calendar = () => {
 // ---- buttons, entries, windows ----------------------------------------------------------------------------------------------------
 // a button's own words; of one drawn by a component they can stand outside it, put in through a slot
 const says_ = e => flat(e.innerText || e.value) || text(e) || flat(at(e, 'aria-label') || at(e, 'title') || at(e, 'alt'));
-S.buttons = () => deep().filter(e => (e.matches('button,input[type=submit],input[type=button],input[type=image],[role=button],a') ) && drawn(e) && !away(e) && !inPop(e)).map(e => ({id: id(e), text: says_(e).slice(0, 90), label: flat(at(e, 'aria-label')), submits: e.type === 'submit' && !!e.form, link: e.localName === 'a', href: e.href || '', off: !!e.disabled || at(e, 'aria-disabled') === 'true', window: !!near(e, 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')}));
+S.buttons = () => deep().filter(e => (e.matches('button,input[type=submit],input[type=button],input[type=image],[role=button],a') ) && drawn(e) && !away(e) && !inPop(e)).map(e => ({id: id(e), text: says_(e).slice(0, 90), label: flat(at(e, 'aria-label')), submits: e.type === 'submit' && !!e.form, sends: e.type === 'submit' && !!e.form && !!e.form.querySelector('input[type=email],input[type=file],input[type=password],textarea'), link: e.localName === 'a', href: e.href || '', off: !!e.disabled || at(e, 'aria-disabled') === 'true', window: !!near(e, 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')}));
+const ASKS = TYPABLE + ',select,input[type=file]', looks = e => e.type === 'search' || role(e) === 'searchbox' || !!near(e, '[role=search]');
+S.holdsBoxes = () => deep().some(e => e.matches(ASKS) && !looks(e));  // any at all, seen or not, usable or not: something could be sent
+S.greyed = () => { const all = deep().filter(e => e.matches(ASKS + ',' + TICK) && !looks(e) && (drawn(e) || e.type === 'file' && e.disabled)), off = all.filter(e => e.matches(':disabled') || at(e, 'aria-disabled') === 'true').length; return off >= 2 && off * 2 > all.length; };  // the page holds its form shut for the moment
 S.entries = () => { const out = []; gather(); for (const b of deep().filter(e => (e.localName === 'button' || role(e) === 'button' || e.localName === 'a') && drawn(e) && !away(e))) { const t = flat(e_(b)); if (!/^\W*add\b/i.test(t)) continue;
   for (let x = up(b), k = 0; x && k < 7 && x !== document.body; x = up(x), k++) { const h = [...x.querySelectorAll('h1,h2,h3,h4,h5,h6,legend,[role=heading]')].find(g => drawn(g) && order(g, b) < 0), title = h ? flat(h.innerText) : ''; if (!title) continue; out.push({add: id(b), says: t, title, boxes: C.filter(c => holds(x, c.el)).map(c => id(c.el)), area: id(x)}); break; } } return out; };
 const e_ = b => b.innerText || at(b, 'aria-label');

@@ -134,6 +134,9 @@ class Form:
         if self.jobs:
             done |= self.entries()
         for _ in range(most):
+            if not self.p.awake():
+                self.rows.append({"question": "(the form is greyed out)", "section": "", "kind": "text", "type": "text", "required": True, "held": "", "options": [], "answer": None, "filled": False, "why": "greyed", "key": ("greyed",), "page": 0})
+                break
             boxes = self.p.boxes()
             if row and not row["filled"]:  # the page adds why it refuses to the name of the box: still the same one
                 done |= {x["key"] for x in boxes if x["frame"] == last["frame"] and x["id"] == last["id"] and norm(x["question"]).startswith(norm(row["question"])) and row["question"]}
