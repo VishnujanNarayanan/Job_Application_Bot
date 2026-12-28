@@ -252,8 +252,14 @@ def _written(label: Label, f: dict[str, Any], facts: Facts, job: dict[str, Any],
     return got.get("value") if _shape(got, f, value, "fill", key, facts) and got.get("action") == "fill" else None
 
 
-#: A statement about a place, asked for in writing.
-_WRITTEN_AS = {"citizenship": "nationality", "lives_in": "country"}
+def _written_as(fact: str, f: dict[str, Any]) -> str | None:
+    """A statement about a place, asked for in writing: the fact that holds it. The one part of a home it names, else all of it."""
+    if fact == "citizenship":
+        return "nationality"
+    if fact != "lives_in":
+        return None
+    parts = [p for p in ("city", "state", "country") if re.search(rf"\b{p}\b", str(f.get("label") or ""), re.I)]
+    return parts[0] if len(parts) == 1 else "location"
 
 
 def _is_question(f: dict[str, Any], words: int = 6) -> bool:
@@ -295,8 +301,8 @@ def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, 
         # "How soon can you join us?": the notice period, in this box's own steps.
         label = label.model_copy(update={"fact": "notice_days", "gives": True, "asks": "amount"})
         fact, kind = "notice_days", "value"
-    if fact in _WRITTEN_AS and label.asks in ("words", "which") and not {"yes", "no"} & _said(f):
-        fact, kind = _WRITTEN_AS[fact], "value"  # "Select the country you live in": the same fact, written out
+    if label.asks in ("words", "which") and not {"yes", "no"} & _said(f) and (written := _written_as(fact, f)):
+        fact, kind = written, "value"  # "Select the country you live in": the same fact, written out
         label = label.model_copy(update={"fact": fact, "gives": True})
     if kind == "yes" and label.asks != "yes_no":
         # "Which ...?", "Give your employee ID": more than the fact says.

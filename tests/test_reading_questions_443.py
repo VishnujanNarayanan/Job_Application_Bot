@@ -219,3 +219,10 @@ def test_a_date_beside_a_signature_is_not_the_date_of_birth():
 def test_an_option_read_as_both_yes_and_no_is_no_answer():
     assert ans("start_immediately", saved(start_immediately="Yes"), options=["Yes", "No"], yes_options=[1], no_options=[1]).value == "Yes"
     assert ans("travel", saved(), options=["Image missing", "Image missing"], yes_options=[1], no_options=[1]).status != "answer"
+
+
+@pytest.mark.parametrize("question, fact", [("Please enter the state you reside in:", "state"), ("Select the country you live in", "country"),
+                                            ("Your current city, state and country", "location"), ("Living in Rome? If not, where?", "location")])
+def test_where_one_lives_written_out_is_the_part_asked_for(question, fact):
+    got = answering.answer(Label(fact="lives_in", asks="words"), {"ref": "1", "label": question, "type": "text", "options": []}, saved())
+    assert got.fact == fact
