@@ -429,6 +429,10 @@ S.cover = door => { // something that lies over the page and is not the form
 S.around = (a, news) => { // what a press on "Add" brought up beside its own part: the nearest part that holds both, from the button on
   const b = S.el(a), n = news.map(S.el).filter(Boolean); if (!b || !n.length) return null; let x = up(b); while (x && !n.every(e => holds(x, e))) x = up(x);
   return x && n.every(e => order(b, e) < 0) ? [id(x), id(b), ''].join('|') : null; };
+S.beside = a => { // an entry that stands open already, beside the part with its "Add": the nearest part around that holds boxes, when it is of this one button and asks about a job or a school
+  const b = S.el(a); if (!b) return null; let x = up(b), mine; while (x && x !== document.body && !(mine = C.filter(c => holds(x, c.el))).length) x = up(x);
+  if (!x || x === document.body || mine.some(c => order(c.el, b) < 0) || S.entries().some(e => e.add !== a && holds(x, S.el(e.add)))) return null;
+  const ids = mine.map(c => id(c.el)), q = S.read().filter(r => ids.includes(r.id)).map(r => r.question); return q.length > 1 && JOBASK.test(q[0]) ? id(x) : null; };
 S.orphans = () => { // questions marked as needed that belong to no box we know
   const known = S.read().map(b => b.question).join(' \n '); return deep().filter(e => drawn(e) && !away(e) && !inPop(e) && !e.matches('button,a') && [...e.childNodes].some(n => n.nodeType === 3 && /[*✱]\s*$/.test(n.data) && n.data.trim().length > 3)).map(e => bare(text(e))).filter(t => t && t.length < 200 && !known.includes(t) && !/required|mandatory|indicates/i.test(t)).concat(deep().filter(e => e.localName === 'label' && drawn(e) && !away(e) && !inPop(e) && !e.control && !e.querySelector(ASKS) && (/^[*✱]/.test(text(e)) || /[*✱]$/.test(text(e)))).map(e => bare(text(e))).filter(t => t && t.length < 200 && !known.includes(t) && !/required|mandatory|indicates/i.test(t))); };
 S.sign = () => C.map(c => id(c.el)).join() + '|' + flat(document.body ? document.body.innerText : '').length;

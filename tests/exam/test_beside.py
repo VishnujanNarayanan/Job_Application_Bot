@@ -20,9 +20,12 @@ ENTRY = """<!doctype html><main><p><label>City * <input id=c required></label></
   u.querySelector('button').onclick = () => { const v = [...u.querySelectorAll('input')].map(i => i.name + '=' + i.value).join('; '); u.innerHTML = '<li>' + v + '</li>'; b.disabled = false; (window.kept = window.kept || []).push(v); }; };</script>"""
 
 
-def test_what_add_brings_up_next_to_its_section(page):
+@pytest.mark.parametrize("open_already", [False, True])
+def test_what_add_brings_up_next_to_its_section(page, open_already):
     from src.atsapply.forms.fill import Form
     page.set_content(ENTRY)
+    if open_already:
+        page.evaluate("document.querySelectorAll('button[aria-label^=Add]').forEach(b => { b.click(); b.disabled = false; b.onclick = null; })")
     say = {("", "City"): "Kochi", ("", "Notice period"): "15 days", ("Education 1", "School"): "State University", ("Education 1", "Start date"): "2021", ("Education 1", "End date"): "2025",
            ("Work Experience 1", "Title"): "Engineer", ("Work Experience 1", "Company"): "Acme", ("Work Experience 1", "Start date"): "2025", ("Work Experience 1", "End date"): "2026"}
     asked = []
@@ -31,4 +34,13 @@ def test_what_add_brings_up_next_to_its_section(page):
     assert set(asked) == set(say), rows
     assert page.evaluate("window.kept") == ["ed School=State University; ed Start date=2021; ed End date=2025", "ex Title=Engineer; ex Company=Acme; ex Start date=2025; ex End date=2026"], rows
     assert not [r for r in rows if not r["filled"]], rows
+    f.close()
+
+
+def test_the_next_question_of_the_form_is_no_open_entry(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><main><div><p style='font-weight:700;font-size:18px'>Education</p><button type=button aria-label='Add Education'>+ Add</button></div><p><label>Notice period * <input></label></p><p><label>City <input></label></p></main>")
+    f = Form(page, lambda *a: None)
+    e = f.p.gather("entries")[0]
+    assert f.p.js(page.main_frame, "(S, a) => S.beside(a)", e["add"]) is None
     f.close()

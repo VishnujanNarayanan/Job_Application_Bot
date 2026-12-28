@@ -419,6 +419,8 @@ class Form:
                 continue
             f, name = area["frame"], "Work Experience" if kind == "work" else "Education"
             mine = lambda: [b for b in self.p.boxes() if b["frame"] == f and self.p.js(f, "(S, a, i) => S.inside(a, i)", area["area"], b["id"]) and b["key"] not in area.get("not", ())]
+            if not mine() and not area.get("cards") and (at := self.p.js(f, "(S, a) => S.beside(a)", area["add"])):
+                area["area"] = at  # it stands open already: after a resume was read, or from a draft
             for i in range(min(n, area.get("cards") or 0), n):  # those that stand there already are not given twice
                 was = mine()
                 groups = self.split(was)
