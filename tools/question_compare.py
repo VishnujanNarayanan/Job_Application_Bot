@@ -130,8 +130,8 @@ def compare(rows: list[dict[str, Any]], root: Path) -> list[dict[str, Any]]:
         old = match_form([f], facts, JOB)[0]
         was = old.get("value") if old.get("action") in ("fill", "review") else None
         new = answering.answer(lab, f, facts, JOB)
-        if drafts.kind({"question": w["question"], "type": w["type"], "options": w["options"]}) == "essay":
-            new = answering.Answered("leave", fact="essay")  # the bots never bring an essay here (reader.solve)
+        if new.status != "answer" and drafts.kind({"question": w["question"], "type": w["type"], "options": w["options"]}) == "essay":
+            new = answering.Answered("leave", fact="essay")  # an essay, as the bots have it (reader.solve)
 
         def flat(v: Any) -> str:
             return norm(" ".join(sorted(str(x) for x in (v if isinstance(v, list) else [v]))))

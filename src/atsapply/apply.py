@@ -2916,7 +2916,7 @@ def ai_answer(asks: list[dict], job: dict, url: str, log, practice: bool = False
             # Whose date is not said: the AI answered Jabil's "To month" with the wanted pay (2026-12-26).
             log.info("atsapply_ai_skipped", job_id=job["job_id"], question=question[:120], kind="date", options=[], type=q["type"])
             continue
-        read = None if k == "essay" else reader.solve(q, job)
+        read = reader.solve(q, job)
         got = read if read and read.get("answer") is not None else drafts.draft(q, job)  # k None: only from a saved fact (known_facts)
         answer = got.get("answer") if got else None
         if read and read.get("ask"):
@@ -2936,7 +2936,7 @@ def ai_answer(asks: list[dict], job: dict, url: str, log, practice: bool = False
             rows.append({"question": question, "value": answer, "options": q["options"],
                          "type": q["type"] or ("radio" if q["options"] else "text"), "source": "", "filled": None,
                          "asked": True, "by": "llm", "company_only": holds == "company"})
-        _RUN_ANSWERS.append({"question": question, "value": answer, "essay": k == "essay"})
+        _RUN_ANSWERS.append({"question": question, "value": answer, "essay": k == "essay" and not read})
         if read and read.get("ask"):
             reader.assume(job["job_id"], read["ask"], answer)
         d["ai_answer"] = answer

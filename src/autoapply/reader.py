@@ -172,7 +172,7 @@ def solve(q: dict[str, Any], job: dict[str, Any]) -> dict[str, Any] | None:
 
     question, kind = (q.get("question") or "").strip(), q.get("type") or ""
     options = [str(o) for o in q.get("options") or [] if o]
-    if not on() or q.get("note") or kind == "file" or len(question) < 4 or asks_who_applies(question) or drafts.kind(q) == "essay":
+    if not on() or q.get("note") or kind == "file" or len(question) < 4 or asks_who_applies(question):
         return None
     if kind in ("combobox", "select", "radio") and not options:
         return None  # a list whose options weren't read: nothing to check an answer against
@@ -186,6 +186,8 @@ def solve(q: dict[str, Any], job: dict[str, Any]) -> dict[str, Any] | None:
         log.warning("question_not_read", question=question[:120], error=str(exc)[:200])
         return None
     log.info("question_read", question=question[:120], fact=got.fact, status=got.status)
+    if got.status != "answer" and drafts.kind(q) == "essay":
+        return None  # a long one, or a box for several lines: a plain fact is given, anything else is an essay as before
     if got.status == "answer":
         return {"answer": got.value, "source": f"your saved fact: {got.fact}", "by": "fact", "fact": got.fact}
     fact = None

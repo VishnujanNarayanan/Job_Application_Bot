@@ -23,7 +23,7 @@
   serving_notice: has already resigned and is serving the notice period now
   degree_completed: has finished the named degree
   still_studying: is a student now
-  computer_science_degree: has a degree in computer science, engineering or a related field
+  computer_science_degree: has a degree in computer science, information technology, engineering or a related field
   backlogs_any: has failed subjects still open
   adult: is at least 18, or at least the named age
   hispanic: is Hispanic or Latino
@@ -68,6 +68,8 @@
   provident_fund: has a provident fund (EPF, UAN) account
   leave_encashment: will be paid out for unused leave
   aadhaar_mobile_linked: has a mobile number linked to the Aadhaar
+  has_preferred_name: goes by another name than the legal one
+  employment_discrepancies: has overlapping jobs, provident fund (UAN) discrepancies, or has left a job without notice
   future_jobs: wants to be considered for, or contacted about, other or future jobs, and to have their profile kept for that
   marketing_emails: wants marketing messages by email or text, newsletters or job alerts, or to follow the company's page
   application_texts: agrees to be texted (SMS, WhatsApp) or called by recruiters about this application
@@ -85,7 +87,7 @@ value:
   address_line2: second line of the address
   city: city lived in
   state: state or region lived in
-  country: country lived in
+  country: country lived in or located in now
   postal_code: postal or PIN code
   location: where the applicant lives now, as city, state and country in any mix, or the place worked from now
   date_of_birth: date of birth, or its day, month or year
@@ -97,7 +99,7 @@ value:
   race: race or ethnicity
   sexual_orientation: sexual orientation, LGBTQ+
   marital_status: marital status
-  father_name: father's name
+  father_name: father's name, first or full
   blood_group: blood group
   linkedin: LinkedIn address
   github: GitHub address
@@ -109,11 +111,11 @@ value:
   last_bonus: the last bonus paid
   stock_held: stock, RSUs or options held now
   other_pay: other parts of the current pay (allowances, benefits)
-  expected_pay: expected pay (ECTC, expected CTC or salary), or its fixed part
+  expected_pay: expected pay (ECTC, expected CTC or salary), a range too, or its fixed part
   notice_days: notice period
   start_date: date available to start
   last_working_day: last working day
-  years_total: years of work experience overall
+  years_total: years (or months) of work experience, overall, professional or relevant to the job
   years_skill: years of experience with the named technology or kind of work ("Do you have 3+ years of ...?" too)
   self_rating: own rating of the named skill
   current_company: current or last employer
@@ -130,6 +132,12 @@ value:
   how_heard: where the job was found
   national_id_number: number of the national ID, or of the named identity document
   contact_method: preferred way to be contacted
+  phone_type: kind of phone (mobile, landline)
+  pay_currency: currency the pay is in
+  time_zone: time zone lived in
+  current_industry: industry worked in now
+  career_stage: career stage (student, graduate, experienced)
+  interest_level: how interested in the job
 special:
   consent: agreement needed to apply (privacy, terms, true information, data processing)
   essay: something to describe or explain in own words, or a message to the employer

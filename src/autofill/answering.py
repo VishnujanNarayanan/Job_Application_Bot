@@ -52,7 +52,8 @@ _KEYS = {
     "portfolio": "portfolio", "current_pay": "current_ctc", "expected_pay": "expected_ctc", "notice_days": "notice_period",
     "start_date": "start_date", "years_total": "years_experience", "years_skill": "years_experience", "self_rating": "self_rating",
     "current_company": "current_company", "current_title": "current_title", "degree": "degree", "field_of_study": "field_of_study",
-    "university": "university", "how_heard": "how_heard",
+    "university": "university", "how_heard": "how_heard", "graduation_date": "graduation_year", "phone_type": "phone_device_type",
+    "pay_currency": "salary_currency",
 }
 #: A written fact -> the saved answer that is it.
 _ANSWERS = {
@@ -60,11 +61,12 @@ _ANSWERS = {
     "blood_group": "blood_group", "other_account": "no_such_account", "current_variable_pay": "current_variable",
     "last_working_day": "last_working_day", "reason_for_leaving": "reason_for_leaving", "work_mode": "work_mode",
     "contact_method": "contact_method", "languages": "languages", "last_bonus": "last_bonus", "stock_held": "stock_held",
-    "other_pay": "other_salary_components",
+    "other_pay": "other_salary_components", "interest_level": "interest_level",
 }
 #: ... by what the question names: the first whose words stand in the label's subject.
 _BY_SUBJECT: dict[str, tuple[tuple[str, str], ...]] = {
-    "languages": ((r"english", "english"), (r"hindi", "hindi"), (r"malayalam", "malayalam")),
+    "languages": ((r"english", "english"), (r"hindi", "hindi"), (r"malayalam", "malayalam"),
+                  (r"written|spoken|fluen|profici|level", "english")),
     "marks": ((r"\b(12|12th|xii|twelfth|hsc|higher secondary|intermediate|puc?)\b", "twelfth"),
               (r"\b(10|10th|x|tenth|ssc|sslc|matric\w*|secondary)\b", "tenth"), (r"\b(percent\w*)\b|%", "degree_percentage"),
               (r"\b(c?gpa|grade point)\b", "cgpa")),
@@ -120,6 +122,11 @@ def _about_places(label: Label, facts: Facts, job: dict[str, Any]) -> bool | Non
     from src.autofill.matcher import _job_countries
 
     home, there = _home(facts), _job_countries(job)
+    if label.fact in ("work_right", "sponsorship"):
+        # "Will you require Acme to sponsor you?", "sponsorship for employment at Acme": the company, read as a place.
+        asked = str(job.get("_question") or "")
+        label = label.model_copy(update={"places": [p for p in label.places if _country(p) or not asked or re.search(
+            rf"\b(in|within|of|to|the)\W+(the\W+)?{re.escape(p)}\b", asked, re.I)]})
     if not home:
         return None
     if label.places:
@@ -204,6 +211,9 @@ def _yes_no(label: Label, said: bool, f: dict[str, Any], facts: Facts) -> Any:
 
     options = [str(o) for o in f.get("options") or []]
     word = "Yes" if said else "No"
+    begin = [o for o in options if re.match(rf"\W*{word}\b", o, re.I)]
+    if len(begin) == 1 and word.lower() not in {norm(o) for o in options}:
+        return begin if f.get("type") == "checkbox_group" else begin[0]  # "Yes, I do" / "No, I don't"
     if options and word.lower() not in {norm(o) for o in options}:
         both = set(label.yes_options) & set(label.no_options)  # an option can't mean both: it was no answer at all
         at = [n for n in (label.yes_options if said else label.no_options) if n not in both]
@@ -230,8 +240,12 @@ def _written(label: Label, f: dict[str, Any], facts: Facts, job: dict[str, Any],
     own = reading.own_facts().get(fact)
     if own is not None:
         value = own.get("value")
-    elif fact in _KEYS:
-        key = _KEYS[fact]
+        if isinstance(value, list) and value:  # the same thing in the words other forms list it in
+            value = Answer(str(value[0]), [str(x) for x in value])
+    elif fact in _KEYS or fact == "current_fixed_pay" and _all_fixed(facts):
+        key = _KEYS.get(fact, "current_ctc")
+        if fact == "graduation_date" and re.search(r"\b(month|day|date)\b", str(f.get("label") or ""), re.I):
+            return None  # only the year is saved
         if fact == "address" and (line := re.search(r"\bline (\d)|\baddress (\d)\b", f"{f.get('label') or ''} {label.subject}", re.I)):
             key = {"1": "address_line1", "2": "address_line2"}.get(line.group(1) or line.group(2), "")
             if not key:
@@ -266,12 +280,25 @@ def _written_as(fact: str, f: dict[str, Any]) -> str | None:
 _FOLLOW_UP = re.compile(r"^\W*if\W+(yes|no|so|not|applicable|other|you\s+(have\s+)?(answered|selected|chose|chosen|replied|said))\b", re.I)
 
 
+_WANTS_WORDS = re.compile(r"\b(describe|explain|elaborate|tell (us|me)|walk (us|me)|outline|in detail|examples?|briefly|give details|"
+                          r"what was|how did you|(and|please|also) (specify|list|mention|share|name))\b", re.I)
+
+
+def wants_words(text: str) -> bool:
+    """More than a Yes, a No or a number: "Have you tuned a model? Describe the data"."""
+    return bool(_WANTS_WORDS.search(text))
+
+
 def _is_question(f: dict[str, Any], words: int = 6) -> bool:
     """A sentence, no bare heading ("Headline", "Role description"): nobody can tell what those want without the form."""
     text = str(f.get("label") or "")
     if re.search(r"\b(day|month|year)\W*$", text, re.I) and "?" not in text:
         return False  # one box of a date
     return "?" in text or len(re.findall(r"\w+", text)) >= words
+
+
+def _all_fixed(facts: Facts) -> bool:
+    return str((_saved(facts, "current_variable") or {}).get("answer") or "").strip() == "0"
 
 
 def _said(f: dict[str, Any]) -> set[str]:
@@ -293,8 +320,10 @@ def _which_skills(f: dict[str, Any]) -> list[str] | None:
 def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, Any] | None = None,
            today: date | None = None) -> Answered:
     """``f``: the box, as the matcher takes it ({"label", "type", "options", "required"})."""
-    job = job or {}
-    from src.autofill.matcher import bare_date_box
+    from src.autofill.matcher import _ASKS_QUANTITY, _ASKS_YES_NO, bare_date_box, norm
+
+    text = str(f.get("label") or "")
+    job = {**(job or {}), "_question": text}
 
     if label is None or bare_date_box(str(f.get("label") or "")):
         return Answered("leave")  # "Date: day" beside a signature is no date of birth
@@ -309,13 +338,30 @@ def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, 
     if label.asks in ("words", "which") and not {"yes", "no"} & _said(f) and (written := _written_as(fact, f)):
         fact, kind = written, "value"  # "Select the country you live in": the same fact, written out
         label = label.model_copy(update={"fact": fact, "gives": True})
+    if not f.get("options") and wants_words(text) and (kind == "yes" or fact in reading.YEARS) \
+            and not (kind == "yes" and truth(label, facts, job, today) is False):
+        return Answered("leave", fact=fact)
+    if fact == "lives_in" and len(f.get("options") or []) > 1 and not {"yes", "no"} & _said(f):
+        from src.autofill.matcher import _shape, _value_for
+
+        got: dict[str, Any] = {}
+        value, action = _value_for("based_in_place", f, facts, job, False, today)  # "Which of these do you live in?"
+        if value is not None and action == "fill" and _shape(got, f, value, "fill", "based_in_place", facts) and got.get("value"):
+            return Answered("answer", got["value"], fact)
     if kind == "yes" and label.asks != "yes_no":
         # "Which ...?", "Give your employee ID": more than the fact says.
-        if fact == "skill" and label.asks == "which" and f.get("type") in ("checkbox_group", "multiselect") and (picks := _which_skills(f)):
+        if fact == "skill" and f.get("type") in ("checkbox_group", "multiselect") and (picks := _which_skills(f)):
             return Answered("answer", picks, fact)
-        if not f.get("options") and truth(label, facts, job, today) is False:
+        said = None if f.get("options") else truth(label, facts, job, today)
+        if said is False:
             return Answered("answer", "No", fact)  # "Any relatives here? Name them": there are none
+        if said and _ASKS_YES_NO.match(norm(text)) and not wants_words(text):
+            return Answered("answer", "Yes", fact)  # "Do you have experience with X?" beside a box to type in
         return Answered("leave", fact=fact)
+    if fact in reading.YEARS and not label.enough and (_ASKS_QUANTITY.search(norm(text)) or label.asks == "amount") and not wants_words(text) \
+            and not {"yes", "no"} & _said(f):
+        # "How many years ...?" asks for that number, whatever the second look made of it.
+        label = label.model_copy(update={"gives": True, "asks": "amount"})
     if fact == "other" or not label.enough:
         # One the second look has also understood; else it is no question a fact answers (a heading, a stray box).
         asked = fact == "other" and label.enough and label.statement and _is_question(f)
@@ -328,6 +374,8 @@ def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, 
         label = label.model_copy(update={"asks": "words"})  # "How did you hear about us?" is no Yes / No, whatever the reading said
     if label.asks == "yes_no":
         said = truth(label, facts, job, today)
+        if said is None and kind == "value" and f.get("options") and (value := _written(label, f, facts, job, today)) not in (None, "", []):
+            return Answered("answer", value, fact)  # "Are you LGBTQ+?": the option that is the saved answer itself
         if said is None:
             # A place or a job whose country isn't known is this form's matter, no missing fact.
             by_place = fact in ("citizenship", "lives_in", "permanent_resident", "work_right", "sponsorship")

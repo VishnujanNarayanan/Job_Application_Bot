@@ -283,7 +283,7 @@ question follows from a broader statement that is NOT true: with no relative the
 
 _CHECK_VALUE = """Each item has one piece of information about a job applicant and a question from a form. For each item, with its \
 number as n: gives is yes when that piece of information, once known, is itself the complete and direct answer to the question, a change of \
-unit or a pick from the options included. A bare heading ("Date of Birth", "Country") asks for that very thing: yes. no when the question wants something else, even something close (a manager's name is not the \
+unit, one part of it (only the day, month or year of the date) or a pick from the options included. A bare heading ("Date of Birth", "Country") asks for that very thing: yes. no when the question wants something else, even something close (a manager's name is not the \
 applicant's name; the date of a certificate is not the date of a degree), or more than that. Send every item through the tool."""
 
 
