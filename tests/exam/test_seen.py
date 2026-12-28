@@ -1016,3 +1016,25 @@ def test_a_password_asked_in_the_middle_of_an_application(page):
     f = Form(page, lambda *a: "Kochi")
     assert f.run()["why"] == "no-answer"
     f.close()
+
+
+def test_the_terms_that_come_before_the_form_for_a_new_account(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><div id=o><h1>Login</h1><label>Email <input type=email></label><label>Password <input type=password></label><button type=button>Login</button><a href="#" onclick="one()">register now!</a></div><script>
+const one = () => { o.innerHTML = '<h1>Terms and Conditions</h1><p>You certify that all data is true.</p><label><input type=checkbox id=t> I accept the above conditions</label><button type=button onclick="if (t.checked) two()">Continue</button>'; };
+const two = () => { o.innerHTML = '<h1>New user</h1><label>Email * <input type=email></label><label>Password * <input type=password></label><label>Confirm password * <input type=password></label><button type=button onclick="window.done = 1; o.innerHTML = `<h1>Welcome</h1><label>City <input></label>`">Create account</button>'; };</script>""")
+    f = Form(page, lambda *a: None)
+    assert f.sign_in("a@b.test", "Pw-1", known=False, may_create=True) == "in" and f.made and page.evaluate("window.done") == 1
+    f.close()
+
+
+def test_a_list_that_notes_its_pick_in_its_own_label(page):
+    """The label carries a note nobody sees of what is picked, and the pick stands beside a little cross."""
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><style>.sr{position:absolute;width:1px;height:1px;overflow:hidden}</style><div><label id=l>Country of citizenship<span aria-hidden=true>*</span><span id=v class=sr aria-hidden=true>Select an option</span></label><div><span role=combobox aria-haspopup=listbox aria-expanded=false tabindex=0 id=c aria-labelledby=l style="display:inline-block;width:200px" onclick="go()">Select an option</span></div></div><script>
+window.picks = 0; const go = () => { document.querySelector('ul')?.remove(); const u = document.createElement('ul'); u.setAttribute('role', 'listbox'); for (const t of ['Iceland', 'India', 'Indonesia']) { const x = document.createElement('li'); x.setAttribute('role', 'option'); x.textContent = t; x.onclick = () => { picks++; v.textContent = t; c.innerHTML = `<span>${t}</span> <span>×</span> <span>Clear</span>`; u.remove(); }; u.append(x); } document.body.append(u); }; onkeydown = e => { if (e.key === 'Escape') document.querySelector('ul')?.remove(); };</script>""")
+    for go in range(2):
+        f = Form(page, lambda *a: "India")
+        f.page()
+        assert [(r["question"], r["filled"]) for r in f.rows] == [("Country of citizenship", True)] and page.evaluate("picks") == 1, f.rows
+        f.close()

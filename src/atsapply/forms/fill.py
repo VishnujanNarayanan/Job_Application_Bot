@@ -361,7 +361,7 @@ class Form:
         are one form: it is filled and sent like any application, by whoever may send). One password a page and two in all: accounts get locked.
         ``post(host, since)``: ("link", address) or ("code", digits) the site emailed since then, or None."""
         asked, door = datetime.now(timezone.utc), self.p.page.url
-        sent, self.made, making, first, turned, mailed = 0, False, False, None, False, False
+        sent, self.made, making, first, turned, mailed, terms = 0, False, False, None, False, False, 0
         for _ in range(8):
             said = self.said()
             if making and VERIFY.search(said):
@@ -377,9 +377,21 @@ class Form:
                 continue
             if self.p.captcha():
                 return "captcha"
+            ticks = self.p.boxes()
+            on = [x for x in self.p.gather("buttons") if role(x) == "next" and not x["off"]]
+            if making and not sent and ticks and on and all(b["kind"] == "tick" for b in ticks) and terms < 2:  # its terms come first, on a page of their own
+                terms += 1
+                for b in ticks:
+                    row = self.one(b)
+                    if not row["filled"] and len(ticks) == 1 and re.search(r"\b(accept|agree|consent|acknowledge)", b["question"], re.I):
+                        self.hand.put(b, True)
+                self.press(on[0])
+                continue
             secret = self.gate()
             if not self.is_door() and not (making and not sent and any(re.search(r"e-?mail|user", b["question"] + " " + b["input"], re.I) for b in self.p.boxes())):
                 self.made = making and bool(sent)
+                if making and not sent and not self.p.boxes():
+                    return "sign-in"  # nothing was asked and nothing sent: no account came of it
                 return "in"
             if making and sent and EXISTS.search(said) and not turned and self.to_sign_in():  # it knows the address: signed in there, once
                 known, making, first, turned = True, False, None, True
