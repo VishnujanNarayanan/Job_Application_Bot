@@ -102,12 +102,14 @@ def _forward(page_request: dict) -> dict:
 
 def _forward_job(job_id: str):
     """:func:`_forward`, with the answers kept for this job alone (#443) in the boxes no saved answer fits."""
+    from src.autoapply.order import put_first
     from src.autoapply.reader import fill_unknown, heard, job_answers
 
     def forward(page_request: dict) -> dict:
         reply = _forward(page_request)
         matching = (page_request.get("url") or "").endswith("/autofill/match") and page_request.get("data")
         if matching:
+            reply = put_first(page_request, reply)
             heard(page_request, reply)
         mine = job_answers(job_id) if matching else []
         return fill_unknown(page_request, reply, mine) if mine else reply
@@ -224,7 +226,10 @@ def _wait_filled(page, before: int, limit_s: float = 8.0) -> None:
     """
     start = time.monotonic()
     while time.monotonic() - start < limit_s:
+        looked = time.monotonic()
         busy, passes = page.evaluate("() => [!!window.__jabBusy, window.__jabPasses || 0]")
+        if (read := time.monotonic() - looked) > 1:
+            limit_s += read  # the page's questions were being read (order.put_first runs here, inside the look)
         if busy:
             time.sleep(0.2)
             continue
