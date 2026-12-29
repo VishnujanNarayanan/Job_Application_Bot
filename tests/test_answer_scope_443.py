@@ -83,3 +83,9 @@ def test_an_essay_true_of_every_job_is_used_again(tmp_path, ask):
 ])
 def test_a_trap_for_an_ai_is_a_check_of_who_applies(text, check):
     assert bool(BOT_CHECK.search(text)) is check
+
+
+def test_the_ai_is_told_a_project_is_no_job():
+    from src.autoapply.drafts import SYSTEM
+
+    assert "is personal work the candidate did alone, never a job" in SYSTEM and "Never make one up" in SYSTEM
