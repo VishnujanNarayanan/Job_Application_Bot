@@ -161,3 +161,20 @@ def test_a_box_read_by_itself_finds_the_yes_above_in_the_record(ai):
               [{"ref": "1", "action": "fill", "value": "Yes"}, {"ref": "2", "action": "unknown"}], "https://x.com", job_id="j2")
     assert drafts.draft({"question": EXPLAIN, "type": "text", "options": [], "jobs": ["j2"]}, {"job_id": "j2"})["follows"] == "Have you run a server farm?"
     assert drafts.draft({"question": EXPLAIN, "type": "text", "options": [], "jobs": ["other"]}, {"job_id": "other"}) is None
+
+
+@pytest.mark.parametrize("where, question, want", [
+    ("Bangalore, India", "Will you require sponsorship to work for Acme in this role (e.g. U.S. F-1, H-1B, or other visa category)?", "No"),
+    ("Austin, TX, United States", "Will you require sponsorship to work for Acme in this role (e.g. U.S. F-1, H-1B)?", "Yes"),
+    ("Bangalore, India", "Will you require sponsorship to work in the United States (e.g. H-1B)?", "Yes"),
+])
+def test_a_visa_given_as_an_example_is_not_where_the_job_is(where, question, want):
+    f = {"ref": "1", "label": question, "type": "select", "options": ["Yes", "No"], "required": True}
+    assert match_form([f], Facts(values={"citizenship": "India"}, answers=[]), {"location": where}, auto=True)[0]["value"] == want
+
+
+def test_an_identity_number_is_never_written_down():
+    f = [{"ref": "1", "label": "Aadhaar number", "type": "text"}, {"ref": "2", "label": "Is your Aadhaar linked to your phone?", "type": "radio"}]
+    ql.record(f, [{"ref": "1", "action": "fill", "value": "1234 5678 9012"}, {"ref": "2", "action": "fill", "value": "Yes"}], "https://x.com", job_id="j")
+    ql.record_sent([{"question": "Aadhaar number", "value": "123456789012", "type": "text"}], "https://x.com", "j")
+    assert [r["answer"] for r in rows()] == ['"(ID number, not kept)"', '"Yes"'] and "1234" not in str(rows())
