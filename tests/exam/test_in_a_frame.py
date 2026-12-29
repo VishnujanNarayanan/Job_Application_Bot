@@ -64,7 +64,6 @@ def test_a_press_that_does_not_get_through_the_page_around_it(browser_, inner):
     assert p.click(f, i)
     assert f.inner_text("#a") == "pressed"
     p.wheel(f, more, 300)
-    page.wait_for_timeout(300)
-    assert f.evaluate("document.querySelector('#l').scrollTop") > 0
+    f.wait_for_function("document.querySelector('#l').scrollTop > 0", timeout=5000)  # a loaded machine draws it late
     p.close()
     apart.close()
