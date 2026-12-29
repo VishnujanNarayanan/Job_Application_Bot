@@ -379,6 +379,9 @@ def pick_option(options: list[str], candidates: list[Any]) -> str | None:
     """The form's own option for an answer, or None. Never the nearest guess."""
     placeholders = _table()[2]
     real = [o for o in options if norm(o) not in placeholders]
+    # "B Tech / M Tech Dual Degree" is two degrees, not the one held.
+    if not any("dual" in norm(str(c)) for c in candidates):
+        real = [o for o in real if not re.search(r"\b(dual|double) degree\b", norm(o))] or real
     # "Indian" sits inside "British Indian Ocean Territory" (M&G, Medline 2026-12-24) and "American Indian".
     if any(norm(str(c)) in ("india", "indian") for c in candidates):
         real = [o for o in real if not re.search(r"\bindian ocean\b|\bamerican indian\b", norm(o))]
@@ -1063,6 +1066,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     # "Did you graduate in 2021/2022/2023/2024?": a year filter, answered from the
     # graduation year, never from a plain "have you graduated" answer.
     gq = f.get("label") or f.get("context") or ""
+    if _education_answer(gq, f, {}) is not None:
+        return "education_fact"
+    if not f.get("options") and (f.get("type") or "text") in ("text", "textarea") and _APPLIED_ROLE.fullmatch(norm(gq)):
+        return "applied_role"
     if _GRAD_YEARS.search(gq) and re.search(r"\b(19[89]\d|20[0-4]\d)\b", gq):
         return "graduation_year_in"
     ac = (f.get("autocomplete") or "").strip().lower().split()
@@ -1376,6 +1383,9 @@ def _mask_phrase(phrase: str, names: Any) -> str:
 # operator ticked Yes on "How many years as an AI engineer 5+?" (two buttons on LinkedIn);
 # the same words as a text box elsewhere want a number, not "Yes".
 _YES_NO = {"yes", "no"}
+_JOB_LABEL = re.compile(r"(job )?(position|role|post|vacancy)( (title|name))?( (you are )?(applied|applying|apply) for)?")
+_APPLIED_ROLE = re.compile(r"((job )?(position|role|post|vacancy)( (title|name))?|job( title)?|designation) (you are )?(applied|applying|apply) for|"
+                           r"(applied|applying|apply) for( the| which)? (position|role|post|job|vacancy)")
 _WH_ASK = re.compile(r"^\W*(how|what|which|when|where|who|whom|whose|why)\b|\bhow (many|much|long|old)\b")
 
 
@@ -1383,6 +1393,13 @@ def _yes_no_into_box(entry: dict[str, Any], question: str, options: Any) -> bool
     if options or not entry.get("options"):
         return False
     return norm(str(entry.get("answer") or "")) in _YES_NO and bool(_WH_ASK.search(norm(question)))
+
+
+def _bare_job_label(question: str, ask: str, options: Any) -> bool:
+    """A box to type in with only a label for a job takes an answer saved for that label, not for a question
+    that has the word: "Position" got the Yes of "open for a contractual position?"."""
+    n = norm(question)
+    return not options and bool(_JOB_LABEL.fullmatch(n)) and n != norm(ask)
 
 
 @lru_cache(maxsize=50_000)
@@ -1412,13 +1429,22 @@ def _operator_answer(question: str, options: Any, facts: Facts,
     best: tuple[dict[str, Any] | None, float] = (None, 0.0)
     companies = list(companies or ())
     pay_q = bool(pay_side(question) or _PAY.search(norm(question)))
-    days_known = facts.values.get("notice_days") is not None and not options and _key_for({"label": question, "type": "text"}, {}) == "notice_period"
+    typed = None if options else _key_for({"label": question, "type": "text"}, {})
+    days_known = facts.values.get("notice_days") is not None and typed == "notice_period"
+    detail_known = typed in _NAME_KEYS and bool(facts.values.get(typed))
+    names_earlier = not options and _EARLIER_NAME.fullmatch(norm(question))
     for entry in facts.answers:
         if entry.get("answer") is None or entry.get("key") in field_keys():
             continue
+        if names_earlier and norm(str(entry["answer"])) in _YES_NO:
+            continue  # "Previous employer" is no part of "Were you ever dismissed by a previous employer?": No
+        if detail_known and entry.get("asked") and str(entry["answer"]) in map(str, entry.get("options") or []):
+            continue  # picked from one form's list ("Current Designation": Experienced Professional): no job title to type
         if asked_only and not entry.get("asked"):
             continue
         said_by = norm(str(entry.get("company_name") or ""))
+        if entry.get("this_job") and said_by not in {norm(str(c)) for c in companies}:
+            continue  # "... aligns with ChessKid's need for ...", saved for "the right fit for the position?": written afresh for each job
         if entry.get("asked") and entry.get("by") == "llm" and len(said_by) > 3 and _has_phrase(norm(str(entry["answer"])), said_by) \
                 and said_by not in {norm(str(c)) for c in companies}:
             continue  # "I'm excited to join Synechron because ...", saved for "Top 3 reasons to join us": never sent to another company
@@ -1467,6 +1493,8 @@ def _operator_answer(question: str, options: Any, facts: Facts,
                 continue
         for raw_ask in entry["asks"]:
             ask = mask_company(raw_ask, names) if names else raw_ask
+            if _bare_job_label(question, raw_ask, options):
+                continue
             side, ask_side = pay_side(question), pay_side(ask)
             if side and ask_side and side != ask_side:
                 continue  # an expected-CTC answer never fills a current-CTC question, nor the reverse
@@ -1979,7 +2007,8 @@ def _based_in_answer(question: str, v: dict[str, Any], f: dict[str, Any] | None 
     return Answer("Yes", ["Yes", "Y", "True"]), "fill"
 
 
-_GRAD_YEARS = re.compile(r"graduat\w*|pass(ed)?[ -]?out|batch of|year of (passing|completion)", re.I)
+_GRAD_YEARS = re.compile(r"graduat\w*|pass(ed)?[ -]?out|batch of|year of (passing|completion)|"
+                         r"\b(19[89]\d|20[0-4]\d)( \w+)? batch(es)?\b", re.I)
 
 
 def _graduation_years_answer(question: str, v: dict[str, Any]) -> tuple[Any, str] | None:
@@ -1991,6 +2020,58 @@ def _graduation_years_answer(question: str, v: dict[str, Any]) -> tuple[Any, str
         return None
     grad = max(ends)
     return ("Yes" if grad in years else "No"), "fill"
+
+
+_INSTITUTE = re.compile(r"\b(iits?|nits?|iisc|iiits?|iims?|bits|tier (1|i|one))\b")
+_STUDIED = re.compile(r"\b(graduat\w*|post ?graduat\w*|degree|stud(y|ied)|alum\w*|college|institut\w*|programme|b ?tech|m ?tech|campus)\b")
+_COURSE = re.compile(r"\b(certificat\w*|certified|course\w*|nptel)\b")
+_HOLDS = re.compile(r"^(do|did|have|has|are) you\b.{0,40}\b(have|hold|holds|held|completed?|possess|obtain(ed)?|earned|got|pursued)\b")
+_HIGHER = re.compile(r"\b(master s|masters|m ?tech|m ?sc|m ?s degree|mca|mba|ph ?d|doctorate|post ?graduat(e|ion))\b")
+_BACHELOR = re.compile(r"\b(bachelor s?|bachelors|b ?tech|b ?e|b ?sc|bca|undergraduate|graduate degree|equivalent)\b")
+_STUDY_WORD = r"(college|degree|education|university|graduation|b ?tech|bachelor s?|undergraduate|studies)"
+_STUDY_START = re.compile(rf"\b{_STUDY_WORD}( \w+)? (start|from|joining|admission)( date| year)?$|\b(start|begin|began|joined|join)( \w+){{0,3}} {_STUDY_WORD}$")
+_STUDY_END = re.compile(rf"\b{_STUDY_WORD}( \w+)? (end|completion)( date| year)?$|\b(finish|complete|end)( \w+){{0,2}} {_STUDY_WORD}$")
+_YEARS_AGO = re.compile(r"(\d+)\D{1,4}(\d+) years? ago|(less|more) than (\d+) years? ago", re.I)
+
+
+def _education_answer(question: str, f: dict[str, Any], v: dict[str, Any], today: date | None = None) -> Any:
+    """What the education entries say of a question no single box holds: an institute by name, a degree above the one held,
+    when it began and ended, how long ago. None: not such a question. ``v`` empty: only whether it is one ("" then)."""
+    n = norm(question)
+    options = [str(o) for o in f.get("options") or []]
+    yes_no = bool(_ASKS_YES_NO.match(n)) and (not options or {norm(o) for o in options} & {"yes", "no"})
+    rows = [e for e in v.get("_education") or [] if e.get("end")]
+    top = max(rows, key=lambda e: e["end"]) if rows else {}
+    held = norm(f"{top.get('degree_full') or ''}")
+    if yes_no and (m := _INSTITUTE.search(n)) and (_STUDIED.search(n) or _COURSE.search(n)):
+        if not v:
+            return ""
+        if _COURSE.search(n):  # a certificate of theirs is no degree of theirs, nor the other way round
+            certs = norm(" ".join(str(c) for c in v.get("_certificates") or []))
+            return "Yes" if re.search(rf"\b{m.group(1).rstrip('s')}\b", certs) else "No"
+        return "Yes" if top and re.search(rf"\b{re.escape(m.group(1))}\b", norm(top.get("institution") or "")) else "No"
+    if yes_no and _HOLDS.search(n) and _HIGHER.search(n) and not _BACHELOR.search(n) and not re.search(r"\b(experience|data|years?)\b", n):
+        return "" if not v else "Yes" if _HIGHER.search(held) else "No" if held else None
+    if yes_no and _HOLDS.search(n) and re.search(r"\b(bachelor s?|bachelors) degree\b", n) and len(n.split()) <= 14:
+        return "" if not v else "Yes" if re.search(r"\bb ?(tech|e|sc|a|com|ca|ba)\b|bachelor", held) else None
+    if re.match(r"(when|what year|which year) did you graduate\b", n) and any(_YEARS_AGO.search(o) for o in options):
+        if not v or not top:
+            return "" if not v else None
+        now, (year, month) = today or date.today(), top["end"]
+        ago = (now.year - year) + (now.month - month) / 12
+        for o in options:
+            m = _YEARS_AGO.search(o.lower())
+            if m and (m.group(1) and int(m.group(1)) <= ago < int(m.group(2)) or m.group(3) == "less" and ago < int(m.group(4))
+                      or m.group(3) == "more" and ago >= int(m.group(4))):
+                return Answer(o, [o])
+        return None
+    if not options and len(n.split()) <= 9 and "expected" not in n:
+        for pattern, end in ((_STUDY_START, "start"), (_STUDY_END, "end")):
+            if pattern.search(n):
+                if not v or not top.get(end):
+                    return "" if not v else None
+                return str(top[end][0]) if "year" in n.split() else date_answer(date(*top[end], 1), f)
+    return None
 
 
 _SKILL_YES = re.compile(
@@ -2249,6 +2330,12 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         return preferred_place(f, job, [str(c) for c in (liked if isinstance(liked, list) else [liked])]) or (None, "unknown")
     if key == "based_in_place":
         return _based_in_answer(question, v, f, job) or (None, "unknown")
+    if key == "education_fact":
+        said = _education_answer(question, f, v)
+        return (said, "fill") if said not in (None, "") else (None, "unknown")
+    if key == "applied_role":
+        role = str((job or {}).get("role") or "").strip()
+        return (role, "fill") if role else (None, "unknown")
     if key == "graduation_year_in":
         return _graduation_years_answer(question, v) or (None, "unknown")
     if key == "skill_experience":
@@ -2861,9 +2948,17 @@ _ASKS_IN_WORDS = re.compile(r"^(please |kindly |briefly )*(why|describe|explain|
                             r"\b(what motivates|anything else|any other information|in your own words)\b")
 #: Facts that are a name, a number or a place, put in a box that asks for just that.
 _BARE_FACTS = frozenset({"full_name", "first_name", "last_name", "middle_name", "preferred_name", "email", "phone", "current_company",
-                         "current_title", "field_of_study", "years_experience", "how_heard", "notice_period", "salary_currency"})
+                         "current_title", "field_of_study", "years_experience", "how_heard", "notice_period", "salary_currency",
+                         "graduation_year"})
 _ASKS_QUANTITY = re.compile(r"\b(how (many|much|long)|years?|yrs?|months?|number of|duration|total|overall|length)\b")
 _PHONE_BOX = re.compile(r"\b(phone|telephone|whatsapp|(mobile|cell|contact|cellular)( phone| telephone)? (number|no|num))\b")
+#: "Supervisor Title" got the applicant's own title (Oracle, 2026-12-27), "Previous job title" the current one.
+_SOMEONE_ELSES = re.compile(r"\b(supervisors?|managers?|reporting|referees?|references?|recruiters?)( s)?( \w+)? (job )?(title|designation|position|role)\b")
+#: "May we contact your current employer?" got the employer's name.
+_MAY_CONTACT = re.compile(r"\b(may|can|could|should) (we|i|the company)\b.{0,30}\bcontact\b|\b(permission|consent|ok|okay) to contact\b")
+_EARLIER = re.compile(r"\b(previous|prior|former|past)\b")
+_EARLIER_NAME = re.compile(r"(\w+ ){0,2}(previous|prior|former|past) (\w+ )?(company|employer|organi[sz]ation|title|designation|position|role)( name)?")
+_OR_NOW = re.compile(r"\b(current|present|recent|last|latest)\b")
 _ANOTHER_DAY = re.compile(r"\b(last|final) (working |work )?(day|date)\b|\blwd\b|^(if .{0,40} )?when\b")
 
 
@@ -2892,12 +2987,16 @@ def _fact_fits(f: dict[str, Any], key: str) -> bool:
     n = norm(question_text(f))
     if (_ASKS_YES_NO.match(n) and not _ASKS_TO_BE_GIVEN.match(n)) or (key != "how_heard" and _ASKS_IN_WORDS.search(n)):
         return False
+    if key == "graduation_year" and re.search(r"\bbatch\b", n) and not re.search(r"\bgraduat\w*|\bpass\w*", n):
+        return len(n.split()) <= 6  # "Describe a batch pipeline you built" got the graduation year
     if key == "years_experience":
         return bool(_ASKS_QUANTITY.search(n)) or len(n.split()) <= 5
     if key == "phone":
         return bool(_PHONE_BOX.search(n)) or len(n.split()) <= 6
     if key in ("current_company", "current_title"):
-        return not _ANOTHER_DAY.search(n)
+        return not _ANOTHER_DAY.search(n) and not _MAY_CONTACT.search(n) and not _SOMEONE_ELSES.search(n) and not (_EARLIER.search(n) and not _OR_NOW.search(n))
+    if key == "preferred_name":
+        return not re.match(r"(do|does|have) you (have|go by|use|got)\b", n)  # "Do you have a preferred name?": Yes or No, not the name
     if key == "how_heard":
         return not re.search(r"\bfamiliar with\b", n)
     return True

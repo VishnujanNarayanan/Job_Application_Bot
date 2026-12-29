@@ -33,14 +33,9 @@ filters:
   years_ceiling: 6
   # Open to relocation; no visa filter.
   visa_filter: null
-  # Reject jobs whose location contains any of these (case-insensitive).
-  disallowed_regions:
-    - "Delhi"
-    - "Gurgaon"
-    - "Gurugram"
-    - "Noida"
-    - "Ghaziabad"
-    - "Faridabad"
+  # Reject jobs whose location contains any of these (case-insensitive), on every
+  # pipeline. Empty: no place in India is excluded (#457).
+  disallowed_regions: []
   company_blocklist: []   # whole company names, case-insensitive; checked before the parse
 
   # Title regexes (case-insensitive) for employment types the operator

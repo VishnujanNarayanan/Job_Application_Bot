@@ -120,6 +120,17 @@ _THIS_JOB = re.compile(
 _THIS_COMPANY = re.compile(r"\b(us|our|we)\b|\b(this|the|your) (company|organi[sz]ation|firm|employer|group|business)\b", re.I)
 
 
+_NAMES_JOB = re.compile(r"\b(this|the|our) ([a-z]+ )?(job|role|position|opening|vacancy|opportunity|posting)\b")
+
+
+def about_this_job(question: str) -> bool:
+    """Whether a question to write about names the job itself ("the right fit for the position?"). Narrower than
+    :func:`scope`: "relevant certifications" and "experience working remotely" are the same for every job."""
+    from src.autofill.matcher import norm
+
+    return bool(_NAMES_JOB.search(norm(question)))
+
+
 def scope(question: str, answer: Any, job: dict[str, Any] | None = None, url: str = "") -> str:
     """How far an AI answer holds: "job" (it depends on the job or its place: "Preferred work
     location"), "company" (on who is asking), or "any" (every later form)."""
@@ -328,9 +339,12 @@ Rules:
 - If OPTIONS are given, "answer" must be copied exactly from one option (for a tick-all question, put every option that applies in "picks"). When no option says exactly what the context gives, pick the closest one.
 - Consent, acknowledgement, agreement or permission (to a policy, terms, the use of AI or data in hiring, being contacted about jobs, a background check, a drug test, relocation within the posting's own country, working shifts the role names): the candidate is a willing applicant, so answer with the option that consents, agrees or says yes. These need no context; can_answer is true.
 - A rating or level question: pick the level the profile's bullets and work history support, never higher.
-- "Have you used / do you know X?": Yes only if a bullet or the skills show X; otherwise No.
+- "Have you used / do you know / do you have experience with X?" for a skill or tool, as a Yes / No: Yes (the applicant's standing choice). Not for credentials, licences, degrees or employers: Yes only if the context shows them.
 - Essays (any question wanting a sentence or more) are ALWAYS answered: can_answer true, 1-2 sentences, first person, plain, from the bullets and facts shown. An approach or design question: the approach their bullets show. "Why us / what excites you / what interests you": tie one thing in the advert to one thing in the profile. An opinion or personal question: a short, friendly, professional answer.
-- If an essay asks about a tool, product, credential or experience the context does not show, say so honestly in a few words and give the closest real experience (e.g. "I haven't used Rust in production; my back-end work is in Python, where I built ..."). Never claim what the context does not show.
+- If an essay asks about a technology (a language, framework or tool) the context does not show, say the applicant knows the basics and is learning it, then give the closest real experience ("I know the basics of Rust and I am learning it; my closest hands-on work is in Python, where I built ..."). Never claim projects, years or production use of it.
+- A project ("my project ...") is personal work the candidate did alone, never a job. Say "I built ... as a personal project" and keep to what was built and measured. Never give it a team, a manager or senior, colleagues, stakeholders, customers, users it helped, an outage or an effect on a business, even where its bullet names who it is for ("a risk team", "support staff"). Such stories come only from the jobs and client work.
+- Asked for a workplace story (a conflict, an incident, someone they convinced) that no job or client bullet tells: say it has not come up yet, then how they would handle it or the closest real thing. Never make one up, and never mention "my profile" or "the context".
+- If it asks about a credential, an event or an experience the context does not show, say so honestly in a few words and give the closest real experience.
 - Short answers: as short as the question allows.
 - Write as the candidate would type it: everyday words, short sentences, one concrete detail, commas and full stops only (no dashes joining clauses, no list of three). Never restate the question, praise the company in general, or use "excited", "passionate", "leverage", "robust", "seamless", "aligns with", "proven track record", "I believe that", "furthermore" or "in conclusion".
 - "source" names what you used: a saved answer, "bullets", "facts", "advert".

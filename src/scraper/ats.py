@@ -1445,7 +1445,12 @@ INDIA = re.compile(
     r"kerala|thiruvananthapuram|trivandrum|kozhikode|calicut|thrissur|coimbatore|madurai|"
     r"jaipur|chandigarh|mohali|indore|bhopal|nagpur|nashik|lucknow|bhubaneswar|mysuru|mysore|"
     r"mangalore|mangaluru|visakhapatnam|vizag|vijayawada|hubli|goa|karnataka|maharashtra|"
-    r"tamil nadu|telangana|andhra pradesh|gujarat|haryana|uttar pradesh|west bengal|odisha)\b",
+    r"tamil nadu|telangana|andhra pradesh|gujarat|haryana|uttar pradesh|west bengal|odisha|"
+    # A posting can give the town alone, with no country (#457).
+    r"ghaziabad|faridabad|meerut|agra|kanpur|varanasi|dehradun|ludhiana|jalandhar|amritsar|jodhpur|"
+    r"udaipur|gwalior|jabalpur|raipur|patna|ranchi|jamshedpur|guwahati|siliguri|durgapur|cuttack|"
+    r"rajkot|gift[ -]city|gujarat international finance tec-city|aurangabad|sambhajinagar|kolhapur|panaji|"
+    r"panjim|belagavi|belgaum|hubballi|hosur|vellore|tiruchirappalli|trichy|tirupati|guntur|warangal)\b",
     re.I)
 # The country code, upper case only ("Mohali, IND"); "ind" in lower case is a
 # word fragment ("Ind. Estate").

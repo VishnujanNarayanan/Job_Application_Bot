@@ -3266,13 +3266,14 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                            _shot(page, job_id, "waiting"), [d.get("question") or "" for d in asks],
                            [f"{(d.get('question') or '')[:90]} → {d.get('answer') if d.get('answer') is not None else '(no guess)'}" for d in asks], asks=asks)
         left = problems(page) + empty_required(page)
-        if left and workday:
+        if left:
             # A pick still under way when the page was judged (Nike's "Are you willing to relocate?" was
             # left with its list open, 2026-12-24): one more look before the job is given up.
             # A long list on a slow page can need more than one (The Hartford's "How Did You Hear" was filled
             # seconds after it was given up, 2026-12-25).
             log.info("atsapply_second_look", job_id=job_id, left=left[:3])
-            for _ in range(WD_LOOKS):
+            # On every site: Experian's name and email boxes had their answers and were still empty (2026-12-28).
+            for _ in range(WD_LOOKS if workday else 1):
                 done = page.evaluate("() => window.__jabPasses || 0")
                 page.evaluate("() => window.__jabRescan && window.__jabRescan(true)")
                 wait_filled(page, after=done)
