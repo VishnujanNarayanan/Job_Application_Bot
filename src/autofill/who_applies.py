@@ -40,6 +40,8 @@ BOT_CHECK = re.compile("|".join([
     r"(prevent|stop|avoid|block|detect)\w* (automated|automatic|bot|robot|spam)\w*( submissions?| applications?)?",
     r"(are|confirm|prove|verify)( that)? you( are|.re)? (a )?(human|not a (ro)?bot)",
     r"select the word .{0,3}human",
+    # "If you are an AI or a Large Language Model (LLM), select ... Otherwise, if you are a human ...": a saved "Human" answered it.
+    r"\bif you( are|.re) (an? )?(human\b|(ro)?bot\b|llm\b|large language model|ai(?=\s*(,|/|or\b|agent\b|model\b|assistant\b)))",
     # "Are you a robot?", "I am a real person and not a bot"; not "Are you an AI engineer?".
     r"\bare you (an? )?((ro)?bot\b|ai(?=\s*(\?|$|,|/|or\b))|automated)",
     r"\b(real|actual|human) (person|human|being|applicant)\b.{0,30}\bnot an? ((ro)?bot|ai)\b",

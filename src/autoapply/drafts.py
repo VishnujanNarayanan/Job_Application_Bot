@@ -120,6 +120,17 @@ _THIS_JOB = re.compile(
 _THIS_COMPANY = re.compile(r"\b(us|our|we)\b|\b(this|the|your) (company|organi[sz]ation|firm|employer|group|business)\b", re.I)
 
 
+_NAMES_JOB = re.compile(r"\b(this|the|our) ([a-z]+ )?(job|role|position|opening|vacancy|opportunity|posting)\b")
+
+
+def about_this_job(question: str) -> bool:
+    """Whether a question to write about names the job itself ("the right fit for the position?"). Narrower than
+    :func:`scope`: "relevant certifications" and "experience working remotely" are the same for every job."""
+    from src.autofill.matcher import norm
+
+    return bool(_NAMES_JOB.search(norm(question)))
+
+
 def scope(question: str, answer: Any, job: dict[str, Any] | None = None, url: str = "") -> str:
     """How far an AI answer holds: "job" (it depends on the job or its place: "Preferred work
     location"), "company" (on who is asking), or "any" (every later form)."""

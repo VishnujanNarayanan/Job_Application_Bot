@@ -1068,6 +1068,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     gq = f.get("label") or f.get("context") or ""
     if _education_answer(gq, f, {}) is not None:
         return "education_fact"
+    if not f.get("options") and (f.get("type") or "text") in ("text", "textarea") and _APPLIED_ROLE.fullmatch(norm(gq)):
+        return "applied_role"
     if _GRAD_YEARS.search(gq) and re.search(r"\b(19[89]\d|20[0-4]\d)\b", gq):
         return "graduation_year_in"
     ac = (f.get("autocomplete") or "").strip().lower().split()
@@ -1381,6 +1383,9 @@ def _mask_phrase(phrase: str, names: Any) -> str:
 # operator ticked Yes on "How many years as an AI engineer 5+?" (two buttons on LinkedIn);
 # the same words as a text box elsewhere want a number, not "Yes".
 _YES_NO = {"yes", "no"}
+_JOB_LABEL = re.compile(r"(job )?(position|role|post|vacancy)( (title|name))?( (you are )?(applied|applying|apply) for)?")
+_APPLIED_ROLE = re.compile(r"((job )?(position|role|post|vacancy)( (title|name))?|job( title)?|designation) (you are )?(applied|applying|apply) for|"
+                           r"(applied|applying|apply) for( the| which)? (position|role|post|job|vacancy)")
 _WH_ASK = re.compile(r"^\W*(how|what|which|when|where|who|whom|whose|why)\b|\bhow (many|much|long|old)\b")
 
 
@@ -1388,6 +1393,13 @@ def _yes_no_into_box(entry: dict[str, Any], question: str, options: Any) -> bool
     if options or not entry.get("options"):
         return False
     return norm(str(entry.get("answer") or "")) in _YES_NO and bool(_WH_ASK.search(norm(question)))
+
+
+def _bare_job_label(question: str, ask: str, options: Any) -> bool:
+    """A box to type in with only a label for a job takes an answer saved for that label, not for a question
+    that has the word: "Position" got the Yes of "open for a contractual position?"."""
+    n = norm(question)
+    return not options and bool(_JOB_LABEL.fullmatch(n)) and n != norm(ask)
 
 
 @lru_cache(maxsize=50_000)
@@ -1431,6 +1443,8 @@ def _operator_answer(question: str, options: Any, facts: Facts,
         if asked_only and not entry.get("asked"):
             continue
         said_by = norm(str(entry.get("company_name") or ""))
+        if entry.get("this_job") and said_by not in {norm(str(c)) for c in companies}:
+            continue  # "... aligns with ChessKid's need for ...", saved for "the right fit for the position?": written afresh for each job
         if entry.get("asked") and entry.get("by") == "llm" and len(said_by) > 3 and _has_phrase(norm(str(entry["answer"])), said_by) \
                 and said_by not in {norm(str(c)) for c in companies}:
             continue  # "I'm excited to join Synechron because ...", saved for "Top 3 reasons to join us": never sent to another company
@@ -1479,6 +1493,8 @@ def _operator_answer(question: str, options: Any, facts: Facts,
                 continue
         for raw_ask in entry["asks"]:
             ask = mask_company(raw_ask, names) if names else raw_ask
+            if _bare_job_label(question, raw_ask, options):
+                continue
             side, ask_side = pay_side(question), pay_side(ask)
             if side and ask_side and side != ask_side:
                 continue  # an expected-CTC answer never fills a current-CTC question, nor the reverse
@@ -1991,7 +2007,8 @@ def _based_in_answer(question: str, v: dict[str, Any], f: dict[str, Any] | None 
     return Answer("Yes", ["Yes", "Y", "True"]), "fill"
 
 
-_GRAD_YEARS = re.compile(r"graduat\w*|pass(ed)?[ -]?out|batch of|year of (passing|completion)", re.I)
+_GRAD_YEARS = re.compile(r"graduat\w*|pass(ed)?[ -]?out|batch of|year of (passing|completion)|"
+                         r"\b(19[89]\d|20[0-4]\d)( \w+)? batch(es)?\b", re.I)
 
 
 def _graduation_years_answer(question: str, v: dict[str, Any]) -> tuple[Any, str] | None:
@@ -2316,6 +2333,9 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
     if key == "education_fact":
         said = _education_answer(question, f, v)
         return (said, "fill") if said not in (None, "") else (None, "unknown")
+    if key == "applied_role":
+        role = str((job or {}).get("role") or "").strip()
+        return (role, "fill") if role else (None, "unknown")
     if key == "graduation_year_in":
         return _graduation_years_answer(question, v) or (None, "unknown")
     if key == "skill_experience":

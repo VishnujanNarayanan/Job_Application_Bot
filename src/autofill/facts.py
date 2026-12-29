@@ -291,7 +291,16 @@ def _entry(key: str | None, asks: list[str], raw: dict[str, Any], source: str) -
             "options": list(raw.get("options") or []), "company": raw.get("company"),
             "source": source, "trusted": True, "asked": bool(raw.get("asked")),
             "by": raw.get("by"),  # who wrote it: "llm" / "bullet" is the bot, None the operator
-            "company_name": raw.get("company_name"), "not": [n for n in raw.get("not") or [] if n]}
+            "company_name": raw.get("company_name"), "not": [n for n in raw.get("not") or [] if n],
+            "this_job": _for_one_job(raw)}
+
+
+def _for_one_job(raw: dict[str, Any]) -> bool:
+    """An essay the AI wrote about one job ("What gets you excited about this role?"): true of that job only."""
+    from src.autoapply.drafts import about_this_job
+
+    answer = raw.get("answer")
+    return raw.get("by") == "llm" and isinstance(answer, str) and len(answer.split()) > 12 and about_this_job(str(raw.get("ask") or ""))
 
 
 def load_facts(profile_path: Path = PROFILE_JSON, answers_path: Path = ANSWERS_PATH,
@@ -331,6 +340,9 @@ def load_facts(profile_path: Path = PROFILE_JSON, answers_path: Path = ANSWERS_P
         if target is not None and str(row.get("replaces")).startswith("unanswered:") and not same_question(
                 str(row.get("ask") or ""), str(row["replaces"]).split(":", 1)[1]):
             target = None
+        # Kept for one company, it stays an entry of its own: written over the unanswered question it lost its company.
+        if target is not None and row.get("company") and str(row.get("replaces")).startswith("unanswered:"):
+            target = None
         if target is not None:
             # A correction typed into a form beats what the answers file says.
             # The operator's own answer on the questions bot stays theirs: it is never a doubt
@@ -341,7 +353,7 @@ def load_facts(profile_path: Path = PROFILE_JSON, answers_path: Path = ANSWERS_P
             target.update(answer=row.get("answer"), choose=[], only_if_required=False,
                           source=f"learned:{row['id']}", trusted=trusted,
                           asked=bool(row.get("asked")) or bool(target.get("asked")),
-                          by=row.get("by"),
+                          by=row.get("by"), this_job=_for_one_job(row),
                           options=list(row.get("options") or target.get("options") or []),
                           company_name=row.get("company_name") or target.get("company_name"))
             continue
