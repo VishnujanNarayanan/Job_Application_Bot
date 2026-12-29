@@ -1068,6 +1068,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     gq = f.get("label") or f.get("context") or ""
     if _education_answer(gq, f, {}) is not None:
         return "education_fact"
+    if not f.get("options") and (f.get("type") or "text") in ("text", "textarea") and _asks_city_and_state(gq):
+        return "location"
     if not f.get("options") and (f.get("type") or "text") in ("text", "textarea") and _APPLIED_ROLE.fullmatch(norm(gq)):
         return "applied_role"
     if _GRAD_YEARS.search(gq) and re.search(r"\b(19[89]\d|20[0-4]\d)\b", gq):
@@ -1384,6 +1386,19 @@ def _mask_phrase(phrase: str, names: Any) -> str:
 # the same words as a text box elsewhere want a number, not "Yes".
 _YES_NO = {"yes", "no"}
 _JOB_LABEL = re.compile(r"(job )?(position|role|post|vacancy)( (title|name))?( (you are )?(applied|applying|apply) for)?")
+_CITY_STATE = re.compile(r"\bcity( and| or)? (state|province)\b")
+_RESIDENCE = re.compile(r"\b(residence|reside|residing|live|living|located|based|current(ly)?|home|your location)\b")
+_NOT_RESIDENCE = re.compile(r"\b(school|college|university|employer|company|work(ed|ing)?|job|office|birth|born|prefer\w*|relocat\w*|willing|issued)\b")
+
+
+def _asks_city_and_state(question: str) -> bool:
+    """One box for both ("In what city and state is your primary residence? (e.g. San Jose, CA)"): the state alone was given."""
+    n = norm(re.sub(r"\([^)]*\)", " ", question or ""))
+    return bool(_CITY_STATE.search(n)) and not _NOT_RESIDENCE.search(n) and (len(n.split()) <= 4 or bool(_RESIDENCE.search(n)))
+
+
+#: A name on another service is an account there, not what the applicant is called.
+_ACCOUNT_NAME = re.compile(r"\b(telegram|skype|discord|slack|wechat|signal|instagram|twitter|github|gitlab|kaggle|leetcode|hackerrank)\b")
 _APPLIED_ROLE = re.compile(r"((job )?(position|role|post|vacancy)( (title|name))?|job( title)?|designation) (you are )?(applied|applying|apply) for|"
                            r"(applied|applying|apply) for( the| which)? (position|role|post|job|vacancy)")
 _WH_ASK = re.compile(r"^\W*(how|what|which|when|where|who|whom|whose|why)\b|\bhow (many|much|long|old)\b")
@@ -2996,7 +3011,7 @@ def _fact_fits(f: dict[str, Any], key: str) -> bool:
     if key in ("current_company", "current_title"):
         return not _ANOTHER_DAY.search(n) and not _MAY_CONTACT.search(n) and not _SOMEONE_ELSES.search(n) and not (_EARLIER.search(n) and not _OR_NOW.search(n))
     if key == "preferred_name":
-        return not re.match(r"(do|does|have) you (have|go by|use|got)\b", n)  # "Do you have a preferred name?": Yes or No, not the name
+        return not _ACCOUNT_NAME.search(n) and not re.match(r"(do|does|have) you (have|go by|use|got)\b", n)  # "Do you have a preferred name?": Yes or No, not the name
     if key == "how_heard":
         return not re.search(r"\bfamiliar with\b", n)
     return True
