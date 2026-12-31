@@ -188,6 +188,9 @@ def _months_as_years(low: str) -> str:
 def _numeric_option(options: list[str], value: float) -> str | None:
     # Years with months among them (FlexTrade, 2026-12-27: 2 years took "Less than 6 months").
     years = any(re.search(r"\b(years?|yrs?)\b", o.lower()) for o in options)
+    # A bare 15 against "2 months (60 days)": of days or of months? Never by the figure alone (PalTech, 2026-12-31: "More than 2 months").
+    if not years and any(re.search(r"\bdays?\b", o.lower()) for o in options) and any(re.search(r"\b(weeks?|months?)\b", o.lower()) for o in options):
+        return None
     for opt in options:
         low = _months_as_years(opt.lower()) if years else opt.lower()
         if m := _RANGE.search(low):
@@ -237,11 +240,17 @@ def _as_days(text: str) -> float | None:
     return float(m.group(1)) * _UNIT_DAYS[m.group(2)] if m else None
 
 
+#: "What is your official notice period? Is it negotiable?": two things, both known: the days, and that an earlier start is possible.
+_NOTICE_AND_LESS = re.compile(r"(what is |what s |mention |please mention )?(your |the )?(official |current )?notice period (and )?(is|can|could|would) (it|this|that|your notice period)( be)? (negotiable|negotiated|shortened|reduced)$")
+#: "1 month", "Available in 1 month (30 days)" with its brackets away: one length of time and nothing more.
+_PLAIN_TIME = re.compile(r"\W*(?:(?:i am|i can|can|available|availability|join|joining|start|notice|period|of|in|within|after|is)\W+)*(\d+(?:\.\d+)?)\s*(day|week|month|year)s?(?: notice(?: period)?)?\W*")
+
+
 def _bucket_up(real: list[str], days: float) -> str | None:
     """The smallest plain "N days/weeks/months" option at or above ``days``."""
     best = None
     for opt in real:
-        m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(day|week|month|year)s?\s*", opt.lower())
+        m = _PLAIN_TIME.fullmatch(re.sub(r"\([^)]*\)", " ", opt.lower()))
         if m:
             d = float(m.group(1)) * _UNIT_DAYS[m.group(2)]
             if d >= days and (best is None or d < best[0]):
@@ -911,6 +920,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "expected_ctc"
     if _TIME_TO_START.search(norm(f.get("label") or f.get("context") or "")):
         return "notice_period"
+    if re.fullmatch(r"(your |current |my )?availability( to (join|start))?", norm(f.get("label") or "")) and sum(_as_days(str(o)) is not None for o in f.get("options") or []) > 1:
+        return "notice_period"  # with lengths of time to choose from
+    if not f.get("options") and _NOTICE_AND_LESS.match(norm(f.get("label") or "")):
+        return "notice_period"
     if (_date_part(f) or f.get("type") == "date") and _ENTER_TODAY.search(norm(f.get("label") or f.get("context") or "")):
         return "today_fact"
     if _BONDED.search(norm(f.get("label") or f.get("context") or "")):
@@ -919,6 +932,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "expected_ctc"
     if _WORK_LOCATION.fullmatch(norm(f.get("label") or "")):
         return "location"
+    if re.fullmatch(r"(your |home |current )?((zip|postal|pin)( code)? (or )?)?city code", norm(f.get("label") or "")):
+        return "postal_code"  # "ZIP / City Code" (Atlas Copco): not the city's name
     if _ADVERTS_CERTIFICATES.search(norm(f.get("label") or "")):
         return "adverts_certificates"
     glab = norm(f.get("label") or f.get("context") or "")
@@ -1015,6 +1030,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     opts_n = {norm(str(o)) for o in f.get("options") or []} - {"", "select one", "select", "please select"}
     if not no_consent and (f.get("type") or "") in ("select", "combobox", "radio", "button") \
             and _AGREE_STATEMENT.match(norm(f.get("label") or "")) and opts_n <= {"yes", "no"}:
+        return "consent_box"
+    # The employer may use AI on the application, with a way out ("Opt-In" / "Opt-Out", Visa, 2026-12-31): consented to.
+    if not no_consent and f.get("required") and (f.get("type") or "") in ("select", "combobox", "radio", "button") \
+            and _THEIR_AI.search(norm(f.get("label") or "")) and opts_n and opts_n <= {"yes", "no", "opt in", "opt out", "i opt in", "i opt out"}:
         return "consent_box"
     # The same asked as a question about a policy or terms ("Have you read the Littelfuse Privacy
     # Policy?", "Do you agree to the terms in our Privacy Policy?", 2026-12-18): Yes.
@@ -1433,6 +1452,33 @@ def _yes_no_into_box(entry: dict[str, Any], question: str, options: Any) -> bool
     return norm(str(entry.get("answer") or "")) in _YES_NO and bool(_WH_ASK.search(norm(question)))
 
 
+_ASIDE = re.compile(r"^\W*(if|in case|when) (you|it|not|your|yes|no)\b", re.I)
+
+
+def _without_asides(question: str) -> str:
+    """The question less what it adds for some: "What is your notice period? If you are serving notice, please mention your
+    last working day." asks for the notice period (2026-12-31). A question that begins with its "if" is kept whole."""
+    said = re.split(r"(?<=[?])\s+", question.strip(), maxsplit=1)
+    if len(said) < 2 or _ASIDE.match(said[0]):
+        return question
+    rest = [x for x in re.split(r"(?<=[.?!;])\s+", said[1]) if not _ASIDE.match(x)]
+    return " ".join([said[0], *rest])
+
+
+def _pick_of_another_list(entry: dict[str, Any], question: str, options: Any) -> bool:
+    """What was picked from one form's list was the nearest among those choices. It holds for the same choices. On
+    another list it holds when it is there word for word and is no figure: "30 Days" was the nearest to 15 days where
+    15 was not offered. In a box to type it holds for the very same question, and again only when it is no figure
+    ("Can join by": 30 Days, 2026-12-31). Otherwise the box is answered from the facts, or by the AI from its own choices."""
+    had, said = _option_set(entry.get("options")), norm(str(entry.get("answer") or ""))
+    if not entry.get("asked") or isinstance(entry.get("answer"), list) or not had or said in _YES_NO or said.split()[:1] in (["yes"], ["no"]) or said not in had:
+        return False
+    figure, here = bool(re.search(r"\d", said)), _option_set(options)
+    if here:
+        return not here <= had | {""} and not had <= here | {""} and (figure or said not in here) or said not in here
+    return figure or norm(question) not in {norm(a) for a in entry["asks"]}
+
+
 #: Where the applicant lives: typed as it is, never as a form's list once put it ("Country": Outside-USA).
 _PLACE_KEYS = frozenset({"country", "state", "city", "location"})
 
@@ -1504,7 +1550,7 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             continue  # "Which programming languages have you used?": "English" was the answer
         if own_only and entry.get("by") and not (named and any(countries_in(a) == named for a in entry["asks"])):
             continue
-        if _yes_no_into_box(entry, question, options) or _only_repeats(entry, question, options):
+        if _yes_no_into_box(entry, question, options) or _only_repeats(entry, question, options) or _pick_of_another_list(entry, question, options):
             continue
         # Nor the reverse: the number saved for "Your Mobile Number?" never answers the Yes / No "Is your
         # Aadhaar linked with your mobile number?" (Concentrix, 2026-12-24).
@@ -1534,7 +1580,11 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             nq = norm(q_cmp)
             if any(_has_phrase(nq, n) for n in entry.get("not") or []):
                 continue
-            hit = [a for a in entry["asks"] if _has_phrase(nq, _mask_phrase(a, names) if names else a)]
+            first = _without_asides(question)  # before the names are masked: that takes the question mark away
+            asked_first = norm(mask_company(first, names) if names else first)
+            hit = [a for a in entry["asks"] if _has_phrase(asked_first, _mask_phrase(a, names) if names else a)]
+            if not hit and asked_first != nq and any(_has_phrase(nq, a) for a in entry["asks"]):
+                continue  # only the side note names it
             if hit and not (pay_side(question) and pay_side(hit[0]) and pay_side(question) != pay_side(hit[0])):
                 score = SAME + max(len(h) for h in hit) / 1000
                 if score >= best[1]:
@@ -1585,7 +1635,7 @@ _DATE_PART = re.compile(r"dateSection(Month|Day|Year)", re.I)
 
 #: The same said by the label's last word: "Start Date in Most Recent/Current Role month", "When are you
 #: available to start? day". Not "Graduation year", nor "When is your last working day?".
-_DATE_PART_SAID = re.compile(r"^(?!how )(?=.*\b(when|dates?)\b)(\w+ ){2,}"
+_DATE_PART_SAID = re.compile(r"^(?!how )(?=.*\b(when|dates?|availab\w*|notice period)\b)(\w+ ){2,}"
                              r"(?<!\bworking )(?<!\bwork )(?<!\blast )(?<!\bfirst )(?<!\bnext )(?<!\bwhich )(?<!\bwhat )(?<!\bper )(?<!\beach )(?<!\ba )"
                              r"(month|day|year)$")
 
@@ -1900,12 +1950,15 @@ _BUDGET = re.compile(r"\b(ectc|ctc|salary|budget|compensation|package|pay)\b.*\b
 
 
 _CONSENT = re.compile(r"\b(consent|privacy|agree|declare|declaration|acknowledg\w*|terms|accept|authori[sz]e|certify|attest|"
-                      r"confirm that|true and (correct|accurate|complete)|best of my knowledge|i understand)\b", re.I)
+                      r"confirm that|true and (correct|accurate|complete)|best of my knowledge|i understand|"
+                      r"(allow|permit) (us|[\w&.]+( [\w&.]+)?) to (process|collect|store|use|hold|keep|retain)\b.{0,40}\b(data|details|information))\b", re.I)
 _AGREE_ASK = re.compile(r"(have you (read|reviewed|understood)|do you (agree|accept|consent|acknowledge|understand)|"
                         r"did you (read|review)|will you (agree|accept))\b")
 _POLICY = re.compile(r"\b(privacy|policy|policies|notice(?! period)|terms|conditions|statement|data protection|gdpr)\b")
 _AGREE_STATEMENT = re.compile(r"(i |we )?(hereby )?(agree|consent|acknowledge|accept|authori[sz]e|give (my )?consent)\b")
-_CONSENT_OPTION = re.compile(r"\b(i )?(consent|agree|accept|acknowledge|confirm|declare|yes|authori[sz]e)\b", re.I)
+_CONSENT_OPTION = re.compile(r"\b(i )?(consent|agree|accept|acknowledge|confirm|declare|yes|authori[sz]e)\b|^\W*(i )?opt[ -]?in\b", re.I)
+#: The employer's own use of AI on the application, told or asked: a compliance notice like EarnIn's.
+_THEIR_AI = re.compile(r"\b(may|might|will|to) use\b.{0,30}\b(automated|ai|a i|artificial intelligence)\b.{0,80}\b(review|recruit\w*|hiring|screen\w*|application|selection)\b", re.I)
 _REFUSE = re.compile(r"\b(not|don.t|do not|disagree|decline|no)\b", re.I)
 _ACK_WORD = re.compile(r"\b(acknowledg\w*|consent|agree|accept|confirm|understood|i understand)\b", re.I)
 _MARKETING = re.compile(r"\b(sms|text messages?|whatsapp updates|newsletters?|marketing|promotional|job alerts?|"
@@ -2209,6 +2262,8 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         # "When are you available to start? Please account for any notice period": a date is asked
         # (Dow, 2026-12-24: "15 days" in its three boxes was taken as 12/15/2015).
         key = "start_date"
+    if key == "notice_period" and not f.get("options") and v.get("notice_days") is not None and _NOTICE_AND_LESS.match(norm(question)):
+        return f"{int(v['notice_days'])} days, and it is negotiable.", "fill"
     if key == "notice_period" and v.get("notice_period") is not None:
         return v["notice_period"], "fill"  # written out in the answers file
     if key == "today_fact":
@@ -2269,8 +2324,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         age = age_on(born, today)
         if key == "adult":
             # "Are you younger than 18 years old?" (GE HealthCare, 2026-12-25) was answered Yes.
-            under = _UNDER_AGE.search(norm(question_text(f)))
-            if under and not re.match(r"are you\b", norm(question_text(f))):
+            # "Are you 18 or older? (If you are under 18, a permit is needed)" asks for 18 or older.
+            asked = norm(_without_asides(question_text(f)))
+            under = _UNDER_AGE.search(asked)
+            if under and not re.match(r"are you\b", asked):
                 return None, "unknown"      # "If you are under 18, can you ...?"
             return ("Yes" if (age >= 18) != bool(under) else "No"), "fill"
         said = _age_statement([str(o) for o in f.get("options") or []], age)
@@ -3315,7 +3372,13 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
     fields = [{**f, "_after_pay_basis": True} if asks_wanted or any(_wanted_pay_basis(question_text(g)) for g in fields[max(0, i - 2):i]) \
               or any(_wanted_pay_basis(q) for q in f.get("before") or []) else f
               for i, f in enumerate(fields)]
-    matched = [(f, _key_for(f, extra)) for f in fields]
+    def asked_key(f: dict[str, Any]) -> str | None:
+        """By the question itself first; what it only adds for some ("If you are serving notice, your last day?") comes after."""
+        label = str(f.get("label") or "")
+        first = _without_asides(label)
+        return first != label and _key_for({**f, "label": first}, extra) or _key_for(f, extra)
+
+    matched = [(f, asked_key(f)) for f in fields]
     matched = [(f, _asked_for(f, k, names)) for f, k in matched]
     # A visa's or work permit's country is not where the operator lives ("Country - Visa", HCLTech
     # 2026-12-16): the operator holds none, so it stays empty. Nor is a professional licence's

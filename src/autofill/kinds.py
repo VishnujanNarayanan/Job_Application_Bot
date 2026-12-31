@@ -126,6 +126,65 @@ _YESISH = re.compile(r"^\W*(?:yes|no|not|none|never|n/?a|nil|y|n|true|false|i\b|
 _ENTRY = re.compile(r"^\W*(?:work (?:(?:or|and) other )?experience|experience|employment|education)\W*\d+", re.I)
 
 
+_PLACE_WORDS = {"city": r"\b(?:city|town)\b(?! ?code\b)", "state": r"\b(?:state|province)\b", "country": r"\bcountry\b",
+                "postal_code": r"\b(?:(?:zip|postal|pin)(?: ?code)?|city ?code)\b", "zone": r"\btime ?zone\b"}
+#: The words each of these goes by, when it is the applicant's own that is asked.
+_OWN_WORDS = {**{k: r"names?\b" for k in _NAMES}, "current_company": r"(?:company|employer|organi[sz]ation|firm)\b",
+              "current_title": r"(?:title|designation|role|position)\b", "degree": r"(?:degree|qualification|education|graduation)\b",
+              "university": r"(?:university|college|school|institut\w*)\b", "field_of_study": r"(?:field|stream|major|branch|speciali[sz]ation|discipline|degree)\b",
+              **{k: r"(?:country|countries|city|state|location|address|residence|zip|based|live|living|located|reside)\b" for k in _PLACES - {"address", "address_line1", "address_line2"}}}
+_LIVES = re.compile(r"\b(?:you|currently)(?: \w+){0,3} (?:live|living|located|resid\w*|based|work(?:ing)? from)\b|\blocated in\b", re.I)
+#: More than a Yes is wanted.
+_TELL = re.compile(r"\b(?:describe|explain|elaborate|(?:share|give|provide|list) (?:\w+ ){0,3}(?:examples?|details?)|examples? of how|"
+                   r"if (?:yes|so)\b[^?]{0,40}\b(?:what|which|specify|provide|mention|list|share|name|describe)|how (?:do|did|would|have) you|"
+                   r"what (?:was|were) the|which ones?)\b", re.I)
+_STAFF_NAME = re.compile(r"\b(?:employee|colleague|associate|referrer|recruiter)(?:'s|\u2019s|s)? names?\b|\bnames? of (?:the |your |any )?(?:employee|colleague|software|tool|relative|referrer)", re.I)
+
+
+def wrong_form(question: str, fact: str, source: str, said: str) -> str:
+    """For a box without choices: the answer has not the form that is asked for (one part of a date, several things, more than a Yes),
+    or the fact is only a word in a question about something else (all found by reading sent answers, 2026-12-31)."""
+    words, plain = len(question.split()), re.sub(r"\([^)]*\)", " ", question)
+    ruled = source.startswith("fact:")
+    if re.search(r"[?.:]\s*(?:day|month|year)\W*$", question, re.I) and not re.fullmatch(r"\W*(?:\d{1,4}|[A-Za-z]{3,9})\W*", said):
+        return "asks for one part of a date"
+    if re.match(r"\W*yes\b", said, re.I) and len(said.split()) <= 6 and _TELL.search(question):
+        return "asks for more than a yes"
+    if re.fullmatch(r"\W*(?:yes|true)\W*", said, re.I) and re.match(r"\W*(?:which|what|how|where|describe|list|name)\b", question.partition("?")[2], re.I):
+        return "asks for more than a yes"  # "Have you worked with Azure? Which services have you used?"
+    if re.fullmatch(r"\W*(?:yes|true)\W*", said, re.I) and re.match(r"\W*(?:which|what|describe|provide|list)\b", question, re.I) \
+            and not re.search(r"\b(?:do|are|have|will|would|can) you\b", question, re.I):
+        return "asks for more than a yes"
+    if (ruled or source.startswith("answers:")) and fact not in DETAILS | {"years_experience"} and wants_yes_or_no(question) and not _adds(question).strip() \
+            and re.fullmatch(r"\W*[\d.,]+\W*", said) and not re.search(r"\bor\b|\b(?:how|what|which|when|where)\b", plain, re.I):
+        return "a yes or no question"
+    asked = [k for k, p in _PLACE_WORDS.items() if re.search(p, plain, re.I)]
+    if len(asked) > 1 and fact in ("city", "state", "country", "postal_code") and "," not in said and not wants_yes_or_no(question) \
+            and not re.search(r"\bor\b", plain, re.I):
+        return "asks for several things at once"
+    if ruled and fact not in _PLACES and re.search(r"\bin which (?:state|country|city)\b|\bwhich (?:state|country|city)\b", question, re.I) and fact in DETAILS | {"degree"}:
+        return "asks for a place"
+    if ruled and fact == "salary_currency" and re.search(r"\b(?:what|how much)\b[^?]*\b(?:salary|compensation|ctc|pay)\b[^?]*\?", question, re.I) \
+            and not re.search(r"\bcurrency\b[^?]*\?", question, re.I):
+        return "asks for the amount"
+    if ruled and fact == "age" and re.search(r"\bproof of age\b|^\W*i (?:confirm|am|declare|certify)\b", question, re.I):
+        return "a yes or no question"
+    if fact == "currently_employed" and re.search(r"\b(?:part[- ]time|after[- ]hours?|second job|outside)\b", question, re.I):
+        return "asks about other work"
+    if ruled and fact in _NAMES and _STAFF_NAME.search(question):
+        return "asks about someone else"
+    if ruled and fact in ("degree", "university") and re.search(r"\b(?:roll|seat|registration|enrol\w*) (?:number|no)\b|\bcgpa\b|\bgpa\b|\bpercentage\b", question, re.I):
+        return "asks for a number"
+    if ruled and fact in _OWN_WORDS and words > 8:
+        own = _OWN_WORDS[fact]
+        if not re.search(rf"\b(?:your|my|you)(?:['\u2019]d| (?:\w+[ ,-]+){{0,5}}?)\s*{own}|\b{own}[^?.,]{{0,25}}\b(?:you|your)\b|^\W*(?:\w+ ){{0,4}}{own}", question, re.I) \
+                and not (fact in _PLACES and _LIVES.search(question)):
+            return "only a word of a question about something else"
+        if fact in _PLACES and re.search(r"\bstate management\b|\boffers? (?:details?|in hand)\b", question, re.I):
+            return "only a word of a question about something else"
+    return ""
+
+
 def misfit(question: str, key: str | None, source: str | None, value: Any, options: list[Any] | None, section: str = "") -> str:
     """Why this answer is no answer to this question; "" when it can be."""
     if value in (None, "", []) or isinstance(value, bool):
@@ -152,6 +211,8 @@ def misfit(question: str, key: str | None, source: str | None, value: Any, optio
     if fact in ("jobs_country_fact", "nationality_fact") and matter and matter[0] == "overseas_citizen":
         return "asks about overseas citizenship"
     said = str(value)
+    if not options and (why := wrong_form(question, fact, source or "", said)):
+        return why
     if not options and wants_yes_or_no(question) and not _adds(question).strip() and (source or "").startswith("learned:") \
             and len(said.split()) <= 3 and not _YESISH.search(said) and not re.search(r"\d|https?:", said):
         return "a yes or no question"
