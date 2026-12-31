@@ -69,3 +69,17 @@ def test_a_needed_leave_to_use_the_data_is_given(question, required, ticked):
     f = {"ref": "q", "label": question, "type": "checkbox", "options": [], "required": required}
     got = match_form([f], Facts(values={"country": "India"}, answers=[]), {"company": "Acme"}, site="x", auto=True)[0]
     assert (got.get("action") == "fill" and got.get("value") is True) == ticked
+
+
+@pytest.mark.parametrize("question, options, said", [
+    ("Acme may use automated tools such as AI to support review of your application for this role. If you prefer not to have it processed by these tools, you can opt-out.", ["Select One", "Opt-In", "Opt-Out"], "Opt-In"),
+    ("Acme may use AI-assisted tools to support certain stages of the recruitment process. Do you consent to their use?", ["Select One", "Yes", "No"], "Yes"),
+    ("Did you use AI tools to write your application?", ["Yes", "No"], None),
+    ("Receive job alerts by text message", ["Opt-In", "Opt-Out"], None),
+])
+def test_a_notice_on_the_employers_ai_is_consented_to(question, options, said):
+    from src.autofill.facts import Facts
+    from src.autofill.matcher import match_form
+    f = {"ref": "q", "label": question, "type": "combobox", "options": options, "required": True}
+    got = match_form([f], Facts(values={"country": "India"}, answers=[]), {"company": "Acme"}, site="x", auto=True)[0]
+    assert (got.get("value") if got.get("action") == "fill" and got.get("source") == "fact:consent_box" else None) == said, got
