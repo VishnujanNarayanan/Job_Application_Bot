@@ -84,8 +84,14 @@ def test_a_second_relay_on_a_taken_port_exits_instead_of_spinning():
     # 2026-12-16: duplicates looped on a listener that never started, a CPU core each.
     from src.autoapply.edge import RELAY_PS1
     assert "try { $l.Start() } catch { exit 1 }" in RELAY_PS1
-    assert "try { $c = $l.AcceptTcpClient() } catch { exit 1 }" in RELAY_PS1
-    assert ".Close()" in RELAY_PS1.split("AcceptTcpClient")[1]
+    assert "try { $came = $next.Wait(500) } catch { exit 1 }" in RELAY_PS1
+
+
+def test_the_relay_closes_an_ended_connection_without_waiting_for_the_next():
+    # 2026-12-31: Edge crashed, the relay kept the bot's side open, and the run waited for an answer without end.
+    from src.autoapply.edge import RELAY_PS1
+    turn = RELAY_PS1.split("while ($true) {")[1]
+    assert turn.index("Wait(500)") < turn.index(".Close()") < turn.index("if (-not $came) { continue }")
 
 
 def test_a_stuck_connect_closes_stray_tabs_then_retries(monkeypatch):
