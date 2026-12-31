@@ -188,6 +188,9 @@ def _months_as_years(low: str) -> str:
 def _numeric_option(options: list[str], value: float) -> str | None:
     # Years with months among them (FlexTrade, 2026-12-27: 2 years took "Less than 6 months").
     years = any(re.search(r"\b(years?|yrs?)\b", o.lower()) for o in options)
+    # A bare 15 against "2 months (60 days)": of days or of months? Never by the figure alone (PalTech, 2026-12-31: "More than 2 months").
+    if not years and any(re.search(r"\bdays?\b", o.lower()) for o in options) and any(re.search(r"\b(weeks?|months?)\b", o.lower()) for o in options):
+        return None
     for opt in options:
         low = _months_as_years(opt.lower()) if years else opt.lower()
         if m := _RANGE.search(low):
@@ -237,11 +240,17 @@ def _as_days(text: str) -> float | None:
     return float(m.group(1)) * _UNIT_DAYS[m.group(2)] if m else None
 
 
+#: "What is your official notice period? Is it negotiable?": two things, both known: the days, and that an earlier start is possible.
+_NOTICE_AND_LESS = re.compile(r"(what is |what s |mention |please mention )?(your |the )?(official |current )?notice period (and )?(is|can|could|would) (it|this|that|your notice period)( be)? (negotiable|negotiated|shortened|reduced)$")
+#: "1 month", "Available in 1 month (30 days)" with its brackets away: one length of time and nothing more.
+_PLAIN_TIME = re.compile(r"\W*(?:(?:i am|i can|can|available|availability|join|joining|start|notice|period|of|in|within|after|is)\W+)*(\d+(?:\.\d+)?)\s*(day|week|month|year)s?(?: notice(?: period)?)?\W*")
+
+
 def _bucket_up(real: list[str], days: float) -> str | None:
     """The smallest plain "N days/weeks/months" option at or above ``days``."""
     best = None
     for opt in real:
-        m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(day|week|month|year)s?\s*", opt.lower())
+        m = _PLAIN_TIME.fullmatch(re.sub(r"\([^)]*\)", " ", opt.lower()))
         if m:
             d = float(m.group(1)) * _UNIT_DAYS[m.group(2)]
             if d >= days and (best is None or d < best[0]):
@@ -910,6 +919,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if f.get("_after_pay_basis") and re.fullmatch(r"(please )?(enter|provide|specify|mention) (the |your )?salary( amount)?", norm(f.get("label") or "")):
         return "expected_ctc"
     if _TIME_TO_START.search(norm(f.get("label") or f.get("context") or "")):
+        return "notice_period"
+    if re.fullmatch(r"(your |current |my )?availability( to (join|start))?", norm(f.get("label") or "")) and sum(_as_days(str(o)) is not None for o in f.get("options") or []) > 1:
+        return "notice_period"  # with lengths of time to choose from
+    if not f.get("options") and _NOTICE_AND_LESS.match(norm(f.get("label") or "")):
         return "notice_period"
     if (_date_part(f) or f.get("type") == "date") and _ENTER_TODAY.search(norm(f.get("label") or f.get("context") or "")):
         return "today_fact"
@@ -2258,6 +2271,8 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         # "When are you available to start? Please account for any notice period": a date is asked
         # (Dow, 2026-12-24: "15 days" in its three boxes was taken as 12/15/2015).
         key = "start_date"
+    if key == "notice_period" and not f.get("options") and v.get("notice_days") is not None and _NOTICE_AND_LESS.match(norm(question)):
+        return f"{int(v['notice_days'])} days, and it is negotiable.", "fill"
     if key == "notice_period" and v.get("notice_period") is not None:
         return v["notice_period"], "fill"  # written out in the answers file
     if key == "today_fact":
