@@ -42,3 +42,14 @@ NOTICE = {"source": "answers:notice", "key": "notice", "asks": ["notice period"]
 ])
 def test_a_side_note_is_not_the_question(q, said):
     assert ask(q, [NOTICE, DAY]) == said
+
+
+@pytest.mark.parametrize("question, said", [
+    ("Are you 18 years of age or older? (If you are under 18 years of age, you may be required to provide a work permit)", "Yes"),
+    ("Are you 18 years of age or older? If you are under 18, please tell us.", "Yes"),
+    ("Are you under 18 years of age? If you are over 18, please continue.", "No"),
+    ("Are you younger than 18 years old?", "No"),
+])
+def test_the_age_asked_for_is_the_one_in_the_question(question, said):
+    f = {"ref": "q", "label": question, "type": "select", "options": ["Yes", "No"], "required": True}
+    assert match_form([f], Facts(values={"date_of_birth": "2000-01-01", "country": "India"}, answers=[]), {"company": "Acme"}, site="x")[0].get("value") == said

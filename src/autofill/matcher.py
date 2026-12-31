@@ -2311,8 +2311,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         age = age_on(born, today)
         if key == "adult":
             # "Are you younger than 18 years old?" (GE HealthCare, 2026-12-25) was answered Yes.
-            under = _UNDER_AGE.search(norm(question_text(f)))
-            if under and not re.match(r"are you\b", norm(question_text(f))):
+            # "Are you 18 or older? (If you are under 18, a permit is needed)" asks for 18 or older.
+            asked = norm(_without_asides(question_text(f)))
+            under = _UNDER_AGE.search(asked)
+            if under and not re.match(r"are you\b", asked):
                 return None, "unknown"      # "If you are under 18, can you ...?"
             return ("Yes" if (age >= 18) != bool(under) else "No"), "fill"
         said = _age_statement([str(o) for o in f.get("options") or []], age)
