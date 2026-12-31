@@ -1433,6 +1433,17 @@ def _yes_no_into_box(entry: dict[str, Any], question: str, options: Any) -> bool
     return norm(str(entry.get("answer") or "")) in _YES_NO and bool(_WH_ASK.search(norm(question)))
 
 
+#: Where the applicant lives: typed as it is, never as a form's list once put it ("Country": Outside-USA).
+_PLACE_KEYS = frozenset({"country", "state", "city", "location"})
+
+
+def _only_repeats(entry: dict[str, Any], question: str, options: Any) -> bool:
+    """A choice of some form's list that says no more than the box's own name: "Experience" (beside "Fresher")
+    was typed into a box called "Experience" (2026-12-31). Of "Gross or net?" one word is an answer."""
+    said, asked = norm(str(entry.get("answer") or "")).split(), norm(question).split()
+    return not options and bool(entry.get("options")) and bool(said) and "or" not in asked and set(said) <= set(asked)
+
+
 def _bare_job_label(question: str, ask: str, options: Any) -> bool:
     """A box to type in with only a label for a job takes an answer saved for that label, not for a question
     that has the word: "Position" got the Yes of "open for a contractual position?"."""
@@ -1469,7 +1480,7 @@ def _operator_answer(question: str, options: Any, facts: Facts,
     pay_q = bool(pay_side(question) or _PAY.search(norm(question)))
     typed = None if options else _key_for({"label": question, "type": "text"}, {})
     days_known = facts.values.get("notice_days") is not None and typed == "notice_period"
-    detail_known = typed in _NAME_KEYS and bool(facts.values.get(typed))
+    detail_known = typed in _NAME_KEYS | _PLACE_KEYS and bool(facts.values.get(typed))
     names_earlier = not options and _EARLIER_NAME.fullmatch(norm(question))
     for entry in facts.answers:
         if entry.get("answer") is None or entry.get("key") in field_keys():
@@ -1493,7 +1504,7 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             continue  # "Which programming languages have you used?": "English" was the answer
         if own_only and entry.get("by") and not (named and any(countries_in(a) == named for a in entry["asks"])):
             continue
-        if _yes_no_into_box(entry, question, options):
+        if _yes_no_into_box(entry, question, options) or _only_repeats(entry, question, options):
             continue
         # Nor the reverse: the number saved for "Your Mobile Number?" never answers the Yes / No "Is your
         # Aadhaar linked with your mobile number?" (Concentrix, 2026-12-24).
@@ -1684,6 +1695,7 @@ def school_answer(full: str) -> "Answer":
 
 
 _HEARD_DEFAULTS = ["Company website", "Corporate website", "Company careers page", "Corporate careers site", "Careers page", "Career site", "Careers website",
+                   "Company career website", "Company career site", "Career homepage", "Careers homepage", "Career websites",
                    "Company site", "Website", "Job board", "Online", "Internet", "Other"]
 
 
@@ -2340,10 +2352,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             return None, "unknown"
         return f"Not applicable (citizen of {home})", "fill"
     if key == "how_heard":
+        # Always the company's own site, wherever the job was found (operator, 2026-12-28); the board only where no such choice is left.
         site = str(job.get("site") or "").lower()
-        prefs = [name for k, name in _BOARDS.items() if k in site]
-        if v.get("how_heard"):
-            prefs.append(v["how_heard"])
+        board = [name for k, name in _BOARDS.items() if k in site]
+        prefs = [v["how_heard"]] if v.get("how_heard") else [_HEARD_DEFAULTS[0]]
         # The employer's own careers page by name, before the generic "Careers page", which
         # also sits inside other options ("College Careers Page / Event" on MongoDB's form, #290).
         for company in _company_names(str(job.get("company") or "")):
@@ -2357,7 +2369,7 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         # page), before the loose words: a bare "Website" matched Accenture's "Ad on Website".
         loose = ("Website", "Online", "Internet")
         prefs += [h for h in _HEARD_DEFAULTS if h not in prefs and h not in loose and h != "Other"]
-        prefs += [h for h in ("Not Listed", "Other", "Others", *loose, "LinkedIn") if h not in prefs]
+        prefs += [h for h in (*board, "Not Listed", "Other", "Others", *loose, "LinkedIn") if h not in prefs]
         return Answer(prefs[0], prefs), "fill"
     if key == "phone_country_code" and v.get("phone_country_code"):
         code, country = str(v["phone_country_code"]), str(v.get("country") or "")
