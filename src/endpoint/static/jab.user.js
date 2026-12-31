@@ -1323,8 +1323,8 @@
       const hit = fewest(opts.filter((o) => n(optText(o)).startsWith(want + ' ')))
         || (want.length >= 4 ? fewest(opts.filter((o) => (' ' + n(optText(o)) + ' ').includes(' ' + want + ' '))) : null);
       if (hit) return hit;
-      // The site's shorter name inside the answer ("University of Petroleum and Energy Studies"
-      // for "University of Petroleum and Energy Studies (UPES), Dehradun"): the longest such.
+      // The site's shorter name inside the answer ("University of Textiles and Energy Studies"
+      // for "University of Textiles and Energy Studies (UTES), Nagpur"): the longest such.
       const inside = opts.filter((o) => { const t = n(optText(o)); return t.length >= 8 && t.split(' ').length >= 2 && (' ' + want + ' ').includes(' ' + t + ' '); });
       if (inside.length) return inside.reduce((a, b) => (n(optText(b)).length > n(optText(a)).length ? b : a));
     }
@@ -1517,7 +1517,7 @@
       }
     }
     // 2. Type to filter (long lists, react-select). A long answer the list never spells out
-    // whole ("... (UPES), Dehradun") is searched again by its first words.
+    // whole ("... (UTES), Nagpur") is searched again by its first words.
     const words = String(text).replace(/[(),].*$/, '').trim().split(/\s+/);
     for (const q of [text, words.slice(0, 4).join(' ')]) {
       if (hit || !input || !q || Date.now() >= deadline) break;
@@ -2608,7 +2608,7 @@
         for (let t = 0; t < 8 && !readValue(r); t++) await sleep(100);
         if (!readValue(r)) ok = await chooseCombo(el, String(v), decision.alts);
       }
-      // A school the site's list doesn't have (Greenhouse lists no UPES): its "Other" entry.
+      // A school the site's list doesn't have (Greenhouse lists no UTES): its "Other" entry.
       if (!ok && /^(school|university|college|institut\w*)( name)?\b/i.test(decision.question || labelOf(el) || '')) {
         ok = await chooseCombo(el, 'Other', ['Other (not listed)', 'Not listed', 'Others']);
       }

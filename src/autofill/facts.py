@@ -159,14 +159,15 @@ def profile_facts(profile: dict[str, Any]) -> dict[str, Any]:
         out["certificates"] = personal["certificates_link"]
     header = settings.operator.get("resume_header") or {}
     portfolio = header.get("portfolio_url") if hasattr(header, "get") else None
+    portfolio = portfolio or personal.get("portfolio")
     if portfolio:
         out["portfolio"] = portfolio
     years = settings.operator.get("years_experience")
     if years is not None:
-        # Whole years, rounded up, on every form (the operator's call: 2, never 1.5).
+        # Whole years, rounded up, on every form (1.5 is 2; none is 0).
         import math
 
-        out["years_experience"] = max(2, math.ceil(float(years)))
+        out["years_experience"] = math.ceil(float(years))
 
     current = [w for w in profile.get("work_experience") or []
                if w.get("employment_type", "employment") == "employment"

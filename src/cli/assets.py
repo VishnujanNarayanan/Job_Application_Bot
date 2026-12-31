@@ -5,13 +5,15 @@
     python -m src.cli.assets push --backups    # only the backup-only files below
     python -m src.cli.assets pull --backups    # restore them on a new laptop
 
-The pipeline needs three operator-owned files that are deliberately NOT in
+The pipeline needs these operator-owned files that are deliberately NOT in
 git (they carry personal data):
 
     master_profile.yaml   the source of truth the operator edits
     master_profile.json   the canonical parsed form the scorer loads
     config/skills_registry.local.yaml
                           registry labels for pool-only terms (#188)
+    config/config.local.yaml
+                          your own settings, over config/config.yaml
     <template>.docx       hashed by the builder for `template_version`
 
 A GitHub Actions runner therefore has no way to see them. GitHub secrets
@@ -59,6 +61,7 @@ def _asset_paths() -> list[tuple[Path, str]]:
         (_ROOT / "master_profile.json", f"{_PREFIX}/master_profile.json"),
         (_ROOT / template, f"{_PREFIX}/{template.name}"),
         (_ROOT / _REGISTRY_LOCAL, f"{_PREFIX}/{_REGISTRY_LOCAL.name}"),
+        (_ROOT / _CONFIG_LOCAL, f"{_PREFIX}/{_CONFIG_LOCAL.name}"),
         *((_ROOT / p, f"{_PREFIX}/{p.name}") for p in _older_style()),
     ]
 
@@ -72,7 +75,9 @@ def _older_style() -> list[Path]:
 #: Registry entries for terms only in the operator's skills pool (#188). Optional
 #: on pull: a runner without it treats those terms as approved, as before.
 _REGISTRY_LOCAL = Path("config/skills_registry.local.yaml")
-_OPTIONAL = {_REGISTRY_LOCAL.name}
+#: Your own settings over config.yaml: a runner without them uses the shared ones.
+_CONFIG_LOCAL = Path("config/config.local.yaml")
+_OPTIONAL = {_REGISTRY_LOCAL.name, _CONFIG_LOCAL.name}
 
 #: Personal files kept only for safe keeping: pushed when present, pulled only on request.
 _BACKUPS = (Path("data/ats_answers.yaml"), Path("data/ats_learned.yaml"), Path("data/default_resume.pdf"))
@@ -129,7 +134,7 @@ def push() -> int:
 
     s3 = get_session().client("s3")
     bucket = settings.aws.s3_bucket
-    missing = [p for p, _ in _asset_paths() if not p.is_file()]
+    missing = [p for p, _ in _asset_paths() if not p.is_file() and p.name != _CONFIG_LOCAL.name]
     if missing:
         for path in missing:
             log.error("asset_missing", path=str(path))
@@ -141,6 +146,8 @@ def push() -> int:
         return 1
 
     for path, key in _asset_paths():
+        if not path.is_file():
+            continue
         s3.upload_file(str(path), bucket, key)
         log.info("asset_pushed", path=str(path), key=key, bytes=path.stat().st_size)
         print(f"pushed {path.name} -> s3://{bucket}/{key}")
@@ -157,6 +164,9 @@ def pull() -> int:
 
     failed = False
     for path, key in _asset_paths():
+        if path.name == _CONFIG_LOCAL.name and path.exists():
+            print(f"kept local {path}")
+            continue
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             s3.download_file(bucket, key, str(path))

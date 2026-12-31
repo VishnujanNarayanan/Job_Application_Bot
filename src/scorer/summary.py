@@ -128,7 +128,7 @@ def fill_title(opening: str, titles: Sequence[str], alias: str, track: str = "")
 
 def swap_title(header: str, titles: Sequence[str], title: str) -> str:
     """The salaried entry's heading with its title replaced by ``title``
-    ("Data Engineer at Citesert" -> "DevOps Engineer at Citesert")."""
+    ("Data Engineer at Acme Corp" -> "DevOps Engineer at Acme Corp")."""
     if not title:
         return header
     for t in sorted(titles, key=len, reverse=True):

@@ -64,9 +64,9 @@ BRACKETS = ["I confirm that I am under the age of 16", "I confirm that I am age 
 
 
 @pytest.mark.parametrize("born, options, want", [
-    ("2002-05-09", BRACKETS, BRACKETS[2]), ("2010-01-01", BRACKETS, BRACKETS[1]), ("2012-01-01", BRACKETS, BRACKETS[0]),
-    ("2002-05-09", ["18-24", "25-34"], "18-24"),
-    ("2002-05-09", ["18 or over", "21 or over"], None),            # two are true: not guessed
+    ("2003-02-14", BRACKETS, BRACKETS[2]), ("2010-01-01", BRACKETS, BRACKETS[1]), ("2012-01-01", BRACKETS, BRACKETS[0]),
+    ("2003-02-14", ["18-24", "25-34"], "18-24"),
+    ("2003-02-14", ["18 or over", "21 or over"], None),            # two are true: not guessed
 ])
 def test_an_age_bracket_is_worked_out_from_the_birth_date(born, options, want) -> None:
     f = [{"ref": "r", "label": "Please indicate your age bracket below:", "type": "combobox", "options": options, "required": True}]

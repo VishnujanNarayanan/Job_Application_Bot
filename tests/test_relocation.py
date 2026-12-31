@@ -9,7 +9,7 @@ from docx import Document
 from src.config import settings
 from src.endpoint import relocation as r
 
-HOME = "Kochi, Kerala, India"
+HOME = "Nagpur, Maharashtra, India"
 
 
 @pytest.mark.parametrize("location, city", [
@@ -52,8 +52,8 @@ def test_a_multi_location_field_takes_the_first_indian_city():
 
 
 def test_the_operators_own_city_among_the_jobs_cities_keeps_the_header():
-    assert r.job_city("Bengaluru / Kochi", None, HOME) is None
-    assert r.job_city("Cochin, Kerala, India", None, HOME) is None
+    assert r.job_city("Bengaluru / Nagpur", None, HOME) is None
+    assert r.job_city("nagpur, MH, India", None, HOME) is None
 
 
 @pytest.mark.parametrize("location", [
@@ -130,7 +130,7 @@ def test_switched_on_a_job_in_another_city_gets_the_line(monkeypatch):
     monkeypatch.setattr(r, "_home_location", lambda: HOME)
     line = r.header_location_for("Pune, MH, India", None, today=date(2026, 10, 21))
     assert line == "Relocating to Pune by 21 Dec 2026, willing to relocate sooner if required."
-    assert r.header_location_for("Kochi, Kerala, India", None) is None
+    assert r.header_location_for("Nagpur, Maharashtra, India", None) is None
 
 
 def test_the_match_views_show_the_printed_line(monkeypatch):

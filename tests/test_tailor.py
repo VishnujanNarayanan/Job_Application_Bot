@@ -72,7 +72,7 @@ def _parsed(years=8, skills=("SQL", "ETL testing")):
 
 def _result(score=0.21):
     entry = SimpleNamespace(
-        header_left="Data Engineer at Citesert", kind="work", score=0.61,
+        header_left="Data Engineer at Acme Corp", kind="work", score=0.61,
         bullets=[1, 2, 3], covered={"sql"},
     )
     return SimpleNamespace(

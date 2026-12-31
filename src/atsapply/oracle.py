@@ -561,7 +561,7 @@ _ENTRY_OPTIONAL = re.compile(r"^(job title|major|field of study|school( name)?|(
 
 def misread(kind: str, said: str, name: str) -> bool:
     """An entry the site made from the resume that is not as the resume says: the operator's job with no title
-    or dates (Pearson), or the degree once more under the school's initials (Photon: "UPES", another end date)."""
+    or dates (Pearson), or the degree once more under the school's initials (Photon: "UTES", another end date)."""
     said = re.sub(r"\s+", " ", said).strip()
     if kind == "license":  # no name, and the date it was given read as its last day (Photon)
         return bool(re.match(r"(other certification|unnamed licen[cs]e)\W*(valid through|$)", said, re.I))

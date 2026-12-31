@@ -24,11 +24,16 @@ in `config/config.yaml`.
 
 | Site | Status |
 |---|---|
-| Greenhouse, Lever, Ashby, Workable | on: live dry runs filled correctly |
+| Greenhouse, Ashby, Rippling, SmartRecruiters | built |
+| Lever, Workable | built, but they often show a CAPTCHA after Submit; that job is then yours to finish |
+| Workday | built: applies only at the companies in `workday_tested`; each company needs an account, made with `WORKDAY_PASSWORD` from `.env` |
+| SuccessFactors | built: an account per company, passwords in `.env` |
+| Oracle | built: applies only at the companies in `oracle_tested`; the emailed code is read from its own mailbox (`ORACLE_MAIL_USER`, `ORACLE_MAIL_PASSWORD`) |
 | Keka | off: every form has a text CAPTCHA |
 | BambooHR | off: every form has an "I'm not a robot" box |
-| Oracle | built (#408): applies only at the companies in `oracle_tested`; the emailed code is read from its own mailbox (`ORACLE_MAIL_USER`, `ORACLE_MAIL_PASSWORD`); add `oracle` to `sites` to switch it on |
-| SmartRecruiters | to do: the form is drawn in web components, and Experience/Education open in dialogs |
+
+The bot is **off** until `atsapply.enabled` is true, and stops before Submit until `atsapply.dry_run` is false. Set both,
+and `sites`, in `config/config.local.yaml`. It needs Windows with WSL and Microsoft Edge.
 
 - **The resume is always that job's.** Each bot uploads `/resume/<job_id>.pdf` for the job it is applying to,
   straight from the endpoint, never from a folder. The Downloads copy is only for applications made by hand, and the
@@ -68,5 +73,5 @@ fix, as with LinkedIn.
 
 ## Later
 
-- More sites: SmartRecruiters, … each with its own zoo page.
+- More sites, each with its own zoo page.
 - Laptop off: options are in #290.

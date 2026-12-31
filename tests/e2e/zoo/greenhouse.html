@@ -127,7 +127,7 @@ if (q.get('leverloc')) {  // Lever's "Current location": type, then pick a sugge
     document.getElementById('selected-location').value = '{"name":""}';
     setTimeout(() => {
       const t = input.value.trim().toLowerCase();
-      const all = ['Kochi, Kerala, India', 'Kochi, Kochi, Japan', 'Kerala, India', 'Pune, Maharashtra, India', 'Pune, Pune, India'];
+      const all = ['Nagpur, Maharashtra, India', 'Kochi, Kochi, Japan', 'Kerala, India', 'Pune, Maharashtra, India', 'Pune, Pune, India'];
       list.innerHTML = '';
       for (const p of all.filter((x) => t && x.toLowerCase().startsWith(t.split(',')[0]))) {
         const d = document.createElement('div'); d.textContent = p;

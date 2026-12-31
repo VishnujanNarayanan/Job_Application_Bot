@@ -95,18 +95,18 @@ A question answer can carry more than one form:
 ```yaml
   pronouns:
     asks: ["pronouns", "preferred pronouns"]
-    answer: He/him            # a text box
+    answer: They/them          # a text box
     only_if_required: true    # ...left empty unless required
-    choose: ["Prefer not to say", "Decline to state", "He/him"]   # options, first found wins
+    choose: ["Prefer not to say", "Decline to state", "They/them"]   # options, first found wins
 ```
 
 In a "select all that apply" group, every `choose` item present is ticked.
 `answer:` may also be a list for that. A number box gets the number in the
 answer ("89%" → 89).
 
-Salary units follow the label. A field marked "(in LPA)" gets `6`. A
+Salary units follow the label. A field marked "(in LPA)" gets `10`. A
 "per month" field gets a monthly rupee figure, and "INR" gets annual rupees. A
-number box with no unit gets annual rupees, and a text box gets `6 LPA`. A form
+number box with no unit gets annual rupees, and a text box gets `10 LPA`. A form
 asking in another currency (USD, $, €…) is left empty. Salary fields are always
 outlined for checking.
 

@@ -326,7 +326,7 @@ def test_skill_screening_questions_are_yes_and_graduation_years_are_checked(fact
 
 def test_based_in_any_place_is_yes(facts) -> None:
     """A location filter: Yes for any place (operator's rule, 2026-12-03)."""
-    facts.values.update(city="Kochi", state="Kerala", country="India", location="Kochi, Kerala, India")
+    facts.values.update(city="Kochi", state="Kerala", country="India", location="Nagpur, Maharashtra, India")
     ask = lambda q: _one(facts, q, "radio", options=["Yes", "No"])  # noqa: E731
     for q in ("Are you currently based out of Bengaluru? (Interview process requires atleast 1 round in person)",
               "Are you based in Kochi?", "Are you currently located in Kerala?", "Are you currently in Chennai?"):
@@ -339,16 +339,16 @@ def test_dates_in_a_job_block_come_from_that_job(facts) -> None:
     """LinkedIn's experience editor: Company/Title boxes beside unnumbered From Month/Year lists."""
     from src.autofill.matcher import match_form
 
-    facts.values["_work"] = [{"title": "AI Quant Researcher", "company": "Citesert", "location": "", "start": (2025, 6),
+    facts.values["_work"] = [{"title": "Data Analyst", "company": "Acme Corp", "location": "", "start": (2025, 6),
                               "end": None, "current": True},
                              {"title": "Freelance Python Developer", "company": "Independent", "location": "",
                               "start": (2024, 8), "end": (2025, 6), "current": False}]
     months = ["Month", "January", "February", "March", "April", "May", "June", "July", "August", "September",
               "October", "November", "December"]
     fields = [{"ref": "m", "label": "Month", "context": "Dates of employment From", "type": "select", "options": months,
-               "entry_company": "Citesert"},
+               "entry_company": "Acme Corp"},
               {"ref": "y", "label": "Year", "context": "Dates of employment From", "type": "select",
-               "options": ["Year", "2026", "2025", "2024"], "entry_company": "Citesert"},
+               "options": ["Year", "2026", "2025", "2024"], "entry_company": "Acme Corp"},
               {"ref": "e", "label": "Month", "context": "Dates of employment From To", "type": "select",
                "options": months, "entry_company": "Independent"}]
     assert [d.get("value") for d in match_form(fields, facts, {})] == ["June", "2025", "June"]
@@ -396,11 +396,11 @@ def test_consent_boxes_are_ticked_and_entry_places_are_the_entrys(facts) -> None
     assert (d["action"], d["value"]) == ("fill", ["I consent"])
     d = match_form([{"ref": "a", "label": "I consent", "context": ctx, "type": "checkbox_group", "options": ["I consent"]}], facts, {})[0]
     assert d["action"] != "fill"        # the operator's own browser: theirs to tick
-    facts.values["_education"] = [{"institution": "Example University, Dehradun", "degree": "B.Tech", "degree_full": "",
+    facts.values["_education"] = [{"institution": "Example University, Nagpur", "degree": "B.Tech", "degree_full": "",
                                    "field": "CS", "score": "", "start": (2021, 8), "end": (2025, 4)}]
     facts.values["city"] = "Kochi"
     d = match_form([{"ref": "c", "label": "City", "type": "text", "group": "Education 1"}], facts, {})[0]
-    assert d["value"] == "Dehradun"      # the school's place, never the home city
+    assert d["value"] == "Nagpur"      # the school's place, never the home city
 
 
 def test_a_ctc_ceiling_question_compares_with_the_expected_ctc(facts) -> None:

@@ -31,6 +31,7 @@ from docx.oxml.ns import qn
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from src.config import read_config  # noqa: E402
 from src.endpoint.assembler import apply_link_style  # noqa: E402
 # The original Headless template is not part of this repo. Point
 # HEADLESS_TEMPLATE at your copy; most people want
@@ -50,7 +51,7 @@ _p = _profile["personal"]
 # Hand-trimmed display strings, if the operator set them. Deriving from the
 # profile yields the FULL degree title and full course names, which overrun both
 # the 3-line section cap and the ~89-character entry line.
-_hdr = dict(yaml.safe_load((ROOT / "config" / "config.yaml").read_text())
+_hdr = dict(read_config()
             .get("operator", {}).get("resume_header") or {})
 
 NAME = _p["name"]

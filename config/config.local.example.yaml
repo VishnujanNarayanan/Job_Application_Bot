@@ -1,0 +1,69 @@
+# Your own settings. Copy this file and change the values:
+#
+#     cp config/config.local.example.yaml config/config.local.yaml
+#
+# config/config.yaml holds every setting. Whatever you put here wins over it, and `git pull` never touches this file (it is
+# gitignored). To change any other setting, copy its block here and keep only
+# the lines you change. A list replaces the whole list.
+
+operator:
+  full_name: "REPLACE_ME"        # names your resume files; the same as in master_profile.yaml
+  years_experience: 0            # forms get this, rounded up to whole years
+  timezone: "Asia/Kolkata"
+  resume_header: null            # built from master_profile.yaml
+
+# What to search for on LinkedIn and Naukri. Each run takes the next one or two.
+scraper:
+  location: "India"
+  search_terms:
+    - "software engineer"
+    - "backend developer"
+
+# How good a match must be, 0 to 1. Lower it if you get too few matches.
+scoring:
+  apply_threshold: 0.65
+
+# Skip jobs before they are scored.
+filters:
+  years_ceiling: null            # e.g. 4: skip jobs asking for more than 4 years
+  company_blocklist: []          # ["Some Company"]
+  disallowed_regions: []         # ["Noida", "Gurugram"]
+
+# "Relocating to <the job's city> by <date>" in the resume header.
+relocation:
+  enabled: false
+
+# Only if master_profile.yaml has freelance work: the dates shown beside it.
+# selection:
+#   freelance: {period_start: "2024-01", period_end: "2024-12"}
+
+endpoint:
+  base_url: "http://localhost:8000"   # your Tailscale address, to open links on your phone
+
+# No AWS needed: Telegram gets the resume as a file.
+prerender:
+  delivery: telegram
+  enabled: false
+aws:
+  s3_bucket: ""
+
+# The author's second resume style. Leave it off.
+older_style: null
+
+# The bots that fill in and SUBMIT applications for you. Off until you have read
+# "Applying automatically" in the README. dry_run: true fills a form and stops
+# before Submit.
+autoapply:
+  enabled: false
+  dry_run: true
+  search_term: "software engineer"
+  fresh_terms: []
+  backlog_terms: ["software engineer"]
+  targets_only: false            # true: only the author's kind of job (data, DevOps, cloud)
+  max_per_day: 10
+  edge_profile: "C:\\Users\\YOUR_WINDOWS_NAME\\AppData\\Local\\JobBot\\EdgeProfile"
+atsapply:
+  enabled: false
+  dry_run: true
+  sites: [greenhouse, ashby]
+  edge_profile: "C:\\Users\\YOUR_WINDOWS_NAME\\AppData\\Local\\JobBot\\AtsProfile"

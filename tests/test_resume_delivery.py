@@ -24,7 +24,7 @@ CHAT = "12345"
 def env(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", CHAT)
-    monkeypatch.setattr("src.resume_download._candidate_name", lambda: "Vishnujan Narayanan")
+    monkeypatch.setattr("src.resume_download._candidate_name", lambda: "Asha Rao")
 
 
 class _Bot:
@@ -76,7 +76,7 @@ def test_the_pdf_is_sent_as_a_file_replying_to_the_match(bot):
     (kind, message), (kind2, document) = bot.calls
     assert (kind, kind2) == ("message", "document")
     assert document["reply_to_message_id"] == 42
-    assert document["document"].filename == "Vishnujan_Narayanan_Resume.pdf"
+    assert document["document"].filename == "Asha_Rao_Resume.pdf"
     assert document["caption"] == "Python Developer at Fintech Inc"
 
 
@@ -108,7 +108,7 @@ def test_a_long_caption_is_cut_to_telegrams_limit(bot):
     asyncio.run(notifications.send_resume_file(b"x", "docx", caption="y" * 2000))
     document = bot.calls[0][1]
     assert len(document["caption"]) == 1024 and "reply_to_message_id" not in document
-    assert document["document"].filename == "Vishnujan_Narayanan_Resume.docx"
+    assert document["document"].filename == "Asha_Rao_Resume.docx"
 
 
 # --- what a run attaches ------------------------------------------------------------------
@@ -219,7 +219,7 @@ def test_a_docx_tap_sends_the_docx_as_a_reply_and_changes_no_status(db, monkeypa
     assert asked == [("job1", "docx", False)]
     (kind, document), = _Bot.calls
     assert kind == "document" and document["reply_to_message_id"] == 99
-    assert document["document"].filename == "Vishnujan_Narayanan_Resume.docx"
+    assert document["document"].filename == "Asha_Rao_Resume.docx"
     assert bot.answers == ["DOCX sent"]
 
 

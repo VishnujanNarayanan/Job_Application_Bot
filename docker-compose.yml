@@ -7,7 +7,8 @@
 #              fires it from host cron:  docker compose run --rm pipeline
 #
 # First-deploy ordering (host):
-#   1. cp .env.example .env  (fill in DATABASE_URL, GEMINI_API_KEY, Telegram, AWS)
+#   1. cp .env.example .env  (fill in DATABASE_URL, GROQ_API_KEY; Telegram, AWS if used)
+#      cp config/config.local.example.yaml config/config.local.yaml  (fill it in)
 #      (no Google credentials — Layer 9 writes local CSV/text under data/)
 #   2. provide master_profile.yaml + a template under resumes/templates/
 #   3. touch master_profile.json   (so the bind mount is a file, not a dir)
@@ -31,13 +32,15 @@ x-app: &app
     # config.yaml mounted read-only so endpoint.base_url etc. can change without
     # a rebuild (it is also baked in, this just lets you override it live).
     - ./config/config.yaml:/app/config/config.yaml:ro
+    # Your own settings, over config.yaml (cp config/config.local.example.yaml first).
+    - ./config/config.local.yaml:/app/config/config.local.yaml:ro
     # Profile source (operator-supplied, read-only).
     - ./master_profile.yaml:/app/master_profile.yaml:ro
     # Canonical JSON profile: pipeline (reparse) writes it, endpoint reads it —
     # shared + writable. Must exist as a file before `up` (see step 3 above).
     - ./master_profile.json:/app/master_profile.json
-    # Resume template(s), read-only.
-    - ./resumes/templates:/app/resumes/templates:ro
+    # Resume template(s): tools/personalize_template.py writes yours here.
+    - ./resumes/templates:/app/resumes/templates
     # Runtime state (run.lock, logs, and the Layer 9 CSV index + reports).
     - ./data:/app/data
     # HuggingFace cache so the MiniLM embedding model downloads once, not per run.

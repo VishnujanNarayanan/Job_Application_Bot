@@ -82,8 +82,7 @@ def test_profile_facts(facts: Facts) -> None:
     # The salaried job still running, not a freelance engagement.
     assert (v["current_company"], v["current_title"]) == ("Acme Analytics", "Data Engineer")
     assert (v["degree"], v["field_of_study"], v["graduation_year"]) == ("B.E.", "Computer Engineering", "2024")
-    # From config.yaml: portfolio link, years of experience, relocation.
-    assert v["portfolio"].startswith("https://")
+    # From config.yaml: years of experience, relocation.
     assert "years_experience" in v
     assert v["willing_to_relocate"] == "Yes"
 

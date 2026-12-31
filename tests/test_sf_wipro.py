@@ -40,12 +40,12 @@ def test_pick_is_the_exact_row_not_no_selection():
 
 
 def test_resume_from_an_earlier_day_is_not_the_tailored_one():
-    text = "Resume/CV Vishnujan_Narayanan_Resume.pdf (12/16/2026) Cover Letter"
-    stem = "Vishnujan_Narayanan_Resume"
+    text = "Resume/CV Asha_Rao_Resume.pdf (12/16/2026) Cover Letter"
+    stem = "Asha_Rao_Resume"
     assert A.stale_resume(text, stem, date(2026, 12, 17))
     assert not A.stale_resume(text, stem, date(2026, 12, 16))
     assert not A.stale_resume(text.replace("12/16", "16/12"), stem, date(2026, 12, 16))  # day first
-    assert not A.stale_resume("Resume/CV Vishnujan_Narayanan_Resume.pdf uploaded", stem, date(2026, 12, 17))
+    assert not A.stale_resume("Resume/CV Asha_Rao_Resume.pdf uploaded", stem, date(2026, 12, 17))
     assert not A.stale_resume("no resume here", stem, date(2026, 12, 17))
 
 

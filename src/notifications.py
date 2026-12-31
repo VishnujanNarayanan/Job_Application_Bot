@@ -376,7 +376,7 @@ _CAPTION_LIMIT = 1024
 
 async def send_resume_file(data: bytes, ext: str, *, caption: str = "", reply_to: int | None = None,
                            bot: Bot | None = None) -> None:
-    """Upload a resume into the chat as ``Vishnujan_Narayanan_Resume.<ext>``
+    """Upload a resume into the chat as ``Asha_Rao_Resume.<ext>``
     (``resume_download.download_stem``). ``bot`` is an open Bot to reuse."""
     from telegram import InputFile
 

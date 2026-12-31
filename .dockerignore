@@ -26,6 +26,7 @@ __pycache__
 !.env.example
 master_profile.yaml
 master_profile.json
+config/config.local.yaml
 master_summaries.yaml
 
 # Local runtime state (run.lock, logs, sessions) — provided by the ./data mount
