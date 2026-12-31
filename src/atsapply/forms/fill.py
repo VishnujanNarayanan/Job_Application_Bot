@@ -386,6 +386,8 @@ class Form:
                 r["filled"] = not r["why"]
             elif r["why"] in ("no-answer",) and b and b["held"]:
                 r["why"] = ""
+            elif r["why"] == "refused" and b and b["kind"] == "text" and b["held"] and not b["invalid"] and self.hand.holds(b, r["answer"]):
+                r["filled"], r["why"] = True, ""  # the site has looked at it by now and takes it
         if again:  # what changed it once may do so again
             self.p.nap(1300)
         self.settle(start)

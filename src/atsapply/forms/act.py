@@ -696,7 +696,12 @@ class Hand:
             self.p.nap(130)
             now = self.facts(self.again(b))
             if now and self.same_text(b, now["value"], want):
-                if now["invalid"]:
+                for _ in range(12):  # marked wrong until the site has looked at it, which can take a moment
+                    if not now["invalid"]:
+                        return
+                    self.p.nap(200)
+                    now = self.facts(self.again(b)) or now
+                if now["invalid"] or not self.same_text(b, now["value"], want):
                     raise No("refused")
                 return
             self.shut(self.again(b))
