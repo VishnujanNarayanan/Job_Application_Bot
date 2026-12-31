@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from urllib.parse import urlsplit
 
 from .page import Page, keep_drawing
 
@@ -74,11 +75,14 @@ def empty(p, calm: float = 3.0) -> bool:
     return True
 
 
-def ways(buttons: list[dict]) -> list[dict]:
-    """The buttons that may lead to the form, best first. Several jobs, each with its own Apply: none of them."""
+def ways(buttons: list[dict], at: str = "") -> list[dict]:
+    """The buttons that may lead to the form, best first. Several jobs, each with its own Apply: none of them.
+    ``at``: the page's address. "Apply with Acme" on acme.com is the site's own Apply, not another company's account."""
+    host = re.sub(r"[^a-z0-9.]", "", (urlsplit(at).netloc or "").lower()).split(".")
+    own = lambda t: (m := re.match(r"^\W*apply (?:with|on|via|through) ([\w .&-]{3,30}?)\W*$", t or "", re.I)) and re.sub(r"[^a-z0-9]", "", m[1].lower()) in host[:-1]
     live = [b for b in buttons if not b["off"] and not b["sends"] and not re.match("(mailto|tel):", b["href"] or "") and not WITH.search(b["text"] + " " + b["label"])]
     for lead in LEAD:
-        hit = [b for b in live if lead.match(b["text"]) or b["label"] and not b["text"] and lead.match(b["label"])]
+        hit = [b for b in live if lead.match(b["text"]) or lead is LEAD[1] and own(b["text"]) or b["label"] and not b["text"] and lead.match(b["label"])]
         if not hit:
             continue
         to = {b["href"].split("#")[0].rstrip("/") for b in hit if b["link"] and b["href"]}
@@ -123,7 +127,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     if p.greyed():  # a form that is not ready: nothing to press
                         p.nap(400)
                         continue
-                    if is_form(boxes) or f.gate() or resume_first(boxes, p.gather("buttons")) or fresh(ways(p.gather("buttons"))):
+                    if is_form(boxes) or f.gate() or resume_first(boxes, p.gather("buttons")) or fresh(ways(p.gather("buttons"), page.url)):
                         break
                     if wait > 6 and CLOSED.search(page.inner_text("body")[:6000]):
                         break
@@ -140,7 +144,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             if resume_first(boxes, p.gather("buttons")):
                 return page, "form"
             text = page.inner_text("body")[:8000]
-            if CLOSED.search(text) and not ways(p.gather("buttons")) and not (signed and link and not back):  # not of a page of the account
+            if CLOSED.search(text) and not ways(p.gather("buttons"), page.url) and not (signed and link and not back):  # not of a page of the account
                 return page, "closed"
             if f.is_door():
                 by_hand = [b for b in p.gather("buttons") if LEAD[0].match(b["text"])]
@@ -157,7 +161,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     continue
             if BLOCKED.search(text) and len(text) < 2500:
                 return page, "blocked"
-            go = fresh(ways(p.gather("buttons")))
+            go = fresh(ways(p.gather("buttons"), page.url))
             if re.search(r"\b(must|need to|have to|please)\b.{0,30}\b(register|sign.?in|log.?in|create an? .{0,10}account)\b.{0,60}|\bto apply\b.{0,60}\b(register|sign.?in|log.?in|create an?)\b", text, re.I) and not go:
                 door = [b for want in ("sign-in", "create") for b in p.gather("buttons") if role(b) == want and b["link"] and b["href"].startswith("http") and "door" not in opened]
                 if enter and not signed and door:  # only words and a link to the door
@@ -183,7 +187,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             if not go and tried:  # what was pressed may still be on its way, in this tab or a new one
                 for _ in range(30):
                     late = [x for x in page.context.pages if x not in known]
-                    more = fresh(ways(p.gather("buttons")))  # a notice to agree to first, drawn late
+                    more = fresh(ways(p.gather("buttons"), page.url))  # a notice to agree to first, drawn late
                     if late or more or page.url != here or is_form(p.boxes()):
                         break
                     p.nap(200)
@@ -205,7 +209,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             if not go and not tried and not is_form(boxes):  # nothing at all yet: a slow page gets one more chance
                 p.quiet(15000)
                 looks, left = 0, 10
-                while not (is_form(p.boxes()) or ways(p.gather("buttons")) or f.gate()):
+                while not (is_form(p.boxes()) or ways(p.gather("buttons"), page.url) or f.gate()):
                     if left <= 0 or looks >= 100:
                         slow = False
                         break

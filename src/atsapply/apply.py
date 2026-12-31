@@ -2086,14 +2086,14 @@ def _wd_google(page) -> bool:
     before = set(context.pages)
     _wd_click(page, "[data-automation-id=GoogleSignInButton]")
     for _ in range(40):  # up to ~40 s: Google's pages, then back on Workday
-        time.sleep(1)
+        page.wait_for_timeout(1000)  # not a plain sleep: new pages and addresses are only heard of while waiting
         pages = [p for p in context.pages if p not in before and not p.is_closed()]
         g = pages[0] if pages else page
         if "accounts.google" not in g.url:
             if g is page and "myworkday" in page.url and not page.locator("[data-automation-id=GoogleSignInButton]").count():
                 return True
             continue
-        if g.locator("input[type=password], input[type=tel], input[name=totpPin]").count():
+        if g.locator("input[type=email]:visible, input[type=password], input[type=tel], input[name=totpPin]").count():
             return False  # Google wants the operator
         acct = g.locator("[data-identifier], div[data-email], li div[data-authuser]")
         if acct.count():
@@ -2156,8 +2156,9 @@ _WD_STATE_JS = """(confirmed) => {
     if (!confirmed && /verify your (email|account)|verification (email|link)|check your (email|inbox)|confirm your email/i.test(text)) return 'verify';
     if (shown('[data-automation-id=createAccountSubmitButton]')) return 'create';
     if (shown('[data-automation-id=signInSubmitButton]')) return 'signin';
-    if (shown('[data-automation-id=GoogleSignInButton]')) return 'google';
     if (shown('[data-automation-id=SignInWithEmailButton]')) return 'choose';
+    if (shown('[data-automation-id=GoogleSignInButton]')) return 'google';
+    if (/you.ve already applied|you have already applied/i.test(text)) return 'applied';
     return 'loading';
 }"""
 
@@ -2424,6 +2425,10 @@ def wd_sign_in(page, url: str, log=None) -> str:
                 _wd_clear_refused(company)
             return "form"
         shown = state
+        if state == "applied":  # signed in, and the job had been applied for: nothing more is coming
+            if used:
+                _wd_remember(tenant, used)
+            return "applied"
         if state == "verify" and posted and not tries.get("signin-sent"):
             # The link was opened, and the sign-in page still shows the old note (ABB, 2026-12-28): signed in, once.
             under = page.evaluate(_WD_STATE_JS, True)
@@ -2442,12 +2447,14 @@ def wd_sign_in(page, url: str, log=None) -> str:
         if google.count() and google.first.is_visible() and known == "google" and tries.get("google", 0) < 2:
             tries["google"] = tries.get("google", 0) + 1
             if not _wd_google(page):
-                return "login"  # Google wants the operator (a password, a code)
+                return "google"  # Google wants the operator (its own sign-in, a password, a code)
             used = "google"
             continue
-        if state == "google":
-            return "login"  # only Google here, tried twice, still not in
+        if state == "google" or state == "choose" and known == "google":
+            return "google"  # only Google here, or an account made with it, which has no password of its own
         if state == "choose":
+            if n >= 3:
+                return "login"
             _safe_click(page.locator("[data-automation-id=SignInWithEmailButton]").first)
             _wd_settled_after(page, shown)
             continue
@@ -3164,6 +3171,9 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                        f"its jobs are skipped, so the account is not locked. Reset that password to the bot's, then delete "
                        f"\"{company}\" under \"{WD_REFUSED}\" in data/atsapply/workday_accounts.json; or change WORKDAY_PASSWORD",
                        _shot(page, job_id, "refused"))
+    if state == "google":
+        return Outcome("login", "the way in here is Google's sign-in, and the bot's browser is not signed in to Google: sign in there once",
+                       _shot(page, job_id, "google"))
     if state == "login":
         return Outcome("login", "the site wants an account before applying", _shot(page, job_id, "login"))
     if state == "none":
