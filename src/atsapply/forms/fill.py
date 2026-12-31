@@ -104,6 +104,11 @@ TOWNS = (("kochi", "cochin"), ("bengaluru", "bangalore"), ("mumbai", "bombay"), 
          ("kozhikode", "calicut"), ("mysuru", "mysore"), ("mangaluru", "mangalore"), ("vadodara", "baroda"), ("puducherry", "pondicherry"), ("thrissur", "trichur"), ("prayagraj", "allahabad"))
 
 
+PERIOD = re.compile(r"\W*(start(ing)?|end(ing)?|from|to|until|joining|leaving|relieving)( date)?\W*(\((actual|expected|month|year)[^)]*\))?\W*$", re.I)
+OF_JOB = re.compile(r"\W*((job|role|position|current|last|previous) )*(title|designation|company|employer|organi[sz]ation)( name)?\W*$", re.I)
+OF_SCHOOL = re.compile(r"\W*((name of|the|your|highest) )*(school|university|college|institut\w*|degree|qualification|speciali[sz]ation|field of study|major)\b[\w /()&]{0,40}\W*$", re.I)
+
+
 class Form:
     def __init__(self, page, answer, upload: str | None = None, home: tuple[str, ...] = (), jobs: dict[str, int] | None = None, password: str = "", skills: list[str] | None = None):
         """``jobs``: how many entries of each kind there are to give ({"work": 2, "education": 1}); their boxes
@@ -132,7 +137,22 @@ class Form:
         own, parts = {norm(h) for h in self.hand.home}, [norm(x) for x in re.split(r"\s*[,()\[\]/|;·>]\s*|\s+[-–—]+\s+", option) if x.strip()]
         return bool(own) and 1 < len(parts) < 6 and not own & set(parts) and bool(LIVES.search(question)) and not OTHER_PLACE.search(question)
 
+    def whose(self, b: dict) -> str:
+        """"Start Date" and "End Date" without a heading: of the job or the school whose boxes stand right before them."""
+        if not PERIOD.match(b["question"]):
+            return ""
+        all_ = [x for x in self.p.boxes() if x["frame"] == b["frame"]]
+        i = next((n for n, x in enumerate(all_) if x["key"] == b["key"]), -1)
+        if i < 0 or not any(PERIOD.match(x["question"]) and norm(x["question"]) != norm(b["question"]) for x in all_[max(0, i - 2):i + 3]):
+            return ""  # alone, it may be the day to start here
+        for x in reversed(all_[max(0, i - 6):i]):
+            for name, words in (("Education", OF_SCHOOL), ("Work Experience", OF_JOB)):
+                if words.match(x["question"]):
+                    return f"{name} {1 + sum(norm(y['question']) == norm(x['question']) for y in all_[:all_.index(x)])}"
+        return ""
+
     def one(self, b: dict, section: str = "") -> dict:
+        section = section or self.whose(b)
         b["section"] = section
         row = {"question": b["question"], "section": section, "kind": b["kind"], "type": kind_of(b), "required": b["must"], "held": b["held"], "options": [o["text"] for o in b.get("options") or []], "answer": None, "filled": False, "why": "", "key": b["key"], "page": 0}
         self.rows.append(row)

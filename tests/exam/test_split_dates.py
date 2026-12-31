@@ -45,3 +45,31 @@ def test_a_list_that_finds_nothing_is_still_a_list(page, words):
     f = Form(page, lambda *a: "Asha Town")
     assert not f.page()[0]["filled"]
     f.close()
+
+
+def test_dates_without_a_heading_belong_to_the_boxes_before_them(page):
+    """PalTech: no heading above the job and the school; both start dates got the day to join."""
+    from src.atsapply.forms.fill import Form
+    box = lambda q, i, t="text": f"<p><label for={i}>{q} *</label><input id={i} type={t} required></p>"
+    page.set_content("<!doctype html><form>" + "".join(box(*x) for x in (("Name", "n"), ("Job Title", "a"), ("Company Name", "b"), ("Start Date", "s1", "date"), ("End Date", "e1", "date"),
+                                                                       ("Qualification", "q"), ("Specialization", "z"), ("Institution/University", "u"), ("Start date", "s2", "date"), ("End date", "e2", "date"), ("City", "c"), ("Start date with us", "s3", "date"))) + "</form>")
+    seen, days = {}, iter(("2025-06-01", "2026-06-01", "2021-08-01", "2025-04-30", "2027-01-15"))
+    def answer(q, kind, options, b):
+        if b["input"] != "date":
+            return "x"
+        seen[b["key"]] = (q, b["section"])
+        return next(days)
+    f = Form(page, answer)
+    f.page()
+    assert list(seen.values()) == [("Start Date", "Work Experience 1"), ("End Date", "Work Experience 1"), ("Start date", "Education 1"), ("End date", "Education 1"), ("Start date with us", "")]
+    f.close()
+
+
+def test_a_start_date_alone_is_the_day_to_begin(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><form><p><label>Current company <input></label></p><p><label>Start date <input type=date></label></p><p><label>City <input></label></p></form>")
+    seen = []
+    f = Form(page, lambda q, k, o, b: seen.append((q, b["section"])) or ("2027-01-15" if "date" in q else "x"))
+    f.page()
+    assert ("Start date", "") in seen
+    f.close()
