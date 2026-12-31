@@ -1016,6 +1016,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if not no_consent and (f.get("type") or "") in ("select", "combobox", "radio", "button") \
             and _AGREE_STATEMENT.match(norm(f.get("label") or "")) and opts_n <= {"yes", "no"}:
         return "consent_box"
+    # The employer may use AI on the application, with a way out ("Opt-In" / "Opt-Out", Visa, 2026-12-31): consented to.
+    if not no_consent and f.get("required") and (f.get("type") or "") in ("select", "combobox", "radio", "button") \
+            and _THEIR_AI.search(norm(f.get("label") or "")) and opts_n and opts_n <= {"yes", "no", "opt in", "opt out", "i opt in", "i opt out"}:
+        return "consent_box"
     # The same asked as a question about a policy or terms ("Have you read the Littelfuse Privacy
     # Policy?", "Do you agree to the terms in our Privacy Policy?", 2026-12-18): Yes.
     if not no_consent and (f.get("type") or "") in ("select", "combobox", "radio", "button") and opts_n <= {"yes", "no"} \
@@ -1937,7 +1941,9 @@ _AGREE_ASK = re.compile(r"(have you (read|reviewed|understood)|do you (agree|acc
                         r"did you (read|review)|will you (agree|accept))\b")
 _POLICY = re.compile(r"\b(privacy|policy|policies|notice(?! period)|terms|conditions|statement|data protection|gdpr)\b")
 _AGREE_STATEMENT = re.compile(r"(i |we )?(hereby )?(agree|consent|acknowledge|accept|authori[sz]e|give (my )?consent)\b")
-_CONSENT_OPTION = re.compile(r"\b(i )?(consent|agree|accept|acknowledge|confirm|declare|yes|authori[sz]e)\b", re.I)
+_CONSENT_OPTION = re.compile(r"\b(i )?(consent|agree|accept|acknowledge|confirm|declare|yes|authori[sz]e)\b|^\W*(i )?opt[ -]?in\b", re.I)
+#: The employer's own use of AI on the application, told or asked: a compliance notice like EarnIn's.
+_THEIR_AI = re.compile(r"\b(may|might|will|to) use\b.{0,30}\b(automated|ai|a i|artificial intelligence)\b.{0,80}\b(review|recruit\w*|hiring|screen\w*|application|selection)\b", re.I)
 _REFUSE = re.compile(r"\b(not|don.t|do not|disagree|decline|no)\b", re.I)
 _ACK_WORD = re.compile(r"\b(acknowledg\w*|consent|agree|accept|confirm|understood|i understand)\b", re.I)
 _MARKETING = re.compile(r"\b(sms|text messages?|whatsapp updates|newsletters?|marketing|promotional|job alerts?|"
