@@ -430,7 +430,7 @@ class Hand:
             return {}
         out: dict[str, str | None] = {i["text"]: None for i in rows if i["shape"] != shape}
         for name in [i["text"] for i in rows if i["shape"] == shape][:20]:
-            if not self.into(b, name, was):
+            if not self.into(b, name, was) and (self.shows(self.facts(self.again(b)) or {"value": "", "shown": []}, name, {}) or not self.into(b, name, was)):  # a slow one is opened once more
                 self.shut(self.again(b))
                 now = self.facts(self.again(b)) or {}
                 if self.shows({"value": now.get("value", ""), "shown": now.get("kept", [])}, name, {}):
