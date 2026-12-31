@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
 
@@ -303,10 +303,20 @@ class Certification(BaseModel):
 
 class CertificationLine(BaseModel):
     """One line of the Certifications section (#375): ``issuer`` renders bold,
-    then ``text`` ("IIT Madras (NPTEL):" + " DSA using Python, ... (Mar 2026)")."""
+    then ``text`` ("IIT Madras (NPTEL):" + " DSA using Python, ... (Mar 2026)").
+    ``link``: the page that proves it, shown as "View" at the end of the line."""
 
     issuer: str
     text: str
+    link: str = ""
+
+    @field_validator("link")
+    @classmethod
+    def _a_web_page(cls, v: str) -> str:
+        v = v.strip()
+        if v and not v.startswith("https://"):
+            raise ValueError("a certification link must start with https://")
+        return v
 
 
 class SummarySlot(BaseModel):

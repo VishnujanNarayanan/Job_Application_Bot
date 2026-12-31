@@ -90,6 +90,8 @@ _LINK_TEXT_CODE = str(
 _LINK_TEXT_WORK = str(
     getattr(settings.endpoint.render, "link_text_work", "View\u00a0the\u00a0Work\u00a0\u2192")
 )
+#: A certification line's link, at its end: the page that proves the certificate.
+_LINK_TEXT_CERT = str(getattr(settings.endpoint.render, "link_text_cert", "View"))
 #: Bold each JD keyword at its first appearance in the rendered bullets. The
 #: method once bolded only section headings; this is the deliberate exception,
 #: and it is safe structurally because a heading is found by being bold AND
@@ -675,10 +677,10 @@ def _index_profile(profile_json_path: Path) -> dict[str, str]:
     return bullet_text
 
 
-def _index_certifications(profile_json_path: Path) -> list[tuple[str, str]]:
-    """(issuer, text) per Certifications line (#375), in order."""
+def _index_certifications(profile_json_path: Path) -> list[tuple[str, str, str]]:
+    """(issuer, text, link or "") per Certifications line (#375), in order."""
     data = json.loads(Path(profile_json_path).read_text())
-    return [(c["issuer"], c["text"]) for c in data.get("certification_lines") or []]
+    return [(c["issuer"], c["text"], c.get("link") or "") for c in data.get("certification_lines") or []]
 
 
 def _is_salaried(entry) -> bool:
@@ -711,7 +713,7 @@ def _plain_paragraph(bullet_proto, text: str, after: int):
     return p
 
 
-def _lead_sections(protos: dict, summary: list[str], certs: list[tuple[str, str]]) -> list:
+def _lead_sections(doc, protos: dict, summary: list[str], certs: list[tuple[str, str, str]]) -> list:
     """Professional Summary and Certifications (#375/#376), before the entries."""
     out: list = []
 
@@ -736,10 +738,14 @@ def _lead_sections(protos: dict, summary: list[str], certs: list[tuple[str, str]
         spacer()
     if certs:
         out.append(heading(_CERTS_HEADING))
-        for issuer, text in certs:
+        for issuer, text, url in certs:
             bp = copy.deepcopy(protos["entry_bullet"])
             line = f"{issuer} {text.strip()}"
             _set_text_with_bold(bp, line, [(0, len(issuer))])
+            if url:
+                proto = _direct_runs(bp)[-1]  # the plain text after the bold issuer
+                bp.append(_text_run(proto, "\u00a0\u00a0"))
+                bp.append(_link_element(doc, proto, _LINK_TEXT_CERT, url))
             _set_keep(bp, keep_next=False)
             out.append(bp)
         spacer()
@@ -808,7 +814,7 @@ def assemble_docx(
             (_PROJECTS_HEADING, [e for e in entries_all if not _is_salaried(e)]),
         )
         new_elems.extend(_lead_sections(
-            protos, list(getattr(selection, "summary", []) or []),
+            doc, protos, list(getattr(selection, "summary", []) or []),
             _index_certifications(profile_json_path),
         ))
     for heading, entries in sections:
