@@ -122,3 +122,15 @@ def test_a_city_code_is_the_postal_code():
         assert not wrong_form(label, "postal_code", "fact:postal_code", "560001")
     assert _key_for({"label": "City", "type": "text"}, {}) != "postal_code"
     assert wrong_form("ZIP / City", "postal_code", "fact:postal_code", "560001") == "asks for several things at once"
+
+
+def test_a_phone_code_written_with_a_space():
+    """Taleo (Dassault): "+ 91" stands between "+ 90" and "+ 911"."""
+    from src.autofill.facts import Facts
+    from src.autofill.matcher import _key_for, match_form
+    codes = ["Not Specified", "+ 1", "+ 1 340", "+ 90", "+ 911", "+ 91", "+ 92"]
+    facts = Facts(values={"phone_country_code": "+91", "country": "India", "phone": "+91-90000-00000"})
+    got = match_form([{"ref": "u0", "label": "Phone country code", "type": "select", "options": codes, "required": True}], facts)
+    assert (got[0]["action"], got[0]["value"]) == ("fill", "+ 91")
+    for label in ("Cellular Number.", "Cell Number"):
+        assert _key_for({"label": label, "type": "text"}, {}) == "phone"

@@ -2814,6 +2814,10 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
         wanted = list(ans.choose) + [t for t in text if t not in ans.choose]
         if key == "phone_country_code":
             wanted = [facts.values.get("phone_country_code"), facts.values.get("country")]
+            digits = re.sub(r"\D", "", str(wanted[0] or ""))
+            # Taleo writes "+ 91", between "+ 90" and "+ 92" (Dassault, 2026-12-31).
+            if digits and (bare := next((o for o in options if re.fullmatch(r"\W*\d[\d\W]*", o) and re.sub(r"\D", "", o) == digits), None)):
+                wanted.insert(0, bare)
         if ftype in ("checkbox_group", "multiselect") and (isinstance(ans.text, list) or ans.choose):
             picks: list[str] = []
             for w in wanted:

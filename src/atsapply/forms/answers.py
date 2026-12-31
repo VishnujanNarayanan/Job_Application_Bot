@@ -30,6 +30,18 @@ class Answers:
         return {"ref": ref, "label": question, "type": kind, "options": options[:2000], "required": box["must"],
                 "group": box.get("section") or "", "id": box.get("ident") or ""}
 
+    def rules(self, fields: list[dict]) -> list[dict]:
+        """What the rules and saved answers say. They say something on every question, so silence is a request that failed: it is made again."""
+        for step in (3.0, 10.0, 0):
+            try:
+                if found := self.match(fields):
+                    return found
+            except Exception:  # noqa: BLE001 - not reached, or half a reply
+                pass
+            if step:
+                self.pause(step)
+        return []
+
     def by_ai(self, asks: list[dict]) -> None:
         """Those it cannot reach the AI for are asked again, after a while."""
         todo, step = asks, 15.0
@@ -46,7 +58,14 @@ class Answers:
 
     def fetch(self, asks: list[tuple[str, str, list[str], dict]]) -> None:
         """All these questions in one request; what is left goes to the AI together."""
-        got = {d.get("ref"): d for d in self.match([self.field(f"u{i}", *a) for i, a in enumerate(asks)])}
+        found = self.rules([self.field(f"u{i}", *a) for i, a in enumerate(asks)])
+        if not found:  # the rules were not reached: the AI must not stand in for all of them
+            for question, kind, options, box in asks:
+                self.sheet[(question, kind, tuple(options), box.get("section") or "")] = (None, "the rules did not answer")
+                if box["must"]:
+                    self.left.append({"question": question, "type": kind, "options": options, "why": "the rules did not answer"})
+            return
+        got = {d.get("ref"): d for d in found}
         open_ = []
         for i, (question, kind, options, box) in enumerate(asks):
             d, key = got.get(f"u{i}") or {}, (question, kind, tuple(options), box.get("section") or "")
@@ -74,5 +93,5 @@ class Answers:
 
     def saved(self, question: str, box: dict) -> Any:
         """The saved answer alone, without AI: a long list is searched for it first."""
-        d = (self.match([self.field("u0", question, "combobox", [], box)]) or [{}])[0]
+        d = (self.rules([self.field("u0", question, "combobox", [], box)]) or [{}])[0]
         return d.get("value") if d.get("action") in ("fill", "review") else None

@@ -170,3 +170,13 @@ def test_the_links_stand_in_the_form_itself(page, links, why):
         <script>window.seen = new Set();</script>""", {"I agree": True})
     assert page.is_checked("#t") == links and rows[-1]["why"] == why
     f.close()
+
+
+def test_a_paper_whose_name_is_broken_over_two_lines(page):
+    """Natus (Dayforce): the link ran on to the next line, and the middle of it all lay on the text between."""
+    from src.atsapply.forms.page import Page
+    page.set_content("""<!doctype html><title>t</title><p style="width:420px;font:16px/24px Arial"><span style="display:inline-block;width:320px">This is subject to</span> <a href="#" onclick="window.hit=1">Our Global Privacy Statement</a> and to the terms of use, which you find there as well.</p>""")
+    p = Page(page)
+    b = next(b for b in p.gather("buttons") if b["text"].startswith("Our"))
+    assert page.evaluate("document.querySelector('a').getClientRects().length") == 2
+    assert p.click(b["frame"], b["id"]) and page.evaluate("window.hit") == 1

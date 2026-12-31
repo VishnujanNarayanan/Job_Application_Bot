@@ -112,3 +112,24 @@ def test_a_bare_yes_from_a_fact_is_written_out(monkeypatch):
     ask = {"question": "Have you worked with Microsoft Azure? Which Azure services have you used?", "type": "textarea"}
     apply.ai_answer([ask], {"job_id": "x", "company": "Acme"}, "http://x", structlog.get_logger("t"))
     assert ask["ai_answer"].startswith("Yes. I have used")
+
+
+def test_silent_rules_are_asked_again_and_the_ai_never_stands_in_for_them():
+    """Dassault: the rules' server refused the page, and the AI was asked for the name, the phone code and the PAN."""
+    asked, tries = [], []
+
+    def match(fields):
+        tries.append(1)
+        return [{"ref": "u0", "action": "fill", "value": "Asha"}] if len(tries) == good else []
+    for good, value, how in ((2, "Asha", "saved"), (99, None, "the rules did not answer")):
+        tries.clear()
+        a = Answers(match, asked.extend, pause=lambda s: None)
+        assert a("First Name", "text", [], BOX) == value and a.how["First Name"] == how
+        assert [q["question"] for q in a.left] == ([] if value else ["First Name"])
+    assert not asked
+
+
+def test_a_long_heading_does_not_get_the_page_refused():
+    from src.endpoint.autofill import MatchRequest
+    r = MatchRequest(url="https://x.test", fields=[{"ref": "u0", "label": "First Name", "group": "The privacy text. " * 40, "id": "a" * 900}])
+    assert len(r.fields[0].group) == 200 and len(r.fields[0].id) == 300 and r.fields[0].label == "First Name"
