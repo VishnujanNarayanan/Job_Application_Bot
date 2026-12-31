@@ -57,7 +57,7 @@ def test_workday(zoo) -> None:
     v = lambda sel: zoo.value(page, sel)  # noqa: E731
     pills = page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('[data-automation-id="multiselectInputContainer"]')]
         .map(b => [b.querySelector('input').id, [...b.querySelectorAll('[data-automation-id="selectedItem"]')].map(x => x.textContent).join(', ')]))""")
-    assert pills["src"] == "LinkedIn"                           # how did you hear, from ?source=
+    assert pills["src"] == "Company Website"                    # how did you hear: the company's own site, whatever ?source= says
     assert pills["pc"] == "India (+91)"                         # pre-selected phone code left alone
     assert pills["sc"] == "Example Institute of Technology"     # school search box
     assert pills["fs"] == "Computer Science"                    # field of study, the plain name

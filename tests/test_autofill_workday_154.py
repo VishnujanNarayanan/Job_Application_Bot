@@ -111,7 +111,7 @@ def test_source_in_the_url_names_the_board(facts) -> None:
     job = autofill._with_source({}, "https://x.wd3.myworkdayjobs.com/job/apply?source=LinkedIn")
     assert job == {"site": "linkedin"}
     d = match_form([{"ref": "f", "label": "How Did You Hear About Us?", "type": "prompt"}], facts, job)[0]
-    assert d["value"] == "LinkedIn" and "Company website" in d["alts"]
+    assert d["value"] == "Company website" and "LinkedIn" in d["alts"]  # the operator's rule of 2026-12-28; the board is the way out
     assert autofill._with_source({"site": "naukri"}, "https://x/?source=LinkedIn") == {"site": "naukri"}
 
 
