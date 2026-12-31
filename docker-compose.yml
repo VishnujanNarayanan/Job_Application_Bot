@@ -39,8 +39,8 @@ x-app: &app
     # Canonical JSON profile: pipeline (reparse) writes it, endpoint reads it —
     # shared + writable. Must exist as a file before `up` (see step 3 above).
     - ./master_profile.json:/app/master_profile.json
-    # Resume template(s), read-only.
-    - ./resumes/templates:/app/resumes/templates:ro
+    # Resume template(s): tools/personalize_template.py writes yours here.
+    - ./resumes/templates:/app/resumes/templates
     # Runtime state (run.lock, logs, and the Layer 9 CSV index + reports).
     - ./data:/app/data
     # HuggingFace cache so the MiniLM embedding model downloads once, not per run.

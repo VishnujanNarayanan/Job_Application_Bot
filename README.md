@@ -220,7 +220,7 @@ touch master_profile.json
 docker compose build
 docker compose run --rm pipeline alembic upgrade head
 docker compose run --rm pipeline python -m src.cli.reparse
-docker compose run --rm -v ./resumes/templates:/app/resumes/templates pipeline python tools/personalize_template.py
+docker compose run --rm pipeline python tools/personalize_template.py
 docker compose up -d endpoint               # the dashboard
 docker compose run --rm pipeline            # one run
 ```
