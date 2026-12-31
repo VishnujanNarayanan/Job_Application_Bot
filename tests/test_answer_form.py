@@ -1,0 +1,57 @@
+"""A box without choices: an answer in another form than asked, or a saved word met in a question about something else, is taken back (#443)."""
+import pytest
+
+from src.autofill.facts import Facts
+from src.autofill.kinds import misfit
+from src.autofill.matcher import match_form
+
+
+@pytest.mark.parametrize("q, source, said", [
+    ("Please say when you could begin. month", "fact:notice_period", "15 days"),
+    ("Do you have experience with SQL? Describe it.", "fact:skill_experience", "Yes"),
+    ("Have you managed teams before? If yes, what was the team size?", "fact:skill_experience", "Yes"),
+    ("Which best describes your right to work?", "fact:work_authorization", "Yes"),
+    ("What is your current country, city, and timezone?", "fact:country", "India"),
+    ("The institution where you completed your highest education is located in which State?", "fact:university", "Some University"),
+    ("What tools or approaches have you used for state management (like Redux)?", "fact:state", "Punjab"),
+    ("What about this role, and Acme as a company, aligns with what you are looking for next?", "fact:current_company", "Other Co"),
+    ("Which AI software do you use in your day-to-day work? Please share name of software.", "fact:full_name", "A Person"),
+    ("Enter the Roll number of your Highest Education Qualification", "fact:degree", "B.Tech"),
+    ("What is your salary expectation? Please say in which currency.", "fact:salary_currency", "INR"),
+    ("Are you employed on a part-time or after hours basis in the securities industry?", "answers:currently_employed", "Yes"),
+    ("I confirm that I am 18+ years of age", "fact:age", "24"),
+    ("Do you have your 12th class pass certificate?", "answers:twelfth", "80%"),
+])
+def test_an_answer_of_another_form_is_taken_back(q, source, said):
+    assert misfit(q, source.split(":")[1], source, said, [])
+
+
+@pytest.mark.parametrize("q, source, said", [
+    ("Please say when you could begin. month", "fact:start_date", "01"),
+    ("What is your expected pay per month", "fact:expected_ctc", "50000"),
+    ("Do you have experience with SQL?", "fact:skill_experience", "Yes"),
+    ("Do you have experience with SQL? Describe it.", "learned:l1", "Yes. I built reports with SQL for two years at work"),
+    ("Do you have relatives here? If yes, please provide their names.", "answers:relatives", "No"),
+    ("In what city and state is your primary residence? (e.g. San Jose, CA)", "fact:location", "Ludhiana, Punjab, India"),
+    ("This role needs someone to be located in Pune, India. Please confirm your location below.", "fact:location", "Ludhiana, Punjab, India"),
+    ("If your school is not listed above, please enter your school name here.", "fact:university", "Some University"),
+    ("What is the name of the company you are working for at the moment?", "fact:current_company", "Other Co"),
+    ("Please provide the name of your current employer, followed by past employers:", "fact:current_company", "Other Co"),
+    ("Do you consider yourself a part of the LGBTQ+ community?", "answers:lgbtq", "I don't wish to answer"),
+    ("City, state, zip code or remote", "fact:postal_code", "141001"),
+])
+def test_a_fitting_answer_stays(q, source, said):
+    assert not misfit(q, source.split(":")[1], source, said, [])
+
+
+def test_with_choices_the_list_says_what_fits():
+    assert not misfit("Do you have experience with SQL? Describe it.", "skill_experience", "fact:skill_experience", "Yes", ["Yes", "No"])
+
+
+@pytest.mark.parametrize("q", ["Please indicate your earliest availability to begin employment. ", "What is your notice period? "])
+def test_the_start_date_in_three_boxes(q):
+    from datetime import date
+
+    fields = [{"ref": p, "label": q + p, "type": "text", "options": [], "required": True} for p in ("day", "month", "year")]
+    got = match_form(fields, Facts(values={"notice_days": 15, "notice_period": "15 days"}), {"company": "Acme"}, today=date(2027, 1, 4))
+    assert all(str(d.get("value") or "0").isdigit() for d in got)

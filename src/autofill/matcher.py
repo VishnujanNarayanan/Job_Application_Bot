@@ -1433,6 +1433,19 @@ def _yes_no_into_box(entry: dict[str, Any], question: str, options: Any) -> bool
     return norm(str(entry.get("answer") or "")) in _YES_NO and bool(_WH_ASK.search(norm(question)))
 
 
+_ASIDE = re.compile(r"^\W*(if|in case|when) (you|it|not|your|yes|no)\b", re.I)
+
+
+def _without_asides(question: str) -> str:
+    """The question less what it adds for some: "What is your notice period? If you are serving notice, please mention your
+    last working day." asks for the notice period (2026-12-31). A question that begins with its "if" is kept whole."""
+    said = re.split(r"(?<=[?])\s+", question.strip(), maxsplit=1)
+    if len(said) < 2 or _ASIDE.match(said[0]):
+        return question
+    rest = [x for x in re.split(r"(?<=[.?!;])\s+", said[1]) if not _ASIDE.match(x)]
+    return " ".join([said[0], *rest])
+
+
 def _pick_of_another_list(entry: dict[str, Any], question: str, options: Any) -> bool:
     """What was picked from one form's list was the nearest among those choices. It holds for the same choices. On
     another list it holds when it is there word for word and is no figure: "30 Days" was the nearest to 15 days where
@@ -1548,7 +1561,11 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             nq = norm(q_cmp)
             if any(_has_phrase(nq, n) for n in entry.get("not") or []):
                 continue
-            hit = [a for a in entry["asks"] if _has_phrase(nq, _mask_phrase(a, names) if names else a)]
+            first = _without_asides(question)  # before the names are masked: that takes the question mark away
+            asked_first = norm(mask_company(first, names) if names else first)
+            hit = [a for a in entry["asks"] if _has_phrase(asked_first, _mask_phrase(a, names) if names else a)]
+            if not hit and asked_first != nq and any(_has_phrase(nq, a) for a in entry["asks"]):
+                continue  # only the side note names it
             if hit and not (pay_side(question) and pay_side(hit[0]) and pay_side(question) != pay_side(hit[0])):
                 score = SAME + max(len(h) for h in hit) / 1000
                 if score >= best[1]:
@@ -1599,7 +1616,7 @@ _DATE_PART = re.compile(r"dateSection(Month|Day|Year)", re.I)
 
 #: The same said by the label's last word: "Start Date in Most Recent/Current Role month", "When are you
 #: available to start? day". Not "Graduation year", nor "When is your last working day?".
-_DATE_PART_SAID = re.compile(r"^(?!how )(?=.*\b(when|dates?)\b)(\w+ ){2,}"
+_DATE_PART_SAID = re.compile(r"^(?!how )(?=.*\b(when|dates?|availab\w*|notice period)\b)(\w+ ){2,}"
                              r"(?<!\bworking )(?<!\bwork )(?<!\blast )(?<!\bfirst )(?<!\bnext )(?<!\bwhich )(?<!\bwhat )(?<!\bper )(?<!\beach )(?<!\ba )"
                              r"(month|day|year)$")
 
@@ -3329,7 +3346,13 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
     fields = [{**f, "_after_pay_basis": True} if asks_wanted or any(_wanted_pay_basis(question_text(g)) for g in fields[max(0, i - 2):i]) \
               or any(_wanted_pay_basis(q) for q in f.get("before") or []) else f
               for i, f in enumerate(fields)]
-    matched = [(f, _key_for(f, extra)) for f in fields]
+    def asked_key(f: dict[str, Any]) -> str | None:
+        """By the question itself first; what it only adds for some ("If you are serving notice, your last day?") comes after."""
+        label = str(f.get("label") or "")
+        first = _without_asides(label)
+        return first != label and _key_for({**f, "label": first}, extra) or _key_for(f, extra)
+
+    matched = [(f, asked_key(f)) for f in fields]
     matched = [(f, _asked_for(f, k, names)) for f, k in matched]
     # A visa's or work permit's country is not where the operator lives ("Country - Visa", HCLTech
     # 2026-12-16): the operator holds none, so it stays empty. Nor is a professional licence's
