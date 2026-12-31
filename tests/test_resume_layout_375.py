@@ -282,6 +282,33 @@ def test_sections_render_in_order_with_freelance_under_projects(tmp_path, monkey
     assert runs[0] == ("IBM:", True) and not any(b for _, b in runs[1:])
 
 
+def test_a_certification_line_ends_with_its_link(tmp_path, monkeypatch):
+    from src.endpoint import assembler as A
+
+    monkeypatch.setattr(A, "SECTIONS_LAYOUT", True)
+    prof = _profile(tmp_path)
+    data = json.loads(prof.read_text())
+    url = "https://example.org/verify/ABC?a=1&b=2"
+    data["certification_lines"].append({"issuer": "NPTEL:", "text": "Course (Mar 2026)", "link": url})
+    prof.write_text(json.dumps(data))
+    out = tmp_path / "out.docx"
+    A.assemble_docx(_selection([]), prof, _restyled(tmp_path), out)
+    d = Document(str(out))
+    linked = next(p for p in d.paragraphs if p.text.startswith("NPTEL:"))
+    assert linked.text == "NPTEL: Course (Mar 2026)\u00a0\u00a0View"
+    (link,) = linked.hyperlinks
+    assert (link.text, link.url) == ("View", url)
+    assert not any(r.bold for r in link.runs)
+    plain = next(p for p in d.paragraphs if p.text.startswith("IBM:"))
+    assert plain.text == "IBM: Generative AI (Jan 2026)" and not plain.hyperlinks
+
+
+def test_a_certification_link_is_a_web_page():
+    assert CertificationLine(issuer="A:", text="b").link == ""
+    with pytest.raises(ValueError):
+        CertificationLine(issuer="A:", text="b", link="nptel.ac.in/verify/x")
+
+
 def test_a_selection_without_a_summary_renders_no_summary_section(tmp_path, monkeypatch):
     from src.endpoint import assembler as A
 

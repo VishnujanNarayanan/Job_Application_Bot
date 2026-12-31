@@ -226,6 +226,19 @@ def drop_rows(ids: set[str], path: Path = LEARNED_PATH) -> int:
     return len(rows) - len(kept)
 
 
+def _another_box(row: dict[str, Any], options: list[str], f: dict[str, Any]) -> bool:
+    """A new answer that must not be written over this one. A pick is the nearest among one form's choices, so it holds
+    for those choices: "<30 Days", picked by the AI from a list, was written over the operator's "15 days" and then
+    typed into every form after it (2026-12-31). And what the AI said never replaces what the operator said."""
+    a, b = ({norm(str(o)) for o in x or []} - {"", "select one", "select", "please select"} for x in (row.get("options"), options))
+    if f.get("by") == "llm" and not row.get("by") and row.get("answer") is not None:
+        return True
+    if a == b or not b:
+        return False
+    # The operator's own word on the same question corrects it, unless it is a figure: the nearest one that list had.
+    return f.get("by") == "llm" or norm(str(f.get("question") or "")) != norm(str(row.get("ask") or "")) or bool(re.search(r"\d", str(f.get("value") or "")))
+
+
 def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any] | None = None,
                       path: Path = LEARNED_PATH, answers_path: Path = ANSWERS_PATH,
                       today: date | None = None) -> dict[str, int]:
@@ -296,6 +309,10 @@ def record_submission(fields: list[dict[str, Any]], url: str, job: dict[str, Any
                            for r in rows if not r.get("replaces") and r.get("company") == scope),
                           default=(0.0, None), key=lambda t: t[0])
                 row = row[1] if row[0] >= SAME else None
+            if row is not None and _another_box(row, options, f):
+                row = next((r for r in rows if r.get("company") == scope and norm(r.get("ask") or "") == norm(question)
+                            and not _another_box(r, options, f)), None)
+                replaces = None
             if row is not None:
                 _correct(row, value, day, f.get("by"))
                 counts["corrected"] += 1

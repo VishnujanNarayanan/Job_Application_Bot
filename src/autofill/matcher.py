@@ -1444,6 +1444,44 @@ def _yes_no_into_box(entry: dict[str, Any], question: str, options: Any) -> bool
     return norm(str(entry.get("answer") or "")) in _YES_NO and bool(_WH_ASK.search(norm(question)))
 
 
+_ASIDE = re.compile(r"^\W*(if|in case|when) (you|it|not|your|yes|no)\b", re.I)
+
+
+def _without_asides(question: str) -> str:
+    """The question less what it adds for some: "What is your notice period? If you are serving notice, please mention your
+    last working day." asks for the notice period (2026-12-31). A question that begins with its "if" is kept whole."""
+    said = re.split(r"(?<=[?])\s+", question.strip(), maxsplit=1)
+    if len(said) < 2 or _ASIDE.match(said[0]):
+        return question
+    rest = [x for x in re.split(r"(?<=[.?!;])\s+", said[1]) if not _ASIDE.match(x)]
+    return " ".join([said[0], *rest])
+
+
+def _pick_of_another_list(entry: dict[str, Any], question: str, options: Any) -> bool:
+    """What was picked from one form's list was the nearest among those choices. It holds for the same choices. On
+    another list it holds when it is there word for word and is no figure: "30 Days" was the nearest to 15 days where
+    15 was not offered. In a box to type it holds for the very same question, and again only when it is no figure
+    ("Can join by": 30 Days, 2026-12-31). Otherwise the box is answered from the facts, or by the AI from its own choices."""
+    had, said = _option_set(entry.get("options")), norm(str(entry.get("answer") or ""))
+    if not entry.get("asked") or isinstance(entry.get("answer"), list) or not had or said in _YES_NO or said.split()[:1] in (["yes"], ["no"]) or said not in had:
+        return False
+    figure, here = bool(re.search(r"\d", said)), _option_set(options)
+    if here:
+        return not here <= had | {""} and not had <= here | {""} and (figure or said not in here) or said not in here
+    return figure or norm(question) not in {norm(a) for a in entry["asks"]}
+
+
+#: Where the applicant lives: typed as it is, never as a form's list once put it ("Country": Outside-USA).
+_PLACE_KEYS = frozenset({"country", "state", "city", "location"})
+
+
+def _only_repeats(entry: dict[str, Any], question: str, options: Any) -> bool:
+    """A choice of some form's list that says no more than the box's own name: "Experience" (beside "Fresher")
+    was typed into a box called "Experience" (2026-12-31). Of "Gross or net?" one word is an answer."""
+    said, asked = norm(str(entry.get("answer") or "")).split(), norm(question).split()
+    return not options and bool(entry.get("options")) and bool(said) and "or" not in asked and " ".join(said) not in _YES_NO and set(said) <= set(asked)
+
+
 def _bare_job_label(question: str, ask: str, options: Any) -> bool:
     """A box to type in with only a label for a job takes an answer saved for that label, not for a question
     that has the word: "Position" got the Yes of "open for a contractual position?"."""
@@ -1480,7 +1518,7 @@ def _operator_answer(question: str, options: Any, facts: Facts,
     pay_q = bool(pay_side(question) or _PAY.search(norm(question)))
     typed = None if options else _key_for({"label": question, "type": "text"}, {})
     days_known = facts.values.get("notice_days") is not None and typed == "notice_period"
-    detail_known = typed in _NAME_KEYS and bool(facts.values.get(typed))
+    detail_known = (typed in _NAME_KEYS or typed in _PLACE_KEYS and len(norm(question).split()) <= 3) and bool(facts.values.get(typed))
     names_earlier = not options and _EARLIER_NAME.fullmatch(norm(question))
     for entry in facts.answers:
         if entry.get("answer") is None or entry.get("key") in field_keys():
@@ -1504,7 +1542,7 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             continue  # "Which programming languages have you used?": "English" was the answer
         if own_only and entry.get("by") and not (named and any(countries_in(a) == named for a in entry["asks"])):
             continue
-        if _yes_no_into_box(entry, question, options):
+        if _yes_no_into_box(entry, question, options) or _only_repeats(entry, question, options) or _pick_of_another_list(entry, question, options):
             continue
         # Nor the reverse: the number saved for "Your Mobile Number?" never answers the Yes / No "Is your
         # Aadhaar linked with your mobile number?" (Concentrix, 2026-12-24).
@@ -1534,7 +1572,11 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             nq = norm(q_cmp)
             if any(_has_phrase(nq, n) for n in entry.get("not") or []):
                 continue
-            hit = [a for a in entry["asks"] if _has_phrase(nq, _mask_phrase(a, names) if names else a)]
+            first = _without_asides(question)  # before the names are masked: that takes the question mark away
+            asked_first = norm(mask_company(first, names) if names else first)
+            hit = [a for a in entry["asks"] if _has_phrase(asked_first, _mask_phrase(a, names) if names else a)]
+            if not hit and asked_first != nq and any(_has_phrase(nq, a) for a in entry["asks"]):
+                continue  # only the side note names it
             if hit and not (pay_side(question) and pay_side(hit[0]) and pay_side(question) != pay_side(hit[0])):
                 score = SAME + max(len(h) for h in hit) / 1000
                 if score >= best[1]:
@@ -1585,7 +1627,7 @@ _DATE_PART = re.compile(r"dateSection(Month|Day|Year)", re.I)
 
 #: The same said by the label's last word: "Start Date in Most Recent/Current Role month", "When are you
 #: available to start? day". Not "Graduation year", nor "When is your last working day?".
-_DATE_PART_SAID = re.compile(r"^(?!how )(?=.*\b(when|dates?)\b)(\w+ ){2,}"
+_DATE_PART_SAID = re.compile(r"^(?!how )(?=.*\b(when|dates?|availab\w*|notice period)\b)(\w+ ){2,}"
                              r"(?<!\bworking )(?<!\bwork )(?<!\blast )(?<!\bfirst )(?<!\bnext )(?<!\bwhich )(?<!\bwhat )(?<!\bper )(?<!\beach )(?<!\ba )"
                              r"(month|day|year)$")
 
@@ -1695,6 +1737,7 @@ def school_answer(full: str) -> "Answer":
 
 
 _HEARD_DEFAULTS = ["Company website", "Corporate website", "Company careers page", "Corporate careers site", "Careers page", "Career site", "Careers website",
+                   "Company career website", "Company career site", "Career homepage", "Careers homepage", "Career websites",
                    "Company site", "Website", "Job board", "Online", "Internet", "Other"]
 
 
@@ -2351,10 +2394,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             return None, "unknown"
         return f"Not applicable (citizen of {home})", "fill"
     if key == "how_heard":
+        # Always the company's own site, wherever the job was found (operator, 2026-12-28); the board only where no such choice is left.
         site = str(job.get("site") or "").lower()
-        prefs = [name for k, name in _BOARDS.items() if k in site]
-        if v.get("how_heard"):
-            prefs.append(v["how_heard"])
+        board = [name for k, name in _BOARDS.items() if k in site]
+        prefs = [v["how_heard"]] if v.get("how_heard") else [_HEARD_DEFAULTS[0]]
         # The employer's own careers page by name, before the generic "Careers page", which
         # also sits inside other options ("College Careers Page / Event" on MongoDB's form, #290).
         for company in _company_names(str(job.get("company") or "")):
@@ -2368,7 +2411,7 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         # page), before the loose words: a bare "Website" matched Accenture's "Ad on Website".
         loose = ("Website", "Online", "Internet")
         prefs += [h for h in _HEARD_DEFAULTS if h not in prefs and h not in loose and h != "Other"]
-        prefs += [h for h in ("Not Listed", "Other", "Others", *loose, "LinkedIn") if h not in prefs]
+        prefs += [h for h in (*board, "Not Listed", "Other", "Others", *loose, "LinkedIn") if h not in prefs]
         return Answer(prefs[0], prefs), "fill"
     if key == "phone_country_code" and v.get("phone_country_code"):
         code, country = str(v["phone_country_code"]), str(v.get("country") or "")
@@ -3314,7 +3357,13 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
     fields = [{**f, "_after_pay_basis": True} if asks_wanted or any(_wanted_pay_basis(question_text(g)) for g in fields[max(0, i - 2):i]) \
               or any(_wanted_pay_basis(q) for q in f.get("before") or []) else f
               for i, f in enumerate(fields)]
-    matched = [(f, _key_for(f, extra)) for f in fields]
+    def asked_key(f: dict[str, Any]) -> str | None:
+        """By the question itself first; what it only adds for some ("If you are serving notice, your last day?") comes after."""
+        label = str(f.get("label") or "")
+        first = _without_asides(label)
+        return first != label and _key_for({**f, "label": first}, extra) or _key_for(f, extra)
+
+    matched = [(f, asked_key(f)) for f in fields]
     matched = [(f, _asked_for(f, k, names)) for f, k in matched]
     # A visa's or work permit's country is not where the operator lives ("Country - Visa", HCLTech
     # 2026-12-16): the operator holds none, so it stays empty. Nor is a professional licence's

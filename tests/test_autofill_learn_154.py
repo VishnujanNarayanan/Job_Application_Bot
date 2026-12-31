@@ -151,7 +151,12 @@ def test_how_heard(facts) -> None:
     opts = ["LinkedIn", "Company Website", "Referral"]
     assert _one(facts, "How did you hear about this job?", "select", options=opts)["value"] == "Company Website"
     linked = _one(facts, "How did you hear about this job?", "select", options=opts, job={"site": "linkedin"})
-    assert linked["value"] == "LinkedIn"
+    assert linked["value"] == "Company Website"  # wherever it was found (operator, 2026-12-28)
+    only = _one(facts, "How did you hear about this job?", "select", options=["LinkedIn", "Referral", "Campus"], job={"site": "linkedin"})
+    assert only["value"] == "LinkedIn"  # no other true choice there
+    for own in ("Career Homepage", "Company Career Website", "Career Websites"):
+        got = _one(facts, "How did you hear about us?", "select", options=["LinkedIn Job Posting", "Employee", own, "Others"], job={"site": "linkedin"})
+        assert got["value"] == own
 
 
 def test_portfolio_company_question_is_not_the_portfolio_link(facts) -> None:

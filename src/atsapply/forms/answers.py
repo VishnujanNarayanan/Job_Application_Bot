@@ -1,0 +1,72 @@
+"""Where the form filler gets its answers (docs/question_answers.md): the rules and saved answers first, each held
+against its question (src/autofill/kinds.py); what they leave open, or gave an unfitting answer to, the AI answers while
+the form stays open. The filler waits for it. With no safe answer a needed box stays empty, which keeps the form from
+being sent, and its question is in ``left`` for the operator."""
+
+from __future__ import annotations
+
+import time
+from typing import Any, Callable
+
+EMPTY = (None, "", [])
+
+
+class Answers:
+    """``match(fields)`` -> the endpoint's decisions. ``ai(asks)`` puts an ``ai_answer`` on each ask it can answer.
+    ``out()``: how often the AI could not be reached so far. ``wait``: the seconds a form may wait for it in all."""
+
+    def __init__(self, match: Callable[[list[dict]], list[dict]], ai: Callable[[list[dict]], Any], out: Callable[[], int] = lambda: 0,
+                 wait: float = 180, pause: Callable[[float], None] = time.sleep) -> None:
+        self.match, self.ai, self.out, self.wait, self.pause = match, ai, out, wait, pause
+        self.sheet: dict[tuple, tuple[Any, str]] = {}
+        self.how: dict[str, str] = {}
+        self.left: list[dict] = []
+
+    @staticmethod
+    def field(ref: str, question: str, kind: str, options: list[str], box: dict) -> dict:
+        return {"ref": ref, "label": question, "type": kind, "options": options[:2000], "required": box["must"],
+                "group": box.get("section") or "", "id": box.get("ident") or ""}
+
+    def by_ai(self, asks: list[dict]) -> None:
+        """Those it cannot reach the AI for are asked again, after a while."""
+        todo, step = asks, 15.0
+        while todo:
+            before = self.out()
+            self.ai(todo)
+            todo = [a for a in todo if a.get("ai_answer") in EMPTY]
+            if not todo or self.out() == before or self.wait < step:
+                break  # all answered, or it was reached and has no answer
+            self.wait -= step
+            self.pause(step)
+            step *= 2
+        self.left += [a for a in asks if a.get("ai_answer") in EMPTY and a["question"] not in {x["question"] for x in self.left}]
+
+    def fetch(self, asks: list[tuple[str, str, list[str], dict]]) -> None:
+        """All these questions in one request; what is left goes to the AI together."""
+        got = {d.get("ref"): d for d in self.match([self.field(f"u{i}", *a) for i, a in enumerate(asks)])}
+        open_ = []
+        for i, (question, kind, options, box) in enumerate(asks):
+            d, key = got.get(f"u{i}") or {}, (question, kind, tuple(options), box.get("section") or "")
+            if d.get("action") in ("fill", "review") and d.get("value") not in EMPTY:
+                self.sheet[key] = (d["value"], "saved")
+            elif d.get("action") == "skip" or not box["must"]:
+                self.sheet[key] = (None, f"left ({d.get('action')})")
+            else:
+                open_.append((key, {"question": question, "type": kind, "options": options, "all_options": options,
+                                    "section": box.get("section") or "", "why": d.get("reason") or ""}))
+        self.by_ai([a for _, a in open_])
+        for key, a in open_:
+            answer = a.get("ai_answer")
+            self.sheet[key] = (None, "NO ANSWER") if answer in EMPTY else (answer, f"AI ({a['why']})" if a["why"] else "AI")
+
+    def __call__(self, question: str, kind: str, options: list[str], box: dict) -> Any:
+        key = (question, kind, tuple(options), box.get("section") or "")
+        if key not in self.sheet:
+            self.fetch([(question, kind, options, box)])
+        value, self.how[question] = self.sheet[key]
+        return value
+
+    def saved(self, question: str, box: dict) -> Any:
+        """The saved answer alone, without AI: a long list is searched for it first."""
+        d = (self.match([self.field("u0", question, "combobox", [], box)]) or [{}])[0]
+        return d.get("value") if d.get("action") in ("fill", "review") else None

@@ -290,3 +290,26 @@ def test_country_region_is_the_country_and_a_mislabelled_local_last_name() -> No
         assert ask(label) == "Maharashtra", label
     assert ask("Local Given Name(s)", id="name--legalName--lastNameLocal") == "Rao"
     assert ask("Local Given Name(s)", id="name--legalName--firstNameLocal") == ask("Local Given Name(s)") == ask("Local First Name") == "Asha"
+
+
+def test_a_pick_from_a_list_is_not_typed_where_it_says_nothing():
+    """"Experience" (beside "Fresher") was typed into a box called "Experience", "Outside-USA" into "Country" (2026-12-31)."""
+    row = {"asked": True, "by": "llm", "company_name": "Other Co", "key": None}
+    facts = Facts(values={**VALUES, "country": "India"}, answers=[
+        {**row, "source": "learned:l1", "asks": ["Experience"], "answer": "Experience", "options": ["Fresher", "Experience"]},
+        {**row, "source": "learned:l2", "asks": ["Country"], "answer": "Outside-USA", "options": ["USA", "Outside-USA"]},
+        {**row, "source": "learned:l3", "asks": ["Gross or net?"], "answer": "gross", "options": ["gross", "net"]}])
+    ask = lambda q, o=(): match_form([{"ref": "q", "label": q, "type": "select" if o else "text", "options": list(o), "required": True}], facts,  # noqa: E731
+                                     {"company": "Acme", "location": "Pune"}, site="x", auto=True)[0].get("value")
+    assert ask("Experience") != "Experience" and ask("Country") == "India"
+    assert ask("Gross or net?") == "gross"
+    # only for a bare label, and never a Yes: these questions carry the words "yes", "country" and "state" themselves
+    said = [("By selecting Yes, I consent to receive messages at the phone number above.", "Yes"),
+            ("Do you have working rights within the country that this job is based in?", "Yes"),
+            ("Which best describes your experience with state management?", "Some exposure")]
+    held = Facts(values={**VALUES, "country": "India", "state": "Punjab"}, answers=[
+        {**row, "source": f"learned:k{i}", "asks": [q], "answer": v, "options": [v, "Other"]} for i, (q, v) in enumerate(said)])
+    for q, v in said:
+        got = match_form([{"ref": "q", "label": q, "type": "text", "options": [], "required": True}], held, {"company": "Acme", "location": "Pune"}, site="x", auto=True)[0]
+        assert got.get("value") == v, q
+    assert ask("Experience", ["Fresher", "Experience"]) == "Experience" and ask("Country", ["USA", "Outside-USA"]) == "Outside-USA"

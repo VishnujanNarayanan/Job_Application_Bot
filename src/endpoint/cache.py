@@ -85,7 +85,8 @@ def render_version(selection: StoredSelection, header: str | None = None) -> str
         rv += "-kb1"
     if SECTIONS_LAYOUT:
         # Summary / Certifications / Work Experience / Projects (#375).
-        rv += "-l2"
+        # l3: each certification line ends with its link.
+        rv += "-l3"
     if header:
         # The relocation line carries a city and a date (#134): a different line
         # is a different render, so a cached resume never shows a stale one.

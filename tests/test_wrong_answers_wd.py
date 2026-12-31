@@ -232,7 +232,8 @@ def test_the_operators_own_answer_still_wins(tmp_path, q, loc) -> None:
 def test_correcting_the_bots_answer_makes_it_the_operators(tmp_path) -> None:
     _saved(tmp_path, CITIZEN, "Yes", by="llm")
     assert ask(CITIZEN, loc=US, facts=_saved(tmp_path, CITIZEN, "Yes", by=None)) == "Yes"
-    assert ask(CITIZEN, loc=US, facts=_saved(tmp_path, CITIZEN, "Yes", by="llm")) == "No"
+    # what the bot says later never takes the place of what the operator said (2026-12-31)
+    assert ask(CITIZEN, loc=US, facts=_saved(tmp_path, CITIZEN, "Yes", by="llm")) == "Yes"
 
 
 def test_other_saved_bot_answers_are_used_as_before(tmp_path) -> None:

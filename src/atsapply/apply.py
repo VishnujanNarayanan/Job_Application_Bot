@@ -2949,6 +2949,7 @@ def ai_answer(asks: list[dict], job: dict, url: str, log, practice: bool = False
     yet trusted) goes as it stands and is never saved: "No sponsorship needed", unsure because the
     job named no place, would answer for a job abroad. Returns the asks answered."""
     from src.autoapply import drafts, questions, reader
+    from src.autofill.kinds import misfit
     from src.autofill.learn import record_submission
     from src.autofill.matcher import bare_date_box
 
@@ -2972,6 +2973,13 @@ def ai_answer(asks: list[dict], job: dict, url: str, log, practice: bool = False
         read = reader.solve(q, job)
         got = read if read and read.get("answer") is not None else drafts.draft(q, job)  # k None: only from a saved fact (known_facts)
         answer = got.get("answer") if got else None
+        if answer not in (None, "", []) and (why := misfit(question, None, "run:llm", answer, q["options"])):
+            # "Yes" to "Describe it.": held against its question like any other answer, and asked once more.
+            again = None if read and read.get("answer") is not None else drafts.draft({**q, "question": f"{question} (Answer all that is asked, in full.)"}, job)
+            answer = again.get("answer") if again else None
+            if answer in (None, "", []) or misfit(question, None, "run:llm", answer, q["options"]):
+                log.info("atsapply_ai_misfit", job_id=job["job_id"], question=question[:120], why=why)
+                answer = None
         if read and read.get("ask"):
             if answer in (None, "", []):
                 _RUN_FACTS[asked_as(question)] = read["ask"]

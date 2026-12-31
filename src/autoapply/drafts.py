@@ -453,6 +453,10 @@ def _one_of(value: str, options: list[str]) -> str | None:
     return hits[0] if len(hits) == 1 else None
 
 
+#: One entry each time no free AI answered at all (its limit, a fault): waiting may help, unlike a question it cannot answer.
+OUTAGES: list[str] = []
+
+
 def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | None:
     from src.autofill.facts import load_facts
     from src.llm.client import LLMError, complete, only_providers
@@ -470,6 +474,7 @@ def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | Non
                 got = complete(Draft, f"{prompt}\n\nYour last answer, {got.answer[:120]!r}, is not one of the OPTIONS. "
                                "Reply with exactly one of them, or can_answer false.", system=SYSTEM)
     except LLMError as exc:
+        OUTAGES.append(str(exc)[:80])
         log.warning("drafts_llm_failed", id=q.get("id"), error=str(exc)[:200])
         return None
     if not got.can_answer and not (k == "essay" and (got.answer or "").strip()):

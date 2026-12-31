@@ -1,0 +1,71 @@
+"""The filler waits for the AI where the rules have no answer, or one that does not fit (#444)."""
+from src.atsapply.forms.answers import Answers
+
+BOX = {"must": True}
+
+
+def make(decisions, ai, out=lambda: 0, **more):
+    seen = []
+
+    def match(fields):
+        seen.append([f["label"] for f in fields])
+        return [{"ref": f["ref"], "action": "unknown", **decisions.get(f["label"], {})} for f in fields]
+    waits = []
+    a = Answers(match, ai, out, pause=waits.append, **more)
+    a.seen, a.waits = seen, waits
+    return a
+
+
+def says(**known):
+    def ai(asks):
+        for a in asks:
+            if a["question"] in known:
+                a["ai_answer"] = known[a["question"]]
+    return ai
+
+
+def test_rules_first_then_the_ai_and_one_request_for_a_page():
+    a = make({"Name": {"action": "fill", "value": "Asha"}, "Tools": {"reason": "asks for more than a yes"}}, says(Tools="Redux, for two years"))
+    a.fetch([("Name", "text", [], BOX), ("Tools", "text", [], BOX), ("Note", "text", [], {"must": False})])
+    assert [a(q, "text", [], BOX) for q in ("Name", "Tools", "Note")] == ["Asha", "Redux, for two years", None]
+    assert len(a.seen) == 1 and a.how["Tools"] == "AI (asks for more than a yes)" and not a.left
+
+
+def test_it_waits_while_the_ai_cannot_be_reached():
+    calls, down = [], []
+
+    def ai(asks):
+        calls.append(1)
+        if len(calls) < 3:
+            down.append(1)
+        else:
+            asks[0]["ai_answer"] = "Yes"
+    a = make({}, ai, out=lambda: len(down))
+    assert a("Q", "text", [], BOX) == "Yes" and a.waits == [15, 30] and not a.left
+
+
+def test_no_answer_is_not_waited_for_and_goes_to_the_operator():
+    a = make({}, says())
+    assert a("Q", "text", [], BOX) is None and not a.waits and [x["question"] for x in a.left] == ["Q"]
+
+
+def test_the_wait_has_an_end():
+    down = []
+    a = make({}, lambda asks: down.append(1), out=lambda: len(down), wait=40)
+    assert a("Q", "text", [], BOX) is None and sum(a.waits) <= 40 and a.left
+
+
+def test_an_ai_answer_of_another_form_is_asked_for_once_more(monkeypatch):
+    import structlog
+
+    from src.atsapply import apply
+    from src.autoapply import drafts, reader
+
+    said = iter(["Yes", "I wrote reports in SQL."])
+    monkeypatch.setattr(reader, "solve", lambda q, job: None)
+    monkeypatch.setattr(drafts, "draft", lambda q, job: {"answer": next(said)})
+    monkeypatch.setattr(drafts, "scope", lambda *a: "job")
+    monkeypatch.setattr(apply, "_RUN_ANSWERS", [])
+    ask = {"question": "Do you have experience with SQL? Describe it.", "type": "text", "options": []}
+    apply.ai_answer([ask], {"job_id": "x", "company": "Acme"}, "http://x", structlog.get_logger("t"))
+    assert ask["ai_answer"] == "I wrote reports in SQL."
