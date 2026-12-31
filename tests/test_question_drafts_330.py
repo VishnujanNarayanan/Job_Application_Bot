@@ -64,15 +64,27 @@ def test_kinds() -> None:
     assert drafts.kind({"question": "How many years of exp you have in Python"}) == "short"
 
 
+def test_a_comparable_tool_is_named_as_one(monkeypatch) -> None:
+    """"Which Azure services have you used?" got a bullet about AWS and not a word on Azure (Atlas Copco, 2026-12-31)."""
+    monkeypatch.setattr(drafts, "bullets", lambda: (("my role as Data Engineer at Acme", "Built a data platform on AWS in Python."),))
+    drafts._bullet_keys.cache_clear()
+    try:
+        got = drafts.bullet_answer("Have you worked with Microsoft Azure? Describe your experience.")[0]
+        assert got.startswith("My hands-on work is with AWS, which is comparable to ") and "Azure" in got and got.endswith("Acme, I built a data platform on AWS in Python.")
+        assert "comparable" not in drafts.bullet_answer("Describe your experience with AWS.")[0]
+    finally:
+        drafts._bullet_keys.cache_clear()
+
+
 def test_an_essay_naming_a_tool_is_answered_with_the_bullet_that_proves_it(monkeypatch) -> None:
     monkeypatch.setattr(drafts, "bullets", lambda: (
-        ("my Data Engineer role at Citesert", "Built Apache Airflow pipelines loading 2M rows a day."),
+        ("my role as Data Engineer at Citesert", "Built Apache Airflow pipelines loading 2M rows a day."),
         ("my project Fraud App", "Wrote a Flask API serving fraud scores."),
     ))
     drafts._bullet_keys.cache_clear()
     try:
         got = drafts.bullet_answer("Describe your experience with Airflow in production.")
-        assert got[0] == "In my Data Engineer role at Citesert: Built Apache Airflow pipelines loading 2M rows a day."
+        assert got[0] == "In my role as Data Engineer at Citesert, I built Apache Airflow pipelines loading 2M rows a day."
         assert drafts.bullet_answer("How many years of experience do you have with Airflow?") is None
         assert drafts.bullet_answer("Describe your experience with Kubernetes.") is None  # no bullet proves it
     finally:

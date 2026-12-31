@@ -121,3 +121,17 @@ def test_a_box_that_wants_a_number_gets_the_number(page, answer, held, why):
     row = f.page()[1]
     assert row["why"] == why and (why or page.input_value("#n") == held) and (why or row["answer"] == held)
     f.close()
+
+
+def test_a_long_answer_ends_where_it_fits(page):
+    """Atlas Copco: 235 letters for a box of 200; it was left empty."""
+    from src.atsapply.forms.fill import Form, within
+    long = "I built a data platform on AWS in Python and SQL that collects years of market data from free sources, replacing costly vendor feeds for the team."
+    page.set_content("<!doctype html><form><p><label>Name <input></label></p><p><label>Describe your work * <textarea id=t maxlength=110 required></textarea></label></p></form>")
+    f = Form(page, lambda q, *a: long if "work" in q else "Asha")
+    rows = f.page()
+    assert page.input_value("#t") == "I built a data platform on AWS in Python and SQL that collects years of market data from free sources." and rows[1]["filled"]
+    f.close()
+    assert within("Asha Rao", 5) == "Asha Rao" and within("One two three. Four five six seven eight nine ten.", 20) == "One two three."
+    said = "My work is with AWS, which is comparable to Azure. In my role at Acme, I built a data platform in Python that collects years of equity, crypto and news data, replacing feeds."
+    assert within(said, 120).endswith("I built a data platform in Python.") and within(said, 168).endswith("crypto and news data.") and within(said, 60).endswith("to Azure.")

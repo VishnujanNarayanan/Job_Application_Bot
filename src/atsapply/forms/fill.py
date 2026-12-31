@@ -105,6 +105,17 @@ TOWNS = (("kochi", "cochin"), ("bengaluru", "bangalore"), ("mumbai", "bombay"), 
          ("kozhikode", "calicut"), ("mysuru", "mysore"), ("mangaluru", "mangalore"), ("vadodara", "baroda"), ("puducherry", "pondicherry"), ("thrissur", "trichur"), ("prayagraj", "allahabad"))
 
 
+def within(text: str, most: int) -> str:
+    """A written answer longer than its box may hold ends at the last sentence, or part of one, that fits; as it was if too little is left."""
+    if len(text) <= most or len(text.split()) < 8:
+        return text
+    for end in (r"[.!?](?=\s)", r",(?=\s\w+ing\b)|\s(?=(?:that|which|with|for|from|to|by|using)\s)"):
+        at = [m.start() for m in re.finditer(end, text) if m.start() < most]
+        if at and at[-1] >= most * 0.45 and len(text[:at[-1]].split()) > (2 if "!" in end else 7):
+            return text[:at[-1]].rstrip(" ,;") + "."
+    return text
+
+
 MADE = re.compile(r"\b(account|registration|profile)\b.{0,40}\b(created|complete[d]?|successful(ly)?|confirmed)\b|\bsuccessfully (registered|created)\b", re.I)
 SECRET = re.compile(r"\b(security|secret) (question|answer)|^\W*question \d\W*(answer)?\W*$", re.I)
 SKILL_LINE = re.compile(r"\W*(your |my |key |primary |main |technical |relevant |core |top )*skills?( ?set)?\W*(\(.{0,40}\))?\W*$", re.I)
@@ -218,6 +229,8 @@ class Form:
             if b["kind"] == "list" and isinstance(row["answer"], str) and self.short_for(row["held"], row["options"]) == row["answer"]:
                 row["filled"] = True  # it came with the right answer, written shorter than in its list
                 return row
+            if b["kind"] == "text" and b.get("max") and isinstance(row["answer"], str) and (b.get("long") or "AI" in str(getattr(self.answer, "how", {}).get(b["question"], ""))):
+                row["answer"] = within(row["answer"], b["max"])
             alone = row["answer"]
             if b["kind"] == "text" and len(self.skills) > 1 and SKILL_LINE.match(b["question"]) and isinstance(alone, str) and len(alone) < 30 and "," not in alone:
                 row["answer"] = ", ".join(self.skills[:10])  # one skill is a pick from some list; a line to write in takes all that the advert asks and the bullets prove

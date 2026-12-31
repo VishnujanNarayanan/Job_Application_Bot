@@ -169,7 +169,7 @@ def bullets() -> tuple[tuple[str, str], ...]:
     for entry in profile.get("work_experience") or []:
         for block in entry.get("role_blocks") or []:
             title = (block.get("entry_header") or "").split(",")[0].strip()
-            head = f"my {title} role" if " at " in title else f"my role at {entry.get('company')}"
+            head = f"my role as {title}" if " at " in title else f"my role at {entry.get('company')}"
             for b in block.get("bullets") or []:
                 t = _clean(b.get("text") if isinstance(b, dict) else b)
                 if t and t not in seen:
@@ -262,7 +262,16 @@ def bullet_answer(question: str, company: str = "") -> tuple[str, str] | None:
     if best is None:
         return None
     head, text = best
-    return f"In {head}: {text}", f"bullet ({', '.join(asked)})"
+    said = f"In {head}: {text}"
+    if re.match(r"([A-Z][a-z]+ed|Built|Wrote|Led|Cut|Ran|Made|Set|Took|Kept|Grew|Drove)\b", text):
+        said = f"In {head}, I {text[0].lower()}{text[1:]}"
+    if not score[0]:  # only a comparable tool: said, or the answer never touches what was asked (Azure, answered with AWS, 2026-12-31)
+        from src.scorer.comparable import comparables
+        keys = {canonical_key(t) for t in _tools(text)}
+        both = next(((t, c) for t in asked for c in comparables(t) if canonical_key(c) in keys), None)
+        if both:
+            said = f"My hands-on work is with {both[1]}, which is comparable to {both[0]}. {said}"
+    return said, f"bullet ({', '.join(asked)})"
 
 
 # ---------------------------------------------------------------- context for the LLM
