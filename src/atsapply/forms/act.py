@@ -118,6 +118,10 @@ class Hand:
                 return got
         a = self.p.js(f, "(S, i) => S.arrow(i)", b["id"])
         if a:
+            # The box is let go of first. Pressed from inside it, the arrow takes the focus away, and a box that shuts its
+            # list a moment after it is left then shuts the one the arrow has just opened.
+            self.p.js(f, "S => { const a = S.active(); a && a !== document.body && a.blur && a.blur(); }")
+            self.p.nap(350)
             self.p.click(f, a)
             if (got := self.wait(b))["open"]:
                 return got
