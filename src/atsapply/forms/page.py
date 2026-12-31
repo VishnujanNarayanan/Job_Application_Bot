@@ -32,7 +32,7 @@ class Frozen(RuntimeError):
 PATIENCE = 60
 
 
-def limited(thing, gone: list) -> None:
+def limited(thing, gone: list):
     """Whatever is asked of this part of the browser is given up after PATIENCE; by itself it would be waited for without end.
     ``gone`` is shared by the parts of one page: after the first time nothing more is asked of it, so that no step that
     puts up with an error goes on as if the page were there."""
@@ -50,6 +50,7 @@ def limited(thing, gone: list) -> None:
                 raise Frozen(gone[0]) from exc
         return wait(thing, soon())
     thing._sync = sync
+    return sync
 
 
 class Page:
@@ -208,7 +209,15 @@ class Page:
 
     # -- waiting
     def nap(self, ms: float) -> None:
-        self.page.wait_for_timeout(ms)
+        """A pause, which is not answered either when the line to the browser is stuck (JazzHR after the resume, 2026-12-31: 13 minutes)."""
+        own = vars(self.page).get("_sync")  # the limit is for this pause alone: opening a page may take longer
+        try:
+            limited(self.page, self.gone)(self.page._impl_obj.wait_for_timeout(ms))
+        finally:
+            if own is None:
+                del self.page._sync
+            else:
+                self.page._sync = own
 
     def greyed(self) -> bool:
         """A form is there, and the page keeps most of it shut."""
