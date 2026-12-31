@@ -97,6 +97,8 @@ LIVES = re.compile(r"\b(city|town|location|place|address|resid\w*|live|living|ba
 OTHER_PLACE = re.compile(r"\b(prefer\w*|desired|willing|relocat\w*|work(ing)? (location|place)|job|office|interview|birth|born|compan\w*|employer|school|universit\w*|college)\b", re.I)
 
 
+#: So many options that a list may show only the first of them.
+LONG = 100
 #: One town, two names: lists keep the old one for years.
 TOWNS = (("kochi", "cochin"), ("bengaluru", "bangalore"), ("mumbai", "bombay"), ("chennai", "madras"), ("kolkata", "calcutta"), ("pune", "poona"), ("gurugram", "gurgaon"), ("thiruvananthapuram", "trivandrum"),
          ("kozhikode", "calicut"), ("mysuru", "mysore"), ("mangaluru", "mangalore"), ("vadodara", "baroda"), ("puducherry", "pondicherry"), ("thrissur", "trichur"), ("prayagraj", "allahabad"))
@@ -164,6 +166,8 @@ class Form:
                 if b["kind"] == "list" and len(real) > 3 and sum(bool(re.search(r"\+\s?\d{1,4}\b", o)) for o in real) > .8 * len(real):
                     b["question"] = row["question"] = "Phone country code"  # whatever it is called: the countries with what is dialled for them
                 row["type"] = kind_of(b)
+                if b["kind"] == "list" and not b["held"] and len(real) >= LONG and self.by_name(b, row):
+                    return row
                 row["answer"] = self.answer(b["question"], row["type"], row["options"], b)
             if row["answer"] in (None, "", []) and b["kind"] == "list" and not b["held"] and b["question"] and self.saved and 0 < len(row["options"]) < 6 and self.hand.typed_into(b):
                 # a few groups ("Partial list", "All") in place of the options themselves: looked for by name
@@ -287,6 +291,27 @@ class Form:
         row["stood"] = now["held"] if now else None
         if row["filled"]:
             row.pop("changed", None)
+        return True
+
+    def by_name(self, b: dict, row: dict) -> bool:
+        """A long list shows its first names only ("Aali ... Azamgarh"): what is saved is looked for by typing it, before
+        anything near it is taken from those."""
+        known = self.saved(b["question"], b) if self.saved and b["question"] else None
+        if not isinstance(known, str) or not re.search(r"[A-Za-z]{3}", known) or norm(known) in map(norm, row["options"]) or not self.hand.typed_into(b):
+            return False
+        words = known.split(",")[0].strip() if LIVES.search(b["question"]) else known
+        if choose([{"text": o} for o in row["options"]], words, self.hand.home):
+            return False  # it is among those shown
+        was = self.hand.facts(self.hand.again(b)) or {}
+        try:
+            why = self.hand.put(self.hand.again(b), words)
+        except No as x:
+            why = str(x)
+        got = self.renamed(b, {**row, "answer": words, "why": why, "filled": not why})
+        if got["why"]:
+            self.hand.wipe(b, was)
+            return False
+        row.update(answer=got["answer"], why="", filled=True)
         return True
 
     def renamed(self, b: dict, row: dict) -> dict:
@@ -694,17 +719,12 @@ class Form:
                         self.hand.put(b, True)
                 self.press(on[0])
                 continue
-            if making and not sent and not self.p.boxes():  # on the way to the form for a new account, not in
+            if making and not sent and terms < 3 and not self.p.boxes():
                 yes = [x for x in self.p.gather("buttons") if AGREES.match(x["text"] or x["label"]) and not x["off"]]
-                if terms < 4:
+                if yes:  # the terms before the form for a new account, with a button to accept them: not in yet
                     terms += 1
-                    if yes:
-                        self.press(yes[0])  # its terms, with a button to accept them
-                    else:
-                        self.p.nap(1500)
-                        self.p.quiet(4000)
+                    self.press(yes[0])
                     continue
-                return "sign-in"
             secret = self.gate()
             if not self.is_door() and not (making and not sent and any(re.search(r"e-?mail|user", b["question"] + " " + b["input"], re.I) for b in self.p.boxes())):
                 self.made = making and bool(sent)

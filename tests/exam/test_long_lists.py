@@ -59,3 +59,21 @@ def test_a_long_list_is_asked_for_the_saved_answer_first(page, saved, right):
     assert page.inner_text("#b") == right
     assert len(seen[0]) < 5 if saved in ("India", "Sweden") else seen[0] == NAMES  # not found: the whole list is read
     f.close()
+
+
+@pytest.mark.parametrize("there", ["Kochi, Kerala", "Cochin, Kerala"])
+def test_a_town_beyond_the_first_names_is_looked_for(page, there):
+    """The list shows 150 towns until something is typed; the one lived in is not among them."""
+    from src.atsapply.forms.fill import Form
+    page.set_content(f"""<!doctype html><main><form><label for=c>City or Town *</label><input id=c role=combobox aria-expanded=false aria-controls=l required autocomplete=off>
+<div id=l role=listbox style="display:none;height:200px;overflow:auto;background:#fff"></div></form></main><script>
+const N = [...Array(150).keys()].map(i => 'Aa' + String.fromCharCode(97 + i % 26) + 'pur' + i + ', Kerala'), ALL = [...N, {there!r}];
+const draw = q => {{ l.innerHTML = (q ? ALL.filter(n => n.toLowerCase().includes(q)) : N).map(n => `<div role=option style="height:24px">${{n}}</div>`).join(''); l.style.display = 'block'; c.setAttribute('aria-expanded', true); }};
+c.onfocus = c.onclick = () => draw(''); c.oninput = () => draw(c.value.toLowerCase()); const shut = () => {{ l.style.display = 'none'; c.setAttribute('aria-expanded', false); }};
+l.onmousedown = e => e.preventDefault(); l.onclick = e => {{ const o = e.target.closest('[role=option]'); if (o) {{ c.value = c.dataset.v = o.innerText; shut(); }} }};
+c.onblur = () => {{ c.value = c.dataset.v || ''; shut(); }}; c.onkeydown = e => {{ if (e.key == 'Escape') shut(); }};</script>""")
+    f = Form(page, lambda q, k, o, b: next((x for x in o if x.startswith("Aab")), None), home=("Kerala", "India"))
+    f.saved = lambda q, b: "Kochi, Kerala, India"
+    rows = f.page()
+    assert page.input_value("#c") == there and not rows[0]["why"], rows
+    f.close()

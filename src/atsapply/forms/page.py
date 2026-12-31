@@ -361,7 +361,8 @@ class Page:
 
     def type(self, text: str, slow: bool = False) -> None:
         if slow and len(text) <= 60:  # a box that puts its own signs between the letters loses its place when they come fast
-            self.key("Home")
+            code = self.page.evaluate("() => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return !!a && /^\\+\\d/.test(a.value || ''); }")
+            self.key("End" if code else "Home")  # behind the country's code that cannot be taken away, else where the pattern begins
             self.nap(120)
             self.page.keyboard.type(text, delay=70)
         elif len(text) > 60 or "\n" in text:

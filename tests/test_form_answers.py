@@ -69,3 +69,11 @@ def test_an_ai_answer_of_another_form_is_asked_for_once_more(monkeypatch):
     ask = {"question": "Do you have experience with SQL? Describe it.", "type": "text", "options": []}
     apply.ai_answer([ask], {"job_id": "x", "company": "Acme"}, "http://x", structlog.get_logger("t"))
     assert ask["ai_answer"] == "I wrote reports in SQL."
+
+
+def test_a_town_is_never_picked_by_the_ai():
+    asked = []
+    a = make({"City or Town": {"reason": "the answer is not among the options"}, "Degree": {"reason": "the answer is not among the options"}}, lambda asks: asked.extend(x["question"] for x in asks))
+    a.fetch([("City or Town", "combobox", ["Adoor, Kerala", "Agra"], BOX), ("Degree", "combobox", ["BE", "BSc"], BOX)])
+    assert asked == ["Degree"] and a.how.get("City or Town") is None and a("City or Town", "combobox", ["Adoor, Kerala", "Agra"], BOX) is None
+    assert [x["question"] for x in a.left] == ["City or Town", "Degree"]

@@ -5,10 +5,13 @@ being sent, and its question is in ``left`` for the operator."""
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Callable
 
 EMPTY = (None, "", [])
+#: Where the applicant lives, or was: known or not, and never the nearest name the AI finds in a list.
+PLACE = re.compile(r"\b(city|town|village|district|state|province|county|country|locality|taluk\w*)\b", re.I)
 
 
 class Answers:
@@ -51,6 +54,9 @@ class Answers:
                 self.sheet[key] = (d["value"], "saved")
             elif d.get("action") == "skip" or not box["must"]:
                 self.sheet[key] = (None, f"left ({d.get('action')})")
+            elif options and len(question) < 60 and PLACE.search(question) and "not among" in (d.get("reason") or ""):
+                self.sheet[key] = (None, "not in the list")
+                self.left.append({"question": question, "type": kind, "options": options, "why": d["reason"]})
             else:
                 open_.append((key, {"question": question, "type": kind, "options": options, "all_options": options,
                                     "section": box.get("section") or "", "why": d.get("reason") or ""}))

@@ -52,3 +52,11 @@ def test_what_nobody_meant_and_will_not_go_stops_the_form(page):
     letter = next(r for r in rows if r["question"] == "Cover Letter")
     assert letter["why"] and letter["changed"]
     f.close()
+
+
+def test_a_phone_box_that_has_the_code_in_front(page):
+    """Whatever is typed goes behind a "+91 " that cannot be taken away: with the code it stood there twice."""
+    f, rows, heard = fill(page, """<p><label for=p>Phone Number</label><input id=p value="+91 "></p><script>p.oninput = () => { const v = p.value, n = v.replace(/[^0-9]/g, '');
+        const r = ('+91'.startsWith(v) ? '' : v.startsWith('+91') ? n.slice(2) : n).slice(0, 10); p.value = '+91 ' + r.slice(0, 5) + (r.length > 5 ? '-' + r.slice(5) : ''); }</script>""", {"Phone Number": "+91-1234-567-890"})
+    assert page.input_value("#p") == "+91 12345-67890" and next(r for r in rows if r["question"] == "Phone Number")["filled"]
+    f.close()

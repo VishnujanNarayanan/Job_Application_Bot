@@ -700,7 +700,7 @@ class Hand:
         f = b["frame"]
         if b.get("max") and len(want) > b["max"]:
             raise No("no-option")  # it would be cut
-        first = self.facts(self.again(b)) or {}
+        first, said = self.facts(self.again(b)) or {}, want
         for go in range(3):
             b = self.again(b)
             self.p.js(f, "S => S.mark()")
@@ -716,7 +716,7 @@ class Hand:
                     continue
             before = [x["text"] for x in self.popup(b).get("items") or []]  # what came up on entering, before a word was typed
             self.p.clear()
-            self.p.type(want, slow=go > 0)
+            self.p.type(said, slow=go > 0)
             self.p.nap(60)
             b = self.again(b)
             got = self.popup(b)
@@ -747,6 +747,8 @@ class Hand:
                 if now["invalid"] or not self.same_text(b, now["value"], want):
                     raise No("refused")
                 return
+            if now and (own := re.fullmatch(r"\+(\d{1,3})[\s-]([\d\s-]{6,})", want)) and re.sub(r"\D", "", now["value"]).startswith(own[1]):
+                said = re.sub(r"\D", "", own[2])  # the box has the country's code in front already
             self.shut(self.again(b))
         self.p.focus(f, b["id"])
         raise No("unknown")
