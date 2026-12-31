@@ -22,7 +22,7 @@ import re
 import os
 import threading
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -441,17 +441,41 @@ def _auto_text(q: dict[str, Any], job: dict[str, Any]) -> str:
             + "\n\nSaved for every later form; tap Change if it's wrong.")
 
 
-def answer_open() -> tuple[int, int]:
-    """Answer every question still waiting on the operator, as :func:`ask` now does on the spot:
+#: How often, and for how long, a question asked while no AI could be reached is put to it again.
+AGAIN_TRIES, AGAIN_HOURS, AGAIN_AT_ONCE = 3, 48, 8
+
+
+def answer_later() -> int:
+    """The questions that went to the operator because the free AIs had used up their day (2026-12-29): put to the AI
+    again now, as :func:`ask` does. A few at a time, each at most three times. Returns how many it answered."""
+    if not (auto_answer_on() and drafts_on()):
+        return 0
+    since = (datetime.now() - timedelta(hours=AGAIN_HOURS)).isoformat(timespec="seconds")
+    ids: list[str] = []
+    with _locked():
+        state = load()
+        for q in state["questions"]:
+            if q.get("answer") is None and not any(q.get(k) for k in ("draft", "doubt", "fact", "note", "changing", "editing")) \
+                    and (q.get("asked_at") or "") >= since and int(q.get("again") or 0) < AGAIN_TRIES and len(ids) < AGAIN_AT_ONCE:
+                q["again"] = int(q.get("again") or 0) + 1
+                ids.append(q["id"])
+        if ids:
+            save(state)
+    return answer_open(ids)[0] if ids else 0
+
+
+def answer_open(only: list[str] | None = None) -> tuple[int, int]:
+    """Answer every question still waiting on the operator (``only``: these), as :func:`ask` now does on the spot:
     a suggestion is made where there is none, saved, and its message rewritten to say what was
     answered. Returns (answered, still open)."""
-    suggest_open()
+    suggest_open(only)
     answered = 0
     chat = _chat()
     with _locked():
         state = load()
         for q in state["questions"]:
-            if q.get("answer") is not None or q.get("changing") or q.get("editing") or q.get("fact"):
+            if q.get("answer") is not None or q.get("changing") or q.get("editing") or q.get("fact") \
+                    or (only is not None and q["id"] not in only):
                 continue
             if not _auto_answer(q):
                 continue
@@ -829,6 +853,7 @@ def instant_actions(u: dict[str, Any], chat: str,
 def _apply_updates(updates: list[dict[str, Any]], chat: str) -> int:
     """Save what the updates answer (taps and replies), under the lock; each message turns ✅."""
     saved = 0
+    signed_in: list[tuple[str, dict]] = []
     with _locked():
         state = load()
         by_id = {q["id"]: q for q in state["questions"]}
@@ -844,6 +869,9 @@ def _apply_updates(updates: list[dict[str, Any]], chat: str) -> int:
                 if str(cq.get("message", {}).get("chat", {}).get("id")) != chat:
                     continue
                 parts = (cq.get("data") or "").split(":")
+                if len(parts) == 2 and parts[0] == "sn":
+                    signed_in.append((parts[1], cq["message"]))  # below, once this lock is let go
+                    continue
                 if len(parts) == 3 and parts[0] == "qm" and by_id.get(parts[1]) is not None \
                         and by_id[parts[1]].get("answer") is None and parts[2].isdigit() \
                         and int(parts[2]) < len(by_id[parts[1]].get("options") or []):
@@ -997,6 +1025,12 @@ def _apply_updates(updates: list[dict[str, Any]], chat: str) -> int:
                 _call("sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"],
                       text="✅ Saved; the waiting job is applied on the next run.")
         save(state)
+    for sid, msg in signed_in:  # takes the ATS state's lock, which a run holds while it asks here
+        from src.atsapply import signin_help
+
+        n = signin_help.done(sid)
+        said = f"\n\n✅ Carrying on: {n} job{'s' if n != 1 else ''} back in the line." if n else "\n\nAlready picked up."
+        _show(chat, msg["message_id"], (msg.get("text") or "") + said, None, False)
     return saved
 
 

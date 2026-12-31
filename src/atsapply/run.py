@@ -299,6 +299,7 @@ def _label(job: dict) -> str:
 def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
     """Keep the outcome in the state and tell the operator on Telegram (the LinkedIn bots for now)."""
     from src.atsapply import apply as ats
+    from src.atsapply import signin_help
     from src.autoapply import questions
     from src.autoapply.run import _defaults_text, mark_applied, notify_photo, tell
     from src.match_status import plain, when
@@ -388,10 +389,14 @@ def report(state: dict, job: dict, outcome, *, dry: bool) -> None:
         log.info("atsapply_closed", job_id=job["job_id"])  # no message: the job is gone
         tell(job["job_id"], f"🚫 Closed: {label} says the job is no longer open", None)
     elif outcome.status == "login":
-        tell(job["job_id"], f"✋ Apply by hand: {label} wants an account first",
-             f"🔒 Not applied ({label}): {title}\nThe site wants an account first; apply by hand if you want it.\n"
-             f"Why: {outcome.detail}\n"
-             f"{job['url']}", **shot)
+        # Asked once per company, with a link to sign in and a button that puts its jobs back in the line.
+        entry = signin_help.note(state, job, outcome.detail)
+        sent = signin_help.ask(entry) if entry else True
+        if entry and not sent:
+            state["signins"].pop(signin_help.company_of(job))  # nobody was told: the next job there asks again
+        tell(job["job_id"], f"🔑 Job Bot ({label}) couldn't sign in; it carries on once you press Done on the questions bot",
+             None if sent else f"🔒 Not applied ({label}): {title}\nThe site wants an account first; apply by hand if you want it.\n"
+             f"Why: {outcome.detail}\n{job['url']}", **({} if sent else shot))
     elif outcome.status == "captcha" and outcome.questions:
         asked = plain(outcome.questions[0][:200])
         tell(job["job_id"], f"✋ Apply by hand: Job Bot ({label}) was stopped by a bot-check question:\n• {asked}",

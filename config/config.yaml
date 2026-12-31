@@ -27,10 +27,10 @@ operator:
 # ---------------------------------------------------------------------------
 filters:
   job_type: "fulltime"
-  # Reject a JD only when it explicitly asks for more years than this. A JD
-  # that states none parses to 0 and passes. Also checked before the parse
-  # against Naukri's experience band ("3-6 Yrs"), using its lower bound.
-  years_ceiling: 6
+  # Reject a JD that asks for more years than this. null: off, senior roles are
+  # matched and applied to like any other (operator, 2026-12-31). A number brings
+  # it back, for Naukri's experience band ("3-6 Yrs", its lower bound) too.
+  years_ceiling: null
   # Open to relocation; no visa filter.
   visa_filter: null
   # Reject jobs whose location contains any of these (case-insensitive), on every
@@ -54,12 +54,9 @@ filters:
   # 0.787 (2026-10-09). Raise it to skip fewer.
   best_realistic_fit: 0.80
 
-  # LinkedIn seniority labels to skip before the parse (case-insensitive).
-  # "mid-senior level" is not listed: LinkedIn files plain "Java Developer"
-  # and "Software Engineer II" roles under it.
-  job_level_blocklist:
-    - "director"
-    - "executive"
+  # Seniority labels to skip before the parse, whole label, case-insensitive
+  # ("director", "executive"). Empty: none (operator, 2026-12-31).
+  job_level_blocklist: []
 
 # ---------------------------------------------------------------------------
 # Salary — informational only, never filled in on a form (FR-12). Expected =

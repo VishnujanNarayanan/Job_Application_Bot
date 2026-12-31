@@ -2165,8 +2165,13 @@ _WD_STATE_JS = """(confirmed) => {
 
 def _wd_tenant(url: str) -> str:
     u = urllib.parse.urlparse(url)
-    site = [x for x in u.path.split("/") if x and not re.fullmatch(r"[a-z]{2}-[A-Z]{2}", x)][:1]
-    return (u.hostname or "").split(".myworkday")[0] + "/" + (site[0] if site else "")
+    parts = [x for x in u.path.split("/") if x and not re.fullmatch(r"[a-z]{2}-[A-Z]{2}", x)]
+    host = (u.hostname or "").split(".myworkday")[0]
+    if "myworkdaysite" in (u.hostname or "") and parts[:1] == ["recruiting"]:
+        # Shared by many companies ("wd1/wf/WellsFargoJobs"): kept as "wd1/recruiting", an account made at
+        # one was taken for an account at all of them, and none was ever made (Wells Fargo, 2026-12-29).
+        return "/".join([host, *parts[1:3]])
+    return host + "/" + (parts[0] if parts else "")
 
 
 def _wd_company(url: str) -> str:

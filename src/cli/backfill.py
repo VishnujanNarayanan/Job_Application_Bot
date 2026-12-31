@@ -124,7 +124,7 @@ def backfill(limit: int | None = None, dry_run: bool = False) -> dict[str, int]:
             apply_to_row(job, parsed)
 
             if job_filters.exceeds_years_ceiling(
-                parsed.years_required, int(cfg.filters.years_ceiling)
+                parsed.years_required, cfg.filters.get("years_ceiling")
             ):
                 session.add(NotApplied(
                     job_id=job.job_id, reason_category=HARD_FILTER_LAYER_3,

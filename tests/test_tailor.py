@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from src import tailor as tl
+from src.config import settings
 from src.llm.schemas import JDParsed
 from src.scorer.keywords import Keyword
 from src.state.models import AllJobs, Applied, RenderCache
@@ -122,7 +123,8 @@ def test_the_same_advert_gets_the_same_id_whatever_its_line_breaks():
 
 # --- gates reported, never applied --------------------------------------------
 
-def test_an_advert_the_years_filter_rejects_still_gets_a_resume(stubbed):
+def test_an_advert_the_years_filter_rejects_still_gets_a_resume(stubbed, monkeypatch):
+    monkeypatch.setitem(settings.filters._data, "years_ceiling", 6)  # off by default
     s = FakeSession()
     t = _run(s, stubbed, company="NTT DATA", role="Testing Engineer")
 
@@ -222,7 +224,8 @@ def _report(t):
     return report(t)
 
 
-def test_the_report_carries_the_full_breakdown(stubbed):
+def test_the_report_carries_the_full_breakdown(stubbed, monkeypatch):
+    monkeypatch.setitem(settings.filters._data, "years_ceiling", 6)  # off by default
     text = _report(_run(FakeSession(), stubbed, company="NTT DATA", role="Testing Engineer"))
     for part in ("FINAL SCORE", "fit", "lead entry", "keyword coverage", "repetition",
                  "applicant multiplier", "REQUIRED KEYWORDS  1/2", "missing: etl testing",
