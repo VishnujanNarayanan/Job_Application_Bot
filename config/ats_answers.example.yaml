@@ -43,7 +43,7 @@ answers:
 
   work_mode:
     asks: ["work mode", "preferred work mode", "work arrangement"]
-    answer:                    # "Open to remote, hybrid or on-site"
+    answer:                    # "Remote or hybrid"
 
   shifts:
     asks: ["willing to work in shifts", "work in shifts", "night shift", "rotational shift"]
