@@ -20,7 +20,8 @@ from src.config import Settings, settings
 def test_operator_block_present_and_personal_gone() -> None:
     assert settings.operator.full_name
     assert "personal" not in settings  # renamed to operator/filters/salary
-    assert settings.filters.years_ceiling == 6
+    assert settings.filters.years_ceiling is None  # senior roles too (operator, 2026-12-31)
+    assert not settings.filters.job_level_blocklist
     assert settings.filters.job_type == "fulltime"
     assert settings.salary.default_expected_lpa == 6.0
 

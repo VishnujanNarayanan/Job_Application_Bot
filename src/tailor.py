@@ -263,7 +263,7 @@ def filter_verdicts(session, job, parsed, now: datetime) -> list[FilterVerdict]:
     from src.scraper import filters
 
     cfg = settings
-    ceiling = int(cfg.filters.years_ceiling)
+    ceiling = cfg.filters.get("years_ceiling")
     wanted_type = cfg.filters.get("job_type")
     regions = list(cfg.filters.disallowed_regions)
     blocklist = list(cfg.filters.get("company_blocklist") or [])
@@ -275,7 +275,7 @@ def filter_verdicts(session, job, parsed, now: datetime) -> list[FilterVerdict]:
         FilterVerdict(
             "years ceiling",
             filters.exceeds_years_ceiling(parsed.years_required, ceiling),
-            f"asks {parsed.years_required}, ceiling {ceiling}",
+            f"asks {parsed.years_required}, ceiling {'off' if ceiling is None else ceiling}",
         ),
         FilterVerdict(
             "job type",

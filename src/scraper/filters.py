@@ -25,9 +25,9 @@ def location_disallowed(location: str | None, disallowed_regions: Iterable[str])
     return any(region.casefold() in loc for region in disallowed_regions)
 
 
-def exceeds_years_ceiling(years_required: int | None, ceiling: int) -> bool:
-    """True if the JD demands more years than the operator's ceiling."""
-    if years_required is None:
+def exceeds_years_ceiling(years_required: int | None, ceiling: int | None) -> bool:
+    """True if the JD demands more years than the operator's ceiling. No ceiling (None): never."""
+    if years_required is None or ceiling is None:
         return False
     return years_required > ceiling
 
@@ -45,8 +45,8 @@ def experience_floor(experience_range: str | None) -> int | None:
     return int(m.group()) if m else None
 
 
-def experience_exceeds_ceiling(experience_range: str | None, ceiling: int) -> bool:
-    """True if the portal's experience band STARTS above the years ceiling.
+def experience_exceeds_ceiling(experience_range: str | None, ceiling: int | None) -> bool:
+    """True if the portal's experience band STARTS above the years ceiling. No ceiling (None): never.
 
     Read before the parse: Naukri states a band on every listing, and its
     keyword search is loose -- "backend developer" returned 12-20 and 10-18
@@ -54,6 +54,8 @@ def experience_exceeds_ceiling(experience_range: str | None, ceiling: int) -> bo
     only to fail the same ceiling at Layer 3. The lower bound is used, matching
     that check's "more years than this" rule: a 5-8 band passes a ceiling of 6.
     """
+    if ceiling is None:
+        return False
     floor = experience_floor(experience_range)
     return floor is not None and floor > ceiling
 

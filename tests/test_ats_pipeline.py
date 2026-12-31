@@ -112,7 +112,7 @@ def test_role_family(title, family):
     (_p(location="Gurugram"), "location"),
     (_p(location="Pune / Gurugram"), None),
     (_p(title="Account Executive"), "role:nontech"),
-    (_p(title="VP Engineering"), "role:exec"),
+    (_p(title="VP Engineering"), None),  # seniority drops no job (operator, 2026-12-31)
     (_p(title="Senior Project Manager"), "role:manager"),
     (_p(title="Data Engineering Manager"), None),
     (_p(title="VP, Data Engineer"), None),

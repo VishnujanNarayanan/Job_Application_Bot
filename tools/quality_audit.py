@@ -231,7 +231,7 @@ def replay_job(rec: dict, profile, parses: dict, extras: set[str], evidence: lis
         verdict, result = LOW_SCORE, routed.dict_result
     elif filters.job_type_disallowed(parsed.job_type, settings.filters.get("job_type")):
         verdict = JOB_TYPE_DISALLOWED
-    elif filters.exceeds_years_ceiling(parsed.years_required, int(settings.filters.years_ceiling)):
+    elif filters.exceeds_years_ceiling(parsed.years_required, settings.filters.get("years_ceiling")):
         verdict = HARD_FILTER_LAYER_3
     else:
         result = score_job(profile, job, parsed, now=now)
