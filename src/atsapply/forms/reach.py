@@ -43,7 +43,8 @@ def is_form(boxes: list[dict]) -> bool:
         return False  # a page to look for jobs
     if not whole and any(re.search(r"\b((original|current|sale|regular) price|add to (cart|bag|basket)|quantity|compare)\b", b["question"], re.I) for b in boxes):
         return False  # a shop
-    return len(real) >= 3 and (any(b["kind"] == "file" for b in real) or name(r"e-?mail") and name(r"name|phone|mobile")) or sum(b["kind"] != "tick" for b in real) >= 6 and name(r"e-?mail|\bname\b|phone|mobile") or len(real) >= 3 and any(b.get("must") for b in real) and any(HIRES.search(b["question"]) for b in real)
+    return len(real) >= 3 and (any(b["kind"] == "file" for b in real) or name(r"e-?mail") and name(r"name|phone|mobile")) or sum(b["kind"] != "tick" for b in real) >= 6 and name(r"e-?mail|\bname\b|phone|mobile") or len(real) >= 3 and any(b.get("must") for b in real) and any(HIRES.search(b["question"]) for b in real) \
+        or any(b.get("must") and HIRES.search(b["question"]) for b in real)  # asked of an applicant and of nobody else, on a first page of its own
 
 
 def resume_first(boxes: list[dict], buttons: list[dict]) -> bool:

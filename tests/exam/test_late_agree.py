@@ -51,3 +51,12 @@ def test_terms_with_a_language_list_after_the_sign_in(page):
     page.set_content(f"""<!doctype html><title>t</title><a href="#">Sign Out</a><h1>Privacy Agreement</h1><p><label>Select your preferred language <select><option>English<option>French</select></label></p>
         <p>By accepting, you acknowledge that you have read the policy.</p><input type=button value="I Accept" onclick="document.body.innerHTML=`{form}`"><input type=button value="I Decline" onclick="document.body.innerHTML='<p>Declined</p>'">""")
     assert reach(page)[1] == "form"
+
+
+@pytest.mark.parametrize("ask, state", [("* Are you legally authorized to work in the country in which this job is offered?", True), ("Do you like our site?", False)])
+def test_a_first_page_of_two_questions_is_the_form(page, ask, state):
+    """Infinite (BrassRing): "Initial Questions", two of them, and Save and continue."""
+    from src.atsapply.forms.reach import reach
+    pair = lambda n, q: f"<fieldset><legend>{q}</legend><label><input type=radio name=q{n} required>Yes</label><label><input type=radio name=q{n}>No</label></fieldset>"
+    page.set_content(f"<!doctype html><title>t</title><h1>Initial Questions</h1><form onsubmit='return false'>{pair(1, ask)}{pair(2, '* Are you able to provide documents?')}<button>Save and continue</button></form>")
+    assert (reach(page)[1] == "form") == state
