@@ -105,6 +105,7 @@ TOWNS = (("kochi", "cochin"), ("bengaluru", "bangalore"), ("mumbai", "bombay"), 
          ("kozhikode", "calicut"), ("mysuru", "mysore"), ("mangaluru", "mangalore"), ("vadodara", "baroda"), ("puducherry", "pondicherry"), ("thrissur", "trichur"), ("prayagraj", "allahabad"))
 
 
+MADE = re.compile(r"\b(account|registration|profile)\b.{0,40}\b(created|complete[d]?|successful(ly)?|confirmed)\b|\bsuccessfully (registered|created)\b", re.I)
 SECRET = re.compile(r"\b(security|secret) (question|answer)|^\W*question \d\W*(answer)?\W*$", re.I)
 SKILL_LINE = re.compile(r"\W*(your |my |key |primary |main |technical |relevant |core |top )*skills?( ?set)?\W*(\(.{0,40}\))?\W*$", re.I)
 PERIOD = re.compile(r"\W*(start(ing)?|end(ing)?|from|to|until|joining|leaving|relieving)( date)?\W*(\((actual|expected|month|year)[^)]*\))?\W*$", re.I)
@@ -765,11 +766,17 @@ class Form:
                     continue
             secret = self.gate()
             if not self.is_door() and not (making and not sent and any(re.search(r"e-?mail|user", b["question"] + " " + b["input"], re.I) for b in self.p.boxes())):
-                self.made = making and bool(sent)
+                self.made = self.made or making and bool(sent)
                 if self.made and not settled:  # the note that an email has to be confirmed can come after the page
                     settled = True
                     self.p.nap(1500)
                     self.p.quiet(4000)
+                    continue
+                fine = [x for x in self.p.gather("buttons") if re.match(r"\W*(ok(ay)?|continue|proceed|next)\W*$", x["text"] or x["label"], re.I) and not x["off"]]
+                if making and sent and len(fine) == 1 and MADE.search(said) and not self.p.boxes():  # "An account has been created for you. OK": left without it, nobody is signed in
+                    self.press(fine[0])
+                    self.p.quiet(8000)
+                    known, making, first, turned = True, False, None, True
                     continue
                 again = [x for x in self.p.gather("buttons") if AGAIN.search(x["text"] or x["label"]) and not x["off"]]
                 if sent and again and VERIFY.search(said):  # known here, never confirmed: asked for once more

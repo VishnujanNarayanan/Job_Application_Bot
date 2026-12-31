@@ -144,3 +144,16 @@ def test_security_questions_of_a_new_account(page):
     assert len({kept[f"q{n}"] for n in (1, 2, 3)}) == 3 and "Select one" not in kept.values()
     assert len({kept[f"a{n}"] for n in (1, 2, 3)}) == 3 and all(len(kept[f"a{n}"]) == 12 and kept[f"a{n}"].isalpha() for n in (1, 2, 3)) and not asked
     f.close()
+
+
+@pytest.mark.parametrize("then", ["<h1>Your application</h1><p><label>City <input id=city></label></p>",
+                                  "<h1>Sign in</h1><form onsubmit='document.body.innerHTML=`<h1>Your application</h1><p><label>City <input id=city></label></p>`;return false'><label>Email <input type=email></label><label>Password <input type=password></label><button>Sign in</button></form>"])
+def test_the_note_that_the_account_is_made_is_answered(page, then):
+    """Dassault (Taleo): "An account has been created for you in the system. OK / Sign out"; left there, the site asked to sign in again."""
+    from src.atsapply.forms.fill import Form
+    page.set_content("<!doctype html><h2>Create your account</h2><form id=f><label>Email <input type=email required></label><label>Password <input type=password required></label><label>Confirm password <input type=password required></label><button>Create account</button></form>")
+    page.evaluate("""then => { f.onsubmit = () => { document.body.innerHTML = '<h1>Registration Confirmation</h1><p>An account has been created for you in the system.</p><button id=ok>OK</button><button id=out>Sign out</button>';
+        ok.onclick = () => { document.body.innerHTML = then; }; out.onclick = () => { document.body.innerHTML = 'Signed out'; }; return false; }; }""", then)
+    f = Form(page, lambda q, *a: None)
+    assert f.sign_in("asha@example.com", "Secret-1", known=False, may_create=True) == "in" and f.made and page.locator("#city").count() == 1
+    f.close()
