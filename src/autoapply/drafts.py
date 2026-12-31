@@ -515,11 +515,34 @@ def about_a_yes(q: dict[str, Any], job: dict[str, Any] | None = None) -> str | N
     return follows(text, ids[0]) if ids else None
 
 
+def _bare_skill(q: dict[str, Any]) -> bool:
+    """Whether the box's label is a skill's name and no more: "semantic modeling(OBIEE/OAC)", "MS Fabric"."""
+    from src.autofill.matcher import _NOT_SKILL, norm
+
+    text = norm(q.get("question") or "")
+    return bool(text) and "?" not in q["question"] and len(text.split()) <= 9 and not _NOT_SKILL.search(text) \
+        and not re.search(r"\b(certifi\w*|licen[cs]e\w*|degree|your|you|name|number|employer|company|rank\w*|rating\w*|score|url|link|profile|alert|jobs?|notice|privacy|salary|ctc|location|date)\b", text) and bool(_tools(q["question"]))
+
+
 def draft(q: dict[str, Any], job: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """A suggestion for question ``q`` ({"answer", "source", "by"}), or None to ask plainly."""
     job = job or {}
     if asks_who_applies(q.get("question") or ""):
         return None  # is a bot or an AI applying: only the operator says
+    from src.autofill.answering import starts_soon
+    from src.autofill.facts import load_facts
+
+    if soon := starts_soon(q, load_facts()):
+        return {"answer": soon, "source": "answers:start_immediately", "by": "llm"}
+    got = _draft(q, job)
+    if got and re.fullmatch(r"\W*no\W*", str(got.get("answer")), re.I) and _bare_skill(q):
+        # A skill is always Yes (operator); the AI wrote "No" under "semantic modeling(OBIEE/OAC)" (2026-12-29).
+        yes = _one_of("Yes", [str(o) for o in q["options"]]) if q.get("options") else "Yes"
+        return {**got, "answer": yes} if yes else None
+    return got
+
+
+def _draft(q: dict[str, Any], job: dict[str, Any]) -> dict[str, Any] | None:
     if about := about_a_yes(q, job):
         # Explained by the AI from the profile (operator, 2026-12-28), with the question it is about before it.
         # A name, a visa, an agreement (_NEVER) is still nobody's to make up.
