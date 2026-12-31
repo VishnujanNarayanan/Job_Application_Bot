@@ -715,6 +715,7 @@ class Form:
         asked, door = datetime.now(timezone.utc), self.p.page.url
         sent, self.made, making, first, turned, mailed, terms, settled = 0, False, False, None, False, False, 0, False
         for _ in range(8):
+            self.whole()
             said = self.said()
             if making and VERIFY.search(said):
                 self.made = True
@@ -739,9 +740,9 @@ class Form:
                         self.hand.put(b, True)
                 self.press(on[0])
                 continue
-            if making and not sent and terms < 3 and not self.p.boxes():
+            if not sent and terms < 3 and all(b["kind"] == "list" and re.search(r"\blanguage\b", b["question"], re.I) for b in self.p.boxes()):
                 yes = [x for x in self.p.gather("buttons") if AGREES.match(x["text"] or x["label"]) and not x["off"]]
-                if yes:  # the terms before the form for a new account, with a button to accept them: not in yet
+                if yes:  # the terms before the sign-in or the form for a new account, with a button to accept them: not in yet
                     terms += 1
                     self.press(yes[0])
                     continue
@@ -885,7 +886,15 @@ class Form:
             except Exception:  # noqa: BLE001 - going to another page
                 continue
         self.p.nap(400)
+        self.whole()
         self.p.quiet(8000)
+
+    def whole(self) -> None:
+        """Half a page has no boxes, and would pass for the way in (Taleo: a slow script at its top)."""
+        try:
+            self.p.page.wait_for_load_state("domcontentloaded", timeout=20000)
+        except Exception:  # noqa: BLE001 - it is looked at as it stands
+            pass
 
     def enter(self, email: str, password: str) -> str:
         boxes = self.p.boxes()

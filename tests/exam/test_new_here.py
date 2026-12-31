@@ -86,3 +86,35 @@ def test_the_links_are_opened_before_the_tick(page):
     page.wait_for_timeout(600)
     assert page.is_checked("#t") and page.evaluate("seen.size") == 2 and len(page.context.pages) == 1 and page.url == "about:blank"
     f.close()
+
+
+def test_half_a_page_after_the_terms_is_waited_for(page):
+    """Taleo: terms with a list of languages before the sign-in, then a page that stands half drawn while its script comes."""
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from src.atsapply.forms.fill import Form
+    pages = {"/": "<title>t</title><h1>Privacy Agreement</h1><label for=g>Select your preferred language</label><select id=g><option>English<option>French</select><p>Please accept or decline.</p><input type=button value='I Accept' onclick=\"location='/two'\"><input type=button value='I Decline'>",
+             "/two": "<title>t</title><script src=/slow.js></script><h1>Sign in</h1><form action=/in><label>User Name <input name=u required></label><label>Password <input type=password name=p required></label><button>Sign In</button></form>",
+             "/in": "<title>t</title><h1>Your application</h1><p>Step 1 of 3</p><label>City <input></label>"}
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/slow.js":
+                time.sleep(3)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript" if self.path.endswith(".js") else "text/html")
+            self.end_headers()
+            self.wfile.write(pages.get(self.path.split("?")[0], "").encode())
+
+        def log_message(self, *a):
+            pass
+    site = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    try:
+        page.goto(f"http://127.0.0.1:{site.server_port}/")
+        f = Form(page, lambda *a: None)
+        assert f.sign_in("asha@example.com", "Secret-1", known=True) == "in" and "/in?u=asha" in page.url
+        f.close()
+    finally:
+        site.shutdown()
