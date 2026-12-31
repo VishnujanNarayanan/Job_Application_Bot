@@ -1305,6 +1305,9 @@ endpoint:
     link_text_code: "View Code →"
     # A freelance entry links to the client's live site, beside its title (#141).
     link_text_work: "View the Work →"
+    # A certification line ends with a link to the page that proves it (`link:`
+    # of its entry in certification_lines); a line without one stays plain text.
+    link_text_cert: "View"
     code_hosts: ["github.com", "gitlab.com", "bitbucket.org"]
     bullet_num_id: "1"          # entry bullets, 1.5 line spacing
     education_num_id: "2"       # Education & Certificates lines
