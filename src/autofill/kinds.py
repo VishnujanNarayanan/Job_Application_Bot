@@ -136,7 +136,7 @@ def misfit(question: str, key: str | None, source: str | None, value: Any, optio
     matter = serious(question)
     ruled = (source or "").startswith("fact:")  # a rule's; a saved answer was given for its question
     if ruled and fact in DETAILS - {"notice_period", "expected_ctc", "current_ctc"} and _ENTRY.match(section or "") and len(question.split()) <= 5 \
-            and fact not in ("graduation_year", "university", "field_of_study", "current_title", "current_company"):
+            and fact not in ("graduation_year", "university", "field_of_study", "current_title", "current_company", "country"):
         return "a detail of that job or school, not of the applicant"  # "State" inside "Education 1"
     if ruled and fact in DETAILS and not options:
         if matter and matter[0] not in ("overseas_citizen",) and (matter[0] != "restriction" or fact != "notice_period"):

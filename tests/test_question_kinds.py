@@ -105,7 +105,7 @@ def form(fields, job=JOB, **values):
 
 
 @pytest.mark.parametrize("label, value", [("Employer State", None), ("Company URL", None), ("Employer Phone", None), ("Employer City", None),
-                                          ("Company Name", "Citadel Labs"), ("Job Title", "Analyst"), ("Location", "Remote"), ("Supervisor Title", None)])
+                                          ("Employer Country", "India"), ("Company Name", "Citadel Labs"), ("Job Title", "Analyst"), ("Location", "Remote"), ("Supervisor Title", None)])
 def test_a_job_entry_gives_only_what_is_asked_of_that_job(label, value):
     assert form([(label, "Work Experience 1", None, "text")]) == [value]
 

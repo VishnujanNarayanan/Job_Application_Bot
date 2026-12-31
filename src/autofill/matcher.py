@@ -1785,7 +1785,7 @@ _ASKED_OF_YOU = re.compile(r"(are|were|do|did|have|had|will|would|can|could|may)
 
 
 #: What a form wants to know of an employer or a school besides its name.
-_OTHER_THAN_NAME = {"state", "province", "country", "phone", "telephone", "mobile", "number", "url", "website", "site", "link", "email", "address", "street",
+_OTHER_THAN_NAME = {"state", "province", "phone", "telephone", "mobile", "number", "url", "website", "site", "link", "email", "address", "street",
                     "pin", "pincode", "zip", "postal", "industry", "size", "type", "code"}
 
 
@@ -1808,6 +1808,10 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
     # The label itself: in a section, "From" / "To" are the question, not filler.
     words = set(norm(label).split())
     part = "month" if "month" in words else "year" if "year" in words else None
+    if "country" in words:
+        # Worked and studied at home; never the company's name. Which entries there are is checked below for the rest.
+        rows = v.get("_education" if m.group(1) == "education" else "_work") or []
+        return (v["country"], "fill") if v.get("country") and idx < len(rows) and not words & {"code", "phone"} else None
     is_from, is_to = bool(words & {"from", "start"}), bool(words & {"to", "end"})
     if words & {"date", "dates"}:  # "Date of Joining", "Relieving Date": the entry's own two dates by India's names
         is_from, is_to = is_from or bool(words & {"joining", "joined"}), is_to or bool(words & {"relieving", "relieved", "leaving", "exit"})
