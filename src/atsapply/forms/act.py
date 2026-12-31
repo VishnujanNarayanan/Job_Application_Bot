@@ -1085,8 +1085,9 @@ class Hand:
             if b.get("shy"):
                 raise No("unknown")  # another file stands there, and the only button takes it away
             before = {x["key"]: x["held"] for x in self.p.boxes() if x["kind"] == "file"}
+            none = self.p.js(f, "S => S.noResume()")
             self.bring(b, path)
-            self.landed(b, path, before)
+            self.landed(b, path, before, none)
             return
         else:
             if self.p.js(f, "(S, a) => S.hasFile(a[0], a[1])", [b["id"], Path(path).name]):
@@ -1149,12 +1150,14 @@ class Hand:
         finally:
             self.p.page.remove_listener("filechooser", ours)
 
-    def landed(self, b, path: str, before: dict) -> None:
+    def landed(self, b, path: str, before: dict, none: bool = False) -> None:
         """The file shows in the part of the page that asked for it, and in no other."""
         from pathlib import Path
         name, end = Path(path).name, time.time() + 40
         while time.time() < end:
             self.p.nap(300)
+            if none and self.p.js(b["frame"], "(S, n) => S.listed(n) && !S.noResume()", name):
+                return  # the page said that there was none, and names it now
             now = {x["key"]: x for x in self.p.boxes() if x["kind"] == "file"}
             if any(k != b["key"] and x["held"] and x["held"] != before.get(k) for k, x in now.items()):
                 raise No("unknown")  # it went into another box

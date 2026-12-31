@@ -118,8 +118,10 @@ function gather() {
     { const h = near(e, 'header,[role=banner]'); if (h && !near(e, 'form') && !A.some(o => o !== e && holds(h, o) && drawn(o) && !/search/i.test(o.type + ' ' + at(o, 'placeholder') + ' ' + at(o, 'aria-label')) && o.localName !== 'button' && role(o) !== 'combobox')) continue; }  // the language and the account at the top of the site ask nothing
     if (lists.has(e) || pop && !ACT.test(t || at(e, 'aria-label')) || /[a-z-]/i.test(t) && EMPTY.test(t) && !ACT.test(t)) lists.add(e), C.push({el: e, face: e, type: 'drawn', pop});
   }
-  if (C.filter(c => c.type !== 'drawn').length > 2) for (const e of every) {  // inside a form: a button that brings its file box only when it is pressed
-    if (!(e.localName === 'button' || role(e) === 'button') || !drawn(e) || !usable(e) || C.some(c => holds(c.el, e) || holds(e, c.el))) continue;
+  const bare_ = S.noResume();  // a step of its own for the papers, with hardly another box on it
+  if (bare_ || C.filter(c => c.type !== 'drawn').length > 2) for (const e of every) {  // inside a form: a button that brings its file box only when it is pressed
+    const link = bare_ && e.localName === 'a' && /^(#.*|javascript:.*)?$/i.test(at(e, 'href')) && /\b(add|upload|attach)\b.{0,12}(resume|résumé|cv)/i.test(told(e));
+    if (!(e.localName === 'button' || role(e) === 'button' || link) || !drawn(e) || !usable(e) || C.some(c => holds(c.el, e) || holds(e, c.el))) continue;
     const t = told(e), has = /\.(pdf|docx?|rtf|txt|odt)\b/i.test(t); if (/^\W*error\b/i.test(t)) continue;  // the page's list of what is wrong, with a way to each box
     if (t.length > 160 || /linked ?in|dropbox|google drive|one ?drive/i.test(t) || !(has ? /\b(edit|replace|change|update|delete|remove|download|view)\b/i.test(t) : /\b(upload|attach|browse|choose|select|add)\b.{0,20}\b(resume|résumé|cv|curriculum|file|document|cover ?letter|letter)\b/i.test(t) && !/\b(delete|remove|download|view)\b/i.test(t))) continue;
     let mine = true; for (let x = up(e), k = 0; x && k < 7; x = up(x), k++) { if (x.querySelector('input[type=file]')) { mine = false; break; } if (C.some(c => holds(x, c.el))) break; }
@@ -370,6 +372,7 @@ S.unveil = i => {  // the box is kept out of sight until the page's own "Attach 
     const go = deep(x).filter(b => (b.localName === 'button' || role(b) === 'button' || b.localName === 'a' && /^(#.*|javascript:.*)?$/i.test(at(b, 'href'))) && drawn(b) && /^\W*(attach|upload|add|choose|select|browse)\b(?!.*\b(from|with|paste|google|drive|dropbox|linkedin|link)\b).{0,40}$/i.test(told(b)));
     if (go.length) return go.length === 1 ? id(go[0]) : null;
   } return null; };
+S.noResume = () => /\bno (resume|résumé|cv)( ?(\/|or) ?(resume|résumé|cv))?( file)? (is |was |has been )?(selected|attached|uploaded|added|chosen)\b/i.test(document.body ? document.body.innerText : '');  // the page says so itself
 S.listed = n => text(document.body).includes(n) || flat(document.body.innerText).includes(n);  // written on the page, not merely held by the file box
 S.sends = i => {  // a file that is only chosen: it goes up when "Attach" beside it is pressed
   const e = S.el(i); if (!e || !drawn(e)) return null;

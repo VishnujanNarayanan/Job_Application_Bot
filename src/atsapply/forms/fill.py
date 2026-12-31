@@ -1031,6 +1031,8 @@ class Form:
                 break
             go = [x for x in self.p.gather("buttons") if role(x) == "next" and not x["link"] and not x["window"]] or [x for x in self.p.gather("buttons") if role(x) == "next"]
             if not go:
+                if not self.passed and any(self.p.js(x, "S => S.noResume()") for x in self.p.frames()):
+                    self.passed = "Resume"  # the last page itself says that none is attached
                 if self.passed and self.upload and not any(r["kind"] == "file" and r["filled"] for r in self.rows):
                     why = "unknown"  # no page asked for the resume after all
                     self.rows.append({"question": self.passed, "section": "", "kind": "file", "type": "", "required": True, "held": "", "options": [], "answer": "", "filled": False, "why": why, "key": ("file", "passed", 0), "page": n})

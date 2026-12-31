@@ -66,3 +66,18 @@ def test_a_chosen_file_goes_up_with_the_attach_button(page, tmp_path):
     row = [r for r in f.page() if r["kind"] == "file"][0]
     assert row["why"] == "" and page.locator("#sent li").count() == 1
     f.close()
+
+
+@pytest.mark.parametrize("works, why", [(True, ""), (False, "unknown")])
+def test_a_page_that_says_no_resume_is_attached(page, tmp_path, works, why):
+    """Infinite (BrassRing): "No résumé/CV selected." and a link to add one; the form came to its Submit without the resume."""
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "Asha_Rao_Resume.pdf"
+    cv.write_bytes(b"%PDF-1.4 x")
+    page.set_content("""<!doctype html><h3 id=h>Résumé/CV</h3><form><div id=r><p>No résumé/CV selected.</p><p><a href="#0" title="Add résumé/CV" onclick="ask(); return false">Add résumé/CV</a></p></div>
+        <p><label><input type=checkbox> Use my profile</label></p><button>Save and continue</button></form><script>
+        function ask() { if (!WORKS) return; const i = document.createElement('input'); i.type = 'file'; i.onchange = () => { r.innerHTML = '<p>' + i.files[0].name + ' <button type=button>Remove</button></p>'; }; i.click(); }</script>""".replace("WORKS", str(works).lower()))
+    f = Form(page, lambda q, *a: None, upload=str(cv))
+    rows = [r for r in f.page() if r["kind"] == "file"]
+    assert [r["why"] for r in rows] == [why] and ("Asha_Rao_Resume.pdf" in page.inner_text("#r")) == works
+    f.close()
