@@ -17,10 +17,17 @@ def norm(text) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[‐‑‒–—]", "-", s)).strip().lower()
 
 
+#: The boxes of a form that only signs in (one password, no file), or null.
+LOGIN = ("S => { const all = S.read(), pw = all.filter(b => b.input === 'password'), form = b => { const e = S.el(b.id); return e && e.closest('form'); }; "
+         "if (pw.length !== 1 || !form(pw[0])) return null; const mine = all.filter(b => form(b) === form(pw[0])); "
+         "return mine.some(b => b.kind === 'file') || mine.length > 4 ? null : mine.map(b => b.id); }")
+
+
 class Page:
     def __init__(self, page):
         self.page = getattr(page, "page", None) or page
         self._open: dict = {}  # what the page asked of a server, and since when
+        self.aside = False  # leave out the sign-in that stands beside the form
         self._mute: dict = {}  # frames that gave no answer, and when: a question to one would wait for ever
         self.lines: dict = {}  # frames that run apart from the page, each with its own line to the browser
         self._long: set = set()  # addresses that once stayed open for long: a line kept open, no answer to a press
@@ -113,6 +120,8 @@ class Page:
         for f in self.frames():
             try:
                 got = self.js(f, "S => S.read()")
+                if self.aside and (door := self.js(f, LOGIN)):
+                    got = [b for b in got if b["id"] not in door]
             except Exception:  # noqa: BLE001 - a frame that is no page
                 continue
             seen: dict = {}
@@ -123,6 +132,10 @@ class Page:
                     b["held"] = "•••"  # that there is one, never which
                 out.append({**b, "frame": f, "key": (self.page.frames.index(f), *k, seen[k])})
         return out
+
+    def beside_login(self) -> bool:
+        """A file box, and in another form of the same page a password."""
+        return any(self.ask(f, f"S => {{ const d = ({LOGIN})(S); return !!d && S.read().some(b => b.kind === 'file' && !d.includes(b.id)); }}") for f in self.frames())
 
     def gather(self, name: str) -> list[dict]:
         """buttons / entries / orphans of every frame, each with its frame."""

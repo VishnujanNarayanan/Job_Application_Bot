@@ -17,7 +17,7 @@ NEXT = re.compile(r"^\W*(next( step| page)?|continue( to .{0,30})?|proceed|save 
 SUBMIT = re.compile(r"^\W*(submit|send|finish|complete|apply)( (&|and) (submit|send|finish|apply|close))?( (my|your|this|the|an?|now|online|job|for this (job|position|role|opening)|application|form|details|profile|information|cv|resume))*\W*$|^\W*i'?m done\W*$", re.I)
 SAVE = re.compile(r"^\W*(save|done|ok|add|save (and|&) close|save entry|update)\W*$", re.I)
 SIGNIN = re.compile(r"^\W*(sign ?in|log ?in|login|submit|continue|next)\W*$", re.I)
-CREATE = re.compile(r"^\W*((not (a )?registered( yet)?|new( (here|user|candidate|applicant))?|no account|(do not|don.?t) have an account)( yet)?\W+)?((please )?(create|make|set up|open)( (an|a|a new|my|your|new))?( (user|candidate|applicant))?( account| profile| login)?|sign ?up|register( (now|here|today|as .{3,20}))?|join now|new user\??.*|(do not|don.?t) have an account( yet)?)( (now|here|today))?\W*$", re.I)
+CREATE = re.compile(r"^\W*((not (a )?registered( yet)?|new( (here|user|candidate|applicant))?|no account|(do not|don.?t) have an account)( yet)?\W+)?((please )?(create|make|set up|open)( (an|a|a new|my|your|new))?( (user|candidate|applicant))?( account| profile| login| one)?|sign ?up|register( (now|here|today|as .{3,20}))?|join now|new user\??.*|(do not|don.?t) have an account( yet)?)( (now|here|today))?\W*$", re.I)
 VERIFY = re.compile(r"(verify|validate) your (e-?mail|account)|(verification|validation) (e-?mail|link|code)|check your (e-?mail|inbox)|confirm your e-?mail|(activation|confirmation) (e-?mail|link)|(sent|emailed) (you )?an? .{0,30}(link|code|e-?mail)", re.I)
 AGAIN = re.compile(r"^\W*(re-?send|send (a )?(new|another)|request (a )?new)\b.{0,20}\b(validation|verification|confirmation|activation)\b", re.I)
 MAIL_ME = re.compile(r"^\W*(send|e-?mail|get)\b.{0,20}\b(sign|log).?in\b.{0,8}\b(link|code)", re.I)  # a door without a password
@@ -26,6 +26,9 @@ EXISTS = re.compile(r"already (exists?|in use|registered(?!\s*\?)|taken|have an 
 ASKS_CAPTCHA = re.compile(r"\b(perform|complete|solve|verify|invalid|missing|fill)\b.{0,25}\bcaptcha\b|\bcaptcha\b.{0,30}\b(required|failed|invalid|missing)\b", re.I)
 WITH_OTHER = re.compile(r"\b(google|linked ?in|facebook|apple|microsoft|github|xing|indeed|seek|twitter|yahoo|naukri)\b", re.I)
 KINDS = {"work": r"experience|employment|work history|career history|jobs?\b", "education": r"education|degree|school|academic|qualification"}
+
+
+WITH_CV = re.compile(r"^\W*(with|upload|use|using|from|by)( (a|my|your|the))? (resume|r[eé]sum[eé]|cv)( file)?\W*$", re.I)
 
 
 def role(button: dict) -> str:
@@ -340,6 +343,8 @@ class Form:
     def page(self, most: int = 120) -> list[dict]:
         """Every box now on the page, one at a time; what an answer brings up is taken in as well."""
         start, done, waited, row, told = len(self.rows), set(), 0, None, False
+        self.p.aside = False
+        self.p.aside = self.p.beside_login()  # the sign-in for others next to it is not part of this form
         self.drawn()
         for w in self.p.gather("cover"):  # numbers, one per frame: closed below
             self.uncover()
@@ -576,6 +581,23 @@ class Form:
         return out
 
     # -- sign-in
+    def newcomer(self) -> bool:
+        """Beside the sign-in, a part for those who are new here that begins with the resume: it is opened, and its file
+        box stands outside the form with the password."""
+        if self.p.beside_login():
+            return True
+        way = [x for x in self.p.gather("buttons") if WITH_CV.search(x["text"] or x["label"]) and not x["off"] and not WITH_OTHER.search(x["text"] + " " + x["label"])]
+        if len(way) != 1 or not re.search(r"\b(first time|new (here|user|candidate|applicant)|not (yet )?registered|no account)\b", self.said(), re.I):
+            return False
+        try:
+            with self.p.page.expect_file_chooser(timeout=1500):  # it may ask for the file at once: that is left, the box is filled later
+                self.p.click(way[0]["frame"], way[0]["id"])
+        except Exception:  # noqa: BLE001 - it only showed the box
+            pass
+        self.p.nap(300)
+        self.p.quiet(3000)
+        return self.p.beside_login()
+
     def gate(self) -> list[dict]:
         return [b for b in self.p.boxes() if b["input"] == "password"]
 
@@ -674,7 +696,7 @@ class Form:
                     return "in"
                 continue
             if not known and len(secret) < 2 and not making:
-                return "sign-in"  # no account, and no way to make one
+                return "joined" if self.newcomer() else "sign-in"  # no account, and no way to make one
             if known and len(secret) > 1:
                 return "sign-in"  # there is an account already: never a second one
             making = making or len(secret) > 1
