@@ -111,3 +111,14 @@ def test_a_yes_does_not_answer_which_ones():
     from src.autofill.kinds import misfit
     q = "Have you worked with Acme Cloud? Which services have you used?"
     assert misfit(q, "skill_experience", "fact:skill_experience", "Yes", []) and not misfit("Have you worked with Acme Cloud?", "skill_experience", "fact:skill_experience", "Yes", [])
+
+
+def test_a_city_code_is_the_postal_code():
+    """Atlas Copco's "ZIP / City Code" was taken for two questions and left empty; "City Code" alone got the town's name."""
+    from src.autofill.kinds import wrong_form
+    from src.autofill.matcher import _key_for
+    for label in ("ZIP / City Code", "City Code", "Postal/City code"):
+        assert _key_for({"label": label, "type": "text"}, {}) == "postal_code"
+        assert not wrong_form(label, "postal_code", "fact:postal_code", "560001")
+    assert _key_for({"label": "City", "type": "text"}, {}) != "postal_code"
+    assert wrong_form("ZIP / City", "postal_code", "fact:postal_code", "560001") == "asks for several things at once"
