@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 
 from .page import Page, keep_drawing
 
+#: Said to this applicant about this job, an application only begun counted in: nothing here is left to press.
+APPLIED = re.compile(r"\byou(.ve| have)? already (applied|submitted an application)\b(?! (for|to) (other|another))|\byou applied (on|to this|for this)\b", re.I)
 CLOSED = re.compile(r"no longer (available|accepting|open|active|taking)|(job|position|role|posting|vacancy|opening|requisition).{0,40}(has (been )?(expired|closed|filled|removed)|is (closed|filled|expired|no longer)|(was |could )?not (be )?found|doesn'?t exist)|applications? (are|is|have|has) (now )?(closed|been closed)|page (you.{0,40})?(not found|doesn'?t exist|can'?t be found)", re.I)
 BLOCKED = re.compile(r"access denied|you have been blocked|verify(ing)? (that )?you are (a )?human|checking your browser|unusual traffic|enable javascript and cookies to continue", re.I)
 WITH = re.compile(r"\b(linked ?in|indeed|seek|google|facebook|xing|github|apple|whats ?app|naukri|glassdoor|monster|dropbox|autofill|my ?greenhouse)\b", re.I)
@@ -93,7 +95,7 @@ def ways(buttons: list[dict], at: str = "") -> list[dict]:
 
 
 def reach(page, turns: int = 7, enter=None, link: str = ""):
-    """(page, state): "form", "sign-in", "captcha", "closed", "blocked", "no-apply" or "lost". The page can be another tab.
+    """(page, state): "form", "sign-in", "captcha", "closed", "applied", "blocked", "no-apply" or "lost". The page can be another tab.
     ``link``: the address of the job; a site that answers it with its front page has taken the job down.
     ``enter(page)``: called once on a page that wants a sign-in; (once more when the job, opened again
     after that, still wants it); returns "in" when it is through,
@@ -129,7 +131,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                         continue
                     if is_form(boxes) or f.gate() or resume_first(boxes, p.gather("buttons")) or fresh(ways(p.gather("buttons"), page.url)):
                         break
-                    if wait > 6 and CLOSED.search(page.inner_text("body")[:6000]):
+                    if wait > 6 and (CLOSED.search(said := page.inner_text("body")[:6000]) or APPLIED.search(said)):
                         break
                 except Exception:  # noqa: BLE001 - it is going to another page
                     pass
@@ -144,6 +146,8 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             if resume_first(boxes, p.gather("buttons")):
                 return page, "form"
             text = page.inner_text("body")[:8000]
+            if APPLIED.search(text) and not f.is_door() and not ways(p.gather("buttons"), page.url):
+                return page, "applied"
             if CLOSED.search(text) and not ways(p.gather("buttons"), page.url) and not (signed and link and not back):  # not of a page of the account
                 return page, "closed"
             if f.is_door():
