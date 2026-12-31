@@ -166,28 +166,6 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             if BLOCKED.search(text) and len(text) < 2500:
                 return page, "blocked"
             go = fresh(ways(p.gather("buttons"), page.url))
-            if re.search(r"\b(must|need to|have to|please)\b.{0,30}\b(register|sign.?in|log.?in|create an? .{0,10}account)\b.{0,60}|\bto apply\b.{0,60}\b(register|sign.?in|log.?in|create an?)\b", text, re.I) and not go:
-                door = [b for want in ("sign-in", "create") for b in p.gather("buttons") if role(b) == want and b["link"] and b["href"].startswith("http") and "door" not in opened]
-                if enter and not signed and door:  # only words and a link to the door
-                    opened.add("door")
-                    if not p.click(door[0]["frame"], door[0]["id"]):
-                        page.goto(door[0]["href"], wait_until="domcontentloaded", timeout=45000)
-                    p.nap(800)
-                    p.quiet(8000)
-                    continue
-                return page, "sign-in"
-            if not go and tried and not [b for b in boxes if b["kind"] != "tick" and b["input"] != "search"]:
-                # a door that shows no box yet, known by what it offers: other companies' accounts, which are not used, and somewhere a way with one's own address
-                offers = [b for b in p.gather("buttons") if not b["off"]]
-                own = [b for b in offers if OWN_WAY.search(b["text"] or b["label"])] + [b for b in offers if role(b) == "create"]
-                if [b for b in offers if OTHERS.search(b["text"] or b["label"])] or own and len(text) < 1500:
-                    if not enter or signed or not own or "make" in opened:
-                        return page, "sign-in"
-                    opened.add("make")
-                    p.click(own[0]["frame"], own[0]["id"])
-                    p.nap(800)
-                    p.quiet(8000)
-                    continue
             if not go and tried:  # what was pressed may still be on its way, in this tab or a new one
                 for _ in range(30):
                     late = [x for x in page.context.pages if x not in known]
@@ -209,6 +187,28 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                 if last.startswith("http") and last not in opened and not (signed and link and not back):  # the link was pressed and nothing came of it: its address is known
                     opened.add(last)
                     page.goto(last, wait_until="domcontentloaded", timeout=45000)
+                    continue
+            if re.search(r"\b(must|need to|have to|please)\b.{0,30}\b(register|sign.?in|log.?in|create an? .{0,10}account)\b.{0,60}|\bto apply\b.{0,60}\b(register|sign.?in|log.?in|create an?)\b", text, re.I) and not go:
+                door = [b for want in ("sign-in", "create") for b in p.gather("buttons") if role(b) == want and b["link"] and b["href"].startswith("http") and "door" not in opened]
+                if enter and not signed and door:  # only words and a link to the door
+                    opened.add("door")
+                    if not p.click(door[0]["frame"], door[0]["id"]):
+                        page.goto(door[0]["href"], wait_until="domcontentloaded", timeout=45000)
+                    p.nap(800)
+                    p.quiet(8000)
+                    continue
+                return page, "sign-in"
+            if not go and tried and not [b for b in boxes if b["kind"] != "tick" and b["input"] != "search"]:
+                # a door that shows no box yet, known by what it offers: other companies' accounts, which are not used, and somewhere a way with one's own address
+                offers = [b for b in p.gather("buttons") if not b["off"]]
+                own = [b for b in offers if OWN_WAY.search(b["text"] or b["label"])] + [b for b in offers if role(b) == "create"]
+                if [b for b in offers if OTHERS.search(b["text"] or b["label"])] or own and len(text) < 1500:
+                    if not enter or signed or not own or "make" in opened:
+                        return page, "sign-in"
+                    opened.add("make")
+                    p.click(own[0]["frame"], own[0]["id"])
+                    p.nap(800)
+                    p.quiet(8000)
                     continue
             if not go and not tried and not is_form(boxes):  # nothing at all yet: a slow page gets one more chance
                 p.quiet(15000)

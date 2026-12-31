@@ -118,3 +118,13 @@ def test_half_a_page_after_the_terms_is_waited_for(page):
         f.close()
     finally:
         site.shutdown()
+
+
+def test_a_press_that_came_to_nothing_is_followed_before_the_page_is_called_a_door(page):
+    """Kyndryl: the page of the job says "sign in to apply"; the press on Apply was lost under a notice on cookies."""
+    from src.atsapply.forms.reach import reach
+    job = """<!doctype html><title>t</title><h1>Data Engineer</h1><p>Returning? Please sign in to apply faster with your account.</p><a href="http://x.test/form" onclick="event.preventDefault()">Apply</a>"""
+    form = """<!doctype html><title>t</title><h1>Your application</h1><p><label>First name <input required></label></p><p><label>Last name <input required></label></p><p><label>Resume <input type=file required></label></p><button>Submit</button>"""
+    page.context.route("http://x.test/**", lambda r: r.fulfill(status=200, content_type="text/html", body=form if r.request.url.endswith("/form") else job))
+    page.goto("http://x.test/job")
+    assert reach(page, enter=lambda pg: "sign-in")[1] == "form"
