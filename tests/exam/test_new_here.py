@@ -128,3 +128,19 @@ def test_a_press_that_came_to_nothing_is_followed_before_the_page_is_called_a_do
     page.context.route("http://x.test/**", lambda r: r.fulfill(status=200, content_type="text/html", body=form if r.request.url.endswith("/form") else job))
     page.goto("http://x.test/job")
     assert reach(page, enter=lambda pg: "sign-in")[1] == "form"
+
+
+def test_security_questions_of_a_new_account(page):
+    """Infinite (BrassRing): three questions to choose and to answer; the AI had been asked for them."""
+    from src.atsapply.forms.fill import Form
+    ask = "<option>Select one<option>Your first pet?<option>Your first school?<option>Your first car?"
+    page.set_content("<!doctype html><h2>Create your account</h2><form onsubmit='sent=1;document.body.innerHTML=\"<h1>Your application</h1><p>Step 1</p>\";return false'><label>Email <input type=email required></label><label>Password <input type=password required></label><label>Confirm password <input type=password required></label>"
+                     + "".join(f"<p><label>Question {n} * <select id=q{n} required>{ask}</select></label></p><p><label>Question {n} Answer * <input id=a{n} required></label></p>" for n in (1, 2, 3)) + "<button>Create account</button></form>")
+    asked = []
+    f = Form(page, lambda q, *a: asked.append(q))
+    page.evaluate("() => { window.kept = {}; document.addEventListener('submit', () => { for (const x of document.querySelectorAll('select,input')) kept[x.id || x.type] = x.value; }, true); }")
+    f.register("asha@example.com", "Secret-1")
+    kept = page.evaluate("kept.q1 ? kept : Object.fromEntries([...document.querySelectorAll('select,input')].map(x => [x.id || x.type, x.value]))")
+    assert len({kept[f"q{n}"] for n in (1, 2, 3)}) == 3 and "Select one" not in kept.values()
+    assert len({kept[f"a{n}"] for n in (1, 2, 3)}) == 3 and all(len(kept[f"a{n}"]) == 12 and kept[f"a{n}"].isalpha() for n in (1, 2, 3)) and not asked
+    f.close()

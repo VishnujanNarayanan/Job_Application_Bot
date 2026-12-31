@@ -84,3 +84,17 @@ def test_na_is_no_answer_to_a_why():
     assert says_nothing("Why are you looking for a new opportunity?", "NA", []) and says_nothing("Describe one problem you solved.", "None", [])
     assert not says_nothing("If yes, please explain", "N/A", []) and not says_nothing("Why us?", "I like data work.", [])
     assert not says_nothing("What is your disability, if any?", "None", []) and not says_nothing("Why did you leave?", "N/A", ["N/A", "Pay"])
+
+
+def test_a_saved_na_is_not_the_answer_to_a_why(monkeypatch):
+    """Tylsemi: the reader gave the "NA" kept for "Reason for leaving" of each past job, and nobody was asked again."""
+    import structlog
+
+    from src.atsapply import apply
+    from src.autoapply import drafts, reader
+    monkeypatch.setattr(reader, "solve", lambda q, job: {"answer": "NA", "ask": None})
+    monkeypatch.setattr(drafts, "draft", lambda q, job: {"answer": "I want to work on larger data systems."})
+    monkeypatch.setattr(drafts, "scope", lambda *a: "job")
+    ask = {"question": "Why are you looking for a new opportunity?", "type": "textarea"}
+    apply.ai_answer([ask], {"job_id": "x", "company": "Acme"}, "http://x", structlog.get_logger("t"))
+    assert ask["ai_answer"] == "I want to work on larger data systems."

@@ -2982,6 +2982,8 @@ def ai_answer(asks: list[dict], job: dict, url: str, log, practice: bool = False
         answer = got.get("answer") if got else None
         if answer not in (None, "", []) and (why := misfit(question, None, "run:llm", answer, q["options"]) or says_nothing(question, answer, q["options"])):
             # "Yes" to "Describe it.": held against its question like any other answer, and asked once more.
+            if why == "says nothing":
+                read = None  # a saved "NA" is of another question ("Reason for leaving" of each past job): this one is written
             again = None if read and read.get("answer") is not None else drafts.draft({**q, "question": f"{question} (Answer all that is asked, in full.)"}, job)
             answer = again.get("answer") if again else None
             if answer in (None, "", []) or misfit(question, None, "run:llm", answer, q["options"]) or says_nothing(question, answer, q["options"]):

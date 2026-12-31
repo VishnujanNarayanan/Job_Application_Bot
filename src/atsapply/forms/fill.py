@@ -4,6 +4,7 @@
 pressed: ``run`` ends on it. Every stop carries a reason: unknown, no-option, no-answer, captcha, refused, sign-in."""
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from datetime import datetime, timezone
@@ -104,6 +105,7 @@ TOWNS = (("kochi", "cochin"), ("bengaluru", "bangalore"), ("mumbai", "bombay"), 
          ("kozhikode", "calicut"), ("mysuru", "mysore"), ("mangaluru", "mangalore"), ("vadodara", "baroda"), ("puducherry", "pondicherry"), ("thrissur", "trichur"), ("prayagraj", "allahabad"))
 
 
+SECRET = re.compile(r"\b(security|secret) (question|answer)|^\W*question \d\W*(answer)?\W*$", re.I)
 SKILL_LINE = re.compile(r"\W*(your |my |key |primary |main |technical |relevant |core |top )*skills?( ?set)?\W*(\(.{0,40}\))?\W*$", re.I)
 PERIOD = re.compile(r"\W*(start(ing)?|end(ing)?|from|to|until|joining|leaving|relieving)( date)?\W*(\((actual|expected|month|year)[^)]*\))?\W*$", re.I)
 OF_JOB = re.compile(r"\W*((job|role|position|current|last|previous) )*(title|designation|company|employer|organi[sz]ation)( name)?\W*$", re.I)
@@ -114,6 +116,7 @@ class Form:
     def __init__(self, page, answer, upload: str | None = None, home: tuple[str, ...] = (), jobs: dict[str, int] | None = None, password: str = "", skills: list[str] | None = None):
         """``jobs``: how many entries of each kind there are to give ({"work": 2, "education": 1}); their boxes
         are asked with box["section"] = "Work Experience 1" and so on. ``upload``: the path of the resume."""
+        self.asked_secrets: set = set()  # the security questions chosen for a new account
         self.skills = skills or []  # for a needed list of skills that is searched: the best first
         self.secret = password  # for an application that makes the account as well; never in a row
         self.p = Page(page)
@@ -913,6 +916,21 @@ class Form:
                 return "sign-in"
         return ""
 
+    def secret_question(self, b: dict, password: str) -> str:
+        """"Security question 1" and its answer: any question will do, each another one, and a word nobody can guess that
+        can always be worked out again from the password. No matter for the rules or the AI."""
+        if b["kind"] == "text":
+            word = hashlib.sha256(f"{password}|{norm(b['question'])}".encode()).hexdigest()
+            return self.hand.put(b, "".join(chr(97 + int(c, 16)) for c in word[:12]))
+        if b["held"] and b["held"] not in self.asked_secrets:
+            self.asked_secrets.add(b["held"])
+            return ""
+        free = [o for o in self.hand.options(b) if re.search(r"\w{3}", o) and not re.match(r"\W*(please )?(select|choose)\b", o, re.I) and o not in self.asked_secrets]
+        if not free:
+            return "no-option"
+        self.asked_secrets.add(free[0])
+        return self.hand.put(self.hand.again(b), free[0])
+
     def register(self, email: str, password: str) -> str:
         """The form for a new account: the address and the password, everything else answered like any other form."""
         done, late = set(), []
@@ -925,6 +943,8 @@ class Form:
                 why = self.hand.put(b, password)
             elif b["kind"] == "text" and re.search(r"e-?mail|user ?(name|id)", b["question"], re.I):
                 why = self.hand.put(b, email)
+            elif SECRET.search(b["question"]) and b["kind"] in ("list", "text"):
+                why = self.secret_question(b, password)
             else:
                 row = self.one(b)
                 why = row["why"] if b["must"] else ""
