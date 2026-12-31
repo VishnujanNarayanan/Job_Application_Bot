@@ -183,7 +183,8 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             if not go and tried:  # what was pressed may still be on its way, in this tab or a new one
                 for _ in range(30):
                     late = [x for x in page.context.pages if x not in known]
-                    if late or page.url != here or is_form(p.boxes()):
+                    more = fresh(ways(p.gather("buttons")))  # a notice to agree to first, drawn late
+                    if late or more or page.url != here or is_form(p.boxes()):
                         break
                     p.nap(200)
                 if late:
@@ -195,7 +196,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     except Exception:  # noqa: BLE001 - slow, looked at anyway
                         pass
                     continue
-                if page.url != here or is_form(p.boxes()):
+                if more or page.url != here or is_form(p.boxes()):
                     continue
                 if last.startswith("http") and last not in opened and not (signed and link and not back):  # the link was pressed and nothing came of it: its address is known
                     opened.add(last)

@@ -243,8 +243,10 @@ class Form:
 
     @staticmethod
     def short_for(held: str, options: list[str]) -> str | None:
-        """The one option that what stands in the box is the beginning of."""
+        """The one option that what stands in the box is the beginning of, or the code in brackets: "INR" of "India Rupee (INR)"."""
         h = norm(held)
+        if len(code := {o for o in options if re.fullmatch(r"[A-Z]{2,4}", held.strip()) and o.rstrip().endswith(f"({held.strip()})")}) == 1:
+            return code.pop()
         hits = {o for o in options if len(h) > 2 and norm(o).startswith(h) and not norm(o)[len(h):len(h) + 1].isalnum()}
         return hits.pop() if len(hits) == 1 else None
 
