@@ -4,6 +4,7 @@ Each act ends in a look at the page. ``put`` returns "" when the page holds the 
 "no-option" (the list does not have it) or "unknown" (nothing we know of works, or the page cannot confirm it)."""
 from __future__ import annotations
 
+import json
 import re
 from decimal import Decimal
 import time
@@ -596,6 +597,9 @@ class Hand:
             return True  # only its help said the same word before
         # it shows a code or a shorter form of what was pressed: the pick is certain when the display changed with it and the list, opened again, marks it
         text, old = norm(" ".join([now["value"], *now["shown"]])), norm(" ".join([was.get("value", ""), *was.get("shown", [])]))
+        if not text and b["question"] == "Phone country code" and now.get("look") and now["look"] != was.get("look"):
+            self.p.js(b["frame"], f"(S, i) => S.flag(i, {json.dumps(want)})", self.again(b)["id"])
+            return True  # a flag and no words: another flag than before the pick
         if not text or text == old or typed and norm(want).startswith(text) and len(text) > 2 or re.fullmatch(r"\W*(please )?(select|choose|search).{0,20}", text):
             return False
         got = self.open(b)

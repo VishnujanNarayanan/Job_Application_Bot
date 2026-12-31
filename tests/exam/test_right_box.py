@@ -60,3 +60,21 @@ def test_a_phone_box_that_has_the_code_in_front(page):
         const r = ('+91'.startsWith(v) ? '' : v.startsWith('+91') ? n.slice(2) : n).slice(0, 10); p.value = '+91 ' + r.slice(0, 5) + (r.length > 5 ? '-' + r.slice(5) : ''); }</script>""", {"Phone Number": "+91-1234-567-890"})
     assert page.input_value("#p") == "+91 12345-67890" and next(r for r in rows if r["question"] == "Phone Number")["filled"]
     f.close()
+
+
+def test_the_search_box_of_a_shut_menu_is_no_question(page):
+    """GoHire: the list of countries beside the phone box is shut, and its search box took the number. The word "Phone" is tied to the e-mail box by the page's code."""
+    from tests.exam.test_unit_beside import fill
+    f, rows, heard = fill(page, """<style>.dd{display:none;position:absolute;top:40px;left:0;background:#fff;border:1px solid #ccc;z-index:1000}.dd.show{display:block}.iti{position:relative;width:300px}.fl{position:absolute;left:0;top:0;height:38px}.sf{width:60px;height:38px;cursor:pointer}#phone{padding-left:70px;height:34px;width:220px}ul{height:200px;overflow-y:scroll;margin:0;padding:0;list-style:none;width:280px}</style>
+<p><label for=email>Email</label><input id=email type=email></p>
+<div><label for=email>Phone</label><div class=iti><div class=fl><div class=sf id=flag aria-haspopup=true aria-expanded=false><div id=fg style="width:20px;height:15px;background:red"></div></div>
+<div class=dd id=dd><div><input id=search autofocus placeholder="Search Country"></div><ul id=ul></ul></div></div><input type=tel id=phone autocomplete=off maxlength=16></div></div><p><label>Cover Letter <textarea></textarea></label></p>
+<script>const C=[['United States','1'],['United Kingdom','44'],['Afghanistan','93'],['India','91'],['Indonesia','62'],['Singapore','65'],...Array.from({length:60},(_,i)=>['Land'+i,'9'+i])];let cc='65';
+const draw=()=>{ul.innerHTML='';for(const [n,d] of C.filter(c=>c[0].toLowerCase().includes(search.value.toLowerCase()))){const l=document.createElement('li');l.innerHTML=`<div></div><span>${n}</span><span>+${d}</span>`;l.onclick=()=>{cc=d;fg.className='flag f'+d;shut();phone.focus()};ul.append(l)}};
+const shut=()=>{dd.classList.remove('show');flag.setAttribute('aria-expanded','false')};draw();search.oninput=draw;
+flag.onclick=e=>{const on=dd.classList.toggle('show');flag.setAttribute('aria-expanded',on);if(on){search.value='';draw();search.focus()}};document.addEventListener('click',e=>{if(!e.target.closest('.fl'))shut()});</script>""", {"Phone country code": "India+91", "Phone": "+91-1234-567-890", "Email": "a@b.test", "Cover": "hello"})
+    assert [q for q in heard if q != "Name"] == ["Email", "Phone country code", "Phone", "Cover Letter"], heard
+    assert page.input_value("#email") == "a@b.test" and page.evaluate("cc") == "91"
+    assert [r["filled"] for r in rows] == [True] * 5, rows
+    assert page.input_value("#phone").replace(" ", "").replace("-", "").endswith("1234567890"), rows
+    f.close()
