@@ -1,4 +1,6 @@
 """An answer goes into its own box or nowhere: a phone number was typed into the cover letter (#444)."""
+import pytest
+
 from tests.exam.test_seen import browser_, page  # noqa: F401
 from tests.exam.test_unit_beside import fill
 
@@ -62,6 +64,15 @@ def test_a_phone_box_that_has_the_code_in_front(page):
     f.close()
 
 
+@pytest.mark.parametrize("first", ["", "91812-96886"])
+def test_a_phone_box_that_refuses_to_be_emptied(page, first):
+    """Blumetra: whatever does not begin with "+91" is turned down whole, so the digits already there can only be taken from the end."""
+    f, rows, heard = fill(page, """<p><label for=p>Contact Number</label><input id=p type=tel value="+91 """ + first + """"></p><script>let was = p.value; const show = r => '+91 ' + r.slice(0, 5) + (r.length > 5 ? '-' + r.slice(5) : '');
+        p.oninput = () => { const v = p.value, r = v.replace(/[^0-9]/g, '').slice(2); if (v.startsWith('+91') && r.length <= 10) was = show(r); else if (v.startsWith('+91') && was.length < 15) was = show(r.slice(0, 10)); p.value = was; };</script>""", {"Contact Number": "+91-1234-567-890"})
+    assert page.input_value("#p") == "+91 12345-67890" and next(r for r in rows if r["question"] == "Contact Number")["filled"], rows
+    f.close()
+
+
 def test_the_search_box_of_a_shut_menu_is_no_question(page):
     """GoHire: the list of countries beside the phone box is shut, and its search box took the number. The word "Phone" is tied to the e-mail box by the page's code."""
     from tests.exam.test_unit_beside import fill
@@ -78,3 +89,11 @@ flag.onclick=e=>{const on=dd.classList.toggle('show');flag.setAttribute('aria-ex
     assert [r["filled"] for r in rows] == [True] * 5, rows
     assert page.input_value("#phone").replace(" ", "").replace("-", "").endswith("1234567890"), rows
     f.close()
+
+
+@pytest.mark.parametrize("title, value", [("India: + 91", ""), ("", "+91 "), ("", "+91 91812-96886")])
+def test_the_country_a_flag_stands_for_is_read(page, title, value):
+    """Blumetra: the flag was right already; picked again it looked the same, and was called not filled."""
+    from src.atsapply.forms.page import Page
+    page.set_content(f"""<p>Contact Number</p><div><input type=tel value="{value}"><div><div role=button tabindex=0 aria-haspopup=listbox title="{title}" style="width:40px;height:30px"><div class="flag in" style="width:20px;height:15px;background:red"></div></div></div></div>""")
+    assert [(b["question"], b["held"]) for b in Page(page).boxes() if b["kind"] == "list"] == [("Phone country code", "+91")]

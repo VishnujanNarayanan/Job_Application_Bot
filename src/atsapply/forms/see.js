@@ -290,7 +290,7 @@ S.read = () => {
   for (const c of C) if (c.type === 'line' && c.el.type === 'tel') { let x = c.el, m = null; for (let k = 0; k < 3 && !m && up(x); k++) { x = up(x); m = C.find(o => o.type === 'drawn' && !flat(o.el.innerText) && holds(x, o.el)); } if (!m || C.some(o => o !== c && o !== m && holds(x, o.el))) continue;
     const b = out.find(o => o.id === id(c.el)), l = out.find(o => o.id === id(m.el)); if (!b || !l) continue;
     if (!b.question) b.question = l.question && !/country|code|dial/i.test(l.question) ? l.question : 'Phone';
-    l.question = 'Phone country code'; const n = /^\+\d{1,3}$/.exec(flat(c.el.value)); if (!l.held && n) l.held = n[0]; }
+    l.question = 'Phone country code'; const n = /\+\s?\d{1,4}\b/.exec(at(m.el, 'title') + ' ' + at(m.el, 'aria-label')) || /^\+\d{1,3}(?= |$)/.exec(flat(c.el.value)); if (!l.held && n) l.held = n[0].replace(/\s/g, ''); }
   for (const b of out) { if (b.kind === 'list' && /(country|dial|calling|phone).{0,30}(code|phone|calling)|country.*\(\+\d{1,4}\)\W*$/i.test(b.question) && (/\+\s?\d/.test(b.held + ' ' + b.question) || (b.options || []).filter(o => /\+\s?\d/.test(o.text)).length > 1)) { b.held = b.held || (/[^,(]*\(?\+\s?\d+\)?/.exec(b.question) || [''])[0].replace(/^\s*(currently )?selected:?/i, '').trim(); b.question = 'Phone country code'; } owner.set(b.id, b); }
   for (const b of out) if (!b.must && needed([b.id, ...(b.options || []).map(o => o.id), ...Object.values(b.parts || {}).map(o => o.id)].map(S.el).filter(Boolean))) b.must = true;
   return ours(out);
@@ -504,7 +504,7 @@ S.tally = () => { const known = S.read(); if (!known.length) return [];
   return out; };
 S.flag = (i, what) => { const e = S.el(i); if (e) flags.set(e, [look(e), what]); };
 S.papers = i => { // the links to the terms and policies a tick is about: in its own words, else in the nearest part around it
-  for (let x = S.el(i), k = 0; x && k < 6 && x !== document.body; x = up(x), k++) { const a = deep(x).filter(e => e.localName === 'a' && drawn(e) && /privacy|terms|polic|statement|conditions|notice|agreement/i.test(text(e))); if (a.length) return a.slice(0, 5).map(id); }
+  for (let x = S.el(i), k = 0; x && k < 16 && x !== document.body && !/^(form|main)$/.test(x.localName); x = up(x), k++) { const a = deep(x).filter(e => e.localName === 'a' && drawn(e) && /privacy|terms|polic|statement|conditions|notice|agreement/i.test(text(e))); if (a.length) return a.slice(0, 5).map(id); }
   return []; };
 S.sign = () => C.map(c => id(c.el)).join() + '|' + flat(document.body ? document.body.innerText : '').length;
 })();

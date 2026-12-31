@@ -81,7 +81,7 @@ def test_the_links_are_opened_before_the_tick(page):
     from tests.exam.test_unit_beside import fill
     page.context.route("**/paper*", lambda r: r.fulfill(status=200, content_type="text/html", body="paper"))
     f, rows, heard = fill(page, """<div><p>This is subject to the <a href="http://x.test/paper1" target=_blank onclick="seen.add(1)">Privacy Statement</a> and <a href="http://x.test/paper2" onclick="seen.add(2)">Terms of Use</a>.</p>
-        <div><label><input id=t type=checkbox required onchange="if (seen.size < 2) setTimeout(() => { t.checked = false; }, 400)"> I agree to the statement, I clicked the links above and reviewed these documents.</label></div></div>
+        <div><div><div><div><div><div><div><label><input id=t type=checkbox required onchange="if (seen.size < 2) setTimeout(() => { t.checked = false; }, 400)"> I agree to the statement, I clicked the links above and reviewed these documents.</label></div></div></div></div></div></div></div></div>
         <script>window.seen = new Set();</script>""", {"I agree": True})
     page.wait_for_timeout(600)
     assert page.is_checked("#t") and page.evaluate("seen.size") == 2 and len(page.context.pages) == 1 and page.url == "about:blank"

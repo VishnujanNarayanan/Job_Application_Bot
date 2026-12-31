@@ -384,6 +384,13 @@ class Page:
         if self.page.evaluate("() => { let a = document.activeElement; while (a && (a.shadowRoot || a.contentDocument)) { const n = a.shadowRoot ? a.shadowRoot.activeElement : a.contentDocument.activeElement; if (!n) break; a = n; } return !a || a.localName === 'iframe' || !('value' in a) || a.value !== ''; }"):
             self.key("Control+A")
             self.key("Delete")
+            if re.match(r"\+\d", held := self.page.evaluate(_WRITTEN)):  # a box that keeps the country's code refuses to be emptied at once: digit by digit, from its end
+                self.key("End")
+                for _ in range(len(held)):
+                    self.key("Backspace")
+                    if (now := self.page.evaluate(_WRITTEN)) == held:
+                        break
+                    held = now
 
     def wheel(self, frame, i, by: float) -> None:
         e = self.handle(frame, i)
@@ -399,6 +406,9 @@ class Page:
         elif b:
             self.page.mouse.move(b["x"] + b["width"] / 2, b["y"] + min(b["height"] / 2, 80))
             self.page.mouse.wheel(0, by)
+
+
+_WRITTEN = "() => { let a = document.activeElement; while (a && (a.shadowRoot || a.contentDocument)) { const n = a.shadowRoot ? a.shadowRoot.activeElement : a.contentDocument.activeElement; if (!n) break; a = n; } return a && typeof a.value === 'string' ? a.value : ''; }"
 
 
 def keep_drawing(page) -> None:
