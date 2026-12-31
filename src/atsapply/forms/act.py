@@ -689,6 +689,9 @@ class Hand:
         clean = lambda s: re.sub(r"\s+", " ", s.replace("\r", "")).strip()
         if re.fullmatch(r"\d+(\.\d+)?", clean(want)) and re.fullmatch(r"(\d+|\d{1,3}(,\d{2,3})*,\d{3})\.\d+", clean(held)):
             return Decimal(clean(held).replace(",", "")) == Decimal(clean(want))  # written out by the site: 0 as 0.00
+        words = lambda t: re.sub(r"[\s,;]+", " ", t).strip()
+        if not re.search(r"\d", want) and "," not in held and words(held) == words(want):
+            return True  # a box that takes no commas: the words are all there, in their order
         return clean(held) == clean(want)
 
     def text(self, b, want: str) -> None:

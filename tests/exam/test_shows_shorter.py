@@ -26,3 +26,12 @@ def test_the_first_part_is_the_pick(page, takes, picks):
     assert row["filled"] == (takes == "true") and page.input_value("#b") == ("682301" if takes == "true" else "")
     assert picks is None or page.evaluate("picks") == picks  # known at the first press, not tried again and again
     f.close()
+
+
+def test_a_box_that_takes_no_commas(page):
+    from tests.exam.test_unit_beside import fill
+    f, rows, heard = fill(page, "<p><label for=c>Preferred towns</label><input id=c oninput=\"this.value = this.value.replace(/[^\\w ]/g, '')\"></p>"
+                          "<p><label for=d>Pay</label><input id=d oninput=\"this.value = this.value.replace(/,/g, '').slice(0, 3)\"></p>", {"Preferred towns": "Pune, Kochi, Chennai", "Pay": "6,00,000"})
+    assert page.input_value("#c") == "Pune Kochi Chennai" and next(r for r in rows if r["question"] == "Preferred towns")["filled"]
+    assert next(r for r in rows if r["question"] == "Pay")["why"]
+    f.close()
