@@ -45,6 +45,7 @@ if [ ! -x .venv/bin/python ]; then
     exit 1
   fi
 fi
+.venv/bin/python -m pip --version >/dev/null 2>&1 || .venv/bin/python -m ensurepip >/dev/null
 .venv/bin/python -m pip install --quiet --disable-pip-version-check -r requirements.txt
 
 say "2/4 Your files"
