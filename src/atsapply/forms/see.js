@@ -493,5 +493,8 @@ S.tally = () => { const known = S.read(); if (!known.length) return [];
     { let x = e, near_ = false; for (let n = 0; x && n < 4 && x !== form && !near_; n++, x = up(x)) near_ = deep(x).some(y => y !== e && drawn(y) && !holds(y, e) && (y.matches('button,input,select,textarea,[role=button],[role=radio],[role=checkbox],[role=option],[tabindex="0"]') || pointer(y)) && !y.matches('a')); if (!near_) continue; }  // only told, with nothing to answer it by: a page that sums up
     heard.add(k); out.push({what: 'question', id: id(e), tag: e.localName, text: t.slice(0, 200)}); }
   return out; };
+S.papers = i => { // the links to the terms and policies a tick is about: in its own words, else in the nearest part around it
+  for (let x = S.el(i), k = 0; x && k < 6 && x !== document.body; x = up(x), k++) { const a = deep(x).filter(e => e.localName === 'a' && drawn(e) && /privacy|terms|polic|statement|conditions|notice|agreement/i.test(text(e))); if (a.length) return a.slice(0, 5).map(id); }
+  return []; };
 S.sign = () => C.map(c => id(c.el)).join() + '|' + flat(document.body ? document.body.innerText : '').length;
 })();

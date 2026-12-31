@@ -61,7 +61,7 @@ def test_a_long_list_is_asked_for_the_saved_answer_first(page, saved, right):
     f.close()
 
 
-@pytest.mark.parametrize("there", ["Kochi, Kerala", "Cochin, Kerala"])
+@pytest.mark.parametrize("there", ["Kochi, Kerala", "Cochin, Kerala", "Kochi, Keralam, India"])
 def test_a_town_beyond_the_first_names_is_looked_for(page, there):
     """The list shows 150 towns until something is typed; the one lived in is not among them."""
     from src.atsapply.forms.fill import Form
@@ -72,8 +72,17 @@ const draw = q => {{ l.innerHTML = (q ? ALL.filter(n => n.toLowerCase().includes
 c.onfocus = c.onclick = () => draw(''); c.oninput = () => draw(c.value.toLowerCase()); const shut = () => {{ l.style.display = 'none'; c.setAttribute('aria-expanded', false); }};
 l.onmousedown = e => e.preventDefault(); l.onclick = e => {{ const o = e.target.closest('[role=option]'); if (o) {{ c.value = c.dataset.v = o.innerText; shut(); }} }};
 c.onblur = () => {{ c.value = c.dataset.v || ''; shut(); }}; c.onkeydown = e => {{ if (e.key == 'Escape') shut(); }};</script>""")
-    f = Form(page, lambda q, k, o, b: next((x for x in o if x.startswith("Aab")), None), home=("Kerala", "India"))
+    f = Form(page, lambda q, k, o, b: next((x for x in o if x.startswith("Aab")), None), home=("Kerala", "Keralam", "India"))
     f.saved = lambda q, b: "Kochi, Kerala, India"
     rows = f.page()
     assert page.input_value("#c") == there and not rows[0]["why"], rows
     f.close()
+
+
+@pytest.mark.parametrize("held, right", [("Kochi, Keralam, India", True), ("Kochi, Kerala, India", True), ("Kochi, Japan", False), ("Kochinda, Kerala, India", False), ("Chennai", False), ("Kochi", False)])
+def test_a_state_in_another_spelling_is_still_home(held, right):
+    """The list writes "Keralam"; its pick was wiped as if it were another town."""
+    from src.atsapply.forms.act import Hand
+    hand = Hand.__new__(Hand)
+    hand.home = ("Kerala", "Keralam", "India")
+    assert hand.shows({"value": held, "shown": []}, "Kochi, Kerala, India", {}) == right

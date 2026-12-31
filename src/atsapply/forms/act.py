@@ -285,7 +285,7 @@ class Hand:
         said = [norm(x) for x in facts["shown"]]
         if w in said or any(w in [y.strip() for y in re.split(r"[,;|•]", x)] for x in said + [norm(facts["value"])]):
             return True
-        return False
+        return bool(choose([{"text": x} for x in (facts["value"], *facts["shown"]) if x], want, self.home))  # "Kochi, Keralam, India": the same town, as this list writes its state
 
     def pick(self, b, want: str, many: bool = False, was: dict | None = None) -> None:
         """One option of a list, by its exact words; raises No."""
@@ -758,6 +758,8 @@ class Hand:
         return next((x for x in self.p.boxes() if x["key"] == b["key"]), None)
 
     def tick(self, b, want: bool) -> None:
+        if want and re.search(r"\b(click|open|review|read|visit)\w*\b.{0,30}\blinks?\b", b["question"], re.I):
+            self.read_first(b)
         for _ in range(3):
             now = self.mine(b)
             if now and bool(now["held"]) == want:
@@ -766,6 +768,21 @@ class Hand:
                 self.p.click(now["frame"], now["face"])
             self.p.nap(120)
         raise No("unknown")
+
+    def read_first(self, b) -> None:
+        """"I clicked the links above": the tick is taken back unless they were. Each is opened in a tab of its own, which is closed."""
+        page = self.p.page
+        for i in self.p.js(b["frame"], "(S, i) => S.papers(i)", b["id"]):
+            there = list(page.context.pages)
+            page.keyboard.down("Control")
+            try:
+                self.p.click(b["frame"], i)
+            finally:
+                page.keyboard.up("Control")
+            self.p.nap(700)
+            for tab in [x for x in page.context.pages if x not in there]:
+                tab.close()
+        page.bring_to_front()
 
     def choice(self, b, wants: list[str]) -> None:
         have = {norm(o["text"]) for o in b["options"]}
