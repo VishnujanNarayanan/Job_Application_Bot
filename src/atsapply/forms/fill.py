@@ -296,6 +296,11 @@ class Form:
             why, self.hand.extra = "added", b["held"]  # it came a while after the box was left: the same number would get it again
         else:
             why = self.hand.put(b, row["answer"])
+        if why == "refused" and b["kind"] == "text":  # "15 days, and it is negotiable." where the page says "Invalid number."
+            said, numbers = (self.hand.facts(self.hand.again(b)) or {}).get("said") or "", re.findall(r"\d+(?:\.\d+)?", meant)
+            if re.search(r"\b(numbers?|numeric|digits?|integer)\b", said, re.I) and len(numbers) == 1 and numbers[0] != meant.strip():
+                if not (why := self.hand.put(self.hand.again(b), numbers[0])):
+                    row["answer"] = numbers[0]
         if why != "added":
             return why
         b, held = self.hand.again(b), self.hand.extra

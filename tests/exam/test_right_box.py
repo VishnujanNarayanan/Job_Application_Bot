@@ -109,3 +109,15 @@ def test_a_box_keeps_its_number_when_one_before_it_goes_away(page):
     f.page()
     assert page.input_value("#s") in ("05/2025", "May 2025") and page.input_value("#j") == ""
     f.close()
+
+
+@pytest.mark.parametrize("answer, held, why", [("15 days, and it is negotiable.", "15", ""), ("15 to 30 days", "15 to 30 days", "refused"), ("soon", "soon", "refused")])
+def test_a_box_that_wants_a_number_gets_the_number(page, answer, held, why):
+    """Atlas Copco (SuccessFactors): nothing but the message under the box says that it takes a number only."""
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><form><p><label>Name <input></label></p><p><label for=n>Notice period? Is it negotiable? *</label><input id=n required aria-describedby=m
+        onchange="const bad=!/^\\d*$/.test(this.value);this.setAttribute('aria-invalid',bad);m.textContent=bad?'Invalid number.':''"><div id=m role=alert></div></p></form>""")
+    f = Form(page, lambda q, *a: answer if "Notice" in q else "Asha")
+    row = f.page()[1]
+    assert row["why"] == why and (why or page.input_value("#n") == held) and (why or row["answer"] == held)
+    f.close()
