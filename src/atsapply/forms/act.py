@@ -588,7 +588,7 @@ class Hand:
         if marks:
             return bool(hit and hit["on"])
         dial = re.search(r"\+\s?(\d+)", want)
-        return bool((now["hidden"] != was.get("hidden") or not typed) and len(text) <= 5) or bool(dial and dial[1] in re.findall(r"\d+", text)) or norm(self.short(want)) == text
+        return bool((now["hidden"] != was.get("hidden") or not typed) and len(text) <= 5) or bool(dial and dial[1] in re.findall(r"\d+", text)) or norm(self.short(want)) == text or not typed and norm(LEAD.split(want)[0]) == text
 
     @staticmethod
     def short(want: str) -> str:

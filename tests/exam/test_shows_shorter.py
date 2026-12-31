@@ -1,0 +1,28 @@
+"""A list that keeps only the first part of the option that was pressed: "682301" of "682301, Kochi, Kerala" (#444)."""
+import pytest
+
+from tests.exam.test_seen import browser_, page  # noqa: F401
+
+ROWS = [f"{682000 + i}, Kochi, Kerala" for i in range(1, 20)] + ["682301, Kochi, Kerala"]
+FORM = f"""<!doctype html><main><p><label for=b>Pin Code *</label></p><input id=b role=combobox aria-required=true aria-expanded=false autocomplete=off>
+<div id=l role=listbox style="display:none;position:absolute;background:#fff;width:300px"></div></main><script>
+const N = {ROWS!r}; let held = ''; window.picks = 0;
+const show = o => {{ l.style.display = o ? 'block' : 'none'; b.setAttribute('aria-expanded', o); }};
+const draw = q => {{ l.innerHTML = N.filter(n => n.startsWith(q)).map(n => `<div role=option style="height:22px;cursor:pointer">${{n}}</div>`).join(''); }};
+b.onclick = () => {{ draw(b.value); show(true); }}; b.oninput = () => {{ draw(b.value); show(true); }};
+b.onblur = () => setTimeout(() => {{ show(false); b.value = held; }}, 100);
+l.onmousedown = e => e.preventDefault();
+l.onclick = e => {{ const o = e.target.closest('[role=option]'); if (o) {{ picks++; held = b.value = TAKES ? o.innerText.split(',')[0] : held; show(false); }} }};
+b.onkeydown = e => {{ if (e.key == 'Escape') show(false); }};
+</script>"""
+
+
+@pytest.mark.parametrize("takes, picks", [("true", 1), ("false", None)])
+def test_the_first_part_is_the_pick(page, takes, picks):
+    from src.atsapply.forms.fill import Form
+    page.set_content(FORM.replace("TAKES", takes))
+    f = Form(page, lambda *a: "682301, Kochi, Kerala")
+    row = f.page()[0]
+    assert row["filled"] == (takes == "true") and page.input_value("#b") == ("682301" if takes == "true" else "")
+    assert picks is None or page.evaluate("picks") == picks  # known at the first press, not tried again and again
+    f.close()
