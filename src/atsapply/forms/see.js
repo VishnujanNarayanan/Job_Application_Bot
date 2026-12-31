@@ -24,7 +24,7 @@ const ROLES = '[role=combobox],[role=textbox],[role=searchbox],[role=spinbutton]
 const EMPTY = /^\W*no (answer|selection)\W*$|^\W*(please )?make a (selection|choice)\W*$|^\W*(please )?(select|choose|pick|search|none selected|nothing selected|not selected|start typing|type( here)?|enter|add)\b.{0,40}?(\.{2,}|…|an? (option|answer|value|date)|one|here|country|date|item)?\W*$|^\W*$/i;
 const PLAIN = /^\W*(please )?(select|choose|pick|search|type|enter|open|toggle|clear|show|option|value|answer|text|combobox|dropdown|list ?box|input|field)( (an?|the|your|one|here|to search|option|options|answer|value|menu|list|item|flyout))*\W*$/i;
 const NOTE = /^\W*(no (results|options|matches|matching|data|records|items|suggestions|entries)|nothing found|not found|start typing|type (to|at|in|a)|keep typing|(please )?enter .{0,20}(character|letter)|loading|searching|please wait)/i, BUSY = /^\W*(loading|searching|please wait|fetching)/i;
-const LEAVE = /validation purposes|should be left (unchanged|blank|empty)|leave (this|it)?.{0,20}(blank|empty)|do not (fill|enter)|honey ?pot|if you are (a )?human/i;
+const LEAVE = /validation purposes|should be left (unchanged|blank|empty)|leave (this|it)?.{0,20}(blank|empty)|do not (fill|enter)( (this|it|in|out|here|anything|any ?thing|a value|the field|text)\b|\W*$)|honey ?pot|if you are (a )?human/i;
 const ACT = /^\W*(submit|send|apply|next|back|previous|continue|proceed|save|cancel|close|done|ok|add|remove|delete|edit|upload|attach|browse|drop|sign|log|create|clear|reset|learn|read|show|view|share|search|menu|help|(select|choose) (a |your |the )?(files?|documents?|photos?|images?)|accept all|reject all|deny|print|replace|paste|write|enter manually|dropbox|google drive|from )\b/i;
 
 // ---- the text of a thing, without what stands in its boxes --------------------------------------------------------
@@ -266,10 +266,20 @@ S.read = () => {
   for (let i = out.length - 1; i >= 0; i--) if (out[i].readonly && /^([A-Z]{3}|[₹$€£¥]|\+\d{1,3})$/.test(out[i].held) && [out[i - 1], out[i + 1]].some(b => b && b.question === out[i].question)) out.splice(i, 1);  // the locked currency beside an amount
   for (let i = 0; i < out.length; i++) { const b = out[i], u = out[i + 1]; if (!u || !u.readonly || !UNIT.test(u.held) || !/text|list/.test(b.kind)) { past = null; continue; } b.unit = u.held; if (!b.question && past) b.question = past; past = b.question.replace(/ \([^)]*\)$/, ''); if (b.question && !new RegExp('\\b' + u.held.slice(0, 4), 'i').test(b.question)) b.question += ` (${u.held})`; out.splice(i + 1, 1); }
   for (const b of out) { if (b.kind === 'list' && /(country|dial|calling|phone).{0,30}(code|phone|calling)|country.*\(\+\d{1,4}\)\W*$/i.test(b.question) && (/\+\s?\d/.test(b.held + ' ' + b.question) || (b.options || []).filter(o => /\+\s?\d/.test(o.text)).length > 1)) { b.held = b.held || (/[^,(]*\(?\+\s?\d+\)?/.exec(b.question) || [''])[0].replace(/^\s*(currently )?selected:?/i, '').trim(); b.question = 'Phone country code'; } owner.set(b.id, b); }
+  for (const b of out) if (!b.must && needed([b.id, ...(b.options || []).map(o => o.id), ...Object.values(b.parts || {}).map(o => o.id)].map(S.el).filter(Boolean))) b.must = true;
   return ours(out);
 };
 // what a list shows for its pick when the box itself stays empty: words drawn in or right beside it, its question left out
 function beside(e, f) { const p = block(e), q = p && [...find(e, at(e, 'aria-labelledby')), ...(e.labels || [])]; if (!p) return ''; const root = f && f !== e && holds(p, f) ? p : p, t = chunks(root, e, q, f || e).filter(x => !EMPTY.test(x)); return t.join('; '); }
+// the other ways a page says that a box is needed: an attribute of its own making, a class on the box, its label or the part that is its alone, or words tied to it
+const NEED = /(^|[\s_-])(is-?)?(required|mandatory)([\s_-]|$)/i, NEEDNOT = /(not|non|un)[\s_-]?(required|mandatory)|optional|required[\w-]*(error|message|text|hint|note|star|mark|icon)|(error|message)[\w-]*required/i;
+const needy = x => [...x.classList].some(c => NEED.test(c) && !NEEDNOT.test(c));
+function needed(els) { if (!els.length) return false; const yes = v => v !== null && !/^(false|0|no|n)$/i.test(v);
+  for (const e of els) { for (const k of ['data-required', 'data-is-required', 'data-mandatory', 'ng-required', 'data-ng-required', 'data-val-required', 'data-rule-required', 'data-parsley-required', 'data-bv-notempty']) if (yes(e.getAttribute(k))) return true;
+    if (needy(e) || [...(e.labels || [])].some(needy)) return true;
+    if (find(e, at(e, 'aria-describedby')).some(x => /^\W*(required|mandatory)( field)?\W*$/i.test(flat(x.textContent)))) return true; }
+  for (let x = up(els[0]), k = 0; x && k < 6 && !x.matches('form,body,main,section'); x = up(x), k++) { if (C.some(c => !els.includes(c.el) && !(c.all || []).some(y => els.includes(y)) && holds(x, c.el))) return false; if (needy(x)) return true; }
+  return false; }
 const line_ = e => e.localName === 'input' && /^(text|)$/.test(e.type);
 // its picks, kept in a list of their own beside the line one types in
 const picks_ = x => role(x) === 'listbox' && /\bselected\b|\bchosen\b/i.test(at(x, 'aria-label'));
@@ -443,5 +453,21 @@ S.beside = a => { // an entry that stands open already, beside the part with its
   const ids = mine.map(c => id(c.el)), q = S.read().filter(r => ids.includes(r.id)).map(r => r.question); return q.length > 1 && JOBASK.test(q[0]) ? id(x) : null; };
 S.orphans = () => { // questions marked as needed that belong to no box we know
   const known = S.read().map(b => b.question).join(' \n '); return deep().filter(e => drawn(e) && !away(e) && !inPop(e) && !e.matches('button,a') && [...e.childNodes].some(n => n.nodeType === 3 && /[*✱]\s*$/.test(n.data) && n.data.trim().length > 3)).map(e => bare(text(e))).filter(t => t && t.length < 200 && !known.includes(t) && !/required|mandatory|indicates/i.test(t)).concat(deep().filter(e => e.localName === 'label' && drawn(e) && !away(e) && !inPop(e) && !e.control && !e.querySelector(ASKS) && (/^[*✱]/.test(text(e)) || /[*✱]$/.test(text(e)))).map(e => bare(text(e))).filter(t => t && t.length < 200 && !known.includes(t) && !/required|mandatory|indicates/i.test(t))); };
+// The second count: made without the rules above, so that what they drop is still heard of. Everything one could answer and every question in the form, less what a known box stands for.
+S.tally = () => { const known = S.read(); if (!known.length) return [];
+  const own = new Set(known.flatMap(b => [b.id, b.face, ...(b.options || []).flatMap(o => [o.id, o.face]), ...Object.values(b.parts || {}).flatMap(o => [o.id, o.face])]).filter(Boolean)), els = [...own].map(S.el).filter(Boolean), out = [];
+  const shown = e => drawn(e) || e.matches('input[type=checkbox],input[type=radio],input[type=file],select') && [up(e), ...(e.labels || [])].some(x => x && drawn(x) && box(x).height < 200);
+  const rest = e => !!near(e, 'nav,[role=navigation],[role=search],[role=dialog][aria-hidden=true],footer,[role=contentinfo],[role=menu],[role=menubar],[role=tablist],[inert]') || inPop(e) || cookie(e) || e.matches(':disabled,[aria-disabled=true],[type=search],[role=searchbox]') || e.readOnly && !!e.value || /captcha/i.test(e.name + ' ' + e.id) || e.tabIndex < 0 && e.matches('input,select,textarea,[role],[contenteditable]') && (away(e) || [up(e), up(up(e) || e)].some(x => x && els.some(k => holds(x, k)))) || (w => LEAVE.test(w) && !/[*✱＊]|\brequired\b/i.test(w) && !e.required)([told(e), at(e, 'placeholder'), ...[...(e.labels || [])].map(l => l.textContent)].join(' '));  // the page's own helpers: out of reach of the keyboard, hidden from those who listen, or beside the box they serve
+  const mine = e => els.some(x => x === e || holds(x, e) || holds(e, x)) || C.some(c => c.el === e || holds(c.el, e) || holds(e, c.el) || c.face && (c.face === e || holds(c.face, e)));
+  for (const e of deep()) if (e.matches('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),select,textarea,[contenteditable=""],[contenteditable=true],[role=textbox],[role=combobox],[role=checkbox],[role=radio],[role=switch],[role=spinbutton],[role=slider]') && shown(e) && !rest(e) && !mine(e)) {
+    let x = e, t = ''; for (let k = 0; x && k < 5 && !(t = flat(text(x))); k++) x = up(x); out.push({what: 'box', id: id(e), tag: e.localName + ':' + (role(e) || e.type || ''), text: (told(e) || t).slice(0, 120)}); }
+  let form = els[0]; while (form && !els.every(x => holds(form, x))) form = up(form); if (els.length < 3) form = near(els[0], 'form,[role=form],main') || form; if (!form) return out;
+  const key = t => flat(t).replace(/\W*\brequired\b\W*$/i, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), said = known.map(b => key(b.question + ' ' + (b.options || []).map(o => o.text).join(' ') + ' ' + (b.about || '') + ' ' + (b.hint || ''))).join(' | '), heard = new Set();
+  for (const e of deep(form)) { if (!/^(p|div|span|label|legend|h[1-6]|strong|b|dt|td|th|li)$/.test(e.localName) || ![...e.childNodes].some(n => n.nodeType === 3 && /\?\W{0,3}$/.test(n.data.trim()) && n.data.trim().length > 9) || !drawn(e) || away(e) || rest(e) || near(e, 'a,button,[role=button],summary,aside,[role=alert]')) continue;
+    const t = text(e), k = key(t); if (/\b(already|not|don.t|no|new|existing|forgot|lost)\b.{0,30}\b(account|registered|signed up|a (user|member)|password|here)\b/i.test(t) && !/\b(have you|do you|are you)\b/i.test(t)) continue;  // the way to the door, not the form
+    if (t.length > 300 || !k || heard.has(k) || said.includes(k.slice(0, 70))) continue;
+    { let x = e, near_ = false; for (let n = 0; x && n < 4 && x !== form && !near_; n++, x = up(x)) near_ = deep(x).some(y => y !== e && drawn(y) && !holds(y, e) && (y.matches('button,input,select,textarea,[role=button],[role=radio],[role=checkbox],[role=option],[tabindex="0"]') || pointer(y)) && !y.matches('a')); if (!near_) continue; }  // only told, with nothing to answer it by: a page that sums up
+    heard.add(k); out.push({what: 'question', id: id(e), tag: e.localName, text: t.slice(0, 200)}); }
+  return out; };
 S.sign = () => C.map(c => id(c.el)).join() + '|' + flat(document.body ? document.body.innerText : '').length;
 })();

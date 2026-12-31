@@ -531,6 +531,10 @@ class Hand:
         finally:
             self.undoing = False
 
+    def typed_into(self, b) -> bool:
+        """A list with a line to search it by."""
+        return bool(self.p.js(b["frame"], "(S, i) => S.typeInto(i)", b["id"]) or self.popup(b).get("search"))
+
     def wipe(self, b, was: dict) -> None:
         """Words typed to search and never picked are taken out again."""
         now = self.facts(self.again(b))

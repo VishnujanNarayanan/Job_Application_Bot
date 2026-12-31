@@ -73,6 +73,8 @@ def same_skill(a: str, b: str) -> bool:
 
 
 #: A file box that reads the resume to fill the form, and is not where the resume is handed in.
+#: What people leave empty on any form.
+BLANK = re.compile(r"\b(middle|preferred|nick|other|former|maiden) ?names?\b|\bif (yes|no|so|you|any|applicable|other|not)\b|\boptional\b|address (line )?[23]\b|\b(extension|prefix|suffix|fax|apartment|apt|employee id)\b|\b(facebook|twitter|instagram|portfolio|website|github|other|cover letter|additional|attachments?|comments?|photo|picture|image|referr\w+)\b", re.I)
 IMPORTS = re.compile(r"\b(import|auto-?fill|pre-?fill|parse|populate)\b|\bfill\b.{0,30}\b(from|with|using)\b", re.I)
 DONE = re.compile(r"\b(is|been|now|successfully) (verified|confirmed|activated|signed in|logged in)|(verified|confirmed|activated) successfully|\bthank you for (verifying|confirming)|(verification|activation|confirmation) (is )?(complete|successful)", re.I)
 LIVES = re.compile(r"\b(city|town|location|place|address|resid\w*|live|living|based)\b", re.I)
@@ -98,6 +100,7 @@ class Form:
         self.saved = None  # (question, box) -> the saved answer, asked for without AI: long lists are searched for it first
         self.ahead = None  # ([(question, type, options, box)]) -> None: all a page asks, told once before its boxes are filled, so that the answers can be fetched together
         self.lists: dict = {}  # the options of the boxes told ahead
+        self.marks = False  # the form says of some box that it is needed; of one that never does, every box is
         self.passed = ""  # an upload box that was left, as it only reads the resume to guess at the boxes
 
     def close(self) -> None:
@@ -144,6 +147,15 @@ class Form:
                     b["question"] = row["question"] = "Phone country code"  # whatever it is called: the countries with what is dialled for them
                 row["type"] = kind_of(b)
                 row["answer"] = self.answer(b["question"], row["type"], row["options"], b)
+            if row["answer"] in (None, "", []) and b["kind"] == "list" and not b["held"] and b["question"] and self.saved and 0 < len(row["options"]) < 6 and self.hand.typed_into(b):
+                # a few groups ("Partial list", "All") in place of the options themselves: looked for by name
+                known = self.saved(b["question"], b)
+                if isinstance(known, str) and re.search(r"[A-Za-z]{3}", known) and norm(known) not in map(norm, row["options"]):
+                    was = self.hand.facts(self.hand.again(b)) or {}
+                    if not self.hand.put(self.hand.again(b), known):
+                        row["answer"], row["filled"] = known, True
+                        return row
+                    self.hand.wipe(b, was)
             if row["answer"] in (None, "", []):
                 row["why"] = "no-answer" if b["must"] and not b["held"] else ""
                 return row
@@ -335,7 +347,31 @@ class Form:
                 row, last = self.one(b), b
             self.mend(boxes, b)
         self.last_look(start)
+        self.account(start)
         return self.rows[start:]
+
+    def account(self, start: int) -> None:
+        """No box is left without a word. What a second count finds and the first did not is "missed"; an empty box whose
+        form marks nothing as needed counts as needed; every other empty one says why it was left (``left``)."""
+        here = self.p.boxes()
+        self.marks = self.marks or any(b["must"] for b in here) or any(r["required"] for r in self.rows)
+        for r in self.rows[start:]:
+            if r["filled"] or r["why"] or r["kind"] == "entry" or r["held"] and r["answer"] in (None, "", []):
+                continue
+            b = next((b for b in here if b["key"] == r["key"]), None)
+            if b and b["held"]:
+                continue
+            if not self.marks and b and b["kind"] != "tick" and not BLANK.search(r["question"]):
+                r["why"] = "no-answer"
+            else:
+                r["left"] = "not marked as needed" if self.marks else "usually left blank"
+        old = {r["key"] for r in self.rows}
+        for f in self.p.frames():
+            for x in self.p.ask(f, "S => S.tally()") or []:
+                key = ("missed", norm(x["text"])[:80], x["tag"])
+                if key not in old:
+                    old.add(key)
+                    self.rows.append({"question": x["text"], "section": "", "kind": x["what"], "type": x["tag"], "required": True, "held": "", "options": [], "answer": None, "filled": False, "why": "missed", "key": key})
 
     def clear_way(self) -> bool:
         if self.cleared >= 8 or not self.p.gather("cover"):
