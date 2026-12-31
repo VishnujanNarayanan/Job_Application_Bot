@@ -42,3 +42,19 @@ def test_a_form_for_a_new_account_with_a_resume_keeps_all_its_boxes(page):
 def test_words_for_a_new_account(words):
     from src.atsapply.forms.fill import role
     assert role({"text": words, "label": "", "submits": False}) == "create"
+
+
+@pytest.mark.parametrize("terms", ['<input type=button value="I Accept" onclick="next_()"><input type=button value="I Decline" onclick="document.title=1">',
+                                   '<button type=button onclick="next_()">Accept and continue</button><button type=button>Cancel</button>'])
+def test_terms_with_a_button_come_before_a_new_account(page, terms):
+    """The page between "New user" and the form was taken for being signed in."""
+    from src.atsapply.forms.fill import Form
+    page.set_content(f"""<!doctype html><body><div id=a><form onsubmit="return false"><label>User Name <input id=u></label><label>Password <input type=password></label><button>Login</button></form>
+        <p>Don't have an account?</p><button type=button onclick="a.remove(); t.hidden = false">New User</button></div>
+        <div id=t hidden><h1>Privacy agreement</h1><p>Please read this before you go on.</p>{terms}</div>
+        <div id=n hidden><form onsubmit="done.hidden = false; n.remove(); return false"><label>Email Address <input id=e type=email required></label><label>Password <input id=p type=password required></label>
+        <label>Re-enter Password <input id=q type=password required></label><button>Register</button></form></div><div id=done hidden><h1>Welcome Asha</h1><button>Apply</button></div>
+        <script>const next_ = () => {{ t.remove(); n.hidden = false; }}</script>""")
+    f = Form(page, lambda *a: None)
+    assert f.sign_in("asha@example.com", "Secret-1", known=False, may_create=True) == "in" and f.made and page.is_visible("#done")
+    f.close()

@@ -31,6 +31,9 @@ KINDS = {"work": r"experience|employment|work history|career history|jobs?\b", "
 WITH_CV = re.compile(r"^\W*(with|upload|use|using|from|by)( (a|my|your|the))? (resume|r[eé]sum[eé]|cv)( file)?\W*$", re.I)
 
 
+AGREES = re.compile(r"^\W*(yes,? )?(i )?(have read and )?(accept|agree)( (to |with )?(all|the|these)? ?(terms|conditions|policy|agreement|statement|privacy).{0,30})?( (and|&) continue)?\W*$", re.I)
+
+
 def role(button: dict) -> str:
     """What a button does, by its words: submit, next, save, create, add, or other. Decided here and nowhere else."""
     t = button["text"] or button["label"]
@@ -689,6 +692,17 @@ class Form:
                         self.hand.put(b, True)
                 self.press(on[0])
                 continue
+            if making and not sent and not self.p.boxes():  # on the way to the form for a new account, not in
+                yes = [x for x in self.p.gather("buttons") if AGREES.match(x["text"] or x["label"]) and not x["off"]]
+                if terms < 4:
+                    terms += 1
+                    if yes:
+                        self.press(yes[0])  # its terms, with a button to accept them
+                    else:
+                        self.p.nap(1500)
+                        self.p.quiet(4000)
+                    continue
+                return "sign-in"
             secret = self.gate()
             if not self.is_door() and not (making and not sent and any(re.search(r"e-?mail|user", b["question"] + " " + b["input"], re.I) for b in self.p.boxes())):
                 self.made = making and bool(sent)
