@@ -1,6 +1,7 @@
 """The page as the filler sees it: boxes, lists, buttons, through one reader (see.js), in every frame."""
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 import unicodedata
@@ -23,9 +24,41 @@ LOGIN = ("S => { const all = S.read(), pw = all.filter(b => b.input === 'passwor
          "return mine.some(b => b.kind === 'file') || mine.length > 4 ? null : mine.map(b => b.id); }")
 
 
+class Frozen(RuntimeError):
+    """The page's own code runs without end: nothing asked of it is ever answered."""
+
+
+#: Seconds a page may take to answer one look, press or word typed.
+PATIENCE = 60
+
+
+def limited(thing, gone: list) -> None:
+    """Whatever is asked of this part of the browser is given up after PATIENCE; by itself it would be waited for without end.
+    ``gone`` is shared by the parts of one page: after the first time nothing more is asked of it, so that no step that
+    puts up with an error goes on as if the page were there."""
+    wait = type(thing)._sync
+
+    def sync(coro):
+        async def soon():
+            if gone:
+                coro.close()
+                raise Frozen(gone[0])
+            try:
+                return await asyncio.wait_for(coro, PATIENCE)
+            except (asyncio.TimeoutError, TimeoutError) as exc:
+                gone.append(f"the page has not answered for {PATIENCE} seconds")
+                raise Frozen(gone[0]) from exc
+        return wait(thing, soon())
+    thing._sync = sync
+
+
 class Page:
     def __init__(self, page):
         self.page = getattr(page, "page", None) or page
+        self.gone: list = []
+        self._timed: set = set()
+        for part in (self.page.mouse, self.page.keyboard):
+            limited(part, self.gone)
         self._open: dict = {}  # what the page asked of a server, and since when
         self.aside = False  # leave out the sign-in that stands beside the form
         self._mute: dict = {}  # frames that gave no answer, and when: a question to one would wait for ever
@@ -62,11 +95,16 @@ class Page:
     # -- looking
     def js(self, frame, code: str, *args):
         """``code`` is a function of (S, ...args)."""
+        if frame not in self._timed:
+            self._timed.add(frame)
+            limited(frame, self.gone)
         for go in range(2):
             try:
                 if not frame.evaluate("() => !!window.__see"):
                     frame.evaluate(_SEE)
                 return frame.evaluate("a => (" + code + ")(window.__see, ...a)", list(args))
+            except Frozen:
+                raise
             except Exception:
                 if go or frame.is_detached():
                     raise
