@@ -2941,6 +2941,13 @@ def essays_text(most: int = 3, length: int = 500) -> str:
     return "\n\n".join(said[:most]) + more
 
 
+def says_nothing(question: str, answer, options: list) -> str | None:
+    """"NA" under "Why are you looking for a new opportunity?" is no answer; under "If yes, please explain" it is one."""
+    if options or not re.fullmatch(r"\W*(n\W?a|none|nil|nothing|not applicable|unknown|not sure)\W*", str(answer), re.I):
+        return None
+    return "says nothing" if re.match(r"\W*(why|describe|explain|tell us|how (do|did|would|have)|what (interests|motivates|makes|draws|excites|attracts))\b", question, re.I) else None
+
+
 def ai_answer(asks: list[dict], job: dict, url: str, log, practice: bool = False) -> list[dict]:
     """Each ask, essays too (operator, 2026-12-27), answered by the AI (drafts.draft: saved answers, profile, resume;
     one of the form's options), so the userscript fills it on its next pass (_RUN_ANSWERS). It is
@@ -2973,11 +2980,11 @@ def ai_answer(asks: list[dict], job: dict, url: str, log, practice: bool = False
         read = reader.solve(q, job)
         got = read if read and read.get("answer") is not None else drafts.draft(q, job)  # k None: only from a saved fact (known_facts)
         answer = got.get("answer") if got else None
-        if answer not in (None, "", []) and (why := misfit(question, None, "run:llm", answer, q["options"])):
+        if answer not in (None, "", []) and (why := misfit(question, None, "run:llm", answer, q["options"]) or says_nothing(question, answer, q["options"])):
             # "Yes" to "Describe it.": held against its question like any other answer, and asked once more.
             again = None if read and read.get("answer") is not None else drafts.draft({**q, "question": f"{question} (Answer all that is asked, in full.)"}, job)
             answer = again.get("answer") if again else None
-            if answer in (None, "", []) or misfit(question, None, "run:llm", answer, q["options"]):
+            if answer in (None, "", []) or misfit(question, None, "run:llm", answer, q["options"]) or says_nothing(question, answer, q["options"]):
                 log.info("atsapply_ai_misfit", job_id=job["job_id"], question=question[:120], why=why)
                 answer = None
         if read and read.get("ask"):

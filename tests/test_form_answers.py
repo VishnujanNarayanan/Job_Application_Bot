@@ -77,3 +77,10 @@ def test_a_town_is_never_picked_by_the_ai():
     a.fetch([("City or Town", "combobox", ["Adoor, Kerala", "Agra"], BOX), ("Degree", "combobox", ["BE", "BSc"], BOX)])
     assert asked == ["Degree"] and a.how.get("City or Town") is None and a("City or Town", "combobox", ["Adoor, Kerala", "Agra"], BOX) is None
     assert [x["question"] for x in a.left] == ["City or Town", "Degree"]
+
+
+def test_na_is_no_answer_to_a_why():
+    from src.atsapply.apply import says_nothing
+    assert says_nothing("Why are you looking for a new opportunity?", "NA", []) and says_nothing("Describe one problem you solved.", "None", [])
+    assert not says_nothing("If yes, please explain", "N/A", []) and not says_nothing("Why us?", "I like data work.", [])
+    assert not says_nothing("What is your disability, if any?", "None", []) and not says_nothing("Why did you leave?", "N/A", ["N/A", "Pay"])
