@@ -1433,6 +1433,20 @@ def _yes_no_into_box(entry: dict[str, Any], question: str, options: Any) -> bool
     return norm(str(entry.get("answer") or "")) in _YES_NO and bool(_WH_ASK.search(norm(question)))
 
 
+def _pick_of_another_list(entry: dict[str, Any], question: str, options: Any) -> bool:
+    """What was picked from one form's list was the nearest among those choices. It holds for the same choices. On
+    another list it holds when it is there word for word and is no figure: "30 Days" was the nearest to 15 days where
+    15 was not offered. In a box to type it holds for the very same question, and again only when it is no figure
+    ("Can join by": 30 Days, 2026-12-31). Otherwise the box is answered from the facts, or by the AI from its own choices."""
+    had, said = _option_set(entry.get("options")), norm(str(entry.get("answer") or ""))
+    if not entry.get("asked") or isinstance(entry.get("answer"), list) or not had or said in _YES_NO or said.split()[:1] in (["yes"], ["no"]) or said not in had:
+        return False
+    figure, here = bool(re.search(r"\d", said)), _option_set(options)
+    if here:
+        return not here <= had | {""} and not had <= here | {""} and (figure or said not in here) or said not in here
+    return figure or norm(question) not in {norm(a) for a in entry["asks"]}
+
+
 #: Where the applicant lives: typed as it is, never as a form's list once put it ("Country": Outside-USA).
 _PLACE_KEYS = frozenset({"country", "state", "city", "location"})
 
@@ -1504,7 +1518,7 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             continue  # "Which programming languages have you used?": "English" was the answer
         if own_only and entry.get("by") and not (named and any(countries_in(a) == named for a in entry["asks"])):
             continue
-        if _yes_no_into_box(entry, question, options) or _only_repeats(entry, question, options):
+        if _yes_no_into_box(entry, question, options) or _only_repeats(entry, question, options) or _pick_of_another_list(entry, question, options):
             continue
         # Nor the reverse: the number saved for "Your Mobile Number?" never answers the Yes / No "Is your
         # Aadhaar linked with your mobile number?" (Concentrix, 2026-12-24).
