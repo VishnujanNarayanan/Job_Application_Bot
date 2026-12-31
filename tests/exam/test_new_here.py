@@ -180,3 +180,14 @@ def test_a_paper_whose_name_is_broken_over_two_lines(page):
     b = next(b for b in p.gather("buttons") if b["text"].startswith("Our"))
     assert page.evaluate("document.querySelector('a').getClientRects().length") == 2
     assert p.click(b["frame"], b["id"]) and page.evaluate("window.hit") == 1
+
+
+def test_a_tick_the_page_itself_draws_and_takes_back(page):
+    """Natus (Dayforce): the box inside held the tick, the page's own state did not, and the form called it empty."""
+    from src.atsapply.forms.page import Page
+    page.set_content("""<!doctype html><title>t</title><form><label><my-tick checkedstate=unchecked></my-tick><span>I agree to the terms</span></label></form>
+        <script>const r = document.querySelector('my-tick').attachShadow({mode: 'open'}); r.innerHTML = '<input type=checkbox aria-label="I agree to the terms" checked>';</script>""")
+    held = lambda: [b["held"] for b in Page(page).boxes() if b["kind"] == "tick"]
+    assert held() == [""]
+    page.evaluate("document.querySelector('my-tick').setAttribute('checkedstate', 'checked')")
+    assert held() == ["yes"]

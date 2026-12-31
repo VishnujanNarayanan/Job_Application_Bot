@@ -776,6 +776,10 @@ class Hand:
             if now:
                 self.p.click(now["frame"], now["face"])
             self.p.nap(120)
+            for _ in range(8 if linked else 0):  # drawn by the page a little later: a second press would take it back
+                if bool((self.mine(b) or {}).get("held")) == want:
+                    break
+                self.p.nap(120)
         raise No("unknown")
 
     def read_first(self, b) -> None:
@@ -783,11 +787,14 @@ class Hand:
         page = self.p.page
         for i in self.p.js(b["frame"], "(S, i) => S.papers(i)", b["id"]):
             there = list(page.context.pages)
-            page.keyboard.down("Control")
+            own = self.p.js(b["frame"], "(S, i) => S.el(i).target === '_blank'", i)  # opens in a tab of its own as it is
+            if not own:
+                page.keyboard.down("Control")
             try:
                 self.p.click(b["frame"], i)
             finally:
-                page.keyboard.up("Control")
+                if not own:
+                    page.keyboard.up("Control")
             self.p.nap(700)
             for tab in [x for x in page.context.pages if x not in there]:
                 tab.close()
@@ -1083,6 +1090,19 @@ class Hand:
             if self.p.js(f, "(S, a) => S.hasFile(a[0], a[1])", [b["id"], Path(path).name]):
                 return  # from a draft: a second time it would be sent twice
             self.p.handle(f, b["id"]).set_input_files(path)
+            self.p.nap(150)
+            if (go := self.p.js(f, "(S, i) => S.sends(i)", b["id"])) and not self.p.js(f, "(S, n) => S.listed(n)", Path(path).name):
+                self.press_beside(f, go)
+                self.p.quiet(15000)
+                end = time.time() + 20
+                while time.time() < end:  # the page may be a new one by now
+                    try:
+                        if self.p.js(f, "(S, n) => S.listed(n)", Path(path).name):
+                            return
+                    except Exception:  # noqa: BLE001 - between two pages
+                        pass
+                    self.p.nap(300)
+                raise No("unknown")
         self.p.nap(150)
         self.p.quiet(15000)
         for _ in range(8):  # some ask for a yes to the privacy notice first, in a window over the form
@@ -1109,19 +1129,23 @@ class Hand:
             if veiled and time.time() > veiled and name in (now.get("files") or []):
                 veiled = 0
                 if go := self.p.js(f, "(S, i) => S.unveil(i)", b["id"]):
-                    ours = lambda x: None  # noqa: E731 - if it asks for a file instead, it gets no second one
-                    self.p.page.on("filechooser", ours)
-                    try:
-                        self.p.click(f, go)
-                        self.p.nap(500)
-                    finally:
-                        self.p.page.remove_listener("filechooser", ours)
+                    self.press_beside(f, go)
                     continue
             self.p.nap(300)
         if no := self.p.js(f, "S => S.cancel()"):  # what came up lies over the rest of the form
             self.p.click(f, no)
             self.p.nap(300)
         raise No("unknown")
+
+    def press_beside(self, f, i) -> None:
+        """The page's own button beside a file box. If it asks for a file instead, it gets no second one."""
+        ours = lambda x: None  # noqa: E731
+        self.p.page.on("filechooser", ours)
+        try:
+            self.p.click(f, i)
+            self.p.nap(500)
+        finally:
+            self.p.page.remove_listener("filechooser", ours)
 
     def landed(self, b, path: str, before: dict) -> None:
         """The file shows in the part of the page that asked for it, and in no other."""

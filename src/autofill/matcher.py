@@ -1872,6 +1872,8 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
     # ("Are you legally authorized to work in India?"), whatever section the page seems to be:
     # its "to" is no end date.
     label = f.get("label") or f.get("context") or ""
+    if (f.get("type") or "") == "checkbox" and re.match(r"(this is )?my most recent (work experience|job|position|role|employment|employer|education|school|degree)$", norm(label)):
+        return ("Yes" if idx == 0 else "No"), "fill"  # BrassRing: the end date goes with it (Infinite, 2026-12-31)
     if len(norm(label).split()) > 5:
         return None
     # Nor is a short yes / no question ("Are you willing to relocate?": its "to" was taken for the end

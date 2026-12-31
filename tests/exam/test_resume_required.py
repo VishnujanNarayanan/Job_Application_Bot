@@ -52,3 +52,17 @@ def test_a_box_kept_out_of_sight_is_shown_by_its_own_link(page, tmp_path, opens,
     row = [r for r in f.page() if r["kind"] == "file"][0]
     assert row["why"] == why and page.evaluate("[document.body.dataset.up, document.body.dataset.paste, r.files.length]") == ["1", None, 1]
     f.close()
+
+
+def test_a_chosen_file_goes_up_with_the_attach_button(page, tmp_path):
+    """Dassault (Taleo): the file was chosen, "Attach" beside it was not pressed, and the page said that a file must be attached."""
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "Asha_Rao_Resume.pdf"
+    cv.write_bytes(b"%PDF-1.4 x")
+    page.set_content("""<!doctype html><form><p><label>Name <input></label></p><h3>Please attach your resume to your application</h3><div><label for=r>Select the file to attach</label> <input type=file id=r>
+        <p><label>Comments about the file <input id=c></label></p>
+        <input type=button value=Attach onclick="if (r.files[0]) { sent.insertAdjacentHTML('beforeend', '<li>' + r.files[0].name + ' <button type=button>Delete</button></li>'); r.value = ''; }"></div><ul id=sent></ul><button>Continue</button></form>""")
+    f = Form(page, lambda q, *a: "Asha" if q == "Name" else None, upload=str(cv))
+    row = [r for r in f.page() if r["kind"] == "file"][0]
+    assert row["why"] == "" and page.locator("#sent li").count() == 1
+    f.close()

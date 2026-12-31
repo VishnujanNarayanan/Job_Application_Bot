@@ -213,7 +213,8 @@ function part(c) { // is it one third of a date?
   return null;
 }
 const lit = e => { const s = getComputedStyle(e); return [e.className, s.backgroundColor, s.borderColor, s.color, s.fontWeight].join('|'); };
-const ticked = c => 'checked' in c.el ? c.el.checked : at(c.el, 'aria-checked') === 'true';
+const ticked = c => { const h = c.el.getRootNode().host, s = h && at(h, 'checkedstate'); if (s) return s !== 'unchecked'; // drawn by a part of the page's own, which can refuse what the box inside it was given
+  return 'checked' in c.el ? c.el.checked : at(c.el, 'aria-checked') === 'true'; };
 function optionName(c) { const e = c.el; const l = [...(e.labels || [])].map(x => text(x)).filter(Boolean).join(' ') || (near(e, 'label') ? text(near(e, 'label')) : '') || named(e) || (e.localName !== 'input' ? text(e) : ''); if (l) return flat(l);
   for (let x = e, k = 0; x && k < 4; x = up(x), k++) { for (let s = x.nextSibling; s; s = s.nextSibling) { const t = flat(words(s).join('')); if (s.nodeType === 1 && C.some(o => o !== c && holds(s, o.el))) break; if (t) return t; } } return flat(at(e, 'value')); }
 function optionNames(g) {
@@ -367,6 +368,13 @@ S.unveil = i => {  // the box is kept out of sight until the page's own "Attach 
   const e = S.el(i); if (!e || drawn(e)) return null;
   for (let x = up(e), k = 0; x && k < 6 && x.localName !== 'form' && x !== document.body && ![...x.querySelectorAll('input[type=file]')].some(o => o !== e); x = up(x), k++) {
     const go = deep(x).filter(b => (b.localName === 'button' || role(b) === 'button' || b.localName === 'a' && /^(#.*|javascript:.*)?$/i.test(at(b, 'href'))) && drawn(b) && /^\W*(attach|upload|add|choose|select|browse)\b(?!.*\b(from|with|paste|google|drive|dropbox|linkedin|link)\b).{0,40}$/i.test(told(b)));
+    if (go.length) return go.length === 1 ? id(go[0]) : null;
+  } return null; };
+S.listed = n => text(document.body).includes(n) || flat(document.body.innerText).includes(n);  // written on the page, not merely held by the file box
+S.sends = i => {  // a file that is only chosen: it goes up when "Attach" beside it is pressed
+  const e = S.el(i); if (!e || !drawn(e)) return null;
+  for (let x = up(e), k = 0; x && k < 6 && x !== document.body && ![...x.querySelectorAll('input[type=file]')].some(o => o !== e); x = up(x), k++) {
+    const go = deep(x).filter(b => (b.localName === 'button' || role(b) === 'button' || b.localName === 'input' && /^(button|submit)$/.test(b.type)) && drawn(b) && !b.disabled && order(e, b) < 0 && /^\W*(attach|upload)( (the |this |your )?(file|document|resume|cv))?\W*$/i.test(b.localName === 'input' ? b.value : flat(b.innerText)));
     if (go.length) return go.length === 1 ? id(go[0]) : null;
   } return null; };
 S.files0 = () => { window.__files = new WeakSet(deep().filter(e => e.matches('input[type=file]'))); };

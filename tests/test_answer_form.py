@@ -134,3 +134,13 @@ def test_a_phone_code_written_with_a_space():
     assert (got[0]["action"], got[0]["value"]) == ("fill", "+ 91")
     for label in ("Cellular Number.", "Cell Number"):
         assert _key_for({"label": label, "type": "text"}, {}) == "phone"
+
+
+def test_the_most_recent_entry_is_marked_as_it():
+    """BrassRing (Infinite): "This is my most recent work experience" stayed empty, and the end date of the current job was asked for."""
+    from src.autofill.facts import Facts
+    from src.autofill.matcher import match_form
+    job = {"title": "Engineer", "company": "Acme", "location": "", "start": "2025-06", "end": "", "current": True, "bullets": []}
+    facts = Facts(values={"_work": [job, {**job, "current": False, "end": "2025-05"}], "_education": []})
+    ask = lambda n: match_form([{"ref": "u0", "label": "This is my most recent work experience", "type": "checkbox", "group": f"Work Experience {n}", "options": []}], facts)[0].get("value")
+    assert ask(1) in ("Yes", True) and ask(2) in ("No", False)
