@@ -55,3 +55,17 @@ def test_the_start_date_in_three_boxes(q):
     fields = [{"ref": p, "label": q + p, "type": "text", "options": [], "required": True} for p in ("day", "month", "year")]
     got = match_form(fields, Facts(values={"notice_days": 15, "notice_period": "15 days"}), {"company": "Acme"}, today=date(2027, 1, 4))
     assert all(str(d.get("value") or "0").isdigit() for d in got)
+
+
+@pytest.mark.parametrize("question, required, ticked", [
+    ("(Required) Allow us to process your personal information.", True, True),
+    ("Permit Acme Corp to store my personal data", True, True),
+    ("Allow us to send you marketing emails", True, False),
+    ("Allow us to keep your details for future job opportunities emails", False, False),
+])
+def test_a_needed_leave_to_use_the_data_is_given(question, required, ticked):
+    from src.autofill.facts import Facts
+    from src.autofill.matcher import match_form
+    f = {"ref": "q", "label": question, "type": "checkbox", "options": [], "required": required}
+    got = match_form([f], Facts(values={"country": "India"}, answers=[]), {"company": "Acme"}, site="x", auto=True)[0]
+    assert (got.get("action") == "fill" and got.get("value") is True) == ticked

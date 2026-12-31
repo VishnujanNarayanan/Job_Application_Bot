@@ -1942,7 +1942,8 @@ _BUDGET = re.compile(r"\b(ectc|ctc|salary|budget|compensation|package|pay)\b.*\b
 
 
 _CONSENT = re.compile(r"\b(consent|privacy|agree|declare|declaration|acknowledg\w*|terms|accept|authori[sz]e|certify|attest|"
-                      r"confirm that|true and (correct|accurate|complete)|best of my knowledge|i understand)\b", re.I)
+                      r"confirm that|true and (correct|accurate|complete)|best of my knowledge|i understand|"
+                      r"(allow|permit) (us|[\w&.]+( [\w&.]+)?) to (process|collect|store|use|hold|keep|retain)\b.{0,40}\b(data|details|information))\b", re.I)
 _AGREE_ASK = re.compile(r"(have you (read|reviewed|understood)|do you (agree|accept|consent|acknowledge|understand)|"
                         r"did you (read|review)|will you (agree|accept))\b")
 _POLICY = re.compile(r"\b(privacy|policy|policies|notice(?! period)|terms|conditions|statement|data protection|gdpr)\b")
