@@ -54,7 +54,9 @@ function face(e) { // what a person sees and presses
     const p = up(e); if (p && p.querySelectorAll(TICK).length === 1 && drawn(p)) { // no label: the little square drawn for it, else the words that name it
       const sq = [...p.querySelectorAll('*')].find(x => { if (x === e || !drawn(x) || flat(x.innerText || '')) return false; const q = box(x); return q.width >= 10 && q.width <= 44 && q.height >= 10 && q.height <= 44 && Math.abs(q.width - q.height) < 6; }); if (sq) return sq;
       const w = find(e, at(e, 'aria-labelledby')).find(x => holds(p, x) && drawn(x)); if (w) return w; } }
+  const shut = tick && up(e) && !up(e).checkVisibility();  // the part it is in is itself not shown: a menu for small screens
   for (let x = up(e), k = 0; x && k < 6 && x !== document.body; x = up(x), k++) {
+    if (shut && drawn(x) && x.querySelectorAll('a[href]').length > 2) return null;
     if (A.some(o => o !== e && o.checkVisibility() && !holds(e, o) && !holds(o, e) && holds(x, o) && !(tick && o.matches('[aria-hidden=true]')))) return null;
     const q = box(x); if (drawn(x) && (tick || e.matches('input[role=spinbutton]') ? q.width > 8 : q.width > 40) && q.height > 8) return tick && x.querySelector('nav,[role=navigation]') ? null : x;  // the switch of a menu asks nothing
   }
