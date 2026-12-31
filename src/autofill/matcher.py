@@ -700,13 +700,18 @@ _CITIZEN_OF_NAMED = re.compile(r"^((are|were) you (currently |also |already )?(a
 _IF_NOT_CITIZEN = re.compile(r"^if (you are not|not) (currently )?(a |an )?(\w+ )?(citizen|national)\b")
 
 
+#: "any of the following countries: ...", "any of the countries listed below"
+_LISTED_COUNTRIES = re.compile(r"\b(following|listed) (countries|nations|places)\b|\b(countries|nations|places) (are )?(listed|named|mentioned|shown|below)\b", re.I)
+
+
 def _citizens_of(question: str) -> set[str]:
     """The countries a citizenship question names, by name or by their people ("an Indian citizen"); a list
     after a colon as well, whatever countries it holds ("one of the following countries: Cuba, Iran ...")."""
-    found = countries_in(re.sub(r"\bIndian (citizen|national)", r"India \1", question, flags=re.I))
-    if m := re.search(r"\bfollowing (countries|nations|places)[^:]*:(.+)", question, re.I | re.S):
-        found |= {norm(x) for x in re.split(r",|\bor\b|\band\b", m.group(2)) if norm(x)}
-    return found
+    if m := _LISTED_COUNTRIES.search(question):
+        # Only what the list holds: a country named before it ("this role in India ...") is not on it.
+        parts = [re.sub(r"\([^)]*\)", " ", x) for x in re.split(r"[,.;:?\n•·]|\bor\b|\band\b", question[m.end():])]
+        return {c for x in parts if len(norm(x).split()) <= 3 for c in {norm(x), *countries_in(x)} if c}
+    return countries_in(re.sub(r"\bIndian (citizen|national)", r"India \1", question, flags=re.I))
 
 
 def _of_the_jobs_country(question: str) -> str | None:
@@ -1079,6 +1084,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     gq = f.get("label") or f.get("context") or ""
     if _education_answer(gq, f, {}) is not None:
         return "education_fact"
+    if not f.get("options") and (f.get("type") or "text") in ("text", "textarea") and _asks_city_and_state(gq):
+        return "location"
+    if not f.get("options") and (f.get("type") or "text") in ("text", "textarea") and _APPLIED_ROLE.fullmatch(norm(gq)):
+        return "applied_role"
     if _GRAD_YEARS.search(gq) and re.search(r"\b(19[89]\d|20[0-4]\d)\b", gq):
         return "graduation_year_in"
     ac = (f.get("autocomplete") or "").strip().lower().split()
@@ -1392,6 +1401,22 @@ def _mask_phrase(phrase: str, names: Any) -> str:
 # operator ticked Yes on "How many years as an AI engineer 5+?" (two buttons on LinkedIn);
 # the same words as a text box elsewhere want a number, not "Yes".
 _YES_NO = {"yes", "no"}
+_JOB_LABEL = re.compile(r"(job )?(position|role|post|vacancy)( (title|name))?( (you are )?(applied|applying|apply) for)?")
+_CITY_STATE = re.compile(r"\bcity( and| or)? (state|province)\b")
+_RESIDENCE = re.compile(r"\b(residence|reside|residing|live|living|located|based|current(ly)?|home|your location)\b")
+_NOT_RESIDENCE = re.compile(r"\b(school|college|university|employer|company|work(ed|ing)?|job|office|birth|born|prefer\w*|relocat\w*|willing|issued)\b")
+
+
+def _asks_city_and_state(question: str) -> bool:
+    """One box for both ("In what city and state is your primary residence? (e.g. San Jose, CA)"): the state alone was given."""
+    n = norm(re.sub(r"\([^)]*\)", " ", question or ""))
+    return bool(_CITY_STATE.search(n)) and not _NOT_RESIDENCE.search(n) and (len(n.split()) <= 4 or bool(_RESIDENCE.search(n)))
+
+
+#: A name on another service is an account there, not what the applicant is called.
+_ACCOUNT_NAME = re.compile(r"\b(telegram|skype|discord|slack|wechat|signal|instagram|twitter|github|gitlab|kaggle|leetcode|hackerrank)\b")
+_APPLIED_ROLE = re.compile(r"((job )?(position|role|post|vacancy)( (title|name))?|job( title)?|designation) (you are )?(applied|applying|apply) for|"
+                           r"(applied|applying|apply) for( the| which)? (position|role|post|job|vacancy)")
 _WH_ASK = re.compile(r"^\W*(how|what|which|when|where|who|whom|whose|why)\b|\bhow (many|much|long|old)\b")
 
 
@@ -1399,6 +1424,13 @@ def _yes_no_into_box(entry: dict[str, Any], question: str, options: Any) -> bool
     if options or not entry.get("options"):
         return False
     return norm(str(entry.get("answer") or "")) in _YES_NO and bool(_WH_ASK.search(norm(question)))
+
+
+def _bare_job_label(question: str, ask: str, options: Any) -> bool:
+    """A box to type in with only a label for a job takes an answer saved for that label, not for a question
+    that has the word: "Position" got the Yes of "open for a contractual position?"."""
+    n = norm(question)
+    return not options and bool(_JOB_LABEL.fullmatch(n)) and n != norm(ask)
 
 
 @lru_cache(maxsize=50_000)
@@ -1442,6 +1474,8 @@ def _operator_answer(question: str, options: Any, facts: Facts,
         if asked_only and not entry.get("asked"):
             continue
         said_by = norm(str(entry.get("company_name") or ""))
+        if entry.get("this_job") and said_by not in {norm(str(c)) for c in companies}:
+            continue  # "... aligns with ChessKid's need for ...", saved for "the right fit for the position?": written afresh for each job
         if entry.get("asked") and entry.get("by") == "llm" and len(said_by) > 3 and _has_phrase(norm(str(entry["answer"])), said_by) \
                 and said_by not in {norm(str(c)) for c in companies}:
             continue  # "I'm excited to join Synechron because ...", saved for "Top 3 reasons to join us": never sent to another company
@@ -1490,6 +1524,8 @@ def _operator_answer(question: str, options: Any, facts: Facts,
                 continue
         for raw_ask in entry["asks"]:
             ask = mask_company(raw_ask, names) if names else raw_ask
+            if _bare_job_label(question, raw_ask, options):
+                continue
             side, ask_side = pay_side(question), pay_side(ask)
             if side and ask_side and side != ask_side:
                 continue  # an expected-CTC answer never fills a current-CTC question, nor the reverse
@@ -2002,7 +2038,8 @@ def _based_in_answer(question: str, v: dict[str, Any], f: dict[str, Any] | None 
     return Answer("Yes", ["Yes", "Y", "True"]), "fill"
 
 
-_GRAD_YEARS = re.compile(r"graduat\w*|pass(ed)?[ -]?out|batch of|year of (passing|completion)", re.I)
+_GRAD_YEARS = re.compile(r"graduat\w*|pass(ed)?[ -]?out|batch of|year of (passing|completion)|"
+                         r"\b(19[89]\d|20[0-4]\d)( \w+)? batch(es)?\b", re.I)
 
 
 def _graduation_years_answer(question: str, v: dict[str, Any]) -> tuple[Any, str] | None:
@@ -2179,7 +2216,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         # The job's country unknown: not answered, a Yes would be a guess.
         kind = _of_the_jobs_country(f.get("label") or f.get("context") or "")
         home = norm(str(v.get("citizenship" if kind == "citizen" else "country") or ""))
-        named = _citizens_of(question) if kind == "citizen" else set()
+        # The whole label: question_text() ends after 300 characters, in the middle of HPE's list of 31 countries.
+        # With no country left to read, the job's own was taken: "Yes" to an export control question (2026-12-29).
+        asked = f.get("label") or f.get("context") or ""
+        named = _citizens_of(asked) if kind == "citizen" else set()
         there = named or _job_countries(job)
         if home and named:
             return ("Yes" if home in there else "No"), "fill"
@@ -2327,6 +2367,9 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
     if key == "education_fact":
         said = _education_answer(question, f, v)
         return (said, "fill") if said not in (None, "") else (None, "unknown")
+    if key == "applied_role":
+        role = str((job or {}).get("role") or "").strip()
+        return (role, "fill") if role else (None, "unknown")
     if key == "graduation_year_in":
         return _graduation_years_answer(question, v) or (None, "unknown")
     if key == "skill_experience":
@@ -2987,7 +3030,7 @@ def _fact_fits(f: dict[str, Any], key: str) -> bool:
     if key in ("current_company", "current_title"):
         return not _ANOTHER_DAY.search(n) and not _MAY_CONTACT.search(n) and not _SOMEONE_ELSES.search(n) and not (_EARLIER.search(n) and not _OR_NOW.search(n))
     if key == "preferred_name":
-        return not re.match(r"(do|does|have) you (have|go by|use|got)\b", n)  # "Do you have a preferred name?": Yes or No, not the name
+        return not _ACCOUNT_NAME.search(n) and not re.match(r"(do|does|have) you (have|go by|use|got)\b", n)  # "Do you have a preferred name?": Yes or No, not the name
     if key == "how_heard":
         return not re.search(r"\bfamiliar with\b", n)
     return True
