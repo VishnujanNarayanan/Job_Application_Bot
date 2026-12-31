@@ -1795,6 +1795,11 @@ _ENTRY_DESCRIPTION = re.compile(r"((role|job|work|position) )?(description|respo
 _ASKED_OF_YOU = re.compile(r"(are|were|do|did|have|had|will|would|can|could|may) you\b")
 
 
+#: What a form wants to know of an employer or a school besides its name.
+_OTHER_THAN_NAME = {"state", "province", "phone", "telephone", "mobile", "number", "url", "website", "site", "link", "email", "address", "street",
+                    "pin", "pincode", "zip", "postal", "industry", "size", "type", "code"}
+
+
 def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | None:
     """A field inside "Work Experience 2" / "Education 1": that entry of the profile."""
     m = _SECTION.match(norm(f.get("group") or ""))
@@ -1814,7 +1819,13 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
     # The label itself: in a section, "From" / "To" are the question, not filler.
     words = set(norm(label).split())
     part = "month" if "month" in words else "year" if "year" in words else None
+    if "country" in words:
+        # Worked and studied at home; never the company's name. Which entries there are is checked below for the rest.
+        rows = v.get("_education" if m.group(1) == "education" else "_work") or []
+        return (v["country"], "fill") if v.get("country") and idx < len(rows) and not words & {"code", "phone"} else None
     is_from, is_to = bool(words & {"from", "start"}), bool(words & {"to", "end"})
+    if words & {"date", "dates"}:  # "Date of Joining", "Relieving Date": the entry's own two dates by India's names
+        is_from, is_to = is_from or bool(words & {"joining", "joined"}), is_to or bool(words & {"relieving", "relieved", "leaving", "exit"})
     if m.group(1) == "education":
         rows = v.get("_education") or []
         if idx >= len(rows):
@@ -1824,6 +1835,8 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
             return (Answer(e["institution"], [e["institution"]]), "fill") if e["institution"] else None
         if words & {"field", "study", "major", "specialization", "specialisation", "discipline"}:
             return (_study_answer(e["field"]), "fill") if e["field"] else None
+        if words & _OTHER_THAN_NAME:
+            return None, "unknown"  # the school's state, phone or site: not kept, and not the operator's own
         if "degree" in words:
             return (degree_answer(e["degree"], e["degree_full"]), "fill") if e["degree"] else None
         if words & {"city", "location", "place", "town"}:
@@ -1854,11 +1867,17 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
         # empty; a required one (Alcon, 2026-12-24) gets that job's own bullets, word for word.
         said = "\n".join(f"- {b}" for b in w.get("bullets") or [])
         return (said, "fill") if said and f.get("required") and (f.get("type") or "") == "textarea" else (None, "unknown")
+    if words & {"supervisor", "manager", "reporting", "referee", "reference"} and not words & {"my"}:
+        return None  # someone else's name, title or number: a saved answer of its own, or asked
+    if words & _OTHER_THAN_NAME:
+        return None, "unknown"  # "Employer State", "Company URL": of the company, never its name
     if words & {"title", "position", "designation", "role"}:
         return w["title"], "fill"
-    if words & {"company", "employer", "organization", "organisation"}:
+    if words & {"company", "employer", "organization", "organisation"} and not words & {"location", "city", "place", "town"}:
         return w["company"], "fill"
     if words & {"location", "city", "place", "town"}:
+        if words & {"city", "town"} and re.match(r"\W*(remote|hybrid|work from home|anywhere)\b", w["location"] or "", re.I):
+            return None, "unknown"  # no town
         # That job's place, never where the operator lives.
         return (w["location"], "fill") if w["location"] else (None, "unknown")
     if is_from:
@@ -2033,6 +2052,28 @@ def preferred_place(f: dict[str, Any], job: dict[str, Any] | None, cities: list[
     return Answer(pick, [pick]), "fill"
 
 
+def each_its_own_place(fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """"Preferred Location 1", "2", "3" with the same list: the later ones no longer offer what an earlier one gets
+    (all three got the same town, UST 2026-12-31). The town each gets is worked out in order, so the fields say which they are."""
+    out, count = [], {}
+    for f in fields:
+        m = _NUMBERED_PLACE.fullmatch(norm(question_text(f)))
+        if m and f.get("options"):
+            key = (m.group(1), tuple(map(str, f["options"])))
+            f = {**f, "_place_no": count.get(key, 0)}
+            count[key] = count.get(key, 0) + 1
+        out.append(f)
+    return out
+
+
+#: A state of the US by its name ("Denver / Colorado"); Georgia is a country too, and left out.
+_US_STATE = re.compile(
+    r"\b(Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|"
+    r"Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New (?:Hampshire|Jersey|Mexico|York)|(?:North|South) (?:Carolina|Dakota)|"
+    r"Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|Tennessee|Texas|Utah|Vermont|(?:West )?Virginia|Washington|Wisconsin|Wyoming)\b", re.I)
+_NUMBERED_PLACE = re.compile(r"((?:preferred|desired) (?:work |job )?(?:location|city|place))s? ?(?:choice |option |preference )?(?:\d|one|two|three|first|second|third)")
+
+
 def _based_in_answer(question: str, v: dict[str, Any], f: dict[str, Any] | None = None,
                      job: dict[str, Any] | None = None) -> tuple[Any, str] | None:  # noqa: ARG001
     """Yes, whatever the place: "Are you based out of Bengaluru?" is a screening
@@ -2046,7 +2087,15 @@ def _based_in_answer(question: str, v: dict[str, Any], f: dict[str, Any] | None 
               and norm(o) not in ("yes", "no", "select", "select an option", "")]
     if places and "yes" not in {norm(o) for o in options}:
         where = str((job or {}).get("location") or "")
-        pick = next((o for o in places if _same_place(o, where)), places[0])
+        pick = next((o for o in places if _same_place(o, where)), None)
+        if pick is None:
+            abroad = [o for o in places if (said := countries_in(o)) and "india" not in said or not said and _US_STATE.search(o)]
+            if abroad and "india" in countries_in(where) | _job_countries(job or {}):
+                places = [o for o in places if o not in abroad]  # lives in India and the job is there: not in Denver
+            if not places:
+                none = next((o for o in options if _NO_PLACE.search(norm(o))), None)
+                return (Answer(none, [none]), "fill") if none else None
+            pick = places[0]
         return Answer(pick, [pick]), "fill"
     # Another country, on a job that isn't there ("Are you located in US?", HP in India), is a
     # statement of fact beside an Indian address, not a filter to relocate past (operator, 2026-12-26).
@@ -2311,6 +2360,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         for company in _company_names(str(job.get("company") or "")):
             prefs += [f"{company} careers page", f"{company} com careers", f"{company} careers website", f"{company} career site",
                       f"{company} careers", f"{company} website"]
+        # Its own site by address ("wellsfargojobs.com", 2026-12-31): no board's address holds the company's name.
+        own = [re.sub(r"[^a-z0-9]", "", c.lower()) for c in _company_names(str(job.get("company") or ""))]
+        prefs += [o for o in map(str, f.get("options") or []) if (d := re.match(r"\W*(?:https?://)?(?:[\w-]+\.)*([\w-]+)\.(?:com|in|org|net|io|ai|co|jobs|careers)\b", o, re.I))
+                  and any(len(c) > 2 and d.group(1).lower().replace("-", "").startswith(c) for c in own)]
         # The careers-page kinds, then Workday's "Other > Not Listed" (Accenture's tree has no careers
         # page), before the loose words: a bare "Website" matched Accenture's "Ad on Website".
         loose = ("Website", "Online", "Internet")
@@ -2379,7 +2432,13 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         from src.autofill.reading import own_facts
 
         liked = (own_facts().get("preferred_location") or {}).get("value") or []
-        return preferred_place(f, job, [str(c) for c in (liked if isinstance(liked, list) else [liked])]) or (None, "unknown")
+        liked = [str(c) for c in (liked if isinstance(liked, list) else [liked])]
+        got = preferred_place(f, job, liked)
+        for _ in range(int(f.get("_place_no") or 0)):  # the second and third choice: what is left after the first
+            taken = {norm(str(x)) for x in ([got[0].text, *got[0].choose] if got and isinstance(got[0], Answer) else [got[0]] if got else [])}
+            f = {**f, "options": [o for o in f["options"] if norm(str(o)) not in taken]}
+            got = preferred_place(f, job, liked) if any(not _PLACEHOLDER_OPTION.match(str(o)) for o in f["options"]) else None
+        return got or (None, "unknown")
     if key == "based_in_place":
         return _based_in_answer(question, v, f, job) or (None, "unknown")
     if key == "education_fact":
@@ -2488,7 +2547,9 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
         home = str(v.get("citizenship") or "").strip()
         said = f"Citizen ({home})"
         opts = [str(o) for o in f.get("options") or [] if not _PLACEHOLDER_OPTION.match(str(o))]
-        pick = next((o for o in opts if norm(o) == norm(said)), None)   # never "Non Citizen (India)"
+        pick = next((o for o in opts if norm(o) == norm(said)), None) or next((o for o in opts if norm(o) == norm(home)), None)   # never "Non Citizen (India)"
+        if pick is None and _job_countries(job) == {norm(home)}:  # "Citizen" / "Non-citizen" of where the job is
+            pick = next((o for o in opts if norm(o) == "citizen"), None)
         if not home or (opts and pick is None):
             return None, "unknown"
         return Answer(pick or said, [pick or said]), "fill"
@@ -3139,8 +3200,46 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
 
     return [{"ref": d.get("ref"), "action": "unknown", "key": None, "question": question_text(f), "required": bool(f.get("required")),
              "reason": "asks who is applying: only the operator answers"}
-            if d.get("action") == "fill" and asks_who_applies(question_text(f), ask_ai=auto) else years_too(nothing(f, d), f, facts, site)
+            if d.get("action") == "fill" and asks_who_applies(question_text(f), ask_ai=auto) else years_too(of_its_kind(nothing(f, d), f, facts, job, today), f, facts, site)
             for f, d in zip(fields, _match_form(fields, facts, job, site, today, prefilled, auto))]
+
+
+def of_its_kind(decision: dict[str, Any], f: dict[str, Any], facts: Facts, job: dict[str, Any] | None = None,
+                today: date | None = None) -> dict[str, Any]:
+    """The answer when it is of the question's own kind (:mod:`src.autofill.kinds`); else the saved answer that is, or none."""
+    from src.autofill import kinds
+
+    question = question_text(f) or str(decision.get("question") or "")
+    if decision.get("action") == "unknown" and f.get("type") not in ("checkbox", "file"):
+        # No rule fits its wording, yet what it is about is certain, and saved.
+        why = kinds.certain(question)
+    elif decision.get("action") in ("fill", "review"):
+        why = kinds.misfit(question, decision.get("key"), decision.get("source"), decision.get("value"), f.get("options"), str(f.get("group") or ""))
+    else:
+        why = ""
+    if not why:
+        return decision
+    open_ = {"ref": decision.get("ref"), "action": "unknown", "key": None, "source": None, "question": decision.get("question") or question,
+             "required": bool(f.get("required")), "reason": why}
+    matter = kinds.serious(question)
+    if matter and matter[0] == "sponsorship":
+        value, action = _value_for("sponsorship", f, facts, job or {}, False, today)
+        said = value.text if isinstance(value, Answer) else value
+        if f.get("options") and value is not None:
+            said = pick_option([str(o) for o in f["options"]], [*(value.choose if isinstance(value, Answer) else []), said])
+        if said not in (None, ""):
+            return {**open_, "action": action, "key": "sponsorship", "source": "fact:sponsorship", "value": said}
+    if matter and matter[0] == "employed_here" and _employer_named(question, facts) is not None:
+        return open_  # it names one of the applicant's own employers: never the No kept for all others
+    for name in matter[1] if matter else ():
+        entry = next((a for a in facts.answers if a.get("key") == name and not a.get("company") and a.get("answer") not in (None, "")), None)
+        if entry is None or not entry.get("trusted", True):
+            continue
+        said = [*(entry.get("choose") or []), entry["answer"]]
+        value = pick_option([str(o) for o in f["options"]], said) if f.get("options") else entry["answer"]
+        if value is not None:
+            return {**open_, "action": "fill", "key": name, "source": f"answers:{name}", "value": value}
+    return open_
 
 
 #: What a box that refuses words may want in numbers other than years.
@@ -3178,7 +3277,7 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
     so a correction lands on the answer it corrects.
     """
     job = job or {}
-    fields = [_plain_choice(_last_question(f, facts), facts) for f in fields]
+    fields = each_its_own_place([_plain_choice(_last_question(f, facts), facts) for f in fields])
     if not _job_countries(job):
         # The advert says "Remote": the form's own questions say where. Wellth's asked "authorized to work in the
         # United States?" (No) and then plain "require sponsorship?", answered No: together, untrue.
