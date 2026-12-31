@@ -150,6 +150,8 @@ def wrong_form(question: str, fact: str, source: str, said: str) -> str:
         return "asks for one part of a date"
     if re.match(r"\W*yes\b", said, re.I) and len(said.split()) <= 6 and _TELL.search(question):
         return "asks for more than a yes"
+    if re.fullmatch(r"\W*(?:yes|true)\W*", said, re.I) and re.match(r"\W*(?:which|what|how|where|describe|list|name)\b", question.partition("?")[2], re.I):
+        return "asks for more than a yes"  # "Have you worked with Azure? Which services have you used?"
     if re.fullmatch(r"\W*(?:yes|true)\W*", said, re.I) and re.match(r"\W*(?:which|what|describe|provide|list)\b", question, re.I) \
             and not re.search(r"\b(?:do|are|have|will|would|can) you\b", question, re.I):
         return "asks for more than a yes"

@@ -83,3 +83,31 @@ def test_a_notice_on_the_employers_ai_is_consented_to(question, options, said):
     f = {"ref": "q", "label": question, "type": "combobox", "options": options, "required": True}
     got = match_form([f], Facts(values={"country": "India"}, answers=[]), {"company": "Acme"}, site="x", auto=True)[0]
     assert (got.get("value") if got.get("action") == "fill" and got.get("source") == "fact:consent_box" else None) == said, got
+
+
+@pytest.mark.parametrize("label, options, said", [
+    ("Notice period", ["Immediate", "Available in 1 month (30 days)", "Available in 2 months (60 days)", "More than 2 months (> 60 days)"], "Available in 1 month (30 days)"),
+    ("Notice period", ["Available in 2 months (60 days)", "More than 2 months (> 60 days)"], "Available in 2 months (60 days)"),
+    ("Availability", ["Available in 2 months (60 days)", "More than 2 months (> 60 days)"], "Available in 2 months (60 days)"),
+    ("Availability", ["Full time", "Part time"], None),
+    ("What is your official notice period? Is it negotiable?", [], "15 days, and it is negotiable."),
+    ("What is your official notice period?", [], "15 days"),
+])
+def test_the_notice_is_matched_by_its_length_never_by_its_figure(label, options, said):
+    from src.autofill.facts import Facts
+    from src.autofill.matcher import match_form
+    f = {"ref": "q", "label": label, "type": "combobox" if options else "text", "options": options, "required": True}
+    got = match_form([f], Facts(values={"country": "India", "notice_days": 15}, answers=[]), {"company": "Acme"}, site="x", auto=True)[0]
+    assert (got.get("value") if got.get("action") == "fill" else None) == said, got
+
+
+def test_a_bare_figure_is_not_matched_across_units():
+    from src.autofill.matcher import pick_option
+    assert pick_option(["Available in 1 month (30 days)", "More than 2 months (> 60 days)"], ["15"]) is None
+    assert pick_option(["Less than 6 months", "1-3 years"], ["2"]) == "1-3 years"
+
+
+def test_a_yes_does_not_answer_which_ones():
+    from src.autofill.kinds import misfit
+    q = "Have you worked with Acme Cloud? Which services have you used?"
+    assert misfit(q, "skill_experience", "fact:skill_experience", "Yes", []) and not misfit("Have you worked with Acme Cloud?", "skill_experience", "fact:skill_experience", "Yes", [])
