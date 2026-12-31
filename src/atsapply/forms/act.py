@@ -600,6 +600,8 @@ class Hand:
         if not text and b["question"] == "Phone country code" and now.get("look") and now["look"] != was.get("look"):
             self.p.js(b["frame"], f"(S, i) => S.flag(i, {json.dumps(want)})", self.again(b)["id"])
             return True  # a flag and no words: another flag than before the pick
+        if text == old == norm(want) and was.get("expanded") and not now.get("expanded") and not now.get("invalid") and now.get("hidden") and now["hidden"] != was.get("hidden"):
+            return True  # the whole name was typed, so its looks are the same: the value kept behind it came with the press
         if not text or text == old or typed and norm(want).startswith(text) and len(text) > 2 or re.fullmatch(r"\W*(please )?(select|choose|search).{0,20}", text):
             return False
         got = self.open(b)

@@ -191,3 +191,23 @@ def test_a_tick_the_page_itself_draws_and_takes_back(page):
     assert held() == [""]
     page.evaluate("document.querySelector('my-tick').setAttribute('checkedstate', 'checked')")
     assert held() == ["yes"]
+
+
+@pytest.mark.parametrize("keeps", [True, False])
+def test_a_pick_that_only_the_value_behind_it_shows(page, keeps):
+    """Infinite (BrassRing): "Kerala", typed in full to search the list, looks the same once pressed; the select behind the box took it."""
+    from src.atsapply.forms.act import Hand, No
+    from src.atsapply.forms.page import Page
+    page.set_content("""<!doctype html><title>t</title><form><p><label>Town <input></label></p><div><label id=l>State</label><select id=s style="display:none"><option value="159" selected>Assam</option></select>
+        <input id=t role=combobox aria-autocomplete=list aria-expanded=false aria-labelledby=l aria-owns=o required><ul id=o role=listbox style="display:none"></ul></div></form><script>
+        const all = {Assam: 159, Goa: 160, Kerala: 1506, Punjab: 170}, shut = () => { o.style.display = 'none'; o.innerHTML = ''; t.setAttribute('aria-expanded', 'false'); };
+        t.onfocus = t.oninput = () => { o.innerHTML = Object.keys(all).filter(k => k.toLowerCase().includes(t.value.toLowerCase())).map(k => '<li role=option>' + k + '</li>').join(''); o.style.display = 'block'; t.setAttribute('aria-expanded', 'true');
+          for (const l of o.children) l.onmousedown = e => { e.preventDefault(); t.value = l.textContent; if (KEEPS) s.innerHTML = '<option selected value=' + all[l.textContent] + '>' + l.textContent; shut(); }; };
+        t.onblur = shut; t.value = 'Kerala'; t.focus();</script>""".replace("KEEPS", str(keeps).lower()))
+    p = Page(page)
+    try:
+        Hand(p).pick(next(b for b in p.boxes() if b["kind"] == "list"), "Kerala")
+        got = True
+    except No:
+        got = False
+    assert got == keeps
