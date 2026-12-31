@@ -166,8 +166,12 @@ def follows(question: str, job_id: str) -> str | None:
 
 def fill_unknown(page_request: dict[str, Any], reply: dict[str, Any], answers: list[dict[str, Any]]) -> dict[str, Any]:
     """The endpoint's reply to a match request, its unknown boxes filled from ``answers``."""
+    from src.autofill.facts import load_facts
+    from src.autofill.matcher import years_too
+
     try:
         asked = json.loads(page_request["data"])
+        site = "www.linkedin.com" if "linkedin." in str(asked.get("url") or "") else ""
         fields, given = {f.get("ref"): f for f in asked.get("fields") or []}, []
         out = json.loads(reply.get("text") or "{}")
         for d in out.get("decisions") or []:
@@ -176,6 +180,8 @@ def fill_unknown(page_request: dict[str, Any], reply: dict[str, Any], answers: l
             if value is not None:
                 d.update(action="fill", value=value, source="run:llm")
                 d.pop("reason", None)
+                if site:
+                    d.update(years_too(d, f, load_facts(), site))
                 given.append(d)
     except (ValueError, AttributeError) as exc:  # not the endpoint's JSON (an error page): passed on as it is
         log.info("run_answers_skipped", error=str(exc)[:120])

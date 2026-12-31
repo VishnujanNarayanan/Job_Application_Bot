@@ -100,8 +100,14 @@ def _forward(page_request: dict) -> dict:
     return {"status": status, "text": body.decode("utf-8", "replace"), "b64": None, "type": ctype}
 
 
-def _forward_job(job_id: str):
-    """:func:`_forward`, with the answers kept for this job alone (#443) in the boxes no saved answer fits."""
+#: The job each open page is on. One page serves a whole run, and a page takes ``__jabRequest`` once.
+_ON_JOB: dict[int, str] = {}
+
+
+def _forward_job(page):
+    """:func:`_forward`, with the answers kept for this job alone (#443) in the boxes no saved answer fits.
+    The job is looked up at each request: bound once, every later job of a run was given the first job's
+    answers, found none of its own and waited on them (2026-12-30)."""
     from src.autoapply.reader import fill_unknown, heard, job_answers
 
     def forward(page_request: dict) -> dict:
@@ -109,10 +115,19 @@ def _forward_job(job_id: str):
         matching = (page_request.get("url") or "").endswith("/autofill/match") and page_request.get("data")
         if matching:
             heard(page_request, reply)
-        mine = job_answers(job_id) if matching else []
+        mine = job_answers(_ON_JOB.get(id(page), "")) if matching else []
         return fill_unknown(page_request, reply, mine) if mine else reply
 
     return forward
+
+
+def on_job(page, job_id: str) -> None:
+    """``page`` is on this job from now on."""
+    _ON_JOB[id(page)] = job_id
+    try:
+        page.expose_function("__jabRequest", _forward_job(page))
+    except Exception:  # noqa: BLE001 - already exposed on this page
+        pass
 
 
 def page_state(page) -> str:
@@ -813,10 +828,7 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
     if state != "easy":
         return Outcome(state if state in ("login", "closed") else "not_easy_apply",
                        "apply happens on the company site" if state == "external" else "")
-    try:
-        page.expose_function("__jabRequest", _forward_job(job_id))
-    except Exception:  # noqa: BLE001 - already exposed on this page
-        pass
+    on_job(page, job_id)
     button = _easy_button(page)
     if button is None:
         return Outcome("not_easy_apply", "no Easy Apply button")

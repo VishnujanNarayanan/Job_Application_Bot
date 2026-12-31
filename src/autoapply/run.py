@@ -846,6 +846,7 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
         from src.autoapply import questions, reader
 
         questions.resolve_known()  # waiting questions a newer rule or answer settles
+        questions.answer_later()  # and those asked while the free AIs were used up
         # Dry runs keep their own list: each one moves to a new job, and none blocks a real apply later.
         tried = {**state.get("tried", {}), **(state.get("dry_tried", {}) if dry else {})}
         done = []

@@ -31,6 +31,10 @@ _MAYBE = re.compile(r"\b(a\.?i\.?|gen ?ai|artificial intelligence|llms?|chat ?gp
 #: Taken for one, Precisely's form was opened 8 times in a day (2026-12-26).
 _SURVEY = re.compile(r"\b(think of|see|describe|consider|identify|define) yourself\b", re.I)
 
+#: "How many years of experience do you have with AI-powered image editing?" asks for a number: two of these were
+#: judged a check of who applies, and the jobs left to the operator (2026-12-29).
+_HOW_MANY = re.compile(r"^\W*(how many|(total |the )?number of) (years|months)\b", re.I)
+
 _AI = r"(an? )?((ro)?bots?|a\.?i\.?|gen ?ai|llms?|chat ?gpt|artificial intelligence|automat\w*|(automated|ai) (tools?|assistants?|systems?|software|script))"
 _THIS = r"(this|these|your|the (above|following)) (\w+ ){0,2}(application|form|answers?|responses?|resume|cover letter|questionnaire|assessment)s?\b"
 _DONE = r"(submit\w*|complet\w*|fill\w*|writ\w*|wrote|generat\w*|creat\w*|prepar\w*|draft\w*|answer\w*|used?|using|help\w*|assist\w*)"
@@ -91,6 +95,8 @@ def asks_who_applies(text: str, *, ask_ai: bool = True) -> bool:
     """True when ``text`` asks who is applying. ``ask_ai`` False (the operator's own browser, which must
     stay instant): a decision made before, else the patterns."""
     text = re.sub(r"\s+", " ", text or "").strip()
+    if _HOW_MANY.match(text) and not BOT_CHECK.search(text):
+        return False
     if not _MAYBE.search(_SURVEY.sub(" ", text)) and not BOT_CHECK.search(text):
         return False
     key = text.lower()[:1500]

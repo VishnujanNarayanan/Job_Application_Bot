@@ -511,7 +511,7 @@ def salary_text(lpa: float, label: str, ftype: str, hint: str = "") -> tuple[str
     # "Enter salary in full figures (e.g. For 6 Lakhs - enter 600000)" (Synechron): rupees, whatever unit the example names.
     if re.search(r"\b(in )?full (figures?|amount|number)\b|\benter \d{5,}\b", n):
         return str(round(lpa * 100000)), "annual rupees, as the label asks"
-    if re.search(r"\b(lpa|l p a|lakh|lakhs|lac|lacs|lakh per annum|in l)\b", n):
+    if re.search(r"(\b|(?<=\d))(lpa|l p a|lakh|lakhs|lac|lacs|lakh per annum|in l)\b", n):  # "(write 10, if it's 10LPA)" too
         return _num(lpa), "in LPA, as the label asks"
     if re.search(r"\b(per month|monthly|month)\b", n):
         return str(round(lpa * 100000 / 12)), "monthly rupees, as the label asks"
@@ -519,7 +519,7 @@ def salary_text(lpa: float, label: str, ftype: str, hint: str = "") -> tuple[str
             or re.search(r"\b(exact|full|absolute|actual) (amount|figure|number|value)\b|\bin (numbers|digits|figures)\b", n):
         return str(round(lpa * 100000)), "annual rupees, as the label asks"
     h = norm(hint)
-    if re.search(r"\b(lpa|l p a|lakh|lakhs|lac|lacs)\b", h):
+    if re.search(r"(\b|(?<=\d))(lpa|l p a|lakh|lakhs|lac|lacs)\b", h):
         return _num(lpa), "in LPA, as the box's example shows"
     if (ex := re.search(r"\d[\d,]*(?:\.\d+)?", hint or "")):
         x = float(ex.group(0).replace(",", ""))
@@ -885,6 +885,9 @@ _ADVERTS_CERTIFICATES = re.compile(r"\b(certifications?|clearance)\b.*\b(outline
                                    r"(the|this) (job|role|position|advert\w*|posting)")
 
 
+_YEARS_OF = re.compile(r"\b(how many|number of|no of|total) (years|months)\b|\byears of\b")
+
+
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     yes_no = {norm(str(o)) for o in f.get("options") or []} >= {"yes", "no"}
     if yes_no and _IF_FOREIGN.match(norm(f.get("label") or "")):
@@ -984,6 +987,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     if (f.get("type") or "text") in ("text", "number", "textarea", "") and not f.get("options"):
         if _BARE_SALARY.match(norm(f.get("label") or "")):
             return "expected_ctc"
+        if norm(f.get("label") or "") in ("ctc", "your ctc", "ctc in lpa", "ctc lpa"):
+            return "current_ctc"  # got the previous job's "N/A" (LinkedIn, 2026-12-30)
         if _WHAT_IS_SALARY.match(norm(f.get("label") or "")):
             return "current_ctc"
     # "You declare that you have read and agree to the privacy notice ...": [ ] I consent.
@@ -1095,6 +1100,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
                 key = {"have": key, "need": "sponsorship" if "sponsor" in norm(t) else "permit_needed"}.get(sense or "")
             elif any(_NEEDS_NO_PAPER.search(n) for n, _ in _sentences(t)) and sense == "have":
                 key = "work_authorization"
+        if key == "phone" and _YEARS_OF.search(norm(t)):
+            key = None  # "How many years of ... experience ... iOS/Android, mobile sdks": "91" (LinkedIn, 2026-12-30)
         if key in _NAME_KEYS and _YES_NO_ASK.search(norm(t)) and not _WH_ASK.match(norm(t)):
             key = None
         if key in ("current_ctc", "expected_ctc"):
@@ -1356,6 +1363,16 @@ def mask_company(text: str, names: Any) -> str:
     return _mask_company(text, tuple(str(n) for n in names or ()))
 
 
+def _plain_words(text: str) -> frozenset[str]:
+    """The words of ``text`` only ever written small, where others have a capital: "data" in "experience in
+    INCORTA data platform?" is no part of the name "Datavruti" (2026-12-30: the skill question went unanswered).
+    Empty when the text is all small: it says nothing then."""
+    words = re.findall(r"[^\W\d_][\w]*", text or "")
+    if not any(w[0].isupper() for w in words[1:]):
+        return frozenset()
+    return frozenset(norm(w) for w in words if w.islower()) - {norm(w) for w in words if not w.islower()}
+
+
 @lru_cache(maxsize=50_000)
 def _mask_company(text: str, names: tuple[str, ...]) -> str:
     text = re.sub(r"\([^)]*\)", " ", text or "") or text  # as question_score reads it
@@ -1364,8 +1381,9 @@ def _mask_company(text: str, names: tuple[str, ...]) -> str:
     if not words and not any(joined):
         return text
     out: list[str] = []
+    small = _plain_words(text)
     for w in norm(text).split():
-        hit = w in words or (len(w) >= 4 and any(w in j for j in joined if j)) \
+        hit = w in words or (len(w) >= 4 and w not in small and any(w in j for j in joined if j)) \
             or (len(w) >= 3 and w not in _STOP and any(j.startswith(w) and _BRAND_TAIL.fullmatch(j[len(w):]) for j in joined if j))
         if hit or (w in _CORP_SUFFIX and out and out[-1] == "company"):
             if not out or out[-1] != "company":
@@ -3102,8 +3120,33 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
 
     return [{"ref": d.get("ref"), "action": "unknown", "key": None, "question": question_text(f), "required": bool(f.get("required")),
              "reason": "asks who is applying: only the operator answers"}
-            if d.get("action") == "fill" and asks_who_applies(question_text(f), ask_ai=auto) else nothing(f, d)
+            if d.get("action") == "fill" and asks_who_applies(question_text(f), ask_ai=auto) else years_too(nothing(f, d), f, facts, site)
             for f, d in zip(fields, _match_form(fields, facts, job, site, today, prefilled, auto))]
+
+
+#: What a box that refuses words may want in numbers other than years.
+_OTHER_NUMBER = re.compile(r"\b(e?ctc|salary|pay|compensation|package|lpa|notice|days?|weeks?|months?|dates?|join\w*|phone|mobile|contact|number|pin|zip|postal|"
+                           r"percent\w*|cgpa|gpa|marks|score|rat(e|ing)|scale|age|location|city|state|country|address|name|email|link|url|website|"
+                           r"company|employer|designation|title|school|college|university|degree|reason|why)\b")
+
+
+def years_too(decision: dict[str, Any], f: dict[str, Any], facts: Facts, site: str) -> dict[str, Any]:
+    """On LinkedIn a one-line box under a skill can take digits only and not say so: "Infrastructure as Code using
+    Terraform" refused a sentence, "Have you worked on Transformer models?" refused Yes (2026-12-30), and three jobs
+    waited. The years come last among the forms tried, so only a box that refused the words gets them."""
+    value, years = decision.get("value"), facts.values.get("years_experience")
+    if "linkedin" not in (site or "").lower() or decision.get("action") not in ("fill", "review") or years is None \
+            or (f.get("type") or "text") != "text" or f.get("options") or not isinstance(value, str) or re.search(r"^\W*\d", value) \
+            or decision.get("key") not in (None, "skill_experience", "years_experience") \
+            or _OTHER_NUMBER.search(norm(question_text(f) or decision.get("question") or "")):
+        return decision
+    asked = norm(question_text(f) or decision.get("question") or "")
+    skill = _SKILL_YES.search(asked) or _SKILL_WORDS.search(asked) or re.search(r"\bexp\b", asked)
+    bare = len(asked.split()) <= 9 and not re.match(r"(what|which|why|how|who|when|where|are|do|did|have|is|will|would|can)\b", asked)
+    if norm(value) == "no" or _NOT_SKILL.search(asked) or _WORK_TERMS.search(asked) or re.search(r"\blanguages?\b", asked) or not (skill or bare):
+        return decision  # "Are you comfortable with night shifts?", "What is your motivation?": no number of years
+    two = str(int(max(2, math.ceil(float(years)))))
+    return {**decision, "alts": [*(a for a in decision.get("alts") or [] if a != two), two]}
 
 
 def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
@@ -3138,7 +3181,7 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
     # ("Invalid input" otherwise) though they are type=text: answer them as numbers.
     if "linkedin" in (site or "").lower():
         fields = [{**f, "type": "number"} if (f.get("type") or "text") == "text"
-                  and _NUMERIC_ASK.search(question_text(f)) else f for f in fields]
+                  and _NUMERIC_ASK.search(question_text(f)) and pay_side(question_text(f)) != "both" else f for f in fields]
     # An upload box whose label is only the drop zone's own words ("Drop or select (.doc / .pdf)",
     # Rippling) asks what the words around it say ("... Résumé", "... Cover letter").
     # One whose words around say nothing either (SmartRecruiters: "Choose a file or drop it here",
