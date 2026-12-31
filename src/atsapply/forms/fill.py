@@ -75,6 +75,8 @@ def same_skill(a: str, b: str) -> bool:
 #: A file box that reads the resume to fill the form, and is not where the resume is handed in.
 #: What people leave empty on any form.
 BLANK = re.compile(r"\b(middle|preferred|nick|other|former|maiden) ?names?\b|\bif (yes|no|so|you|any|applicable|other|not)\b|\boptional\b|address (line )?[23]\b|\b(extension|prefix|suffix|fax|apartment|apt|employee id)\b|\b(facebook|twitter|instagram|portfolio|website|github|other|cover letter|additional|attachments?|comments?|photo|picture|image|referr\w+)\b", re.I)
+#: The kinds of file a box takes, told in a row.
+FORMATS = re.compile(r"(\b(pdf|docx?|word|rtf|txt|odt|jpe?g|png|images?|text|html?)\b(\s*\([^)]*\))?[\s,/|.&]*((or|and)\s+)?){2,}", re.I)
 IMPORTS = re.compile(r"\b(import|auto-?fill|pre-?fill|parse|populate)\b|\bfill\b.{0,30}\b(from|with|using)\b", re.I)
 DONE = re.compile(r"\b(is|been|now|successfully) (verified|confirmed|activated|signed in|logged in)|(verified|confirmed|activated) successfully|\bthank you for (verifying|confirming)|(verification|activation|confirmation) (is )?(complete|successful)", re.I)
 LIVES = re.compile(r"\b(city|town|location|place|address|resid\w*|live|living|based)\b", re.I)
@@ -172,6 +174,11 @@ class Form:
                 row["filled"] = True  # it came with the right answer, written shorter than in its list
                 return row
             row["why"] = self.hand.put(b, row["answer"])
+            if row["why"] == "unknown" and str(row["answer"]).strip() == "0" and not b["must"]:
+                now = self.hand.facts(self.hand.again(b)) or {}
+                if not now.get("value") and not now.get("invalid"):  # a page that takes a zero for nothing and wipes it
+                    row["why"], row["left"] = "", "the page keeps no zero"
+                    return row
             if row["why"] in ("no-option", "unknown") and self.skills and b["must"] and b["kind"] in ("list", "many") and not row["options"] and re.search(r"\bskills?\b", b["question"], re.I):
                 row["answer"] = self.add_skills(b)
                 row["why"] = "" if row["answer"] else "no-option"
@@ -274,7 +281,8 @@ class Form:
             return bool(cv.search(b["question"])) and b["must"] and not any(p in b["question"] for p in put)
         if cv.search(b["question"]):
             return True
-        if re.search(r"cover|letter|photo|picture|image|certificate|transcript|portfolio|passport|other|additional|supporting", b["question"], re.I):
+        asks = FORMATS.sub(" ", b["question"])  # "PDF, image, or Word" says what it takes, not what it is for
+        if re.search(r"cover|letter|photo|picture|image|certificate|transcript|portfolio|passport|other|additional|supporting", asks, re.I):
             return False
         return not any(cv.search(x["question"]) for x in files) and files[0]["key"] == b["key"]
 
@@ -356,7 +364,7 @@ class Form:
         here = self.p.boxes()
         self.marks = self.marks or any(b["must"] for b in here) or any(r["required"] for r in self.rows)
         for r in self.rows[start:]:
-            if r["filled"] or r["why"] or r["kind"] == "entry" or r["held"] and r["answer"] in (None, "", []):
+            if r["filled"] or r["why"] or r.get("left") or r["kind"] == "entry" or r["held"] and r["answer"] in (None, "", []):
                 continue
             b = next((b for b in here if b["key"] == r["key"]), None)
             if b and b["held"]:
@@ -364,7 +372,7 @@ class Form:
             if not self.marks and b and b["kind"] != "tick" and not BLANK.search(r["question"]):
                 r["why"] = "no-answer"
             else:
-                r["left"] = "not marked as needed" if self.marks else "usually left blank"
+                r.setdefault("left", "not marked as needed" if self.marks else "usually left blank")
         old = {r["key"] for r in self.rows}
         for f in self.p.frames():
             for x in self.p.ask(f, "S => S.tally()") or []:

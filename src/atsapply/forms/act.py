@@ -122,7 +122,8 @@ class Hand:
             if (got := self.wait(b))["open"]:
                 return got
         self.p.focus(f, b["id"])
-        self.p.key("ArrowDown")
+        if self.p.js(f, "S => { const a = S.active(); return !(a && a.localName === 'input' && /^(number|range|date|month|week|time|datetime-local)$/.test(a.type)); }"):  # there an arrow changes what is held
+            self.p.key("ArrowDown")
         return self.wait(b)
 
     def shut(self, b) -> None:
