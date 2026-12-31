@@ -1,0 +1,39 @@
+"""The resume box says in its help that the site will parse it, and that it is required only to a screen reader (#444)."""
+import pytest
+
+from tests.exam.test_seen import browser_, page  # noqa: F401
+
+FORM = """<!doctype html><main><h3>My Experience</h3>SUMMARY<p><label for=c>Company *</label><input id=c required></p><p><label for=t>Job Title *</label><input id=t required></p>
+<div role=group aria-labelledby=h><h4 id=h>Resume/CV</h4><p>Please upload your most recent resume. This will help our system accurately parse your details.</p>
+<div><label id=l><span>Upload a file (5MB max)STAR</span></label><div aria-labelledby=l><div>Drop files here</div><button type=button aria-describedby=r onclick="f.click()">Select files</button>
+<input id=f type=file multiple style="display:none"><span id=r style="position:absolute;width:1px;height:1px;overflow:hidden">WORD</span></div></div></div><p><button type=button>Save and Continue</button></p></main>
+<script>f.onchange = () => { r.insertAdjacentHTML('beforebegin', '<div>' + f.files[0].name + '</div>'); };</script>"""
+SUMMARY = """<div><h3>Errors Found</h3><ol><li><button type=button aria-describedby=q><span>Error</span><div aria-hidden=true>-</div>Upload a file (5MB max)</button><div id=q>The field is required.</div></li></ol></div>"""
+
+
+@pytest.fixture
+def cv(tmp_path):
+    x = tmp_path / "resume.pdf"
+    x.write_bytes(b"%PDF-1.4 x")
+    return str(x)
+
+
+@pytest.mark.parametrize("star, word, summary", [("*", "Required", ""), ("", "Required", ""), ("*", "", ""), ("*", "Required", SUMMARY)])
+def test_a_required_resume_is_given_whatever_its_help_says(page, cv, star, word, summary):
+    from src.atsapply.forms.fill import Form
+    page.set_content(FORM.replace("STAR", star).replace("WORD", word).replace("SUMMARY", summary))
+    f = Form(page, lambda q, k, o, b: "X", upload=cv)
+    rows = f.page()
+    files = [r for r in rows if r["kind"] == "file"]
+    assert len(files) == 1 and files[0]["filled"] and files[0]["required"], files
+    assert page.evaluate("f.files.length") == 1
+    f.close()
+
+
+def test_one_that_is_not_required_and_only_reads_the_file_is_left(page, cv):
+    from src.atsapply.forms.fill import Form
+    page.set_content(FORM.replace("STAR", "").replace("WORD", "").replace("SUMMARY", ""))
+    f = Form(page, lambda q, k, o, b: "X", upload=cv)
+    f.page()
+    assert page.evaluate("f.files.length") == 0 and f.passed
+    f.close()
