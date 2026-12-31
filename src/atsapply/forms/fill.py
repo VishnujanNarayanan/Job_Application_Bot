@@ -49,6 +49,10 @@ def role(button: dict) -> str:
     return "submit" if button["submits"] and not t else "other"
 
 
+#: What a value looks like, and the words of a box it belongs in.
+SHAPES = ((re.compile(r"^\W*\+?\d[\d\s().-]{8,16}\d\W*$"), re.compile(r"phone|mobile|\btel|contact|whats ?app|\bnumber\b|\bno\b|fax|\bid\b|aadha|passport|account|\bcode\b", re.I)),
+          (re.compile(r"^\S+@\S+\.\w+$"), re.compile(r"mail|user|login|contact|\bid\b|account", re.I)),
+          (re.compile(r"^(https?://|www\.)\S+$", re.I), re.compile(r"link|url|site|web|profile|portfolio|github|blog|page|online|social", re.I)))
 #: Units a yearly pay in full cannot stand before.
 BIG = re.compile(r"\b(lakhs?|lacs?|lpa|crores?|cr|k|thousands?|millions?|mn)\b", re.I)
 
@@ -105,6 +109,8 @@ class Form:
         self.hand, self.answer, self.upload, self.jobs = Hand(self.p, home), answer, upload, jobs or {}
         self.hand.clear_way, self.cleared = self.clear_way, 0
         self.rows: list[dict] = []
+        self.stuck: dict = {}  # boxes that hold what was meant for another, by key
+        self.began: dict = {}  # what each box held when it was first seen
         self.asked: dict = {}
         self.saved = None  # (question, box) -> the saved answer, asked for without AI: long lists are searched for it first
         self.ahead = None  # ([(question, type, options, box)]) -> None: all a page asks, told once before its boxes are filled, so that the answers can be fetched together
@@ -372,6 +378,8 @@ class Form:
                 if self.look_back(row, boxes):
                     boxes = self.p.boxes()
             row = None
+            for x in boxes:
+                self.began.setdefault(x["key"], x["held"])
             b = next((x for x in boxes if x["key"] not in done), None)
             if b is None:
                 if waited >= 2:
@@ -401,6 +409,8 @@ class Form:
                 self.rows.remove(row)
                 b = next((x for x in self.p.boxes() if x["key"] == b["key"]), b)
                 row, last = self.one(b), b
+            if row["why"]:
+                self.spilled(row, boxes)
             self.mend(boxes, b)
         self.last_look(start)
         self.account(start)
@@ -421,6 +431,10 @@ class Form:
                 r["why"] = "no-answer"
             else:
                 r.setdefault("left", "not marked as needed" if self.marks else "usually left blank")
+        for r in self.rows[start:]:  # what landed there from another box and would not go
+            if r["key"] in self.stuck and not r["filled"] and any(b["key"] == r["key"] and b["held"] == self.stuck[r["key"]] for b in here):
+                r["why"], r["changed"] = "unknown", self.stuck[r["key"]]
+        self.unmeant(start, here)
         old = {r["key"] for r in self.rows}
         for f in self.p.frames():
             for x in self.p.ask(f, "S => S.tally()") or []:
@@ -428,6 +442,38 @@ class Form:
                 if key not in old:
                     old.add(key)
                     self.rows.append({"question": x["text"], "section": "", "kind": x["what"], "type": x["tag"], "required": True, "held": "", "options": [], "answer": None, "filled": False, "why": "missed", "key": key})
+
+    def spilled(self, row: dict, before: list[dict]) -> None:
+        """An answer that did not go into its own box may stand in another, which was empty: it is taken out there, or that box is told of."""
+        said, was = norm(str(row["answer"])), {b["key"]: b["held"] for b in before}
+        if not said or not isinstance(row["answer"], str):
+            return
+        for b in self.p.boxes():
+            if b["kind"] != "text" or b["key"] == row["key"] or not b["held"] or was.get(b["key"], b["held"]) or said not in norm(b["held"]):
+                continue
+            self.hand.wipe(self.hand.again(b), {})
+            now = next((x for x in self.p.boxes() if x["key"] == b["key"]), None)
+            if now and now["held"]:
+                self.stuck[b["key"]] = now["held"]
+
+    def unmeant(self, start: int, here: list[dict]) -> None:
+        """Every box once more, by what it asks: one that was empty and holds something nobody gave it. A phone number,
+        an address of the web or of mail where none is asked for is taken out, or stops the form; the rest the page put
+        there itself (a town from a postcode), and that is said."""
+        for b in here:
+            row = next((r for r in self.rows[start:] if r["key"] == b["key"]), None)
+            if b["kind"] != "text" or not b["held"] or self.began.get(b["key"], b["held"]) or not row or row["filled"] or row["why"] or row["answer"] not in (None, "", []):
+                continue
+            row["held"] = b["held"]
+            if any(looks.search(b["held"]) and not asks.search(f"{b['question']} {b['input']} {b['hint']}") for looks, asks in SHAPES):
+                self.hand.wipe(self.hand.again(b), {})
+                now = next((x for x in self.p.boxes() if x["key"] == b["key"]), None)
+                if now and now["held"]:
+                    row["why"], row["changed"] = "unknown", now["held"]
+                    continue
+                row["held"] = ""
+            else:
+                row["left"] = "the page filled it itself"
 
     def clear_way(self) -> bool:
         if self.cleared >= 8 or not self.p.gather("cover"):

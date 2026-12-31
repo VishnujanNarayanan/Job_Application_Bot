@@ -225,6 +225,8 @@ class Hand:
             return []
         old = [x["text"] for x in got["items"]]
         self.p.focus(f, i)
+        if self.astray(b, i):
+            return []
         self.p.type(LEAD.split(want)[0].strip())
         now = got
         for _ in range(25):
@@ -312,6 +314,8 @@ class Hand:
                 for text in dict.fromkeys(([lead] if len(lead) > 2 and lead != want else []) + [half, want]):
                     if not self.p.js(f, "(S, i) => S.el(i) === S.active()", i):
                         self.p.focus(f, i)
+                    if self.astray(b, i):
+                        break
                     self.p.clear()
                     self.p.type(text)
                     typed = asked = wrote = True
@@ -462,6 +466,8 @@ class Hand:
         got = self.open(b)
         i, note = got.get("search") or i, got.get("note") or ""
         self.p.focus(f, i)
+        if self.astray(b, i):
+            return None
         self.p.clear()
         self.p.type(word)
         if self.p.js(f, "(S, i) => S.enters(i)", i):
@@ -656,6 +662,10 @@ class Hand:
             raise No("unknown")
 
     # -- typing -------------------------------------------------------------------------------------------------------
+    def astray(self, b, i) -> bool:
+        """Another box of the form has the keys now: nothing is typed."""
+        return bool(self.p.js(b["frame"], "(S, i, own) => S.astray(i, own)", i, b["id"]))
+
     @staticmethod
     def unit_added(held: str, want: str) -> str:
         """The word the page wrote behind a bare number once the box was left ("360000" -> "360000 LPA"), else ""."""
@@ -696,6 +706,9 @@ class Hand:
             i = self.p.js(f, "(S, i) => S.typeInto(i)", b["id"]) or b["id"]
             if not self.p.js(f, "(S, i) => S.el(i) === S.active()", i):
                 self.p.focus(f, i)
+                self.p.nap(60)
+                if not self.p.js(f, "(S, i) => S.el(i) === S.active() || !!S.el(i) && S.el(i).contains(S.active())", i):  # it takes no keys: they would go into whatever does
+                    continue
             before = [x["text"] for x in self.popup(b).get("items") or []]  # what came up on entering, before a word was typed
             self.p.clear()
             self.p.type(want, slow=go > 0)
@@ -999,6 +1012,8 @@ class Hand:
             self.p.click(f, piece["face"]) or self.p.focus(f, piece["id"])
             if typed:
                 self.p.focus(f, piece["id"])
+                if self.astray(b, piece["id"]):
+                    break
                 self.p.clear()
                 self.p.type(says[0][:3] if says[0].isalpha() else says[-1])
             got = self.wait(box, first=2500)
