@@ -932,6 +932,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "expected_ctc"
     if _WORK_LOCATION.fullmatch(norm(f.get("label") or "")):
         return "location"
+    if re.fullmatch(r"(your |home |current )?((zip|postal|pin)( code)? (or )?)?city code", norm(f.get("label") or "")):
+        return "postal_code"  # "ZIP / City Code" (Atlas Copco): not the city's name
     if _ADVERTS_CERTIFICATES.search(norm(f.get("label") or "")):
         return "adverts_certificates"
     glab = norm(f.get("label") or f.get("context") or "")

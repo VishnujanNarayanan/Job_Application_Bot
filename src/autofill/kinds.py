@@ -126,8 +126,8 @@ _YESISH = re.compile(r"^\W*(?:yes|no|not|none|never|n/?a|nil|y|n|true|false|i\b|
 _ENTRY = re.compile(r"^\W*(?:work (?:(?:or|and) other )?experience|experience|employment|education)\W*\d+", re.I)
 
 
-_PLACE_WORDS = {"city": r"\b(?:city|town)\b", "state": r"\b(?:state|province)\b", "country": r"\bcountry\b",
-                "postal_code": r"\b(?:zip|postal|pin)(?: ?code)?\b", "zone": r"\btime ?zone\b"}
+_PLACE_WORDS = {"city": r"\b(?:city|town)\b(?! ?code\b)", "state": r"\b(?:state|province)\b", "country": r"\bcountry\b",
+                "postal_code": r"\b(?:(?:zip|postal|pin)(?: ?code)?|city ?code)\b", "zone": r"\btime ?zone\b"}
 #: The words each of these goes by, when it is the applicant's own that is asked.
 _OWN_WORDS = {**{k: r"names?\b" for k in _NAMES}, "current_company": r"(?:company|employer|organi[sz]ation|firm)\b",
               "current_title": r"(?:title|designation|role|position)\b", "degree": r"(?:degree|qualification|education|graduation)\b",
