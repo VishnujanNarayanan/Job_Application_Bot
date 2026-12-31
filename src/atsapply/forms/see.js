@@ -184,8 +184,12 @@ const hint = e => flat([at(e, 'placeholder'), at(e, 'aria-placeholder'), at(e, '
 
 // ---- the page as a list of boxes ------------------------------------------------------------------------------------------
 const PART = {day: /^(day|dd?|date of month)$/i, month: /^(month|mm?m?)$/i, year: /^(year|yyyy|yy)$/i};
+const span_ = e => { // "Select year, 0, 1, 2 ...": how long, not when. Which of the two, or ''
+  if (e.localName !== 'select' || e.options.length < 4) return ''; const o = [...e.options].map(x => flat(x.text)), n = o.filter(x => /^\d+\+?$/.test(x)), rest = o.filter(x => x && !/^\d+\+?$/.test(x)); if (n.length < 3 || rest.length > 1 || !(n.includes('0') || n.includes('1') && /years?\b/i.test(rest[0] || ''))) return '';
+  const w = (rest[0] || '').match(/\b(year|month|day)s?\b/i) || (rest[0] || '').match(/^(yr|mth|mo)s?$/i); return w ? {y: 'Years', m: 'Months', d: 'Days'}[w[0][0].toLowerCase()] : ''; };
 function part(c) { // is it one third of a date?
   const e = c.el; if (!/^(select|part|line|drawn)$/.test(c.type)) return null;
+  if (span_(e)) return null;
   const say = [at(e, 'aria-label'), at(e, 'placeholder'), at(e, 'data-placeholder'), e.localName === 'select' && e.options[0] ? e.options[0].text : '', c.type === 'drawn' ? e.innerText : '', ...[...(e.labels || [])].map(l => text(l)), ...(at(e, 'aria-labelledby').trim().includes(' ') ? find(e, at(e, 'aria-labelledby')).map(l => text(l)) : [])].map(s => flat(s).replace(/^(select|choose)( an?)? /i, '').replace(/[*,:]/g, '').trim());
   for (const k in PART) if (say.some(s => PART[k].test(s))) return k;
   if (e.localName === 'select') { const o = [...e.options].map(x => flat(x.text)).filter(x => x && !EMPTY.test(x)); if (o.length >= 12 && o.length < 14 && o.every(x => /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|^\d\d?$/i.test(x))) return 'month'; if (o.length === 31 && o.every(x => /^\d\d?$/.test(x))) return 'day'; if (o.length > 3 && o.every(x => /^(19|20)\d\d$/.test(x))) return 'year'; }
@@ -203,7 +207,7 @@ function optionNames(g) {
 }
 S.read = () => {
   gather(); const out = [], done = new Set(); owner = new Map();
-  const add = (c, o) => { const b = {id: id(c.el), face: id(c.face || c.el), hint: hint(c.el), max: +at(c.el, 'maxlength') || null, invalid: at(c.el, 'aria-invalid') === 'true', auto: at(c.el, 'autocomplete'), input: c.el.type || '', ident: o.how === 'parts' ? '' : flat(at(c.el, 'name') + ' ' + at(c.el, 'id')), ...o}; b.must = b.must || c.el.required || at(c.el, 'aria-required') === 'true' || MUST.test(b.raw || ''); b.question = bare(b.raw || ''); delete b.raw; out.push(b); return b; };
+  const add = (c, o) => { const b = {id: id(c.el), face: id(c.face || c.el), hint: hint(c.el), max: +at(c.el, 'maxlength') || null, invalid: at(c.el, 'aria-invalid') === 'true', auto: at(c.el, 'autocomplete'), input: c.el.type || '', ident: o.how === 'parts' ? '' : flat(at(c.el, 'name') + ' ' + at(c.el, 'id')), ...o}; b.must = b.must || c.el.required || at(c.el, 'aria-required') === 'true' || MUST.test(b.raw || ''); b.question = bare(b.raw || ''); { const w = o.kind === 'list' && span_(c.el); if (w && b.question && !new RegExp('\\b' + w.slice(0, -1), 'i').test(b.question)) b.question += ` (${w})`; } delete b.raw; out.push(b); return b; };
   // ticks and round buttons that answer one question together
   const ticks = C.filter(c => c.type === 'radio' || c.type === 'check'), long = c => optionName(c).length > 70 || /\b(i|you|by) .{0,30}\b(agree|consent|acknowledge|certify|confirm|understand)|terms|privacy policy/i.test(optionName(c));
   const together = (c, set) => { const g = ticks.filter(o => set(o) && o.type === c.type); return g; };
