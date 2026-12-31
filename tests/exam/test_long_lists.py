@@ -86,3 +86,14 @@ def test_a_state_in_another_spelling_is_still_home(held, right):
     hand = Hand.__new__(Hand)
     hand.home = ("Kerala", "Keralam", "India")
     assert hand.shows({"value": held, "shown": []}, "Kochi, Kerala, India", {}) == right
+
+
+@pytest.mark.parametrize("extra, held", [("", "Python, SQL, Airflow"), ("maxlength=12", "Python, SQL")])
+def test_a_line_for_skills_gets_all_of_them(page, extra, held):
+    """PalTech, Orange Mantra: "Big Data" alone, once picked from a list elsewhere, stood under "Skills"."""
+    from src.atsapply.forms.fill import Form
+    page.set_content(f"<!doctype html><form><p><label>Name <input></label></p><p><label>Skills <input id=s {extra}></label></p><p><label>Skills you want to learn <input id=w></label></p></form>")
+    f = Form(page, lambda q, *a: "Big Data" if "Skills" in q else "Asha", skills=["Python", "SQL", "Airflow"])
+    f.page()
+    assert page.input_value("#s") == held and page.input_value("#w") == "Big Data"
+    f.close()

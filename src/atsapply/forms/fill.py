@@ -104,6 +104,7 @@ TOWNS = (("kochi", "cochin"), ("bengaluru", "bangalore"), ("mumbai", "bombay"), 
          ("kozhikode", "calicut"), ("mysuru", "mysore"), ("mangaluru", "mangalore"), ("vadodara", "baroda"), ("puducherry", "pondicherry"), ("thrissur", "trichur"), ("prayagraj", "allahabad"))
 
 
+SKILL_LINE = re.compile(r"\W*(your |my |key |primary |main |technical |relevant |core |top )*skills?( ?set)?\W*(\(.{0,40}\))?\W*$", re.I)
 PERIOD = re.compile(r"\W*(start(ing)?|end(ing)?|from|to|until|joining|leaving|relieving)( date)?\W*(\((actual|expected|month|year)[^)]*\))?\W*$", re.I)
 OF_JOB = re.compile(r"\W*((job|role|position|current|last|previous) )*(title|designation|company|employer|organi[sz]ation)( name)?\W*$", re.I)
 OF_SCHOOL = re.compile(r"\W*((name of|the|your|highest) )*(school|university|college|institut\w*|degree|qualification|speciali[sz]ation|field of study|major)\b[\w /()&]{0,40}\W*$", re.I)
@@ -213,7 +214,15 @@ class Form:
             if b["kind"] == "list" and isinstance(row["answer"], str) and self.short_for(row["held"], row["options"]) == row["answer"]:
                 row["filled"] = True  # it came with the right answer, written shorter than in its list
                 return row
+            alone = row["answer"]
+            if b["kind"] == "text" and len(self.skills) > 1 and SKILL_LINE.match(b["question"]) and isinstance(alone, str) and len(alone) < 30 and "," not in alone:
+                row["answer"] = ", ".join(self.skills[:10])  # one skill is a pick from some list; a line to write in takes all that the advert asks and the bullets prove
+                while b.get("max") and len(row["answer"]) > b["max"] and "," in row["answer"]:
+                    row["answer"] = row["answer"].rpartition(",")[0]
             row["why"] = self.give(b, row)
+            if row["why"] and row["answer"] != alone:  # it is a list to pick from after all
+                row["answer"] = alone
+                row["why"] = self.give(self.hand.again(b), row)
             if row["why"] == "unknown" and str(row["answer"]).strip() == "0" and not b["must"]:
                 now = self.hand.facts(self.hand.again(b)) or {}
                 if not now.get("value") and not now.get("invalid"):  # a page that takes a zero for nothing and wipes it
