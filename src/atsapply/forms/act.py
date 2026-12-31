@@ -52,6 +52,7 @@ def choose(items: list[dict], want: str, home: tuple[str, ...] = ()) -> dict | N
 LONG: dict[tuple, list[dict]] = {}  # the longest lists, as they were read
 
 
+same_items = lambda a, b: [norm(i["text"]) for i in a.get("items", [])] == [norm(i["text"]) for i in b.get("items", [])]
 #: Where the plain name in an option ends: "India (भारत) +91", "Kochi, Kerala".
 LEAD = re.compile(r"\s*[(\[+]|\s[-–—|/]\s|,")
 
@@ -59,6 +60,7 @@ LEAD = re.compile(r"\s*[(\[+]|\s[-–—|/]\s|,")
 class Hand:
     def __init__(self, page: Page, home: tuple[str, ...] = ()):
         self.slow = self.undoing = False
+        self.whole = False  # the list just looked at holds nothing more than it shows
         self.below: list[str] = []
         self.clear_way = lambda: False  # closes a notice that lies over the form; True: there was one
         self.p, self.home, self.listed = page, home, set()  # listed: text boxes that turned out to be lists
@@ -142,6 +144,17 @@ class Hand:
             self.p.nap(220)
         self.p.js(f, "S => S.leave()")
 
+    def at_the_end(self, b, got: dict) -> dict:
+        """The list after going to its end, where some fetch the next part."""
+        self.p.wheel(b["frame"], got["scroll"]["id"], 1000000)
+        for _ in range(4):  # it may be on its way
+            self.p.nap(350)
+            self.p.quiet(2500)
+            end = self.wait(b, first=200)
+            if not same_items(end, got):
+                break
+        return end
+
     def all_options(self, b, got: dict, stop=None) -> tuple[list[dict], dict | None]:
         """Every option, also those that are only drawn, or only fetched, when the list is scrolled.
         ``stop``: leave off at the option that is wanted, in sight."""
@@ -158,14 +171,8 @@ class Hand:
                 seen.setdefault(norm(i["text"]), i)
             if stop and (hit := choose(got["items"], stop, self.home)):
                 return list(seen.values()), hit
-            self.p.wheel(f, sc["id"], 1000000)
-            for _ in range(4):  # the next part may be on its way
-                self.p.nap(350)
-                self.p.quiet(2500)
-                end = self.wait(b, first=200)
-                if [norm(i["text"]) for i in end.get("items", [])] != [norm(i["text"]) for i in got["items"]]:
-                    break
-            if end["open"] and [norm(i["text"]) for i in end["items"]] == [norm(i["text"]) for i in got["items"]]:
+            end = self.at_the_end(b, got)
+            if end["open"] and same_items(end, got):
                 return list(seen.values()), None
             got = end if end["open"] else self.open(self.again(b))  # some go away when their end is reached
         for turn in range(150):
@@ -197,10 +204,17 @@ class Hand:
         """The options that come up for the saved answer, when it is among them; nothing else is said by an empty list."""
         f, sc = b["frame"], got.get("scroll")
         i = got.get("search") or self.p.js(f, "(S, i) => S.typeInto(i)", b["id"])
-        if not sc or not i or self.p.js(f, "(S, a) => S.drawnAll(a[0], a[1], a[2])", [sc["id"], got["items"][0]["id"], got["items"][-1]["id"]]):
+        if not sc or not i:
             return []
+        if self.p.js(f, "(S, a) => S.drawnAll(a[0], a[1], a[2])", [sc["id"], got["items"][0]["id"], got["items"][-1]["id"]]):
+            # All that is drawn is all there is, unless more comes at its end: of thousands of towns a site sends a few at a time.
+            end = self.at_the_end(b, got)
+            if end["open"] and same_items(end, got):
+                self.whole = True
+                return []
+            got = end if end["open"] else self.open(self.again(b))
         want = known()
-        if not isinstance(want, str) or not re.search(r"[A-Za-z]{3}", want) or len(want) > 60:
+        if not isinstance(want, str) or not re.search(r"[A-Za-z]{3}|\d{4}", want) or len(want) > 60:
             return []
         old = [x["text"] for x in got["items"]]
         self.p.focus(f, i)
@@ -214,11 +228,15 @@ class Hand:
                 break
         items = [x["text"] for x in now.get("items", [])]
         plain = lambda x: norm(LEAD.split(x)[0])
-        found = bool(items) and items != old and len(items) < 60 and (choose(now["items"], want, self.home) or sum(plain(x) == plain(want) for x in items) == 1)
+        named = [x for x in items if plain(x) == plain(want)]  # several of that name: which one is for the answer to say
+        if items == old or not (named or items and choose(now["items"], want, self.home)):
+            items = []
+        elif len(items) >= 60 and named:  # what fits stands first, everything else after it
+            items = named
         self.p.focus(f, i)
         self.p.clear()  # as it was
         self.p.nap(150)
-        return items if found else []
+        return items if len(items) < 60 else []
 
     def options(self, b, known=None) -> list[str]:
         """What a list offers. Empty when it offers nothing until something is typed.
@@ -231,13 +249,18 @@ class Hand:
         if got["open"] and got["kind"] == "options":
             seen = (urlsplit(b["frame"].url).netloc, norm(b["question"]), tuple(i["text"] for i in got["items"][:40]), bool(got.get("scroll")))
             items = LONG.get(seen) if len(got["items"]) > 7 else None
+            self.whole = False
             if items is None and known and (few := self.asked_for(b, got, known)):
                 b["calendar"] = False
                 self.shut(self.again(b))
                 return few
             if items is None:
-                got = got if self.popup(b)["open"] else self.open(self.again(b))
-                items = self.all_options(b, got)[0]
+                if self.whole:  # its end was looked at just now
+                    items = list({norm(i["text"]): i for i in reversed(got["items"])}.values())[::-1]
+                else:
+                    now = self.popup(b)
+                    got = now if now["open"] else self.open(self.again(b))
+                    items = self.all_options(b, got)[0]
                 if len(items) > 200:  # read through once: the same list on the form after the sign-up is not read again
                     LONG[seen] = items
         b["calendar"] = got.get("kind") == "calendar"
