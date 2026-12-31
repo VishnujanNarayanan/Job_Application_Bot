@@ -285,4 +285,13 @@ def test_a_pick_from_a_list_is_not_typed_where_it_says_nothing():
                                      {"company": "Acme", "location": "Pune"}, site="x", auto=True)[0].get("value")
     assert ask("Experience") != "Experience" and ask("Country") == "India"
     assert ask("Gross or net?") == "gross"
+    # only for a bare label, and never a Yes: these questions carry the words "yes", "country" and "state" themselves
+    said = [("By selecting Yes, I consent to receive messages at the phone number above.", "Yes"),
+            ("Do you have working rights within the country that this job is based in?", "Yes"),
+            ("Which best describes your experience with state management?", "Some exposure")]
+    held = Facts(values={**VALUES, "country": "India", "state": "Punjab"}, answers=[
+        {**row, "source": f"learned:k{i}", "asks": [q], "answer": v, "options": [v, "Other"]} for i, (q, v) in enumerate(said)])
+    for q, v in said:
+        got = match_form([{"ref": "q", "label": q, "type": "text", "options": [], "required": True}], held, {"company": "Acme", "location": "Pune"}, site="x", auto=True)[0]
+        assert got.get("value") == v, q
     assert ask("Experience", ["Fresher", "Experience"]) == "Experience" and ask("Country", ["USA", "Outside-USA"]) == "Outside-USA"

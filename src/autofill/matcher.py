@@ -1441,7 +1441,7 @@ def _only_repeats(entry: dict[str, Any], question: str, options: Any) -> bool:
     """A choice of some form's list that says no more than the box's own name: "Experience" (beside "Fresher")
     was typed into a box called "Experience" (2026-12-31). Of "Gross or net?" one word is an answer."""
     said, asked = norm(str(entry.get("answer") or "")).split(), norm(question).split()
-    return not options and bool(entry.get("options")) and bool(said) and "or" not in asked and set(said) <= set(asked)
+    return not options and bool(entry.get("options")) and bool(said) and "or" not in asked and " ".join(said) not in _YES_NO and set(said) <= set(asked)
 
 
 def _bare_job_label(question: str, ask: str, options: Any) -> bool:
@@ -1480,7 +1480,7 @@ def _operator_answer(question: str, options: Any, facts: Facts,
     pay_q = bool(pay_side(question) or _PAY.search(norm(question)))
     typed = None if options else _key_for({"label": question, "type": "text"}, {})
     days_known = facts.values.get("notice_days") is not None and typed == "notice_period"
-    detail_known = typed in _NAME_KEYS | _PLACE_KEYS and bool(facts.values.get(typed))
+    detail_known = (typed in _NAME_KEYS or typed in _PLACE_KEYS and len(norm(question).split()) <= 3) and bool(facts.values.get(typed))
     names_earlier = not options and _EARLIER_NAME.fullmatch(norm(question))
     for entry in facts.answers:
         if entry.get("answer") is None or entry.get("key") in field_keys():
