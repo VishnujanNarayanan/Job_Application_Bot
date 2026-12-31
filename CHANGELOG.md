@@ -15,6 +15,8 @@ and this project loosely tracks iterations rather than semver.
   `config/config.yaml`, so an update never touches them (`assets push` carries
   the file to GitHub runs). Both apply bots are off until you switch them on.
   Years of experience are no longer raised to at least 2. The README is rewritten.
+  The script offers to install LibreOffice and Python, and makes
+  `data/ats_answers.yaml` from `config/ats_answers.example.yaml`.
 
 - **ATS forms read the way each site draws them, and guesses only where safe (#290).**
   In bot mode the userscript opens every dropdown and reads its options before

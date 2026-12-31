@@ -101,6 +101,24 @@ def check_profile() -> list[Line]:
     return out
 
 
+def check_answers() -> list[Line]:
+    """The answers for application forms: optional, so never something that stops a run."""
+    from src.autofill.facts import ANSWERS_PATH, load_answers_file
+
+    if not ANSWERS_PATH.is_file():
+        return [(NOTE, "no data/ats_answers.yaml (only for form filling and the apply bots): "
+                       "cp config/ats_answers.example.yaml data/ats_answers.yaml")]
+    try:
+        data = load_answers_file(ANSWERS_PATH)
+    except yaml.YAMLError as exc:
+        return [(BAD, f"data/ats_answers.yaml can't be read: {' '.join(str(exc).split())[:200]}")]
+    values = [*(data.get("salary") or {}).values(),
+              *(v.get("answer") if isinstance(v, dict) else v for v in (data.get("answers") or {}).values())]
+    left = sum(v is None for v in values)
+    return [(NOTE, f"data/ats_answers.yaml: {left} of {len(values)} answers are blank (only for form filling and the apply bots)")
+            if left else (OK, "answers for application forms")]
+
+
 def check_database() -> list[Line]:
     url = os.environ.get("DATABASE_URL", "").strip()
     if not url or "USER:PASSWORD@HOST" in url:
@@ -125,14 +143,14 @@ def check_programs() -> list[Line]:
     if sys.version_info[:2] not in ((3, 11), (3, 12)):
         out.append((BAD, f"Python {sys.version.split()[0]}: 3.11 or 3.12 is needed"))
     out.append((OK, "LibreOffice") if shutil.which("libreoffice") or shutil.which("soffice") else
-               (BAD, "no LibreOffice, which makes the PDF: sudo apt install libreoffice-writer (macOS: brew install --cask libreoffice)"))
+               (BAD, "no LibreOffice, which makes the PDF: sudo apt install -y libreoffice-writer (macOS: brew install --cask libreoffice)"))
     return out
 
 
 def main() -> int:
     import src.config  # noqa: F401 - loads .env
 
-    lines = [*check_programs(), *check_env(), *check_config(), *check_database(), *check_profile()]
+    lines = [*check_programs(), *check_env(), *check_config(), *check_database(), *check_profile(), *check_answers()]
     for mark, text in lines:
         print(f"  {mark} {text}")
     bad = sum(mark == BAD for mark, _ in lines)
