@@ -369,6 +369,26 @@ def _which_skills(f: dict[str, Any]) -> list[str] | None:
     return picks or None
 
 
+#: "Can you start within the next 1-2 weeks?", "Available to join in 15 days?": when, not how long the notice is.
+_SOON = re.compile(r"\b(start\w*|join\w*|on ?board)\b.{0,60}\b(immediate(ly)?|right away|asap|(with ?in|in|next)( the)?( next)? (a |one |two |(\d+ )+)(days?|weeks?|months?))\b")
+_SOON_NOT = re.compile(r"\b(notice|unable|cannot|can t|not|earliest|when|how|if|why|since|worked|experience|provide|explain|contract|project|family|sponsor\w*|visa|permit|require\w*|need|before|citizen\w*)\b")
+
+
+def starts_soon(f: dict[str, Any], facts: Facts) -> str | None:
+    """Yes, as this form writes it, to "can you start within <time>?" when the saved answer to joining at once is Yes
+    (operator): 15 days' notice was held against "1-2 weeks" and answered No (2026-12-31). None: no such question."""
+    from src.autofill.matcher import norm
+
+    text = norm(str(f.get("label") or f.get("question") or ""))
+    if not _SOON.search(text) or _SOON_NOT.search(text) or not re.match(r"(can|could|will|would|are|do) (you|we)\b|(if selected|available)\b", text):
+        return None
+    saved = _saved(facts, "start_immediately")
+    if not saved or _bool(saved) is not True:
+        return None
+    options = [str(o) for o in f.get("options") or []]
+    return next((o for o in options if norm(o) == "yes"), None) if options else "Yes"
+
+
 def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, Any] | None = None,
            today: date | None = None) -> Answered:
     """``f``: the box, as the matcher takes it ({"label", "type", "options", "required"})."""
@@ -379,6 +399,8 @@ def answer(label: Label | None, f: dict[str, Any], facts: Facts, job: dict[str, 
 
     if label is None or bare_date_box(str(f.get("label") or "")):
         return Answered("leave")  # "Date: day" beside a signature is no date of birth
+    if label.fact in ("start_immediately", "notice_days") and not label.condition and (soon := starts_soon(f, facts)):
+        return Answered("answer", soon, "start_immediately")
     fact, kind = label.fact, reading.kind_of(label.fact)
     from src.autofill.matcher import _CODE_LANGUAGES
 
