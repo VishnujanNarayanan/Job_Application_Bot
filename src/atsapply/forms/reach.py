@@ -17,7 +17,7 @@ WITH = re.compile(r"\b(linked ?in|indeed|seek|google|facebook|xing|github|apple|
 LEAD = [re.compile(p, re.I) for p in (
     r"^\W*((apply|continue|fill( (it|this|form))?( in| out)?|enter( details)?) (manually|by hand)|(apply|continue) (as (a )?guest|without .{0,30})|manual(ly)? apply|start from scratch|self.?complete( upload (cv|resume) later)?|(fill|complete)( (it|this|the form))?( in| out)? (yourself|myself)|skip (this|and continue))\W*$",
     r"^\W*(apply|(submit|start|begin|continue|complete|open|send|go to|proceed to|create|fill( (in|out))?)( (us|my|your|the|an?|this|new|online|job))* (application|cv|resume)( form)?|application form|i'?m interested|express interest)( (now|here|online|today|directly|externally|for|to|on|at|via|through|this|that|the|an?|our|your|job|position|role|opening|opportunity|vacancy|post|company|employer|career|careers|web ?site|site|page|portal))*\W*$",
-    r"^\W*(application|next|continue|proceed|get started|agree (and|&) (continue|apply)|i agree)\W*$",
+    r"^\W*(application|next|continue|proceed|(let.?s )?(get started|start|begin)( now)?|let.?s go|agree (and|&) (continue|apply)|i agree)\W*$",
     r"^\W*((from|upload from|choose from|use) (my |your |this )?(device|computer)|(upload|attach|add) (your |my |a )?(resume|résumé|cv))\W*$",
 )]
 

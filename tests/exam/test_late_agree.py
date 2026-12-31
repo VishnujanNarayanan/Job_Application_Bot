@@ -33,3 +33,12 @@ l.onmousedown = e => e.preventDefault(); l.onclick = e => { picks++; b.value = e
     row = f.page()[0]
     assert row["filled"] and not row["why"] and page.input_value("#b") == "INR"
     f.close()
+
+
+def test_lets_get_started_leads_on(page):
+    """Infinite (BrassRing): signed in, a page with nothing but a bar, "Let's get started" and "Save and finish later"."""
+    from src.atsapply.forms.reach import reach
+    page.set_content("""<!doctype html><title>t</title><h1>Start Your Application</h1><p>Welcome, you're about to start your application process</p>
+        <a href="#">Back</a> <button onclick="document.body.innerHTML='<h1>Your application</h1><form><p><label>First name <input required></label></p><p><label>Last name <input required></label></p><p><label>Email <input type=email required></label></p><button>Next</button></form>'">Let's get started</button>
+        <button onclick="document.body.innerHTML='<p>Saved for later.</p>'">Save and finish later</button>""")
+    assert reach(page)[1] == "form"
