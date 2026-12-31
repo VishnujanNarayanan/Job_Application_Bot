@@ -700,13 +700,18 @@ _CITIZEN_OF_NAMED = re.compile(r"^((are|were) you (currently |also |already )?(a
 _IF_NOT_CITIZEN = re.compile(r"^if (you are not|not) (currently )?(a |an )?(\w+ )?(citizen|national)\b")
 
 
+#: "any of the following countries: ...", "any of the countries listed below"
+_LISTED_COUNTRIES = re.compile(r"\b(following|listed) (countries|nations|places)\b|\b(countries|nations|places) (are )?(listed|named|mentioned|shown|below)\b", re.I)
+
+
 def _citizens_of(question: str) -> set[str]:
     """The countries a citizenship question names, by name or by their people ("an Indian citizen"); a list
     after a colon as well, whatever countries it holds ("one of the following countries: Cuba, Iran ...")."""
-    found = countries_in(re.sub(r"\bIndian (citizen|national)", r"India \1", question, flags=re.I))
-    if m := re.search(r"\bfollowing (countries|nations|places)[^:]*:(.+)", question, re.I | re.S):
-        found |= {norm(x) for x in re.split(r",|\bor\b|\band\b", m.group(2)) if norm(x)}
-    return found
+    if m := _LISTED_COUNTRIES.search(question):
+        # Only what the list holds: a country named before it ("this role in India ...") is not on it.
+        parts = [re.sub(r"\([^)]*\)", " ", x) for x in re.split(r"[,.;:?\n•·]|\bor\b|\band\b", question[m.end():])]
+        return {c for x in parts if len(norm(x).split()) <= 3 for c in {norm(x), *countries_in(x)} if c}
+    return countries_in(re.sub(r"\bIndian (citizen|national)", r"India \1", question, flags=re.I))
 
 
 def _of_the_jobs_country(question: str) -> str | None:
@@ -2185,7 +2190,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         # The job's country unknown: not answered, a Yes would be a guess.
         kind = _of_the_jobs_country(f.get("label") or f.get("context") or "")
         home = norm(str(v.get("citizenship" if kind == "citizen" else "country") or ""))
-        named = _citizens_of(question) if kind == "citizen" else set()
+        # The whole label: question_text() ends after 300 characters, in the middle of HPE's list of 31 countries.
+        # With no country left to read, the job's own was taken: "Yes" to an export control question (2026-12-29).
+        asked = f.get("label") or f.get("context") or ""
+        named = _citizens_of(asked) if kind == "citizen" else set()
         there = named or _job_countries(job)
         if home and named:
             return ("Yes" if home in there else "No"), "fill"
