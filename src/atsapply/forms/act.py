@@ -762,11 +762,16 @@ class Hand:
         return next((x for x in self.p.boxes() if x["key"] == b["key"]), None)
 
     def tick(self, b, want: bool) -> None:
-        if want and re.search(r"\b(click|open|review|read|visit)\w*\b.{0,30}\blinks?\b", b["question"], re.I):
+        linked = want and re.search(r"\b(click|open|review|read|visit)\w*\b.{0,30}\blinks?\b", b["question"], re.I)
+        if linked:
             self.read_first(b)
         for _ in range(3):
             now = self.mine(b)
             if now and bool(now["held"]) == want:
+                if linked:  # it can be taken back a moment later
+                    self.p.nap(700)
+                    if not (self.mine(b) or {}).get("held"):
+                        continue
                 return
             if now:
                 self.p.click(now["frame"], now["face"])

@@ -157,3 +157,16 @@ def test_the_note_that_the_account_is_made_is_answered(page, then):
     f = Form(page, lambda q, *a: None)
     assert f.sign_in("asha@example.com", "Secret-1", known=False, may_create=True) == "in" and f.made and page.locator("#city").count() == 1
     f.close()
+
+
+@pytest.mark.parametrize("links, why", [(True, ""), (False, "unknown")])
+def test_the_links_stand_in_the_form_itself(page, links, why):
+    """Natus (Dayforce): the papers are named in another row of the form than the tick; it was called ticked, and the page had taken it back."""
+    from tests.exam.test_unit_beside import fill
+    page.context.route("**/paper*", lambda r: r.fulfill(status=200, content_type="text/html", body="paper"))
+    named = """<a href="http://x.test/paper1" target=_blank onclick="seen.add(1)">Privacy Statement</a> and <a href="http://x.test/paper2" target=_blank onclick="seen.add(2)">Terms of Use</a>""" if links else "our papers"
+    f, rows, _ = fill(page, f"""<form><div><div>This is subject to {named}.</div></div>
+        <div><div><label><input id=t type=checkbox required onchange="if (seen.size < 2) setTimeout(() => {{ t.checked = false; }}, 400)"> I agree to the statement, I clicked the links above and reviewed these documents.</label></div></div></form>
+        <script>window.seen = new Set();</script>""", {"I agree": True})
+    assert page.is_checked("#t") == links and rows[-1]["why"] == why
+    f.close()

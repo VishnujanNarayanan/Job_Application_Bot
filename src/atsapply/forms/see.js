@@ -510,7 +510,7 @@ S.tally = () => { const known = S.read(); if (!known.length) return [];
   return out; };
 S.flag = (i, what) => { const e = S.el(i); if (e) flags.set(e, [look(e), what]); };
 S.papers = i => { // the links to the terms and policies a tick is about: in its own words, else in the nearest part around it
-  for (let x = S.el(i), k = 0; x && k < 16 && x !== document.body && !/^(form|main)$/.test(x.localName); x = up(x), k++) { const a = deep(x).filter(e => e.localName === 'a' && drawn(e) && /privacy|terms|polic|statement|conditions|notice|agreement/i.test(text(e))); if (a.length) return a.slice(0, 5).map(id); }
+  for (let x = S.el(i), k = 0; x && k < 16 && x !== document.body && x.localName !== 'main'; x = x.localName === 'form' ? null : up(x), k++) { const a = deep(x).filter(e => e.localName === 'a' && drawn(e) && /privacy|terms|polic|statement|conditions|notice|agreement/i.test(text(e))); if (a.length) return a.slice(0, 5).map(id); }
   return []; };
 S.sign = () => C.map(c => id(c.el)).join() + '|' + flat(document.body ? document.body.innerText : '').length;
 })();
