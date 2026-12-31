@@ -102,9 +102,9 @@ def test_a_slot_that_adds_an_asked_keyword_still_beats_the_track():
 
 def test_the_salaried_heading_takes_the_page_title():
     titles = ["Data Engineer", "DevOps Engineer", "Cloud Engineer"]
-    assert swap_title("Data Engineer at Citesert, Remote", titles, "DevOps Engineer") == \
-        "DevOps Engineer at Citesert, Remote"
-    assert swap_title("Data Engineer at Citesert, Remote", titles, "") == "Data Engineer at Citesert, Remote"
+    assert swap_title("Data Engineer at Acme Corp, Remote", titles, "DevOps Engineer") == \
+        "DevOps Engineer at Acme Corp, Remote"
+    assert swap_title("Data Engineer at Acme Corp, Remote", titles, "") == "Data Engineer at Acme Corp, Remote"
     assert swap_title("Founder at X", titles, "Cloud Engineer") == "Founder at X"
 
 

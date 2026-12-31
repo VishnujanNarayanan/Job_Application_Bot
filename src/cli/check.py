@@ -57,8 +57,8 @@ def check_config() -> list[Line]:
     from src.config import LOCAL_CONFIG_PATH, settings
 
     if not LOCAL_CONFIG_PATH.is_file():
-        return [(BAD, "no config/config.local.yaml, so the author's own settings apply (their name, and bots that submit "
-                      "applications): cp config/config.local.example.yaml config/config.local.yaml")]
+        return [(BAD, "no config/config.local.yaml, which holds your name and searches: "
+                      "cp config/config.local.example.yaml config/config.local.yaml")]
     left = _placeholders(yaml.safe_load(LOCAL_CONFIG_PATH.read_text(encoding="utf-8")) or {})
     out: list[Line] = [(BAD, f"config/config.local.yaml still says REPLACE_ME at: {_some(left)}") if left else
                        (OK, f"settings of {settings.operator.full_name}")]

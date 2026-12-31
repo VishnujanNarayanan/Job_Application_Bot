@@ -55,7 +55,7 @@ def _candidate_name() -> str:
 
 
 def download_stem() -> str:
-    """``Vishnujan_Narayanan_Resume``: the template from config, filled in and
+    """``Asha_Rao_Resume``: the template from config, filled in and
     reduced to characters every filesystem and header accepts."""
     from src.config import settings
 
@@ -66,13 +66,13 @@ def download_stem() -> str:
 
 
 def download_filename(ext: str) -> str:
-    """``Vishnujan_Narayanan_Resume.pdf``: what the operator saves and submits."""
+    """``Asha_Rao_Resume.pdf``: what the operator saves and submits."""
     return f"{download_stem()}.{ext}"
 
 
 def resume_path(job_id: str, ext: str) -> str:
     """The endpoint path for a job's resume, ending in its download name
-    (``/resume/linkedin-li-1/Vishnujan_Narayanan_Resume.pdf``), so a client
+    (``/resume/linkedin-li-1/Asha_Rao_Resume.pdf``), so a client
     that names the file after the URL still saves it under that name."""
     return f"/resume/{quote(job_id, safe='')}/{quote(download_filename(ext))}"
 

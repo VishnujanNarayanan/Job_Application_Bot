@@ -229,13 +229,13 @@ def test_the_message_shows_the_resume_header_line_when_relocation_is_on(monkeypa
     from src.endpoint import relocation
 
     monkeypatch.setitem(settings._data, "relocation", {"enabled": True, "months": 1})
-    monkeypatch.setattr(relocation, "_home_location", lambda: "Kochi, Kerala, India")
+    monkeypatch.setattr(relocation, "_home_location", lambda: "Nagpur, Maharashtra, India")
     text = _message_for(_make_job())
     assert "Resume header: Relocating to Bengaluru by " in text
 
     remote = _make_job()
     remote.location, remote.jd_text = "Remote", "Work from anywhere."
-    assert "Resume header: Kochi, Kerala, India" in _message_for(remote)
+    assert "Resume header: Nagpur, Maharashtra, India" in _message_for(remote)
 
 
 def test_the_message_has_no_header_line_when_relocation_is_off(monkeypatch):

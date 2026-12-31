@@ -1,9 +1,12 @@
 # LinkedIn Easy Apply bot
 
 Applies on its own to LinkedIn **Easy Apply** jobs the pipeline matched, each
-with **that job's tailored resume**. It runs only while the laptop is on:
-every 30 minutes, Monday to Friday, 09:00–18:00 IST,
-every Easy Apply match of the run, at most 20 a day (`autoapply:` in `config/config.yaml`).
+with **that job's tailored resume**. It is **off** until you switch it on, and
+runs only while the computer is on. The days, hours, breaks and daily limit are
+settings: `autoapply:` in `config/config.yaml` (as shipped: every day, 09:00 to
+23:00, at most 30 a day). Put your changes in `config/config.local.yaml`.
+
+It needs Windows with WSL and Microsoft Edge.
 
 > LinkedIn's user agreement forbids automated applying. If LinkedIn notices,
 > it can restrict the account. The bot keeps the risk down: it uses your real
@@ -12,17 +15,15 @@ every Easy Apply match of the run, at most 20 a day (`autoapply:` in `config/con
 
 ## How a run works
 
-1. **Scrape the last hour.** `python -m src.main --term "data engineer" --hours-old 1`
-   searches LinkedIn (and the other sites) for that term, posted in the last
-   hour, and scores and tailors them; you get the usual Telegram match
-   messages. Output goes to `data/logs/autoapply-pipeline.log`.
-2. **This scrape's LinkedIn matches only.** Every LinkedIn job this run
-   matched (any title the search returned) is a candidate, best score first.
-   Nothing older, nothing from elsewhere. (LinkedIn's own search page has
-   become an "AI-powered job search" that drops the past-hour filter and
-   hides job ids, so the scrape is the search.)
-3. **Every one with Easy Apply** is applied to in the same run, up to 20 a
-   day. Jobs that apply on a company site are skipped.
+1. **Find jobs.** The bot searches LinkedIn for your `fresh_terms` and
+   `backlog_terms` in its own Edge (`find_jobs_in: edge`), reads each new job,
+   and scores and tailors it like any other run. `find_jobs_in: pipeline` uses
+   `python -m src.main` for the search instead.
+2. **Matches only**, best score first. `targets_only: true` narrows them to the
+   kinds of job in `target_jobs`.
+3. **Every one with Easy Apply** is applied to, up to the day's limit. Jobs
+   that apply on a company site are left to the career-site bot
+   (`docs/atsapply.md`).
 4. **Open it in the Job Bot Edge.**
    - This is the real Microsoft Edge on Windows, with its own profile, logged
      into LinkedIn once by hand.
@@ -43,8 +44,9 @@ every Easy Apply match of the run, at most 20 a day (`autoapply:` in `config/con
      - Where you don't, LinkedIn's remembered answer stays.
    - Then Next, Review, Submit. A dry run stops before Submit, with a
      screenshot.
-6. **No job is skipped over a question.** A required, empty question with no
-   stored answer gets a default, which is listed in the Telegram report so you
+6. **Questions with no answer** are asked on Telegram and the job waits (see
+   "Questions bot" below). With `ask_unknown: false`, a required, empty question
+   with no stored answer gets a default instead, which is listed in the Telegram report so you
    can correct it:
    - ability or willingness → Yes;
    - sponsorship → No; authorised to work → Yes;
@@ -77,8 +79,8 @@ every Easy Apply match of the run, at most 20 a day (`autoapply:` in `config/con
 4. **Dry runs first:** `python -m src.cli.autoapply run --force`. This fills a
    real application, stops before Submit, saves a screenshot and messages
    Telegram. Check a few.
-5. **Switch on:** set `autoapply.enabled: true` and `autoapply.dry_run: false`,
-   then start the loop in tmux:
+5. **Switch on:** set `autoapply.enabled: true` and `autoapply.dry_run: false`
+   in `config/config.local.yaml`, then start the loop in tmux:
    `tmux new-window -t bot -n autoapply '.venv/bin/python -m src.cli.autoapply loop'`.
 
 `python -m src.cli.autoapply status` shows today's count and the last results.

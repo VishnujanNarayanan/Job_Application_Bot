@@ -2,8 +2,7 @@
 #
 #     cp config/config.local.example.yaml config/config.local.yaml
 #
-# config/config.yaml holds every setting, filled in for the author. Whatever you
-# put here wins over it, and `git pull` never touches this file (it is
+# config/config.yaml holds every setting. Whatever you put here wins over it, and `git pull` never touches this file (it is
 # gitignored). To change any other setting, copy its block here and keep only
 # the lines you change. A list replaces the whole list.
 

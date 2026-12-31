@@ -40,44 +40,27 @@ from typing import Any
 import yaml
 
 _ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_ROOT))
+
+from src.config import read_config  # noqa: E402
+
 _PROFILE = _ROOT / "master_profile.yaml"
 _REPOS = _ROOT.parent
 
 #: Source repos, in the order their entries should appear in the profile. Order
 #: is cosmetic — Layer 4 ranks entries by score, never by file position — but a
 #: stable order keeps the diff between two rebuilds readable.
-WORK_REPOS = [
-    "market_data",
-    "mql5",
-    "dekhlaw-app",
-    "law_firm_website",
-]
-PROJECT_REPOS = [
-    "trade_quote internship",  # two entries: nse_trade_quote, trader_sentiment_analysis
-    "product-explorer",
-    "job_application_bot",
-    "ticket-classifier-nlp",
-    "Fraud_Transaction_Detection",
-    "Quotes_Retrieval",
-    "Age_Gender_classifier",
-    "Neural_networks",
-    "Linear_regression_scratch",
-    "Trading_Bot",
-    "Directory_app",
-    "Accredian_intership",
-    "functional_programming",
-    "portfolioWebsite",
-]
+#: They are yours, so they live in config/config.local.yaml:
+#:   profile_repos: {work: [...], projects: [...]}
+_REPO_NAMES = read_config().get("profile_repos") or {}
+WORK_REPOS = list(_REPO_NAMES.get("work") or [])
+PROJECT_REPOS = list(_REPO_NAMES.get("projects") or [])
 
-#: Entries pinned by default — none. ``nse_trade_quote`` and
-#: ``trader_sentiment_analysis`` were pinned while their extract predated the
-#: profile; a diff of all 70 bullets showed the two agreed everywhere except the
-#: bullets being rewritten, so there was nothing left for the pin to protect.
+#: Entries pinned by default: none.
 DEFAULT_KEEP: list[str] = []
 
-#: ``Trader_sentiment_analysis_backup`` is a stale copy of an entry that
-#: ``trade_quote internship`` also carries, and a duplicate id fails validation.
-IGNORED_REPOS = {"Trader_sentiment_analysis_backup"}
+#: Stale copies to leave out (a duplicate id fails validation).
+IGNORED_REPOS = set(_REPO_NAMES.get("ignored") or [])
 
 _MONTHS = [
     "January", "February", "March", "April", "May", "June",

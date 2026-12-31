@@ -654,17 +654,17 @@ def test_link_label_follows_the_url_not_a_fixed_string():
     from src.endpoint.assembler import link_label
 
     for repo in (
-        "https://github.com/VishnujanNarayanan/minute-level-stock-prediction",
+        "https://github.com/example/some-project",
         "https://gitlab.com/x/y",
         "https://bitbucket.org/x/y",
     ):
         assert "Code" in link_label(repo)
 
     for demo in (
-        "https://product-explorer-two.vercel.app",
-        "https://quotes-demo.streamlit.app/",
-        "https://huggingface.co/spaces/Vishnujann/nn-from-scratch-breast-cancer",
-        "https://www.smartnperfectlegal.legal/",
+        "https://demo.example.vercel.app",
+        "https://demo.example.streamlit.app/",
+        "https://huggingface.co/spaces/example/demo",
+        "https://www.example.com/",
     ):
         assert "Demo" in link_label(demo)
 

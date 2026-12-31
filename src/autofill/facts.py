@@ -159,6 +159,7 @@ def profile_facts(profile: dict[str, Any]) -> dict[str, Any]:
         out["certificates"] = personal["certificates_link"]
     header = settings.operator.get("resume_header") or {}
     portfolio = header.get("portfolio_url") if hasattr(header, "get") else None
+    portfolio = portfolio or personal.get("portfolio")
     if portfolio:
         out["portfolio"] = portfolio
     years = settings.operator.get("years_experience")

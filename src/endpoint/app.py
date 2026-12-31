@@ -122,7 +122,7 @@ def get_resume(filename: str) -> FastAPIResponse:
 @app.get("/resume/{job_id}/{name}")
 def get_named_resume(job_id: str, name: str) -> FastAPIResponse:
     """The same resume at a path ending in its download name (#178):
-    ``/resume/{job_id}/Vishnujan_Narayanan_Resume.pdf``. Only the extension of
+    ``/resume/{job_id}/Asha_Rao_Resume.pdf``. Only the extension of
     ``name`` matters; Android's downloader names the file after this segment
     when it doesn't read the Content-Disposition (an ``inline`` PDF)."""
     _, ext = _split_ext(name)

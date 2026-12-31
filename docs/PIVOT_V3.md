@@ -69,7 +69,7 @@ has already audited for exactly that purpose.
 
 | D14 | **Freelance is a third category, not a flavour of employment.** `WorkExperience.employment_type` is `employment` or `freelance`. Employment is force-included — the operator's actual job always appears. Freelance engagements are *separate entries* that compete on merit exactly as projects do: any, all or none may appear on a given resume (`selection.freelance.min_shown: 0`). They render under **Work History**, because that is what they are, with `Freelance · <dates>` in the right-hand slot. |
 | D14a | **Employment is not pinned to the top.** Once selected, jobs and freelance entries are ordered together by `order_entries` (match-then-recency). If a freelance engagement matches a JD better, it leads and the job moves down. Only *inclusion* differs between the two, not *position*. |
-| D14b | **"Freelance" never appears in a job title.** It is stated once, in the dates slot. A title like "Freelance Full-Stack Developer" reads as a job called that, and repeats what the right-hand column already says. Long legal company names are shortened for the same reason the URL was (`Smart Centre for Perfect Legal Solutions & Research Pvt. Ltd.` → `SCPLS`). |
+| D14b | **"Freelance" never appears in a job title.** It is stated once, in the dates slot. A title like "Freelance Full-Stack Developer" reads as a job called that, and repeats what the right-hand column already says. Long legal company names are shortened for the same reason the URL was (`A Very Long Client Name for Services & Research Pvt. Ltd.` → `AVLC`). |
 | D15 | **An entry is never stranded across a page break.** Word has no "keep 66% together" setting, so the rule is a `keepNext` chain: the entry header plus the first `ceil(keep_together_ratio × n)` bullets are bound into one unbreakable group, and the chain stops there so the remainder may still flow. **Superseded by #82:** the header is bound to its first `keep_with_first_bullets` (1) bullets only, so an entry flows across the break instead of jumping and leaving half a page blank. `keepLines` on every bullet stops a single bullet's own wrapped lines splitting. Config: `endpoint.render.keep_with_first_bullets: 1`. |
 | D16 | **Section headings are `Heading 2`, not bold Normal.** The template shipped them as merely-bolded Normal paragraphs, which carry no outline level: they do not collapse in Word, do not appear in the navigation pane, and give a parser no structure. Appearance is unchanged because every run carries Arial/10.5/bold/black as *direct* formatting, which beats the style — but colour had to be pinned explicitly, or the heading inherits Heading 2's `0f4761` blue. `_is_section_heading` accepts Heading 2 **or** bold-Normal, so a hand-made template still works. |
 | D17 | **JD keywords are bold in the bullets, once each.** A deliberate exception to the method's "bold only section headings". Each `selection.jd_keywords` token is bolded at its first appearance in the rendered bullets, top to bottom across the resume; later appearances stay plain, and entry title lines are never touched. Matching is `keywords.keyword_spans`: the literal, boundary-guarded branch of `hit` only (never the prose fallback), longest match first. Structural detection is unaffected — a section heading is bold *and* unnumbered, and every entry bullet carries `numPr`. Toggle: `endpoint.render.bold_jd_keywords`; the render-cache key carries a `-kb1` revision so resumes already in S3 re-render. |
@@ -114,8 +114,8 @@ Mirrors the bullet-extract Step 11 output so merging is mechanical.
 personal:        # unchanged shape; no longer rendered — filename/Telegram/dashboard only
 meta:            # verbatim _meta from the extractor (provenance)
 work_experience:
-  - id: citesert
-    company: CiteSert
+  - id: acme
+    company: Acme Corp
     location: "Mumbai, India"
     actual_title: Quantitative Researcher
     safe_title_aliases: [...]     # union of every block's title_aliases (hard rule #6)
@@ -124,7 +124,7 @@ work_experience:
     role_blocks:
       - role: data                # data|finance_market|quant|fullstack|ml|backend|devops
         role_fit: primary         # primary|adjacent
-        entry_header: "Data Engineer at CiteSert, Mumbai"
+        entry_header: "Data Engineer at Acme Corp, Mumbai"
         entry_dates: "June 2025 to current"
         checklist: ["Data Engineer"]
         market: "US"
@@ -357,7 +357,7 @@ class SelectedEntryOut(BaseModel):
     entry_id: str
     block_id: str          # "{entry_id}::{role}" — which block led
     title_alias: str       # from that block's aliases (rule #6)
-    header_left: str       # "Data Engineer at CiteSert, Mumbai"
+    header_left: str       # "Data Engineer at Acme Corp, Mumbai"
     header_right: str      # dates; repo URL or "" for projects
     bullet_ids: list[str]  # ordered; [0] is the summary bullet
     covered: list[str]
@@ -437,7 +437,7 @@ template.
 
 ## 8. bullet-extract skill fixes (D7) — before re-running on the repos
 
-In `/home/vishnu/.claude/skills/bullet-extract/`:
+In `~/.claude/skills/bullet-extract/`:
 
 - **Step 12's self-check demands ~8 fields Step 11 explicitly bans** —
   `_meta.role_index`, `has_why`, `group`/`bullet_groups`, `quantifiables_found`,
@@ -450,7 +450,7 @@ In `/home/vishnu/.claude/skills/bullet-extract/`:
 - **`skill_update_backlog.md`'s `[KEPT] titles / role_index / coverage` line** is
   the likely origin of the drift — correct it so the next pass doesn't reintroduce.
 
-In `/home/vishnu/projects/resume guide/score_coverage.py`:
+In `~/projects/resume guide/score_coverage.py`:
 
 - `score()` walks `projects[].role_blocks[]` only and **never
   `work_experience[]`** — your two work entries are silently unscored.
@@ -741,12 +741,12 @@ Spacing decisions against it have to be made by eye.
    new `role_blocks` schema. Bullets must also be re-written to the method: ≤28
    words, one period, past tense, **no performance numbers** (the current pool is
    full of them).
-5. Mark `employment_type: freelance` on DekhLaw, SCPLS and the MQL5/Yaagi
-   entries. ~~shorten the SCPLS company name; strip "Freelance" from every
-   title.~~ **Both done 2026-09-01** — company is `SCPLS`, and "Freelance" is
+5. Mark `employment_type: freelance` on the freelance
+   entries. ~~shorten the long company name; strip "Freelance" from every
+   title.~~ **Both done 2026-09-01** — company is `AVLC`, and "Freelance" is
    gone from `actual_title` and from four `safe_title_aliases`. The
    `employment_type` marking still needs doing, and until it is, the operator's
-   actual job is not force-included: measured, CiteSert drops off the page
+   actual job is not force-included: measured, Acme Corp drops off the page
    entirely when all four entries claim to be employment.
 6. `alembic upgrade head` — the database is still at `0008`; `0009_role_blocks`
    has never been applied.

@@ -91,6 +91,7 @@ class PersonalInfo(BaseModel):
     location: str | None = None
     github: str | None = None
     linkedin: str | None = None
+    portfolio: str | None = None
     certificates_link: str | None = None
 
 

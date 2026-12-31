@@ -449,7 +449,7 @@ def test_accenture_workday_questions(facts, question, expected) -> None:
     "Is your current employer a client of ours?",
 ])
 def test_a_yes_no_question_naming_the_employer_is_not_its_name(facts, question) -> None:
-    """Accenture's Workday (2026-12-18): this was answered "Citesert" off the current-employer rule."""
+    """Accenture's Workday (2026-12-18): this was answered "Acme Corp" off the current-employer rule."""
     for kind, opts in (("select", ["Select One", "Yes", "No"]), ("text", [])):
         d = _one(facts, question, kind, job=ACCENTURE, options=opts)
         assert d.get("key") != "current_company", d

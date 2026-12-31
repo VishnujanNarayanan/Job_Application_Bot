@@ -138,7 +138,7 @@ def build(
         opening = summary.opening.replace("{title}", title)
         summary_lines = [opening, *summary.lines]
         # The salaried entry's heading names the same title as the opening
-        # (operator 2026-12-22: the Citesert title swaps per job). One block
+        # (operator 2026-12-22: the Acme Corp title swaps per job). One block
         # per entry since #385, so its fixed entry_header no longer does it.
         if job is not None:
             job.header_left = swap_title(job.header_left, spec.titles, title)

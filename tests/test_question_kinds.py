@@ -95,7 +95,7 @@ def test_a_saved_place_is_no_answer_to_a_yes_or_no():
 
 
 WORK = {"_work": [{"title": "Analyst", "company": "Citadel Labs", "location": "Remote", "start": (2025, 6), "end": None, "current": True, "bullets": []}],
-        "_education": [{"institution": "Example University, Dehradun", "field": "Computer Science", "degree": "B.Tech", "degree_full": "B.Tech", "score": "8", "start": (2021, 8), "end": (2025, 5)}]}
+        "_education": [{"institution": "Example University, Nagpur", "field": "Computer Science", "degree": "B.Tech", "degree_full": "B.Tech", "score": "8", "start": (2021, 8), "end": (2025, 5)}]}
 
 
 def form(fields, job=JOB, **values):

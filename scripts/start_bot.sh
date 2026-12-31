@@ -54,7 +54,7 @@ elif tailscale serve status 2>/dev/null | grep -q "8000"; then
 else
   log "tailscale is up but not serving port 8000 — publishing it now"
   tailscale serve --bg 8000 \
-    && log "published; set endpoint.base_url in config/config.yaml to this host's .ts.net name" \
+    && log "published; set endpoint.base_url in config/config.local.yaml to this host's .ts.net name" \
     || log "WARNING: could not publish — run manually: tailscale serve --bg 8000"
 fi
 

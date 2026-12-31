@@ -164,7 +164,11 @@ class Settings(Section):
         older = data.get("older_style") or {}
         if older_style():
             data = _merged(data, older.get("config") or {})
-        super().__init__(_expand_env(data))
+        data = _expand_env(data)
+        aws = data.get("aws")
+        if isinstance(aws, dict) and not aws.get("s3_bucket"):
+            data["aws"] = {**aws, "s3_bucket": os.environ.get("AWS_S3_BUCKET", "").strip()}
+        super().__init__(data)
         self._validate()
 
     def _validate(self) -> None:

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # First-time setup: installs everything, makes your three files, creates the database tables,
-# then says what is left to do. Safe to run again: nothing you filled in is overwritten.
+# then says what is left to do. Run it again once your files are filled in: it loads your profile and
+# makes your resume template. Nothing you filled in is overwritten.
 #
 #   ./scripts/setup.sh
 set -euo pipefail
@@ -57,5 +58,14 @@ fi
 .venv/bin/alembic upgrade head 2>&1 | tail -1
 echo "tables are ready"
 
-say "4/4 What is left"
+say "4/4 Your profile"
+if grep -vE '^[[:space:]]*#' master_profile.yaml | grep -q REPLACE_ME || grep -vE '^[[:space:]]*#' config/config.local.yaml | grep -q REPLACE_ME; then
+  echo "not filled in yet: do what the list below says, then run this script again"
+else
+  .venv/bin/python -m src.cli.reparse
+  template="$(.venv/bin/python -c 'from src.config import settings; print(settings.endpoint.template_path)')"
+  [ -f "$template" ] || .venv/bin/python tools/personalize_template.py
+fi
+
+say "What is left"
 .venv/bin/python -m src.cli.check || true
