@@ -639,8 +639,10 @@ class Form:
         if len(way) != 1 or not re.search(r"\b(first time|new (here|user|candidate|applicant)|not (yet )?registered|no account)\b", self.said(), re.I):
             return False
         try:
-            with self.p.page.expect_file_chooser(timeout=1500):  # it may ask for the file at once: that is left, the box is filled later
+            with self.p.page.expect_file_chooser(timeout=1500) as asks:
                 self.p.click(way[0]["frame"], way[0]["id"])
+            if self.upload and self.upload.lower().endswith((".pdf", ".doc", ".docx")):  # it asks for the file at once, and shows the box only once it has it
+                asks.value.set_files(self.upload)
         except Exception:  # noqa: BLE001 - it only showed the box
             pass
         self.p.nap(300)

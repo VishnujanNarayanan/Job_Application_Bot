@@ -686,6 +686,8 @@ class Hand:
                 long, short = (held, w) if len(h) > len(w) else (want, h)  # one of them has the country's code in front
                 return long.strip().startswith("+") and re.sub(r"\D", "", long).endswith(short) and abs(len(h) - len(w)) <= 3
             return bool(h) and h.lstrip("0") == w.lstrip("0")
+        if re.fullmatch(r"\d{4,}", want.strip()) and re.fullmatch(r"\d{1,3}(,\d{2,3})*,\d{3}", held.strip()):
+            return held.replace(",", "").strip() == want.strip()  # written out by the site: 13636 as 13,636
         clean = lambda s: re.sub(r"\s+", " ", s.replace("\r", "")).strip()
         if re.fullmatch(r"\d+(\.\d+)?", clean(want)) and re.fullmatch(r"(\d+|\d{1,3}(,\d{2,3})*,\d{3})\.\d+", clean(held)):
             return Decimal(clean(held).replace(",", "")) == Decimal(clean(want))  # written out by the site: 0 as 0.00

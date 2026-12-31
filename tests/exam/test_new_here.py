@@ -58,3 +58,19 @@ def test_terms_with_a_button_come_before_a_new_account(page, terms):
     f = Form(page, lambda *a: None)
     assert f.sign_in("asha@example.com", "Secret-1", known=False, may_create=True) == "in" and f.made and page.is_visible("#done")
     f.close()
+
+
+def test_new_here_where_the_file_is_asked_for_at_once(page, tmp_path):
+    """The part shows its box only once the browser's own window gave it a file."""
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "cv.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    late = ('<section><h2>First time here?</h2><p>Please click the button below to upload your resume.</p><a role=button tabindex=0 onclick="cv.click()">With resume</a>'
+            '<form id=new><fieldset id=extra style="display:none"><label for=cv>With resume *</label><input id=cv type=file required style="display:none" onchange="extra.style.display=\'\'; nm.textContent=this.files[0].name">'
+            '<div><span id=nm>No file selected</span><a role=button tabindex=0>Choose another file</a></div><button>Continue</button></fieldset></form></section>')
+    page.set_content(f"<!doctype html><main><h1>Apply: Data Engineer</h1>{late}{LOGIN}</main>")
+    f = Form(page, lambda q, k, o, b: str(cv) if k == "file" else "asha@example.com", str(cv))
+    assert f.sign_in("asha@example.com", "Secret-1", known=False, may_create=True) == "joined"
+    rows = f.page()
+    assert page.evaluate("cv.files.length") == 1 and page.input_value("[name=u]") == "" and not [r for r in rows if r["why"]]
+    f.close()

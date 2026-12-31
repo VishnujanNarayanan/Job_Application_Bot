@@ -35,3 +35,11 @@ def test_a_box_that_takes_no_commas(page):
     assert page.input_value("#c") == "Pune Kochi Chennai" and next(r for r in rows if r["question"] == "Preferred towns")["filled"]
     assert next(r for r in rows if r["question"] == "Pay")["why"]
     f.close()
+
+
+@pytest.mark.parametrize("want, kept, right", [("13636", "13,636", True), ("1200000", "12,00,000", True), ("13636", "13,63", False)])
+def test_a_figure_written_with_commas(page, want, kept, right):
+    from tests.exam.test_unit_beside import fill
+    f, rows, heard = fill(page, f"<p><label for=c>Expected pay</label><input id=c onblur=\"this.value = '{kept}'\"></p>", {"Expected pay": want})
+    assert next(r for r in rows if r["question"] == "Expected pay")["filled"] == right
+    f.close()
