@@ -97,3 +97,15 @@ def test_the_country_a_flag_stands_for_is_read(page, title, value):
     from src.atsapply.forms.page import Page
     page.set_content(f"""<p>Contact Number</p><div><input type=tel value="{value}"><div><div role=button tabindex=0 aria-haspopup=listbox title="{title}" style="width:40px;height:30px"><div class="flag in" style="width:20px;height:15px;background:red"></div></div></div></div>""")
     assert [(b["question"], b["held"]) for b in Page(page).boxes() if b["kind"] == "list"] == [("Phone country code", "+91")]
+
+
+def test_a_box_keeps_its_number_when_one_before_it_goes_away(page):
+    """PalTech: "I currently work here" switched off the job's end date; the school's was then taken for it, and left empty."""
+    from src.atsapply.forms.fill import Form
+    page.set_content("""<!doctype html><form><p><label>Company Name <input></label></p><p><label>End Date <input id=j></label></p>
+        <p><label><input type=checkbox required onchange="j.disabled=this.checked"> I am currently working here</label></p>
+        <p><label>University <input></label></p><p><label>End date * <input id=s required></label></p></form>""")
+    f = Form(page, lambda q, *a: {"I am currently working here": True, "Company Name": "Acme", "University": "Delhi"}.get(q, None if page.evaluate("!j.disabled") else "05/2025"))
+    f.page()
+    assert page.input_value("#s") in ("05/2025", "May 2025") and page.input_value("#j") == ""
+    f.close()

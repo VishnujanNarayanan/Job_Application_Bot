@@ -58,6 +58,7 @@ class Page:
         self.page = getattr(page, "page", None) or page
         self.gone: list = []
         self._timed: set = set()
+        self._nth: dict = {}
         for part in (self.page.mouse, self.page.keyboard):
             limited(part, self.gone)
         self._open: dict = {}  # what the page asked of a server, and since when
@@ -163,14 +164,30 @@ class Page:
                     got = [b for b in got if b["id"] not in door]
             except Exception:  # noqa: BLE001 - a frame that is no page
                 continue
-            seen: dict = {}
+            names: dict = {}
+            for b in got:
+                names.setdefault(b.get("dom") or norm(b["question"]), []).append(b["id"])
+            nth = {k: self._number((f, k), ids) for k, ids in names.items()}
             for b in got:
                 k = (b.get("dom") or norm(b["question"]),)  # what a file box is called changes with the file in it; what kind a box is can change with its answer
-                seen[k] = seen.get(k, 0) + 1
                 if b["input"] == "password" and b["held"]:
                     b["held"] = "•••"  # that there is one, never which
-                out.append({**b, "frame": f, "key": (self.page.frames.index(f), *k, seen[k])})
+                out.append({**b, "frame": f, "key": (self.page.frames.index(f), *k, nth[k[0]].pop(0))})
         return out
+
+    def _number(self, name, ids: list) -> list[int]:
+        """The first, second, ... of its name, and that for good: with "I work here" the job's "End date" goes away, and the
+        school's is still the second."""
+        had, now = self._nth.setdefault(name, {}), {}
+        for i in ids:
+            if i in had and had[i] not in now.values():
+                now[i] = had[i]
+        free = (n for n in range(1, 9999) if n not in now.values())
+        for i in ids:
+            if i not in now:
+                now[i] = next(free)
+        had.update(now)
+        return [now[i] for i in ids]
 
     def beside_login(self) -> bool:
         """A file box, and in another form of the same page a password."""

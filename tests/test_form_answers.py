@@ -98,3 +98,17 @@ def test_a_saved_na_is_not_the_answer_to_a_why(monkeypatch):
     ask = {"question": "Why are you looking for a new opportunity?", "type": "textarea"}
     apply.ai_answer([ask], {"job_id": "x", "company": "Acme"}, "http://x", structlog.get_logger("t"))
     assert ask["ai_answer"] == "I want to work on larger data systems."
+
+
+def test_a_bare_yes_from_a_fact_is_written_out(monkeypatch):
+    """Atlas Copco: "Have you worked with Azure? Which services have you used?"; the fact says Yes, and the box stayed empty."""
+    import structlog
+
+    from src.atsapply import apply
+    from src.autoapply import drafts, reader
+    monkeypatch.setattr(reader, "solve", lambda q, job: {"answer": "Yes", "ask": None})
+    monkeypatch.setattr(drafts, "draft", lambda q, job: {"answer": "Yes. I have used Azure Functions in a project."})
+    monkeypatch.setattr(drafts, "scope", lambda *a: "job")
+    ask = {"question": "Have you worked with Microsoft Azure? Which Azure services have you used?", "type": "textarea"}
+    apply.ai_answer([ask], {"job_id": "x", "company": "Acme"}, "http://x", structlog.get_logger("t"))
+    assert ask["ai_answer"].startswith("Yes. I have used")
