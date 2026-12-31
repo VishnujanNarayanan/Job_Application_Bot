@@ -26,6 +26,10 @@ from docx import Document
 from docx.oxml.ns import qn
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))  # run as a file, not only with -m
+
+from src.config import read_config  # noqa: E402
+
 EXAMPLE = ROOT / "resumes" / "templates" / "example_template.docx"
 XMLSPACE = "{http://www.w3.org/XML/1998/namespace}space"
 
@@ -88,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     if not profile_path.exists():
         print("master_profile.yaml not found. Copy master_profile.example.yaml and fill it in first.")
         return 1
-    config = yaml.safe_load((ROOT / "config" / "config.yaml").read_text())
+    config = read_config()
     out = ROOT / config["endpoint"]["template_path"]
     if out.exists() and not args.force:
         print(f"{out.relative_to(ROOT)} already exists. Re-run with --force to overwrite it.")
@@ -135,6 +139,11 @@ def main(argv: list[str] | None = None) -> int:
     doc.core_properties.author = name
     out.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(out))
+    if ((config["endpoint"].get("render") or {}).get("layout")) == "sections":
+        # Today's page (Summary, Certifications, Work Experience, Projects) has a look of its own.
+        from tools.restyle_template import restyle
+
+        restyle(out, out)
     print(f"Wrote {out.relative_to(ROOT)} for {name}. Open it in Word to check the header.")
     return 0
 

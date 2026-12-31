@@ -408,9 +408,9 @@ def auto_answer_on() -> bool:
     spot by the suggestion (#330 drafts) or the rule's own answer, and the operator is told, not
     asked (operator, 2026-12-23). Only a question nothing can answer is still asked."""
     try:
-        import yaml
+        from src.config import read_config
 
-        cfg = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(encoding="utf-8")) or {}
+        cfg = read_config()
         return bool((cfg.get("autoapply") or {}).get("auto_answer", True))
     except Exception:  # noqa: BLE001
         return True
@@ -494,9 +494,9 @@ def answer_open(only: list[str] | None = None) -> tuple[int, int]:
 def drafts_on() -> bool:
     """``autoapply.question_drafts`` (default on): suggested answers on the questions bot (#330)."""
     try:
-        import yaml
+        from src.config import read_config
 
-        cfg = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(encoding="utf-8")) or {}
+        cfg = read_config()
         return bool((cfg.get("autoapply") or {}).get("question_drafts", True))
     except Exception:  # noqa: BLE001
         return True
