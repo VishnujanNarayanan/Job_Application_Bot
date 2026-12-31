@@ -853,6 +853,7 @@ def instant_actions(u: dict[str, Any], chat: str,
 def _apply_updates(updates: list[dict[str, Any]], chat: str) -> int:
     """Save what the updates answer (taps and replies), under the lock; each message turns ✅."""
     saved = 0
+    signed_in: list[tuple[str, dict]] = []
     with _locked():
         state = load()
         by_id = {q["id"]: q for q in state["questions"]}
@@ -868,6 +869,9 @@ def _apply_updates(updates: list[dict[str, Any]], chat: str) -> int:
                 if str(cq.get("message", {}).get("chat", {}).get("id")) != chat:
                     continue
                 parts = (cq.get("data") or "").split(":")
+                if len(parts) == 2 and parts[0] == "sn":
+                    signed_in.append((parts[1], cq["message"]))  # below, once this lock is let go
+                    continue
                 if len(parts) == 3 and parts[0] == "qm" and by_id.get(parts[1]) is not None \
                         and by_id[parts[1]].get("answer") is None and parts[2].isdigit() \
                         and int(parts[2]) < len(by_id[parts[1]].get("options") or []):
@@ -1021,6 +1025,12 @@ def _apply_updates(updates: list[dict[str, Any]], chat: str) -> int:
                 _call("sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"],
                       text="✅ Saved; the waiting job is applied on the next run.")
         save(state)
+    for sid, msg in signed_in:  # takes the ATS state's lock, which a run holds while it asks here
+        from src.atsapply import signin_help
+
+        n = signin_help.done(sid)
+        said = f"\n\n✅ Carrying on: {n} job{'s' if n != 1 else ''} back in the line." if n else "\n\nAlready picked up."
+        _show(chat, msg["message_id"], (msg.get("text") or "") + said, None, False)
     return saved
 
 
