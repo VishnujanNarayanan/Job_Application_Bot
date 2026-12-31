@@ -244,8 +244,8 @@ Secrets live in `.env` (gitignored). Every variable in `.env.example` is marked 
 | `notifications` | Telegram progress messages and button polling |
 | `analytics` | Local CSV index paths, monthly report settings |
 
-The current values reject jobs asking for more than 6 years' experience and keep full-time roles
-only. No place in India is excluded; list places in `filters.disallowed_regions` to exclude them.
+The current values keep full-time roles only. No job is rejected for its seniority or the years it
+asks for; set `filters.years_ceiling` or `filters.job_level_blocklist` to do that. No place in India is excluded; list places in `filters.disallowed_regions` to exclude them.
 
 ## Usage
 

@@ -45,6 +45,7 @@ def test_exceeds_years_ceiling() -> None:
     assert exceeds_years_ceiling(6, 6) is False
     assert exceeds_years_ceiling(7, 6) is True
     assert exceeds_years_ceiling(0, 6) is False
+    assert exceeds_years_ceiling(25, None) is False  # no ceiling
 
 
 # ---------------------------------------------------------------------------

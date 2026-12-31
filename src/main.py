@@ -415,7 +415,7 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None, hours_old: i
         blocklist = list(cfg.filters.get("company_blocklist") or [])
         title_patterns = list(cfg.filters.get("title_blocklist") or [])
         level_blocklist = list(cfg.filters.get("job_level_blocklist") or [])
-        years_ceiling = int(cfg.filters.years_ceiling)
+        years_ceiling = cfg.filters.get("years_ceiling")
         best_fit = float(cfg.filters.get("best_realistic_fit", 1.0))
         threshold = float(cfg.scoring.apply_threshold)
         empty_jd_count = 0
@@ -621,7 +621,7 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None, hours_old: i
                 continue
 
             # Layer 3 hard filter: years ceiling on structured field
-            if filters.exceeds_years_ceiling(parsed.years_required, int(cfg.filters.years_ceiling)):
+            if filters.exceeds_years_ceiling(parsed.years_required, years_ceiling):
                 not_applied_queue.append((job, HARD_FILTER_LAYER_3, str(parsed.years_required), None))
                 log.info("job_filtered", job_id=job.job_id, reason=HARD_FILTER_LAYER_3,
                          value=str(parsed.years_required))

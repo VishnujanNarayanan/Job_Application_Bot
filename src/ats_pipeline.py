@@ -19,7 +19,7 @@ Front, in order (each skip is recorded in ``ats_postings.skipped``):
                   elsewhere is passed over; unknown waits for the description
   B structured    employment type, title blocklist, seniority label
   C location      excluded regions only when every location is excluded
-  D role          clearly non-tech or executive titles are recorded, not sent
+  D role          clearly non-tech titles are recorded, not sent; never for seniority
                   (not with ``min_core_skills``: the advert decides, G)
   E dedupe        already found on LinkedIn/Naukri: that job gets the ATS link
   F description   fetched for Greenhouse/SmartRecruiters
@@ -159,7 +159,7 @@ def classify(p: ats.Posting, rules: dict) -> str | None:
     if rules.get("min_core_skills"):
         return None  # the advert decides (#412), never the title
     family = role_family(p.title)
-    if family in ("nontech", "exec", "manager"):
+    if family in ("nontech", "manager"):  # an executive title is no longer dropped for being senior (operator, 2026-12-31)
         return f"role:{family}"
     if not in_focus(p.title, rules.get("focus_titles")):
         return "role:off-focus"
@@ -1015,7 +1015,7 @@ def run(dry_run: bool, log, *, atses=None, lists: Path | None = None) -> int:
                 queue.extend(_share(job, siblings_of, SIBLING))
                 skipped += 1
                 continue
-            if filters.exceeds_years_ceiling(parsed.years_required, int(cfg.filters.years_ceiling)):
+            if filters.exceeds_years_ceiling(parsed.years_required, cfg.filters.get("years_ceiling")):
                 queue.append((job, HARD_FILTER_LAYER_3, str(parsed.years_required), None))
                 queue.extend(_share(job, siblings_of, SIBLING))
                 skipped += 1
