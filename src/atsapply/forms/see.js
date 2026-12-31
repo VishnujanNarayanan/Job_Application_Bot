@@ -362,6 +362,12 @@ S.cancel = () => { // the way out of a window that came up and was not agreed to
 S.loads = () => deep().some(e => (e.localName === 'progress' || role(e) === 'progressbar' || /(^|[\s_-])(progress-?bar|uploading|spinner)([\s_-]|$)/i.test(at(e, 'class'))) && !was.has(e) && drawn(e));  // something came up that shows work going on
 S.above = i => { const e = S.el(i); if (!e) return ''; const h = deep().filter(x => /^(h[1-6]|legend)$/.test(x.localName) || role(x) === 'heading').filter(x => flat(x.innerText) && order(x, e) < 0); return h.slice(-2).map(x => text(x)).join(' | '); };  // the headings a box stands under
 S.plainFile = i => { const e = S.el(i); return !!e && e.matches('input[type=file]') && !e.matches(':disabled') && drawn(e); };  // the browser itself shows what it holds
+S.unveil = i => {  // the box is kept out of sight until the page's own "Attach resume" beside it is pressed
+  const e = S.el(i); if (!e || drawn(e)) return null;
+  for (let x = up(e), k = 0; x && k < 6 && x.localName !== 'form' && x !== document.body && ![...x.querySelectorAll('input[type=file]')].some(o => o !== e); x = up(x), k++) {
+    const go = deep(x).filter(b => (b.localName === 'button' || role(b) === 'button' || b.localName === 'a' && /^(#.*|javascript:.*)?$/i.test(at(b, 'href'))) && drawn(b) && /^\W*(attach|upload|add|choose|select|browse)\b(?!.*\b(from|with|paste|google|drive|dropbox|linkedin|link)\b).{0,40}$/i.test(told(b)));
+    if (go.length) return go.length === 1 ? id(go[0]) : null;
+  } return null; };
 S.files0 = () => { window.__files = new WeakSet(deep().filter(e => e.matches('input[type=file]'))); };
 S.file1 = () => { const e = deep().find(e => e.matches('input[type=file]:not(:disabled)') && !(window.__files && window.__files.has(e))); return e ? id(e) : null; };  // a file box that was not there before
 S.hasFile = (i, n) => { // this file is in this box already: it is listed there, with a button that takes it away

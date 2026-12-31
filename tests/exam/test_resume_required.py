@@ -37,3 +37,18 @@ def test_one_that_is_not_required_and_only_reads_the_file_is_left(page, cv):
     f.page()
     assert page.evaluate("f.files.length") == 0 and f.passed
     f.close()
+
+
+@pytest.mark.parametrize("opens, why", [(True, ""), (False, "unknown")])
+def test_a_box_kept_out_of_sight_is_shown_by_its_own_link(page, tmp_path, opens, why):
+    """Simeio (JazzHR): the file was in the box, hidden until "Attach resume" is pressed; nothing on the page named it."""
+    from src.atsapply.forms.fill import Form
+    cv = tmp_path / "Asha_Rao_Resume.pdf"
+    cv.write_bytes(b"%PDF-1.4 x")
+    page.set_content(f"""<!doctype html><form><p><label>Name <input></label></p><div><label for=r>Resume*</label>
+        <div><a id=up href="#" onclick="document.body.dataset.up=1;{'w.style.display=&quot;block&quot;;' if opens else ''}return false">Attach resume</a> or <a id=paste href="#" onclick="document.body.dataset.paste=1;return false">Paste resume</a></div>
+        <div id=w style="display:none"><input type=file id=r></div></div></form>""")
+    f = Form(page, lambda q, *a: "Asha", upload=str(cv))
+    row = [r for r in f.page() if r["kind"] == "file"][0]
+    assert row["why"] == why and page.evaluate("[document.body.dataset.up, document.body.dataset.paste, r.files.length]") == ["1", None, 1]
+    f.close()

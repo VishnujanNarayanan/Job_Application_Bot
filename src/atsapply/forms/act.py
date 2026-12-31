@@ -1093,6 +1093,7 @@ class Hand:
                 break
             self.p.nap(150)
         name, stem = Path(path).name, Path(path).stem[:14]  # a long name is shown cut short
+        veiled = time.time() + 3
         end, late = time.time() + 20, time.time() + 40  # some name the file only once it has arrived, and show nothing till then
         while time.time() < end:
             if time.time() < late and self.p.js(f, "S => S.loads()"):  # it shows that it is still sending; what it says comes after
@@ -1100,6 +1101,17 @@ class Hand:
             now = self.facts(b) or {}
             if name in (now.get("files") or []) and self.p.js(f, "(S, i) => S.plainFile(i)", b["id"]) or self.p.js(f, "(S, n) => S.says(n)", stem if len(stem) > 9 else name) or self.p.js(f, "(S, n) => S.shows(n)", name):
                 return
+            if veiled and time.time() > veiled and name in (now.get("files") or []):
+                veiled = 0
+                if go := self.p.js(f, "(S, i) => S.unveil(i)", b["id"]):
+                    ours = lambda x: None  # noqa: E731 - if it asks for a file instead, it gets no second one
+                    self.p.page.on("filechooser", ours)
+                    try:
+                        self.p.click(f, go)
+                        self.p.nap(500)
+                    finally:
+                        self.p.page.remove_listener("filechooser", ours)
+                    continue
             self.p.nap(300)
         if no := self.p.js(f, "S => S.cancel()"):  # what came up lies over the rest of the form
             self.p.click(f, no)
