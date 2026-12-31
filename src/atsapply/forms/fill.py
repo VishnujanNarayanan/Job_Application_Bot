@@ -277,6 +277,7 @@ class Form:
     def page(self, most: int = 120) -> list[dict]:
         """Every box now on the page, one at a time; what an answer brings up is taken in as well."""
         start, done, waited, row, told = len(self.rows), set(), 0, None, False
+        self.drawn()
         for w in self.p.gather("cover"):  # numbers, one per frame: closed below
             self.uncover()
             break
@@ -761,6 +762,16 @@ class Form:
             if why:
                 break
         return self.report(why)
+
+    def drawn(self) -> None:
+        """The boxes can be there before their questions are: looked at only when their names no longer change."""
+        was, t0 = None, time.time()
+        while time.time() - t0 < 4:
+            now = [b["key"] for b in self.p.boxes()]
+            if now == was and (time.time() - t0 > 2.5 or not any(self.p.ask(f, "S => S.nameless()") for f in self.p.frames())):
+                return
+            was = now
+            self.p.nap(250)
 
     def arrive(self) -> None:
         """A page that shows no box yet is still on its way: waited for, longest where it says that it loads."""
