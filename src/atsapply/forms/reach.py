@@ -100,7 +100,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
     ``enter(page)``: called once on a page that wants a sign-in; (once more when the job, opened again
     after that, still wants it); returns "in" when it is through,
     "joined" when the application itself makes the account."""
-    from .fill import Form, role
+    from .fill import AGREES, Form, role
 
     last, opened = "", set()
     signed, back, again, known = False, False, False, list(page.context.pages)
@@ -165,7 +165,9 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     continue
             if BLOCKED.search(text) and len(text) < 2500:
                 return page, "blocked"
-            go = fresh(ways(p.gather("buttons"), page.url))
+            go, yes = fresh(ways(p.gather("buttons"), page.url)), []
+            if not go and all(b["kind"] == "list" and re.search(r"\blanguage\b", b["question"], re.I) for b in boxes):  # terms to accept, with a choice of the language they are in
+                go = yes = fresh([b for b in p.gather("buttons") if AGREES.match(b["text"] or b["label"]) and not b["off"]])
             if not go and tried:  # what was pressed may still be on its way, in this tab or a new one
                 for _ in range(30):
                     late = [x for x in page.context.pages if x not in known]
@@ -235,7 +237,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                 return page, "lost" if tried else "closed" if front else "no-apply"
             if p.greyed():
                 return page, "lost"
-            go = [b for b in go if leads(b) or LEAD[0].match(b["text"]) and f.is_door()] or (go if empty(p) else [])  # "Submit application" is the way in on some pages, and the end of the form on most
+            go = [b for b in go if leads(b) or LEAD[0].match(b["text"]) and f.is_door()] or (go if yes or empty(p) else [])  # "Submit application" is the way in on some pages, and the end of the form on most
             if not go:
                 if is_form(p.boxes()):
                     continue

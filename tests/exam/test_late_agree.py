@@ -42,3 +42,12 @@ def test_lets_get_started_leads_on(page):
         <a href="#">Back</a> <button onclick="document.body.innerHTML='<h1>Your application</h1><form><p><label>First name <input required></label></p><p><label>Last name <input required></label></p><p><label>Email <input type=email required></label></p><button>Next</button></form>'">Let's get started</button>
         <button onclick="document.body.innerHTML='<p>Saved for later.</p>'">Save and finish later</button>""")
     assert reach(page)[1] == "form"
+
+
+def test_terms_with_a_language_list_after_the_sign_in(page):
+    """Dassault (Taleo): signed in, and the privacy agreement comes once more, with a list of languages above it."""
+    from src.atsapply.forms.reach import reach
+    form = "<h1>Your application</h1><form><p><label>First name <input required></label></p><p><label>Last name <input required></label></p><p><label>Email <input type=email required></label></p><button>Next</button></form>"
+    page.set_content(f"""<!doctype html><title>t</title><a href="#">Sign Out</a><h1>Privacy Agreement</h1><p><label>Select your preferred language <select><option>English<option>French</select></label></p>
+        <p>By accepting, you acknowledge that you have read the policy.</p><input type=button value="I Accept" onclick="document.body.innerHTML=`{form}`"><input type=button value="I Decline" onclick="document.body.innerHTML='<p>Declined</p>'">""")
+    assert reach(page)[1] == "form"
