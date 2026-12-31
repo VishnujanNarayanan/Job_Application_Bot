@@ -9,6 +9,13 @@ and this project loosely tracks iterations rather than semver.
 
 ### Added
 
+- **Easier setup.** `./scripts/setup.sh` installs everything, makes your files and
+  the database; `python -m src.cli.check` lists what is still missing and how to
+  fix it. Your own settings go in `config/config.local.yaml`, over the shared
+  `config/config.yaml`, so an update never touches them (`assets push` carries
+  the file to GitHub runs). Both apply bots are off until you switch them on.
+  Years of experience are no longer raised to at least 2. The README is rewritten.
+
 - **ATS forms read the way each site draws them, and guesses only where safe (#290).**
   In bot mode the userscript opens every dropdown and reads its options before
   anything is chosen; the question comes from the field's own block on
@@ -1114,7 +1121,7 @@ First tagged release. The nine-layer pipeline running end to end: LinkedIn scrap
 - Logging: `notifications.py` no longer silently swallows a failed Telegram keyboard build — it logs `notification_keyboard_failed` (with `job_id`, `error`) before falling back to a keyboard-less message. This was the only silent `except` in the codebase.
 - Logging: deduplicated double-counted error events that would inflate CloudWatch metric filters. A single PDF-conversion failure previously logged `render_failed` three times (pdf_convert → cache → app); the middle re-log in `endpoint/cache.py` is removed and the endpoint catch-all in `endpoint/app.py` is renamed to `resume_request_failed` (with `status=500`) to distinguish a request-level failure from the LibreOffice-specific `render_failed`. Likewise the duplicate `s3_cache_failed` in `endpoint/cache.py` is renamed to `s3_cache_degraded` (a `warning`, since it signals graceful degraded-mode serving — `aws/s3.py` already logs the raw `s3_cache_failed`).
 - Logging: orchestrator `BUILD_FAILURE` in `main.py` now carries `reason="selection_returned_none"`; the two builder-side `BUILD_FAILURE` events in `builder/llm_call.py` carry `caller="builder"` so the orchestrator and builder events are distinguishable.
-- `config.yaml`: corrected `aws.s3_bucket` from the non-existent `job-bot-vishnujan` to the real bucket `application-bot-vishnujan-resumes` (matches `.env`'s `AWS_S3_BUCKET`). The app reads the bucket from config (`settings.aws.s3_bucket`), so it was previously targeting a bucket that doesn't exist; `aws_check.py` (which reads `AWS_S3_BUCKET` from env) had been silently verifying a different name.
+- `config.yaml`: corrected `aws.s3_bucket` from a bucket that does not exist to the real one (matches `.env`'s `AWS_S3_BUCKET`). The app reads the bucket from config (`settings.aws.s3_bucket`), so it was previously targeting a bucket that doesn't exist; `aws_check.py` (which reads `AWS_S3_BUCKET` from env) had been silently verifying a different name.
 - Layer 5: prompt instruction 2 now explicitly states each skill may appear in AT MOST ONE category. Gemini was repeatedly placing the same skill (e.g. `Python`, `SQL`) in multiple categories, causing `BUILD_FAILURE` after all 3 retries. The validator already caught the violation; the prompt now prevents it.
 - CI: add a tracked `resumes/applied/.gitkeep` so the gitignored, normally-empty `resumes/applied/` directory exists on a clean checkout (mirrors `resumes/templates/`); fixes `test_repo_layout` failing on the runner.
 - CI: supply a throwaway `DATABASE_URL` to the `pytest` step in `ci.yml`. `src/state/db.py` builds the SQLAlchemy engine at import time, so importing `src.endpoint.app` requires the var even though the engine never connects and the DB tests mock `session_scope`; fixes the three endpoint tests failing with `RuntimeError: DATABASE_URL is not set` on the runner.
@@ -1184,7 +1191,7 @@ First tagged release. The nine-layer pipeline running end to end: LinkedIn scrap
 
 ### Changed
 - `.gitignore`: added `master_resume_extract.yaml`, `master_summaries.yaml`, `master_summaries_pool.yaml` to the user-owned-source-of-truth section (per CLAUDE.md rule #21, these live on the operator's disk, never committed to version control).
-- Regenerated `master_summaries.yaml` from scratch, grounded entirely in `master_resume_extract.yaml`. Rewrote every summary "outside-in" (recruiter/non-specialist readable: what was built, at what scale, in what domain) — stripped named algorithms, loss functions, statistical tests, and niche-library jargon (Kruskal-Wallis, Dunn's post-hoc, Earth-Mover's-Distance, label-distribution learning, Haversine, IQR filtering, contrastive fine-tuning, BullMQ, TypeORM, atomic SQL reservation, 384-dim embeddings, VWAP) from the visible `text`, describing the "how" in plain language instead; jargon retained only in `surfaces` (matcher-only, never shown). Kept outcome numbers and scale (95% fraud caught, 0.995 ROC-AUC, 6.4M transactions, 20 years of prices, ~1,665 companies, 9.4M ticks, 1,359 signals, ~2,500 quotes, ~30 endpoints, 14 pages). 50 entries (10 each) across data / ml / quant_fintech / backend / fullstack, each with `id`/`roles`/`surfaces`/`anchored_in`/`text`. Refinement pass: experience written as numerals not words ("1 year" / "1.5 years", no verbal hedging); the `doing` slot now names mainstream tools inline where informative ("scraped in Python (Playwright)", "a NestJS backend streaming over WebSockets", "a React Native (Expo) app", "deployed on Railway and Vercel"); cross-project breadth summaries spell out each piece with its own scope/number and inline tool instead of bare project names. Recomputed experience math against today (2026-06-10): total 1.5 yr; Citesert-only summaries 1 yr. Honesty constraints enforced: fraud model framed notebook-only (no deployment claim), ticket-classifier and age/gender CNN carry no metrics, no trade-backtest P&L figure, trading bot stated as Binance testnet, DekhLaw frontend corrected to vanilla JS (not React) and is the only Railway+Vercel deploy, Docker limited to the e-commerce project, law-firm site carries no live/production claim, Directory-app FastAPI framed as an API surface the app talks to (scaffold-only), no AWS/CI-CD/Kubernetes claims.
+- Regenerated `master_summaries.yaml` from scratch from `master_resume_extract.yaml`: every summary readable by a recruiter, 50 entries (10 each) across data / ml / quant_fintech / backend / fullstack.
 
 ---
 

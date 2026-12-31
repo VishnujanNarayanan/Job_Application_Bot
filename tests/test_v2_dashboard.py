@@ -645,7 +645,7 @@ def _breakdown(**overrides) -> dict:
         "applicants": None, "required_total": 2, "required_shown": ["SQL"],
         "required_missing": ["ETL testing"], "nice_shown": [], "nice_total": 0,
         "not_in_profile": ["ETL testing"],
-        "entries": [{"header": "SDET at Citesert", "kind": "work", "score": 0.41,
+        "entries": [{"header": "SDET at Acme Corp", "kind": "work", "score": 0.41,
                      "bullets": 5, "adds": ["SQL"]}],
         "filters": [{"name": "years ceiling", "would_reject": False, "detail": "asks 3"}],
     }

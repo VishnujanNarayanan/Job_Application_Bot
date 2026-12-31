@@ -17,17 +17,17 @@ def _fresh_name_cache():
 
 
 def test_pdf_opens_in_the_browser_under_the_candidates_name():
-    with patch.object(rd, "_candidate_name", return_value="Vishnujan Narayanan"):
+    with patch.object(rd, "_candidate_name", return_value="Asha Rao"):
         assert rd.content_disposition("pdf") == (
-            'inline; filename="Vishnujan_Narayanan_Resume.pdf"; '
-            "filename*=UTF-8''Vishnujan_Narayanan_Resume.pdf")
+            'inline; filename="Asha_Rao_Resume.pdf"; '
+            "filename*=UTF-8''Asha_Rao_Resume.pdf")
 
 
 def test_docx_downloads_under_the_same_name():
-    with patch.object(rd, "_candidate_name", return_value="Vishnujan Narayanan"):
+    with patch.object(rd, "_candidate_name", return_value="Asha Rao"):
         assert rd.content_disposition("docx") == (
-            'attachment; filename="Vishnujan_Narayanan_Resume.docx"; '
-            "filename*=UTF-8''Vishnujan_Narayanan_Resume.docx")
+            'attachment; filename="Asha_Rao_Resume.docx"; '
+            "filename*=UTF-8''Asha_Rao_Resume.docx")
 
 
 # --- #178: the link itself ends in the name -------------------------------------------------
@@ -36,9 +36,9 @@ def test_docx_downloads_under_the_same_name():
 def test_resume_links_end_in_the_download_name(ext):
     """Android's downloader ignores an inline Content-Disposition and names the
     file after the URL's last segment; that segment is now the name."""
-    with patch.object(rd, "_candidate_name", return_value="Vishnujan Narayanan"):
+    with patch.object(rd, "_candidate_name", return_value="Asha Rao"):
         path = rd.resume_path("linkedin-li-4486828296", ext)
-    assert path == f"/resume/linkedin-li-4486828296/Vishnujan_Narayanan_Resume.{ext}"
+    assert path == f"/resume/linkedin-li-4486828296/Asha_Rao_Resume.{ext}"
 
 
 def test_an_odd_job_id_stays_one_path_segment():

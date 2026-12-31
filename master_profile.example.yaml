@@ -6,7 +6,10 @@
 #
 # master_profile.yaml is gitignored, so your details never reach the repo.
 # Replace every value marked REPLACE_ME. Fields marked (optional) can be
-# deleted.
+# deleted. `python -m src.cli.check` says what is still left.
+#
+# Short on time? Give this file and your current resume to an AI chat and ask it
+# to fill the file in from the resume, inventing nothing. Then read every line.
 #
 # How the bot uses it:
 #   - Bullets are used word for word. The LLM never writes or rewrites them;
@@ -33,7 +36,8 @@ personal:
   certificates_link: "REPLACE_ME"     # (optional) URL to your certificates
 
 # ---------------------------------------------------------------------------
-# Work experience. Every entry here appears on every resume.
+# Work experience. A job (employment) is on every resume. No job yet? Write
+# `work_experience: []` and put your work under projects.
 # ---------------------------------------------------------------------------
 work_experience:
   - id: "acme_2024"                   # Any unique id, no spaces
@@ -51,33 +55,6 @@ work_experience:
     # that competes for space like a project does.
     employment_type: "employment"     # (optional) employment | freelance
     link: ""                          # (optional) shown for freelance entries only
-
-    # (optional, #138) Grouped keyword lines: several keywords in one line instead
-    # of one extra bullet each. RULE: every keyword any bullet of this entry
-    # proves needs a phrase here (or a `skip` entry with the reason), and each
-    # phrase joins every frame whose verb is true for it, or a new frame.
-    # `python -m src.cli.reparse` and `python -m src.cli.assets push` refuse a
-    # profile that misses one; `python -m tools.keyword_lines_check` lists them.
-    # Full rules: docs/profile_edits.md
-    keyword_lines:
-      phrases:                        # one per keyword: a clause, no full stop
-        - id: "docker"                # lower-case letters, digits, _
-          kw: "Docker"                # the keyword, as the phrase says it
-          group: "delivery"           # the kind of skill
-          source: "acme_backend_x1"   # a bullet of THIS entry that proves it
-          text: "packaged the service in Docker"
-        - id: "github_actions"
-          kw: "GitHub Actions"
-          group: "delivery"
-          source: "acme_backend_x1"
-          text: "ran every build in GitHub Actions"
-      frames:                         # tried first: one group, commas, its own ending
-        - id: "delivery"
-          text: "shipped every release with {kws}"
-          # The WHY: true for every member; must not repeat a bullet's words.
-          ending: ", so customers only ever ran code that had passed review."
-          allowed: ["docker", "github_actions"]
-      skip: []                        # terms the bullets match that get no phrase (why)
 
     role_blocks:
       - role: "backend"               # Short label for the kind of job this block targets
@@ -146,16 +123,30 @@ gap_skills:
   - skill: "Kubernetes"
 
 # ---------------------------------------------------------------------------
-# Education and certifications. Kept as your record; the resume header shows
-# them through the template (tools/personalize_template.py fills them in).
+# Education and certifications
 # ---------------------------------------------------------------------------
-education:                            # (optional)
+education:                            # highest first; the first one is on the resume
   - degree: "REPLACE_ME"              # B.Tech Computer Science
     institution: "REPLACE_ME"         # University name
     dates: "2020 - 2024"
     score: "REPLACE_ME"               # (optional) 8.1 CGPA
 
-certifications:                       # (optional)
-  - id: "cert_1"
-    name: "REPLACE_ME"                # Certificate name
-    verify_link: "REPLACE_ME"         # URL where it can be verified
+# (optional) The Certifications section of the resume, one line each.
+certification_lines:
+  - issuer: "REPLACE_ME:"             # shown in bold, e.g. "Oracle:"
+    text: "REPLACE_ME"                # Java SE 17 Developer (Mar 2025)
+    link: "https://REPLACE_ME"        # (optional) the page that proves it; shown as "View"
+
+# (optional) The Professional Summary at the top. Without it the section is left out.
+# {title} becomes the one of `titles` that fits the job; {tools} the tools the job
+# asks for among the slot's own.
+# summary:
+#   opening: "{title} with 2 years of experience building web services."
+#   titles: ["Backend Engineer", "Software Engineer"]
+#   main:                             # on every resume
+#     - "Built and ran services used by paying customers."
+#   slot_count: 1                     # how many of the lines below to show
+#   slots:
+#     - {id: "storage", side: "backend", text: "Designing databases with {tools}.", tools: ["PostgreSQL", "Redis"]}
+
+# Later: several skills in one line (`keyword_lines`), see docs/profile_edits.md.

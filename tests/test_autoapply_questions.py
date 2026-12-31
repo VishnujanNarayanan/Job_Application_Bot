@@ -114,7 +114,7 @@ def test_a_question_comes_with_its_picture(bot, monkeypatch, tmp_path) -> None:
     photos = []
     monkeypatch.setattr(questions, "_send_photo", lambda path, caption, markup: photos.append((path, caption)) or {"message_id": 77})
     ids = questions.ask([{"question": "Your current location?", "shot": str(pic),
-                          "note": "LinkedIn said “Invalid input” to: Kochi, Kerala, India"}], JOB)
+                          "note": "LinkedIn said “Invalid input” to: Nagpur, Maharashtra, India"}], JOB)
     assert photos and photos[0][0] == str(pic) and "Your current location?" in photos[0][1]
     assert "Invalid input" in photos[0][1] and not [m for m, _ in sent if m == "sendMessage"]
     updates.append({"update_id": 5, "message": {"message_id": 8, "chat": {"id": 42}, "text": "0",

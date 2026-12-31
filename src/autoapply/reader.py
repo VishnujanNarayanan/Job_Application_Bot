@@ -31,9 +31,9 @@ KEEP_DAYS = 14
 
 def on() -> bool:
     try:
-        import yaml
+        from src.config import read_config
 
-        cfg = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(encoding="utf-8")) or {}
+        cfg = read_config()
         return bool((cfg.get("autoapply") or {}).get("read_questions", False))
     except Exception:  # noqa: BLE001
         return False

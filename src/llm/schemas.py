@@ -463,7 +463,7 @@ class SelectedEntryOut(BaseModel):
         ..., description="From that block's title_aliases (hard rule #6)."
     )
     header_left: str = Field(
-        ..., description="e.g. 'Data Engineer at CiteSert, Mumbai'."
+        ..., description="e.g. 'Data Engineer at Acme Corp, Mumbai'."
     )
     header_right: str = Field(
         "",

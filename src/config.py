@@ -8,7 +8,9 @@ with attribute access, e.g.::
     bucket = settings.aws.s3_bucket            # when present
     name = settings.operator.full_name
 
-Tunables live in ``config.yaml``; secrets live in ``.env`` (read via
+Tunables live in ``config.yaml``. Your own values go in ``config.local.yaml``
+beside it (gitignored): whatever it sets wins, so an update of the repository
+never touches them. Secrets live in ``.env`` (read via
 ``os.environ`` elsewhere, never from here).
 
 Operator identity is config-driven — no operator literal (name, filename)
@@ -53,6 +55,8 @@ def resolve_endpoint_base_url(config_url: str) -> str:
     return config_url.rstrip("/")
 
 _CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "config.yaml"
+#: Your own settings over the shared ones; only the keys that differ. Optional.
+LOCAL_CONFIG_PATH = _CONFIG_PATH.with_name("config.local.yaml")
 
 _ENV_REF = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)\}")
 
@@ -138,16 +142,33 @@ def _merged(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def read_config(path: Path = _CONFIG_PATH) -> dict[str, Any]:
+    """The config file, with ``config.local.yaml`` over it when it is the shared one.
+
+    Blocks merge key by key; a list or a plain value is replaced whole.
+    ``JOBBOT_NO_LOCAL_CONFIG=1`` leaves the local file out (the tests)."""
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if path == _CONFIG_PATH and LOCAL_CONFIG_PATH.is_file() and os.environ.get("JOBBOT_NO_LOCAL_CONFIG") != "1":
+        local = yaml.safe_load(LOCAL_CONFIG_PATH.read_text(encoding="utf-8")) or {}
+        if not isinstance(local, dict):
+            raise RuntimeError("config/config.local.yaml must hold settings as `block:` and `  key: value` lines")
+        data = _merged(data, local)
+    return data
+
+
 class Settings(Section):
     """Top-level settings plus operator-identity helpers."""
 
     def __init__(self, path: Path = _CONFIG_PATH) -> None:
-        with open(path) as f:
-            data = yaml.safe_load(f) or {}
+        data = read_config(path)
         older = data.get("older_style") or {}
         if older_style():
             data = _merged(data, older.get("config") or {})
-        super().__init__(_expand_env(data))
+        data = _expand_env(data)
+        aws = data.get("aws")
+        if isinstance(aws, dict) and not aws.get("s3_bucket"):
+            data["aws"] = {**aws, "s3_bucket": os.environ.get("AWS_S3_BUCKET", "").strip()}
+        super().__init__(data)
         self._validate()
 
     def _validate(self) -> None:

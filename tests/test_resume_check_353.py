@@ -128,7 +128,7 @@ class _Modal:
         return [_Radio(self, i) for i in range(len(self.cards))]
 
 
-TODAY = "PDF Vishnujan_Narayanan_Resume.pdf 12/24/2026"
+TODAY = "PDF Asha_Rao_Resume.pdf 12/24/2026"
 
 
 def _li(monkeypatch, files):
@@ -140,7 +140,7 @@ def _li(monkeypatch, files):
 
 
 def _check(L, modal):
-    return L.selected_is_mine(None, modal, "j1", MINE, "12/24/2026", "Vishnujan_Narayanan_Resume")
+    return L.selected_is_mine(None, modal, "j1", MINE, "12/24/2026", "Asha_Rao_Resume")
 
 
 def test_the_selected_card_holding_this_jobs_file_passes(monkeypatch) -> None:

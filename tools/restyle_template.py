@@ -13,7 +13,7 @@ The look, agreed with the operator over several previews on 2026-12-22:
     the template's 1.5.
   * Section headings 14pt bold, light blue, the heading TEXT underlined in the
     same blue (no full-width rule), with a little space above and below.
-  * Entry lines ("Data Engineer at Citesert ... Jun 2025 - Present") bold, not
+  * Entry lines ("Data Engineer at Acme Corp ... Jun 2025 - Present") bold, not
     italic, 11pt.
   * Bullets: no bold inside them; a small gap after each; the bullet glyph at
     the body size, so it no longer makes a bullet's first line taller; bullet

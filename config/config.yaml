@@ -4,23 +4,20 @@
 # The user owns master_profile.yaml (gitignored); this file is checked in.
 
 # ---------------------------------------------------------------------------
-# Operator identity (NFR-11). Another person swaps this block, .env,
-# master_profile.yaml and resumes/templates/ to run their own instance with no
-# code edits. Resume/cover filenames are derived from full_name.
+# Who this runs for (NFR-11). Don't write your own values in this file: put them
+# in config/config.local.yaml (gitignored; copy config.local.example.yaml), whose
+# lines win over the ones here. Resume/cover filenames come from full_name.
 # ---------------------------------------------------------------------------
 operator:
-  full_name: "Vishnujan Narayanan"
-  years_experience: 1.5
+  full_name: "Your Name"
+  years_experience: 0
   timezone: "Asia/Kolkata"
 
   # Resume header lines for tools/build_headless_template.py. Hand-trimmed to
   # fit the method's three-line Education & Certificates cap (~89 chars a
   # line). Left unset, they are derived from master_profile.yaml.
-  resume_header:
-    portfolio_url: "https://vishnujan.dev"
-    education_line: "B.Tech CSE (Big Data), UPES Dehradun"
-    education_status: "Status - Graduated (2025)"
-    certificates_line: "IBM Generative AI Engineering, Google Advanced Data Analytics, Google Data Analytics, NPTEL (IIT Madras / IIT Kharagpur)"
+  # Keys: portfolio_url, education_line, education_status, certificates_line.
+  resume_header: null
 
 # ---------------------------------------------------------------------------
 # Hard filters — Layers 2/3
@@ -556,16 +553,7 @@ selection:
     # these may sit in the first `featured_within_top` slots; every other entry
     # starts at slot N+1. Best match among them leads. Empty list = off.
     featured_within_top: 2
-    featured_entries:
-      - job_application_bot
-      - market_data
-      - dekhlaw
-      - mql5
-      - law_firm_website
-      - product-explorer
-      - accredian_intership
-      - age_gender_classifier
-      - directory-app
+    featured_entries: []
 
   # --- How many entries reach the page ---------------------------------------
   # Chosen as a set (#25): entries join in order of the JD keyword weight they
@@ -604,8 +592,8 @@ selection:
   # stretch, up to the month the salaried job started, never each gig's own
   # short span. A job shows its own dates; a project shows its link.
   freelance:
-    period_start: "2024-11"
-    period_end: "2025-06"     # the month the salaried job started
+    period_start: "2024-01"
+    period_end: "2024-12"     # your own dates go in config.local.yaml
 
 scoring:
   # Skills registry (#188): only terms config/skills_registry.yaml admits
@@ -1032,7 +1020,7 @@ analytics:
 # ---------------------------------------------------------------------------
 aws:
   region: "ap-south-1"
-  s3_bucket: "application-bot-vishnujan-resumes"
+  s3_bucket: ""        # empty: AWS_S3_BUCKET from .env (or the GitHub secret), if set
 
 # ---------------------------------------------------------------------------
 # Pre-render resumes at build time (an operator override of hard rule #8), so
@@ -1142,8 +1130,8 @@ older_style:
 # LinkedIn's terms forbid automated applying: keep the caps low.
 # ---------------------------------------------------------------------------
 autoapply:
-  enabled: true             # switched on 2026-11-28 after dry runs on real LinkedIn
-  dry_run: false            # true: fill everything, stop before Submit, screenshot it
+  enabled: false           # the loop applies only when true (set it in config.local.yaml)
+  dry_run: true            # true: fill the form and stop before Submit
   search_term: "data engineer"
   location: "India"
   # Each fresh run also searches one of these, the one searched longest ago, back to its own last search:
@@ -1203,7 +1191,7 @@ autoapply:
   timezone: Asia/Kolkata
   max_match_age_hours: 1    # with run --no-pipeline: matches built this recently
   edge_exe: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
-  edge_profile: "C:\\Users\\ASUS\\AppData\\Local\\JobBot\\EdgeProfile"
+  edge_profile: "C:\\Users\\YOUR_WINDOWS_NAME\\AppData\\Local\\JobBot\\EdgeProfile"
   cdp_port: 9223
   cdp_relay_port: 9224   # the bot connects here; a hidden relay on Windows passes it on to cdp_port
 
@@ -1216,8 +1204,8 @@ autoapply:
 # and waits only when no recent match is left (the operator's rules).
 # ---------------------------------------------------------------------------
 atsapply:
-  enabled: true            # the loop applies only when true
-  dry_run: false            # live since 2026-12-10 (operator: apply to the last day's ATS jobs); true: stop before Submit
+  enabled: false           # the loop applies only when true (set it in config.local.yaml)
+  dry_run: true            # true: fill the form and stop before Submit
   sites: [greenhouse, lever, ashby, workable, rippling, smartrecruiters]   # ATS kinds (all_jobs.site without "ats:") it applies on; each added once
                             # its zoo page and live dry runs pass. Not: keka (text CAPTCHA), bamboohr ("I'm not a robot"),
                             # rippling added 2026-12-10 after a live dry run filled every answer and uploaded the resume
@@ -1250,7 +1238,7 @@ atsapply:
   start_minimized: true
   offscreen: false         # on-screen (minimised): the operator can bring it up from the taskbar (2026-12-16)
   edge_exe: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
-  edge_profile: "C:\\Users\\ASUS\\AppData\\Local\\JobBot\\AtsProfile"
+  edge_profile: "C:\\Users\\YOUR_WINDOWS_NAME\\AppData\\Local\\JobBot\\AtsProfile"
   cdp_port: 9225
   cdp_relay_port: 9226
 
@@ -1279,7 +1267,7 @@ relocation:
 endpoint:
   # Must be a real host: Telegram rejects a localhost URL and drops the whole
   # notification.
-  base_url: "https://asus-tuf-f16-vishnu.tail106cde.ts.net"
+  base_url: "http://localhost:8000"
   port: 8000
   template_path: "resumes/templates/headless_v2.docx"  # v2: the 2026-12-22 look (#375), made from v1 by tools/restyle_template.py
   # Days a cached render stays valid. Keep in step with the S3 lifecycle rule

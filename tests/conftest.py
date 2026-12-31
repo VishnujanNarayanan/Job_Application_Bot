@@ -24,6 +24,7 @@ _FAKE_ENV = {
     "AWS_SECRET_ACCESS_KEY": "test-not-real",
     "NEON_API_KEY": "",
     "MIRROR_DATABASE_URL": "",
+    "JOBBOT_NO_LOCAL_CONFIG": "1",  # the shared config, whatever this laptop's own says
 }
 for _k, _v in _FAKE_ENV.items():
     os.environ[_k] = _v

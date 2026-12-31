@@ -1125,7 +1125,7 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     for t in texts:
         key, _ = _match_spec(norm(t), extra)
         # "At your current employer, are you working on a project with Accenture?": a yes/no
-        # question that names the employer, not a box for its name (it was answered "Citesert",
+        # question that names the employer, not a box for its name (it was answered "Acme Corp",
         # Accenture's Workday, 2026-12-18).
         if key in ("work_authorization", "sponsorship"):
             # "Do you have a non-compete that limits where you are allowed to work?" holds the words,
@@ -1745,7 +1745,7 @@ def _company_names(company: str) -> list[str]:
 
 def school_answer(full: str) -> "Answer":
     """A school list is searched by name: the plain name, its short form, the name as written, then
-    a list's own "Other" (Accenture's Workday knew no "... (UPES), Dehradun", 2026-12-18)."""
+    a list's own "Other" (Accenture's Workday knew no "... (UTES), Nagpur", 2026-12-18)."""
     plain = re.sub(r"\s*\([^)]*\)", "", full).split(",")[0].strip()
     short = re.findall(r"\(([A-Za-z.&]{2,10})\)", full)
     # A list that writes "&" finds nothing for "and", and the other way round (Cisco, 2026-12-25).
@@ -1902,7 +1902,7 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
         if "degree" in words:
             return (degree_answer(e["degree"], e["degree_full"]), "fill") if e["degree"] else None
         if words & {"city", "location", "place", "town"}:
-            # The school's place ("UPES, Dehradun" -> Dehradun), never where the operator lives.
+            # The school's place ("UTES, Nagpur" -> Nagpur), never where the operator lives.
             inst = e.get("institution") or ""
             place = inst.rsplit(",", 1)[1].strip() if "," in inst else ""
             return (place, "fill") if place else (None, "unknown")
@@ -2572,7 +2572,7 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         return _study_answer(str(v["field_of_study"])), "fill"
     if key == "university" and v.get("university"):
         # A school list is searched by name: the plain name, its short form, the name as written,
-        # then a list's own "Other" (Accenture's Workday knew no "... (UPES), Dehradun", 2026-12-18).
+        # then a list's own "Other" (Accenture's Workday knew no "... (UTES), Nagpur", 2026-12-18).
         return school_answer(str(v["university"])), "fill"
     if key == "willing_to_relocate" and norm(str(v.get(key) or "")) == "yes":
         return Answer("Yes, I'm open to relocating.", ["Yes"]), "fill"
