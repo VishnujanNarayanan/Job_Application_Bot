@@ -64,6 +64,8 @@ class Hand:
         self.below: list[str] = []
         self.clear_way = lambda: False  # closes a notice that lies over the form; True: there was one
         self.p, self.home, self.listed = page, home, set()  # listed: text boxes that turned out to be lists
+        self.units: dict[tuple, set] = {}  # words the page writes behind a number, by box, once the answer was given for them
+        self.extra = ""  # what stood there when it did
 
     # -- lists ------------------------------------------------------------------------------------------------------
     def popup(self, b) -> dict:
@@ -654,7 +656,18 @@ class Hand:
             raise No("unknown")
 
     # -- typing -------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def unit_added(held: str, want: str) -> str:
+        """The word the page wrote behind a bare number once the box was left ("360000" -> "360000 LPA"), else ""."""
+        m = re.fullmatch(r"\W*?([\d.,\s]*\d)\s*([A-Za-z][A-Za-z ./]{0,24})", (held or "").strip())
+        bare = lambda s: re.sub(r"[^\d.]", "", s).lstrip("0")
+        return m[2].strip() if m and re.fullmatch(r"[\d.,]*\d", want.strip()) and bare(m[1]) == bare(want) else ""
+
     def same_text(self, b, held: str, want: str) -> bool:
+        if unit := self.unit_added(held, want):
+            if norm(unit) not in self.units.get(tuple(b["key"]), ()) and norm(unit) not in norm(b["question"]).split():
+                return False  # a figure with a unit is another figure: whoever typed it did not say lakhs
+            held = held.strip()[:-len(unit)].strip()
         if b["input"] in ("tel", "number") or re.fullmatch(r"[\d\s().+,-]{6,}", want):
             h, w = re.sub(r"[^\d.]", "", held), re.sub(r"[^\d.]", "", want)
             if re.fullmatch(r"[\d,\s]+\.0+", held.strip()) and re.fullmatch(r"\d+", w):
@@ -704,6 +717,9 @@ class Hand:
             self.p.key("Tab")
             self.p.nap(130)
             now = self.facts(self.again(b))
+            if now and self.unit_added(now["value"], want) and not self.same_text(b, now["value"], want):
+                self.extra = now["value"]
+                raise No("added")
             if now and self.same_text(b, now["value"], want):
                 for _ in range(12):  # marked wrong until the site has looked at it, which can take a moment
                     if not now["invalid"]:

@@ -46,6 +46,10 @@ def role(button: dict) -> str:
     return "submit" if button["submits"] and not t else "other"
 
 
+#: Units a yearly pay in full cannot stand before.
+BIG = re.compile(r"\b(lakhs?|lacs?|lpa|crores?|cr|k|thousands?|millions?|mn)\b", re.I)
+
+
 def kind_of(b: dict) -> str:
     """The word the answer rules know a box by."""
     if b["kind"] == "tick":
@@ -173,7 +177,7 @@ class Form:
             if b["kind"] == "list" and isinstance(row["answer"], str) and self.short_for(row["held"], row["options"]) == row["answer"]:
                 row["filled"] = True  # it came with the right answer, written shorter than in its list
                 return row
-            row["why"] = self.hand.put(b, row["answer"])
+            row["why"] = self.give(b, row)
             if row["why"] == "unknown" and str(row["answer"]).strip() == "0" and not b["must"]:
                 now = self.hand.facts(self.hand.again(b)) or {}
                 if not now.get("value") and not now.get("invalid"):  # a page that takes a zero for nothing and wipes it
@@ -235,6 +239,43 @@ class Form:
             asks.append((b["question"], kind_of(b), got, b))
         if asks:
             self.ahead(asks)
+
+    def give(self, b: dict, row: dict) -> str:
+        """The answer goes in, and what the page makes of it is looked at. Where it writes a unit behind the number, the
+        question was about that unit: it is asked again with it, and that answer goes in; without one the box is left empty."""
+        meant = str(row["answer"])
+        if b["kind"] == "text" and self.hand.unit_added(b["held"], meant) and not self.hand.same_text(b, b["held"], meant):
+            why, self.hand.extra = "added", b["held"]  # it came a while after the box was left: the same number would get it again
+        else:
+            why = self.hand.put(b, row["answer"])
+        if why != "added":
+            return why
+        b, held = self.hand.again(b), self.hand.extra
+        unit = self.hand.unit_added(held, meant)
+        better = self.answer(f"{b['question']} ({unit})", row["type"], row["options"], b)
+        number = re.fullmatch(r"\W*(\d[\d,]*(?:\.\d+)?)\W*", str(better or ""))
+        if number and not (BIG.search(unit) and float(number[1].replace(",", "")) >= 1000):  # 360000 lakhs: the unit was not understood
+            self.hand.units.setdefault(tuple(b["key"]), set()).add(norm(unit))
+            row["answer"], row["unit"] = str(better), unit
+            if not (why := self.hand.put(b, row["answer"])):
+                return ""
+        row["changed"] = held
+        self.hand.wipe(self.hand.again(b), {})
+        return "unknown"
+
+    def look_back(self, row: dict, boxes: list[dict]) -> bool:
+        """Before the next box: does the last one still hold what was meant? If the page has changed it, it is given once more."""
+        b = next((x for x in boxes if x["key"] == row["key"]), None)
+        if not b or b["kind"] not in ("text", "list") or not b["held"] or not self.moved(row, b):
+            return False
+        row["changed"] = b["held"]
+        row["why"] = self.give(b, row)
+        row["filled"] = not row["why"]
+        now = next((x for x in self.p.boxes() if x["key"] == row["key"]), None)
+        row["stood"] = now["held"] if now else None
+        if row["filled"]:
+            row.pop("changed", None)
+        return True
 
     def renamed(self, b: dict, row: dict) -> dict:
         """A town that is not in the list by its name may be there by the other one it is known by."""
@@ -323,6 +364,8 @@ class Form:
                         row["key"] = same["key"]
                         done.add(same["key"])
                 row["stood"] = next((x["held"] for x in boxes if x["key"] == row["key"]), None)
+                if self.look_back(row, boxes):
+                    boxes = self.p.boxes()
             row = None
             b = next((x for x in boxes if x["key"] not in done), None)
             if b is None:
@@ -415,7 +458,7 @@ class Form:
             row = next((r for r in self.rows if r["key"] == x["key"] and r["filled"]), None)
             if row and not row.get("again"):
                 row["again"] = True
-                row["why"] = self.hand.put(n, row["answer"])
+                row["why"] = self.give(n, row)
                 row["filled"] = not row["why"]
 
     def last_look(self, start: int) -> None:
@@ -425,11 +468,11 @@ class Form:
         for r in self.rows[start:]:
             b = now.get(r["key"])
             if r["filled"] and b and b["kind"] != "file" and not b["held"] and r["answer"] not in (False, "no", "No") and b["how" if "how" in b else "kind"] != "press" and not (b["kind"] == "tick" and not r["answer"]):
-                r["why"] = self.hand.put(b, r["answer"])
+                r["why"] = self.give(b, r)
                 r["filled"] = not r["why"]
             elif r["filled"] and b and b["kind"] not in ("file", "tick") and r.get("stood") is not None and self.moved(r, b):  # something later changed it
                 again = True
-                r["why"] = self.hand.put(b, r["answer"])
+                r["why"] = self.give(b, r)
                 r["filled"] = not r["why"]
             elif r["why"] in ("no-answer",) and b and b["held"]:
                 r["why"] = ""
@@ -457,6 +500,7 @@ class Form:
                 r["filled"], r["why"] = False, "gone"
             elif gone or b and b["kind"] == r["kind"] and not b["held"] and r.get("stood") or b and b["kind"] in ("text", "list") and self.moved(r, b):
                 r["filled"], r["why"] = False, "unknown"
+                r["changed"] = b["held"] if b else ""  # what the page made of it: for whoever is asked
 
     # -- jobs and degrees
     def entries(self) -> set:
@@ -852,7 +896,7 @@ class Form:
             for b in wrong:  # once: the boxes it names are answered again
                 r = next((r for r in self.rows if r["key"] == b["key"] and r["answer"] not in (None, "", [])), None)
                 if r:
-                    r["why"] = self.hand.put(b, r["answer"])
+                    r["why"] = self.give(b, r)
                     r["filled"] = not r["why"]
         return "refused"
 
