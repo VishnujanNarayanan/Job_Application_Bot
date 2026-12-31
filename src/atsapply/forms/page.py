@@ -30,9 +30,11 @@ class Frozen(RuntimeError):
 
 #: Seconds a page may take to answer one look, press or word typed.
 PATIENCE = 60
+#: The same for where a page within the page stands.
+ASIDE_PATIENCE = 8
 
 
-def limited(thing, gone: list):
+def limited(thing, gone: list, patience: float | None = None):
     """Whatever is asked of this part of the browser is given up after PATIENCE; by itself it would be waited for without end.
     ``gone`` is shared by the parts of one page: after the first time nothing more is asked of it, so that no step that
     puts up with an error goes on as if the page were there."""
@@ -44,7 +46,7 @@ def limited(thing, gone: list):
                 coro.close()
                 raise Frozen(gone[0])
             try:
-                return await asyncio.wait_for(coro, PATIENCE)
+                return await asyncio.wait_for(coro, patience or PATIENCE)
             except (asyncio.TimeoutError, TimeoutError) as exc:
                 gone.append(f"the page has not answered for {PATIENCE} seconds")
                 raise Frozen(gone[0]) from exc
@@ -53,12 +55,24 @@ def limited(thing, gone: list):
     return sync
 
 
+class _Stuck(list):
+    """Notes the time when a part of the page has not answered; asked for again later, it gets another chance."""
+    def __init__(self, stuck: dict, k):
+        super().__init__()
+        self.stuck, self.k = stuck, k
+
+    def append(self, x) -> None:
+        super().append(x)
+        self.stuck[self.k] = time.time() + 60
+
+
 class Page:
     def __init__(self, page):
         self.page = getattr(page, "page", None) or page
         self.gone: list = []
         self._timed: set = set()
         self._nth: dict = {}
+        self._stuck: dict = {}  # parts of the page that did not say where they stand, and until when they are left out
         for part in (self.page.mouse, self.page.keyboard):
             limited(part, self.gone)
         self._open: dict = {}  # what the page asked of a server, and since when
@@ -125,6 +139,25 @@ class Page:
                 self.page.wait_for_timeout(50)
             raise
 
+    def element(self, frame):
+        """Where a page within the page stands. One that is stuck has no such place to tell: it is left out for a minute,
+        and the rest of the page goes on."""
+        k = (frame, frame.url)
+        if time.time() < self._stuck.get(k, 0):
+            raise Frozen("a part of the page does not answer")
+        own, here = vars(frame).get("_sync"), []
+        limited(frame, here, ASIDE_PATIENCE)
+        try:
+            e = frame.frame_element()
+        finally:
+            del frame._sync
+            if own:
+                frame._sync = own
+            if here:
+                self._stuck[k] = time.time() + 60
+        limited(e, _Stuck(self._stuck, k), ASIDE_PATIENCE)
+        return e
+
     def frames(self) -> list:
         out = []
         for f in self.page.frames:
@@ -132,8 +165,8 @@ class Page:
                 continue
             if f != self.page.main_frame:
                 try:
-                    b = f.frame_element().bounding_box()
-                    if not b or b["width"] < 80 or b["height"] < 40 or not f.frame_element().is_visible():
+                    b = self.element(f).bounding_box()
+                    if not b or b["width"] < 80 or b["height"] < 40 or not self.element(f).is_visible():
                         continue
                 except Exception:  # noqa: BLE001 - gone meanwhile
                     continue
@@ -210,8 +243,8 @@ class Page:
             if not _CHALLENGE.search(u) and not re.search(r"captcha", self._title(f), re.I) or "size=invisible" in u:
                 continue
             try:
-                b = f.frame_element().bounding_box()
-                if b and b["width"] > 120 and b["height"] > 50 and f.frame_element().is_visible() and "badge" not in str(f.frame_element().evaluate("e => (e.closest('[class*=badge]') || {}).className || ''")):
+                b = self.element(f).bounding_box()
+                if b and b["width"] > 120 and b["height"] > 50 and self.element(f).is_visible() and "badge" not in str(self.element(f).evaluate("e => (e.closest('[class*=badge]') || {}).className || ''")):
                     return True
             except Exception:  # noqa: BLE001
                 continue
@@ -220,7 +253,7 @@ class Page:
 
     def _title(self, f) -> str:
         try:
-            return "" if f == self.page.main_frame else str(f.frame_element().get_attribute("title") or "")
+            return "" if f == self.page.main_frame else str(self.element(f).get_attribute("title") or "")
         except Exception:  # noqa: BLE001
             return ""
 
@@ -285,7 +318,7 @@ class Page:
         k = 1.0
         while frame.parent_frame:
             inner = frame.evaluate("innerWidth")
-            ox, oy, z = frame.frame_element().evaluate("""(e, inner) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e), t = e.offsetWidth ? r.width / e.offsetWidth : 1, p = parseFloat(s.paddingLeft) || 0, q = parseFloat(s.paddingTop) || 0;
+            ox, oy, z = self.element(frame).evaluate("""(e, inner) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e), t = e.offsetWidth ? r.width / e.offsetWidth : 1, p = parseFloat(s.paddingLeft) || 0, q = parseFloat(s.paddingTop) || 0;
                 const w = e.clientWidth - p - (parseFloat(s.paddingRight) || 0), k = inner && w && Math.abs(w / inner - 1) > .03 ? w / inner : 1; return [r.x + (e.clientLeft + p) * t, r.y + (e.clientTop + q) * t, t * k]; }""", inner)
             x, y, w, h, k = ox + x * z, oy + y * z, w * z, h * z, k * z
             frame = frame.parent_frame
@@ -303,7 +336,7 @@ class Page:
                     pass
             if frame in self.lines:
                 return self.lines[frame], x, y
-            ox, oy = frame.frame_element().evaluate("e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return [r.x + e.clientLeft + (parseFloat(s.paddingLeft) || 0), r.y + e.clientTop + (parseFloat(s.paddingTop) || 0)]; }")
+            ox, oy = self.element(frame).evaluate("e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return [r.x + e.clientLeft + (parseFloat(s.paddingLeft) || 0), r.y + e.clientTop + (parseFloat(s.paddingTop) || 0)]; }")
             x, y, frame = x + ox, y + oy, frame.parent_frame
         return None
 
@@ -323,7 +356,7 @@ class Page:
                     return
                 dx, dy, f, moved = (0 if 0 < x < w else x - w / 2), (0 if 40 < y < h - 40 else y - h / 2), frame, False
                 while f.parent_frame and not moved:
-                    moved = f.frame_element().evaluate("""(e, [dx, dy]) => { let done = false; for (let x = e.parentElement || e.getRootNode().host; x; x = x.parentElement || x.getRootNode().host) {
+                    moved = self.element(f).evaluate("""(e, [dx, dy]) => { let done = false; for (let x = e.parentElement || e.getRootNode().host; x; x = x.parentElement || x.getRootNode().host) {
                         const s = x === document.scrollingElement, o = getComputedStyle(x); if (!s && !/auto|scroll/.test(o.overflowY + o.overflowX)) continue;
                         const t = x.scrollTop, l = x.scrollLeft; x.scrollBy({left: dx, top: dy, behavior: 'instant'}); dx -= x.scrollLeft - l; dy -= x.scrollTop - t; done = done || x.scrollTop !== t || x.scrollLeft !== l; if (Math.abs(dx) < 2 && Math.abs(dy) < 2) break; }
                         return done; }""", [dx, dy])

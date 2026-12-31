@@ -32,3 +32,20 @@ def test_a_pause_that_is_never_answered_is_given_up(page, monkeypatch):
     with pytest.raises(looking.Frozen):
         p.nap(30)
     assert time.time() - began < 6
+
+
+def test_a_part_of_the_page_that_never_says_where_it_stands_is_left_out(page, monkeypatch):
+    """Asked for its place with no limit of time, one stuck frame would stop the whole run."""
+    import asyncio
+    monkeypatch.setattr(looking, "ASIDE_PATIENCE", 1, raising=False)
+    page.set_content("<!doctype html><iframe srcdoc='<p>Stuck</p>' width=300 height=200></iframe><form><p><label>City <input></label></p></form>")
+    page.wait_for_timeout(200)
+    e = page.frames[1].frame_element()
+
+    async def never(*a, **k):
+        await asyncio.sleep(9)
+    monkeypatch.setattr(e._impl_obj, "bounding_box", never)
+    monkeypatch.setattr(type(e._impl_obj), "bounding_box", never)
+    p, began = looking.Page(page), time.time()
+    assert [b["question"] for b in p.boxes()] == ["City"] and [b["question"] for b in p.boxes()] == ["City"]
+    assert time.time() - began < 6
