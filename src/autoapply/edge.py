@@ -371,7 +371,7 @@ def _connect(p, timeout_ms: float = 30000):
 def _only_driver(wait_s: float = 60.0) -> Iterator[None]:
     """One program at a time in a Job Bot Edge. All of them work in its one tab (``new_tab``), so a
     second one sends the first's page elsewhere in the middle of a form: on 2026-12-31 a script
-    reading job pages did that to the LinkedIn bot for 47 minutes, and 34 jobs were lost (#473).
+    reading job pages did that to the LinkedIn bot for 49 minutes: 35 jobs failed or were misjudged (#473).
     The lock is for the whole machine, not one checkout, and goes when its holder ends or dies."""
     path = Path(tempfile.gettempdir()) / f"jobbot-edge-{_relay_port()}.lock"
     with path.open("a+") as fh:
