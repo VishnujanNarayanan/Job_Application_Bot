@@ -774,7 +774,7 @@ class Hand:
         f = b["frame"]
         if b.get("max") and len(want) > b["max"]:
             raise No("no-option")  # it would be cut
-        first, said = self.facts(self.again(b)) or {}, want
+        first, said, day, shape = self.facts(self.again(b)) or {}, want, as_date(want), ""
         for go in range(3):
             b = self.again(b)
             self.p.js(f, "S => S.mark()")
@@ -812,6 +812,13 @@ class Hand:
             if now and self.unit_added(now["value"], want) and not self.same_text(b, now["value"], want):
                 self.extra = now["value"]
                 raise No("added")
+            if now and day and now["invalid"] and not shape and (o := self.order(now["said"])) and "y" in o and (o == "my" or o == "ym" or day[2]):
+                shape = o  # only now it says how: "Please enter a valid date in the format of mm/yyyy" (2027-01-01)
+                said = self.written(now["said"], *day[:2], day[2] if "d" in o else None)
+                self.shut(self.again(b))
+                continue
+            if now and shape and not now["invalid"] and self.is_day(now["value"], *day[:2], day[2] if "d" in shape else None, shape):
+                return
             if now and self.same_text(b, now["value"], want):
                 for _ in range(12):  # marked wrong until the site has looked at it, which can take a moment
                     if not now["invalid"]:
@@ -915,7 +922,7 @@ class Hand:
             if k == "d":
                 return f"{d or 1:02d}" if n > 1 else str(d or 1)
             return MONTHS[m - 1].capitalize() if n > 3 else MONTHS[m - 1][:3].capitalize() if n == 3 else f"{m:02d}" if n > 1 else str(m)
-        return re.sub(r"d+|m+|y+", one, re.search(r"[dmyDMY]{1,4}(?:\s*[/.\-– ]\s*[dmyDMY]{1,4}){1,2}", fmt)[0], flags=re.I)
+        return re.sub(r"d+|m+|y+", one, (re.search(r"\b(?:d{1,4}|m{1,4}|y{2,4})(?:\s*[/.\-– ]\s*(?:d{1,4}|m{1,4}|y{2,4})){1,2}\b", fmt, re.I) or re.search(r"[dmyDMY]{1,4}(?:\s*[/.\-– ]\s*[dmyDMY]{1,4}){1,2}", fmt))[0], flags=re.I)
 
     def is_day(self, text: str, y: int, m: int, d: int | None, order: str = "") -> bool:
         """The page's words mean this day and no other."""
@@ -1007,9 +1014,28 @@ class Hand:
         f, look = b["frame"], lambda: self.p.js(f, "S => S.years()") or {"years": [], "months": [], "head": None, "prev": None, "next": None}
         for _ in range(2):  # the heading may show the months first, then the years
             c = look()
-            if c["years"] or not c["head"] or not self.p.click(f, c["head"]):
+            if c["years"] or self.months_stand(f) or not c["head"] or not self.p.click(f, c["head"]):
                 break
             self.p.nap(350)
+        for _ in range(80):  # the twelve months under one year, often over the days, and no list of years: on by a year each time
+            c = look()
+            if c["years"] or len(c["months"]) < 12 or not c.get("of"):
+                break
+            if c["of"] == y:
+                hit = next((x for x in c["months"] if x["m"] == m), None)
+                if hit:
+                    self.p.click(f, hit["id"])
+                    self.p.nap(350)
+                return
+            go = c["prev"] if y < c["of"] else c["next"]
+            if not go or not self.p.click(f, go):
+                return
+            for _ in range(15):
+                self.p.nap(40)
+                if look().get("of") != c["of"]:
+                    break
+            else:
+                return
         for _ in range(12):
             c = look()
             hit = next((x for x in c["years"] if x["y"] == y), None)
@@ -1026,8 +1052,29 @@ class Hand:
                 return
             self.p.nap(300)
 
+    def months_stand(self, f) -> dict | None:
+        """A calendar with all twelve months over its days and arrows from year to year. Which month it is on its words do
+        not say: the first of them was taken for it, and it went to and fro between two years (2027-01-01)."""
+        c = self.p.js(f, "S => S.years()")
+        return c if c and len(c["months"]) == 12 and not c["years"] and c["of"] and c["prev"] and c["next"] and (self.p.js(f, "S => S.calendar()") or {}).get("days") else None
+
+    def press_day(self, b, c: dict, d: int) -> None:
+        day = [x for x in c["days"] if x["d"] == d and not x["off"]]
+        if len(day) != 1:
+            raise No("no-option")
+        self.p.click(b["frame"], day[0]["id"])
+        self.p.nap(150)
+        got = self.popup(b)
+        if got["open"] and got.get("done"):
+            self.p.click(b["frame"], got["done"])
+            self.p.nap(100)
+
     def calendar(self, b, y: int, m: int, d: int) -> None:
         f = b["frame"]
+        if self.months_stand(f):
+            self.leap(b, y, m)
+            if (now := self.months_stand(f)) and now["of"] == y:
+                return self.press_day(b, self.p.js(f, "S => S.calendar()"), d)
         c = self.p.js(f, "S => S.calendar()")
         if c and c["y"] and abs(y - c["y"]) > 1 and not c["year"] and not c["nextYear"] and not c.get("yearBox"):
             self.leap(b, y, m)
@@ -1041,15 +1088,7 @@ class Hand:
                 raise No("unknown")
             gap = (y - c["y"]) * 12 + m - c["m"]
             if not gap:
-                day = [x for x in c["days"] if x["d"] == d and not x["off"]]
-                if len(day) != 1:
-                    raise No("no-option")
-                self.p.click(f, day[0]["id"])
-                self.p.nap(150)
-                got = self.popup(b)
-                if got["open"] and got.get("done"):
-                    self.p.click(f, got["done"])
-                    self.p.nap(100)
+                self.press_day(b, c, d)
                 return
             if c["year"] and y != c["y"] and y in c["year"]["at"]:
                 self.p.handle(f, c["year"]["id"]).select_option(index=c["year"]["at"].index(y))
