@@ -2318,7 +2318,7 @@ def _education_answer(question: str, f: dict[str, Any], v: dict[str, Any], today
                 return Answer(o, [o])
         return None
     if {norm(o) for o in options} >= {"yes", "no"} and re.search(r"\b(is|was) (it|this|that) (your )?(the )?highest (level|degree|qualification|education)\b", n):
-        return "" if not v else "Yes" if len(rows) == 1 else None
+        return "" if not v else "No" if re.search(r"\b[2-9]$", norm(f.get("group") or "")) else "Yes" if rows else None  # the highest is the first one given
     if options and re.fullmatch(r"(mode|type) of (education|study|course|degree|attendance)|(education|study|course) mode|(regular|full time) or (distance|part time|correspondence)", n) \
             and any(_IN_CLASS.match(norm(o)) for o in options):
         return "" if not v else Answer("Regular", [o for o in options if _IN_CLASS.match(norm(o))]) if rows else None
@@ -2810,6 +2810,9 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
         lpa = cur if key == "current_ctc" else exp
         if lpa is None:
             return None, "unknown"
+        if _IN_THOUSANDS.search(label) and not _OTHER_CURRENCY.search(label) and not f.get("options"):
+            whole = round(lpa * 100)
+            return _num(whole % 100 if f.get("_lakhs_box") else whole), "fill"
         if ftype in _CHOICE_TYPES:
             options = [str(o) for o in f.get("options") or []]
             if not options:
@@ -3139,6 +3142,8 @@ _EMPLOYED_FOLLOWUP = re.compile(
     r"|\bif applicable\b.*\bcompany (or [\w ]{2,30} )?(full |work |official |corporate )?(email|e mail|alias|employee id)\b")
 
 
+_IN_LAKHS = re.compile(r"\b(?:in|lpa|\() ?\(?(?:lakhs?|lacs?|lpa)\b", re.I)
+_IN_THOUSANDS = re.compile(r"\b(?:in|\() ?\(?(?:thousands?|k)\b(?! ?(?:rupees )?per)", re.I)
 #: Keys whose answer is Yes or No.
 _YES_NO_KEYS = {"work_authorization", "sponsorship", "permit_needed", "jobs_country_fact", "employed_here", "employed_there", "adult", "relocate", "relocation", "willing_to_relocate"}
 
@@ -3660,6 +3665,10 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
     # A form with an experience box in years: its months box is the remainder, not the total.
     if any(k == "years_experience" and _experience_unit(question_text(f)) == "year" for f, k in matched):
         matched = [({**f, "_years_box": True} if k == "years_experience" else f, k) for f, k in matched]
+    # "Current CTC in lacs" and "Current CTC in thousands": the second holds what is left over (2027-01-01).
+    for pay in ("current_ctc", "expected_ctc"):
+        if any(k == pay and _IN_LAKHS.search(question_text(f)) for f, k in matched):
+            matched = [({**f, "_lakhs_box": True} if k == pay else f, k) for f, k in matched]
     # A country-code field, even one the page filled itself: the phone number goes without the code.
     form_has_code = any(k == "phone_country_code" for _, k in matched) or any(
         _key_for({"label": label}, extra) == "phone_country_code" for label in prefilled or [])

@@ -111,3 +111,30 @@ def test_the_town_of_a_job_done_from_home_is_no_list_of_wished_towns():
 def test_a_number_alone_is_no_answer_where_it_goes_on_to_ask_which(question, said, enough):
     from src.autofill.kinds import more_asked
     assert (more_asked(question, said) == "") is enough
+
+
+@pytest.mark.parametrize("label, value", [
+    ("Are you 18 years or above?", "Yes"), ("Are you 18 or over?", "Yes"),
+    ("Are you 18 Years or above (for India or Middle East), 16 Years (for Europe) or 13 Years (for USA)?", "Yes")])
+def test_of_age_however_it_is_put(label, value):
+    facts = Facts(values={**PROFILE, "date_of_birth": "2000-02-03"}, answers=[])
+    field = {"ref": "0", "label": label, "type": "combobox", "options": ["No Selection", "No", "Yes"], "required": True}
+    assert match_form([field], facts, job={}, today=date(2027, 1, 1), auto=True)[0]["value"] == value
+
+
+@pytest.mark.parametrize("labels, values", [
+    (["Current CTC in lacs", "Current CTC in thousands"], ["5", "0"]),
+    (["Current CTC in thousands"], ["500"]),
+    (["Current CTC in thousands", "Expected CTC in lacs", "Expected CTC in thousands"], ["500", "7.5", "50"])])
+def test_the_thousands_beside_the_lakhs_are_what_is_left_over(labels, values):
+    from src.autofill.facts import Salary
+    facts = Facts(values=dict(PROFILE), salary=Salary(current=5, expected_min=7.5), answers=[])
+    got = match_form([{"ref": str(i), "label": l, "type": "text", "options": []} for i, l in enumerate(labels)], facts, job={}, auto=True)
+    assert [str(d["value"]) for d in got] == values
+
+
+@pytest.mark.parametrize("group, value", [("Education 1", "Yes"), ("Education 2", "No")])
+def test_the_degree_given_first_is_the_highest(group, value):
+    two = {**PROFILE, "_education": PROFILE["_education"] + [{"degree_full": "Certificate", "institution": "Example Institute", "start": (2021, 1), "end": (2021, 4)}]}
+    field = {"ref": "0", "label": "Is it your highest level of completed education?", "type": "select", "options": ["No", "Yes"], "group": group}
+    assert match_form([field], Facts(values=two, answers=[]), job={}, auto=True)[0]["value"] == value
