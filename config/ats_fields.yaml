@@ -133,7 +133,8 @@ fields:
     asks: ["at least 18", "18 years of age", "over 18", "18 years or older", "above 18", "18 or older",
            "legal working age", "of legal age", "minimum age", "minimum legal age", "legal age requirement",
            # "Are you over the age of 18?" read as "age" (a number) and left empty: Supabase refused the form (2026-12-23)
-           "age of 18", "age of eighteen", "18 years old", "18+", "younger than 18", "under 18", "below 18"]
+           "age of 18", "age of eighteen", "18 years old", "18+", "18 years or above", "18 years and above", "18 years or over",
+           "18 years or more", "18 or above", "18 and above", "18 or over", "18 and over", "18 years and older", "younger than 18", "under 18", "below 18"]
 
   # --- links ----------------------------------------------------------------
   linkedin:
