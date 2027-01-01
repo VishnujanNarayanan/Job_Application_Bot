@@ -87,7 +87,10 @@ def standing(facts: Any) -> list[str]:
         out.append(f"Notice period: {int(v['notice_days'])} days, not being served yet. Able to join immediately or within a month: Yes.")
     home = str(v.get("citizenship") or v.get("country") or "").strip()
     if home:
-        out.append(f"Citizen of {home} and of no other country. Lives in and may work in {home}; needs no visa or sponsorship there, and needs one in any other country.")
+        out.append(f"Citizen of {home} and of no other country. Lives in {home}.")
+        # Each case with its own Yes or No: told in one sentence, the AI took the right "Yes" to a visa for the US for wrong (2027-01-01).
+        out.append(f"Visa or sponsorship needed, for a job in {home} or where no country is named: No. For a job in any other country, when the question names it: Yes.")
+        out.append(f"Allowed to work in {home}: Yes. Allowed to work in any other country without a visa: No.")
         out.append(f"Living in, based in, or able to come to or move to any place in {home}: Yes. Located in another country: No.")
     english = next((a.get("answer") for a in facts.answers if a.get("key") == "english" and a.get("answer")), None)
     if english:
