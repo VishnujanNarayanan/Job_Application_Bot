@@ -104,7 +104,8 @@ class Answers:
                 self.sheet[key] = (None, "not in the list")
                 self.left.append({"question": question, "type": kind, "options": options, "why": d["reason"]})
             else:
-                open_.append((key, {"question": question, "type": kind, "options": options, "all_options": options,
+                more = box.get("more") or ""  # the label was only a title: the AI is given the question under it
+                open_.append((key, {"question": f"{question} {more}" if more and more not in question else question, "type": kind, "options": options, "all_options": options,
                                     "section": box.get("section") or "", "why": d.get("reason") or ""}))
         self.by_ai([a for _, a in open_])
         wrong = self.seen_again([{"question": a["question"], "answer": a.get("ai_answer"), "options": a["options"], "type": a["type"], "heading": a["section"]} for _, a in open_])
