@@ -249,7 +249,7 @@ class Form:
                 if not now.get("value") and not now.get("invalid"):  # a page that takes a zero for nothing and wipes it
                     row["why"], row["left"] = "", "the page keeps no zero"
                     return row
-            if row["why"] in ("no-option", "unknown") and self.skills and b["must"] and b["kind"] in ("list", "many") and not row["options"] and re.search(r"\bskills?\b", b["question"], re.I):
+            if row["why"] in ("no-option", "unknown") and self.skills and b["kind"] in ("list", "many") and not row["options"] and re.search(r"\bskills?\b", b["question"], re.I):
                 row["answer"] = self.add_skills(b)
                 row["why"] = "" if row["answer"] else "no-option"
             if row["why"] == "no-option" and early:  # its list has changed since, with another answer

@@ -1083,9 +1083,11 @@ const list = names => { shut(); const u = document.createElement('div'); u.id = 
 q.onclick = () => list([]); q.onkeydown = e => { if (e.key === 'Escape') shut(); if (e.key === 'Enter') { const w = q.value.toLowerCase(); setTimeout(() => list(w ? K.filter(k => k.toLowerCase().includes(w)) : []), 300); } };</script>"""
 
 
-def test_a_needed_list_of_skills_gets_each_skill_it_knows(page):
+@pytest.mark.parametrize("needed", [True, False])
+def test_a_list_of_skills_gets_each_skill_it_knows(page, needed):
+    """Workday never marks it; its skills stayed empty on every form of 2027-01-01."""
     from src.atsapply.forms.fill import Form
-    page.set_content(SKILL_LIST)
+    page.set_content(SKILL_LIST if needed else SKILL_LIST.replace("Skills *", "Skills").replace(" required ", " "))
     f = Form(page, lambda q, *a: "Big Data" if "Skills" in q else None, skills=["Big Data", "Python", "Spark", "Script", "Java"])
     f.page()
     assert page.evaluate("mine") == ["Python (Programming Language)", "Apache Spark", "Java"] and f.rows[0]["filled"] and page.evaluate("q.value") == "", f.rows[0]
