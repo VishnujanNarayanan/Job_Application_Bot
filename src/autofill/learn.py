@@ -43,6 +43,7 @@ import yaml
 
 from src.autofill.facts import ANSWERS_PATH, LEARNED_PATH, LEAVE_EMPTY, load_answers_file, load_learned, same_question
 from src.autofill.matcher import (
+    NOT_CHOSEN,
     LIKELY,
     SAME,
     _content,
@@ -94,7 +95,7 @@ _TRUST_SOURCES = ("answers:", "unanswered:", "learned:")
 def _empty(value: Any) -> bool:
     if isinstance(value, list):
         return not any(str(v).strip() for v in value)
-    return value is None or not str(value).strip()
+    return value is None or not str(value).strip() or bool(NOT_CHOSEN.fullmatch(str(value)))
 
 
 def _same_value(a: Any, b: Any) -> bool:
