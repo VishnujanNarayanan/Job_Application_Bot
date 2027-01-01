@@ -314,7 +314,7 @@ class Hand:
             got = got if got["open"] else self.open(b)
             if way == "open" and got["open"] and got["kind"] == "calendar":
                 raise No("calendar")
-            hit = choose(got["items"], want, self.home) if got["open"] else None
+            hit = choose(got.get("items", []), want, self.home) if got["open"] else None
             typed = False
             if way == "open" and not hit:
                 continue
@@ -337,12 +337,12 @@ class Hand:
                     old = [x["text"] for x in got.get("items", [])] if text == want and got["open"] else []
                     got = self.wait(b, first=3000, need=note)
                     for _ in range(25):  # still what fewer letters found: a far-off list answers late
-                        if not old or [x["text"] for x in got.get("items", [])] != old or choose(got["items"], want, self.home):
+                        if not old or [x["text"] for x in got.get("items", [])] != old or choose(got.get("items", []), want, self.home):
                             break
                         self.p.nap(100)
                         got = self.wait(b, first=3000, need=note)
-                    hit = choose(got["items"], want, self.home) if got["open"] else None
-                    if not hit and got["open"] and addresses(got["items"]):
+                    hit = choose(got.get("items", []), want, self.home) if got["open"] else None
+                    if not hit and got["open"] and addresses(got.get("items", [])):
                         if not self.code:  # thousands hold the town's name, and which is theirs cannot be told
                             self.shut(self.again(b))
                             self.wipe(b, was)
@@ -357,7 +357,7 @@ class Hand:
                             self.shut(self.again(b))
                             return  # the only match is picked at once
                         got = self.wait(b, first=3000)
-                        hit = choose(got["items"], want, self.home) if got["open"] else None
+                        hit = choose(got.get("items", []), want, self.home) if got["open"] else None
                     if not hit and got["open"] and got.get("scroll"):
                         hit = self.all_options(b, got, want)[1]
                     if hit:
@@ -397,7 +397,7 @@ class Hand:
                     self.slow = True  # some lists let a press pass that comes right after they open
             # a list that listens to the keyboard only
             got = self.popup(b)
-            if got["open"] and got["kind"] == "options" and choose(got["items"], want, self.home):
+            if got["open"] and got["kind"] == "options" and choose(got.get("items", []), want, self.home):
                 i = self.p.js(f, "(S, i) => S.typeInto(i)", b["id"]) or b["id"]
                 if not self.p.js(f, "(S, i) => { const a = S.active(), e = S.el(i); return !!a && !!e && (a === e || a.contains(e)); }", i) and not got.get("search"):
                     self.p.focus(f, i)
@@ -616,7 +616,7 @@ class Hand:
         f, got = b["frame"], self.popup(self.again(b))
         if many:
             if got["open"]:
-                hit = choose(got["items"], want, self.home)
+                hit = choose(got.get("items", []), want, self.home)
                 if hit and hit["on"]:
                     return True
             now = self.facts(b)

@@ -46,6 +46,19 @@ def test_the_line_inside_the_list_says_what_was_picked(page):
     assert all(rows[q]["filled"] for q in ANSWERS) and page.evaluate("window.picks") == 1, rows
 
 
+def test_what_the_page_filled_itself_is_not_opened_again(page):
+    """After the town was picked the state and the code stood there; opened again, both were told of as not filled (2027-01-01)."""
+    from src.atsapply.forms.fill import Form
+
+    page.set_content(FORM + "<script>for(const k of ['state','zip'])document.getElementById(k).addEventListener('mousedown',()=>window.opened=(window.opened||0)+1)</script>")
+    f = Form(page, lambda q, *a: ANSWERS.get(q), home=("Ernakulam", "Kerala", "India", "682555"))
+    f.saved = lambda q, b: ANSWERS.get(q)
+    rows = {r["question"]: r for r in f.page()}
+    f.close()
+    assert all(rows[q]["filled"] for q in ANSWERS), rows
+    assert page.evaluate("window.opened || 0") == 0 and page.evaluate("window.picks") == 1
+
+
 def test_nothing_is_picked_where_the_own_code_is_not_among_them(page):
     from src.atsapply.forms.fill import Form
     page.set_content(FORM.replace("'682555'", "'682999'"))

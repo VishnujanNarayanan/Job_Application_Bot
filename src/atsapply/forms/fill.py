@@ -262,6 +262,11 @@ class Form:
                         if row["answer"] and self.hand.holds(b, row["answer"]):
                             row["filled"] = True
                             return row
+                    if b["kind"] == "list" and b["held"] and self.saved and b["question"] and not section and not about and not b["invalid"]:
+                        known = self.saved(b["question"], b)  # the page filled it from another box: opened again it may be lost
+                        if isinstance(known, str) and known and self.hand.holds(b, known):
+                            row["answer"], row["filled"] = known, True
+                            return row
                     early = self.lists.pop(b["key"], None)
                     row["options"] = early or self.options(b)
                     b = self.hand.again(b)
