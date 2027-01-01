@@ -78,6 +78,7 @@ class Hand:
         self.p, self.home, self.listed = page, home, set()  # listed: text boxes that turned out to be lists
         self.units: dict[tuple, set] = {}  # words the page writes behind a number, by box, once the answer was given for them
         self.extra = ""  # what stood there when it did
+        self.told = ""  # what the page said was wrong with the box at hand
         self.code = next((h for h in home if re.fullmatch(r"\d{4,7}", h)), "")  # the applicant's own postal code
         self.took = ""  # what the box shows after an address was picked by that code: "Ernakulam", where "Kochi" was wanted
 
@@ -774,6 +775,7 @@ class Hand:
         f = b["frame"]
         if b.get("max") and len(want) > b["max"]:
             raise No("no-option")  # it would be cut
+        self.told = ""
         first, said, day, shape = self.facts(self.again(b)) or {}, want, as_date(want), ""
         for go in range(3):
             b = self.again(b)
@@ -812,6 +814,8 @@ class Hand:
             if now and self.unit_added(now["value"], want) and not self.same_text(b, now["value"], want):
                 self.extra = now["value"]
                 raise No("added")
+            if now and now["invalid"] and now["said"]:
+                self.told = now["said"]  # some take it back as soon as the box is empty again
             if now and day and now["invalid"] and not shape and (o := self.order(now["said"])) and "y" in o and (o == "my" or o == "ym" or day[2]):
                 shape = o  # only now it says how: "Please enter a valid date in the format of mm/yyyy" (2027-01-01)
                 said = self.written(now["said"], *day[:2], day[2] if "d" in o else None)

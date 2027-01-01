@@ -49,9 +49,10 @@ def test_written_as_the_box_says_once_it_was_wrong(page):
     assert page.input_value("#g") == "06/2025" and rows[0]["filled"], rows
 
 
-def test_a_year_alone_is_asked_again_with_the_month_the_page_wants(page):
+@pytest.mark.parametrize("more", ["", "<script>g.addEventListener('input',()=>{if(!g.value){e.textContent='';g.removeAttribute('aria-invalid')}})</script>"])
+def test_a_year_alone_is_asked_again_with_the_month_the_page_wants(page, more):
     from src.atsapply.forms.fill import Form
-    page.set_content(MONTH)
+    page.set_content(MONTH + more)  # the second takes its words back once the box is empty
     asked = []
     f = Form(page, lambda q, *a: asked.append(q) or ("04/2025" if "mm/yyyy" in q else "2025"))
     rows = f.page()
