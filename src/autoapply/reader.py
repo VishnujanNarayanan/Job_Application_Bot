@@ -200,6 +200,7 @@ def solve(q: dict[str, Any], job: dict[str, Any]) -> dict[str, Any] | None:
     from src.autoapply.known_facts import _place
     from src.autofill import answering, reading
     from src.autofill.facts import load_facts
+    from src.autofill.kinds import too_short
     from src.autofill.who_applies import asks_who_applies
 
     question, kind = (q.get("question") or "").strip(), q.get("type") or ""
@@ -220,6 +221,8 @@ def solve(q: dict[str, Any], job: dict[str, Any]) -> dict[str, Any] | None:
     log.info("question_read", question=question[:120], fact=got.fact, status=got.status)
     if got.status != "answer" and drafts.kind(q) == "essay":
         return None  # a long one, or a box for several lines: a plain fact is given, anything else is an essay as before
+    if got.status == "answer" and too_short(q, got.value):
+        return None  # a fact is part of it at most: the AI writes the whole answer
     if got.status == "answer":
         return {"answer": got.value, "source": f"your saved fact: {got.fact}", "by": "fact", "fact": got.fact}
     fact = None

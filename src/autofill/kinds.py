@@ -218,6 +218,17 @@ ASKS_LEAVE = "asks for leave, not for what was"
 YEARS_ENOUGH = "asks whether the years are enough"
 
 
+def too_short(q: dict[str, Any], answer: Any) -> str:
+    """Why a written answer, whoever gave it, says less than its question asks; "" when it is enough or was picked from a list.
+
+    One question for every way to an answer: the reader of questions gave "Yes" to "Have you used any AI tools? How do you
+    ensure the code quality?" past the check on the rules' answers (read on a live form, 2027-01-01)."""
+    if q.get("options") or not isinstance(answer, str) or (q.get("type") or "") not in ("", "text", "textarea", "short", "essay"):
+        return ""
+    question = q.get("question") or ""
+    return more_asked(question, answer) or wrong_form(question, "", "", answer)
+
+
 def misfit(question: str, key: str | None, source: str | None, value: Any, options: list[Any] | None, section: str = "", kind: str = "text") -> str:
     """Why this answer is no answer to this question; "" when it can be."""
     if value in (None, "", []) or isinstance(value, bool):
