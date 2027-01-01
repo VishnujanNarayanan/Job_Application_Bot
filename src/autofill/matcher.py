@@ -29,6 +29,7 @@ from urllib.parse import urlparse
 import yaml
 
 from src.autofill.facts import LEAVE_EMPTY, Facts, confirmed_rules
+from src.autofill.settle import SAVED_ONLY
 
 _FIELDS_PATH = Path(__file__).resolve().parents[2] / "config" / "ats_fields.yaml"
 
@@ -1083,7 +1084,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     # A texting / marketing opt-in offered as a choice ("Yes - I consent to receiving text messages" /
     # "No - I do not consent"): always the refusal. Rippling greys "Apply" until it has an answer,
     # though it is not marked required: every Rippling job stopped at "no Submit button" (#328).
-    if (f.get("type") or "") in ("select", "combobox", "radio") and _MARKETING.search(consent_text) and _opt_out(f):
+    if (f.get("type") or "") in ("select", "combobox", "radio") and _MARKETING.search(consent_text) and _opt_out(f) \
+            and not _ABOUT_THIS_APPLICATION.search(consent_text):
         return "marketing_opt_out"
     # "ECTC upto 32LPA" / "Budget is 12 LPA, is that OK?" (Yes / No): within the operator's expectation?
     opts_n = {norm(str(o)) for o in f.get("options") or []}
@@ -1987,6 +1989,11 @@ _MARKETING = re.compile(r"\b(sms|text messages?|whatsapp updates|newsletters?|ma
                         r"talent (community|network)|future (job )?(opportunities|openings) (emails?|updates)|"
                         r"subscribe)\b", re.I)
 _PLACEHOLDER_OPTION = re.compile(r"^\s*(-+\s*)?(select|choose|please (select|choose))\b.*$|^\s*-+\s*$|^\s*$", re.I)
+
+
+#: Texts from the recruiter about this very application are agreed to (operator, 2026-12-28): a saved answer's or the AI's Yes.
+_ABOUT_THIS_APPLICATION = re.compile(r"\b(?:regarding|about|related to|concerning|on|with) (?:the status of )?(?:your|my|this) (?:job |employment )?application\b"
+                                     r"|\brecruit(?:ing|er|ment) (?:sms|text)", re.I)
 
 
 def _opt_out(f: dict[str, Any]) -> str | None:
@@ -3297,10 +3304,15 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
         d = of_its_kind(nothing(f, d), f, facts, job, today)
         return as_digits(d, number, f, facts, site) if digits_only_box(f, site) else years_too(d, f, facts, site)
 
-    return [{"ref": d.get("ref"), "action": "unknown", "key": None, "question": question_text(f), "required": bool(f.get("required")),
+    out = [{"ref": d.get("ref"), "action": "unknown", "key": None, "question": question_text(f), "required": bool(f.get("required")),
              "reason": "asks who is applying: only the operator answers"}
             if d.get("action") == "fill" and asks_who_applies(question_text(f), ask_ai=auto) else fitting(f, d, n)
             for f, d, n in zip(fields, _match_form(fields, facts, job, site, today, prefilled, auto), numbers)]
+    if not auto:
+        return out
+    from src.autofill.settle import settled
+
+    return settled(fields, out, facts, job, site, today, prefilled)
 
 
 def of_its_kind(decision: dict[str, Any], f: dict[str, Any], facts: Facts, job: dict[str, Any] | None = None,
@@ -3448,6 +3460,8 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
               for i, f in enumerate(fields)]
     def asked_key(f: dict[str, Any]) -> str | None:
         """By the question itself first; what it only adds for some ("If you are serving notice, your last day?") comes after."""
+        if SAVED_ONLY.get():
+            return None
         label = str(f.get("label") or "")
         first = _without_asides(label)
         return first != label and _key_for({**f, "label": first}, extra) or _key_for(f, extra)

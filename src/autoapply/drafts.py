@@ -35,6 +35,7 @@ import structlog
 import yaml
 from pydantic import BaseModel, Field
 
+from src.autofill.settle import standing
 from src.autofill.who_applies import FOR_THE_AI, asks_who_applies
 
 log = structlog.get_logger()
@@ -335,6 +336,7 @@ def advert(job_ids: list[str]) -> str:
 SYSTEM = """You draft answers to job application form questions for one candidate. The candidate reviews every draft before it is used.
 Rules:
 - Use ONLY the context given. Never invent employers, projects, numbers, years, certifications, tools or opinions the context does not show.
+- The CANDIDATE'S STANDING RULES are their own decisions for every form: when one covers the question, answer by it, however the question is worded.
 - If the context does not support an answer, set can_answer to false.
 - If OPTIONS are given, "answer" must be copied exactly from one option (for a tick-all question, put every option that applies in "picks"). When no option says exactly what the context gives, pick the closest one.
 - Consent, acknowledgement, agreement or permission (to a policy, terms, the use of AI or data in hiring, being contacted about jobs, a background check, a drug test, relocation within the posting's own country, working shifts the role names): the candidate is a willing applicant, so answer with the option that consents, agrees or says yes. These need no context; can_answer is true.
@@ -418,6 +420,7 @@ def _prompt(q: dict[str, Any], job: dict[str, Any], facts: Any, ad: str, k: str)
     saved = _saved_lines(q, facts)
     if saved:
         parts.append("THE CANDIDATE'S SAVED ANSWERS TO SIMILAR QUESTIONS:\n" + "\n".join(saved))
+    parts.append("THE CANDIDATE'S STANDING RULES (they come before everything else here):\n" + "\n".join(f"- {x}" for x in standing(facts)))
     parts.append("PROFILE FACTS:\n" + "\n".join(_facts_lines(facts)))
     near = _near_bullets(q, ad)
     if near:

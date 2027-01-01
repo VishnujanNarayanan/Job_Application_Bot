@@ -438,8 +438,7 @@ def test_a_texting_opt_in_choice_is_declined(facts) -> None:
     """#328: Rippling greys "Apply" until its SMS opt-in has an answer, though it is not marked
     required; every Rippling job stopped there. The refusal is picked, never the consent."""
     opts = ["Yes - I consent to receiving text messages", "No - I do not consent to receiving text messages"]
-    ctx = ("Check Yes or No to indicate your agreement to receive text message updates from Forbes Advisor "
-           "regarding your job application. Frequency may vary.")
+    ctx = "Check Yes or No to indicate your agreement to receive marketing text messages from Acme Corp. Frequency may vary."
     f = {"ref": "s", "label": ctx, "context": ctx, "type": "radio", "options": opts, "required": False}
     d = match_form([f], facts, {}, auto=True)[0]
     assert (d["key"], d["action"], d["value"]) == ("marketing_opt_out", "fill", opts[1])

@@ -163,6 +163,17 @@ def _who_applies_offline(monkeypatch, tmp_path):
     monkeypatch.setattr(who_applies, "KEPT", tmp_path / "who_applies.json")
 
 
+@pytest.fixture(autouse=True)
+def _settle_offline(monkeypatch, tmp_path):
+    """No test asks an AI which of two answers fits, or keeps its choice among the live ones."""
+    from src.autofill import settle
+
+    def offline(text):
+        raise RuntimeError("no AI in tests")
+    monkeypatch.setattr(settle, "_ask", offline)
+    monkeypatch.setattr(settle, "KEPT", tmp_path / "settled.json")
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _question_log_elsewhere(tmp_path_factory):
     """The operator's record of every question asked never gets a test's made-up one."""
