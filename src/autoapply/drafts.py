@@ -35,6 +35,7 @@ import structlog
 import yaml
 from pydantic import BaseModel, Field
 
+from src.autofill.kinds import too_short
 from src.autofill.settle import standing
 from src.autofill.who_applies import FOR_THE_AI, asks_who_applies
 
@@ -537,6 +538,17 @@ def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | Non
     if not text:
         return None
     text = typed(text)
+    if why := too_short(q, text):
+        try:
+            with only_providers(FREE):
+                again = complete(Draft, f"{prompt}\n\nYour last answer, {text!r}, is not enough: the question {why}. Answer every part of it "
+                                 "in one or two sentences, from the facts only.", system=SYSTEM)
+        except LLMError as exc:
+            log.warning("drafts_llm_failed", id=q.get("id"), error=str(exc)[:200])
+            return None
+        text = typed((again.answer or "").strip()) if again.can_answer else ""
+        if not text or too_short(q, text):
+            return None
     found = ai_words(text, q["question"])
     if found:   # #397: said again once in plain words; what is left is put plainly by rule
         try:
@@ -621,7 +633,7 @@ def _draft(q: dict[str, Any], job: dict[str, Any]) -> dict[str, Any] | None:
             log.warning("known_facts_failed", id=q.get("id"), error=str(exc)[:200])
             got = None
         k = _with_the_rules(q)
-        if got or k is None:
+        if k is None or got and not too_short(q, got.get("answer")):
             return got
     if k == "essay":
         got = bullet_answer(q["question"], str(job.get("company") or q.get("company") or ""))

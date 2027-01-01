@@ -63,6 +63,8 @@ def norm(text: str | None) -> str:
     t = re.sub(r"[^a-z0-9+]+", " ", t)
     t = re.sub(r"\b(required|optional)\b", " ", t)
     t = re.sub(r"\s+", " ", t).strip()
+    # To state something is to tell it, and no state: "State reason for gaps in your employment" got the home state (2027-01-01).
+    t = re.sub(r"(^|\b(?:please|kindly|briefly) )state (?=(?:the|your|any|an?|all|if|whether|how|why|what|when|which|reasons?|briefly)\b)", r"\1mention ", t)
     # CTC written out is CTC: "expected Cost to Company" got the employer's name, for its last word (2027-01-01).
     return re.sub(r"\b(ctc )?cost to (the )?company\b( ctc\b)?", "ctc", t)
 
