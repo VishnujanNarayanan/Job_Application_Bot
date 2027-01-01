@@ -1005,7 +1005,7 @@ class Hand:
         now = self.facts(self.again(b))
         text = " ".join([now["value"], *now["shown"]]) if now else ""
         # the day itself was pressed under its own month: the text only has to fit it, in either order
-        month = re.findall(r"\d+", text) == [str(y)] and self.is_day(text, y, m, None)  # a box that keeps the month only
+        month = re.findall(r"\d+", text) == [str(y)] and self.is_day(text, y, m, None) or [int(x) for x in re.findall(r"\d+", text)] in ([m, y], [y, m])  # a box that keeps the month only
         if not now or now["invalid"] or not month and not any(self.is_day(text, y, m, d, o) for o in ([order] if order else ["dm", "md"])):
             raise No("unknown")
 
@@ -1073,6 +1073,8 @@ class Hand:
         f = b["frame"]
         if self.months_stand(f):
             self.leap(b, y, m)
+            if not self.popup(b)["open"]:
+                return  # the month was the whole answer: it stands in the box and the calendar went away; date() reads it
             if (now := self.months_stand(f)) and now["of"] == y:
                 return self.press_day(b, self.p.js(f, "S => S.calendar()"), d)
         c = self.p.js(f, "S => S.calendar()")

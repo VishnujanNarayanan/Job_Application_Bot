@@ -187,6 +187,9 @@ def profile_facts(profile: dict[str, Any]) -> dict[str, Any]:
         out["university"] = top.get("institution")
         if _year(top.get("dates", "")):
             out["graduation_year"] = _year(top.get("dates", ""))
+            end = _ym(re.split(r"\s+[-–]\s+", str(top["dates"]).strip())[-1])
+            if end and end[1]:
+                out["graduation_month"] = f"{end[1]:02d}/{end[0]}"
 
     if settings.get("relocation", {}).get("enabled"):
         out["willing_to_relocate"] = "Yes"

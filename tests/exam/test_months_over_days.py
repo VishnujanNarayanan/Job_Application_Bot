@@ -30,6 +30,16 @@ def test_the_day_under_its_own_month_and_year(page, want, holds):
     assert time.time() - t < 20
 
 
+@pytest.mark.parametrize("want, holds", [("2025-02-01", "02/2025"), ("2024-05-01", "05/2024"), ("2027-01-01", "01/2027")])
+def test_a_box_that_keeps_the_month_alone_is_full_once_the_month_is_pressed(page, want, holds):
+    from src.atsapply.forms.fill import Form
+    page.set_content(CAL.replace("m=+e.dataset.m;draw()", "m=+e.dataset.m;c.value=`${String(m+1).padStart(2,'0')}/${y}`;p.style.display='none'"))
+    f = Form(page, lambda *a: want)
+    rows = f.page()
+    f.close()
+    assert page.input_value("#c") == holds and rows[0]["filled"], rows
+
+
 def test_written_as_the_box_says_once_it_was_wrong(page):
     from src.atsapply.forms.fill import Form
     page.set_content(MONTH)
@@ -37,3 +47,13 @@ def test_written_as_the_box_says_once_it_was_wrong(page):
     rows = f.page()
     f.close()
     assert page.input_value("#g") == "06/2025" and rows[0]["filled"], rows
+
+
+def test_a_year_alone_is_asked_again_with_the_month_the_page_wants(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content(MONTH)
+    asked = []
+    f = Form(page, lambda q, *a: asked.append(q) or ("04/2025" if "mm/yyyy" in q else "2025"))
+    rows = f.page()
+    f.close()
+    assert page.input_value("#g") == "04/2025" and rows[0]["filled"] and rows[0]["answer"] == "04/2025", (rows, asked)

@@ -2732,6 +2732,12 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
     v = facts.values
     label = question_text(f)
     ftype = f.get("type") or ""
+    if key == "graduation_year" and ftype in ("", "text", "date") and v.get("graduation_month"):
+        # "Graduation Date (mm/yyyy)": the year alone is turned down there (Cornerstone, 2027-01-01).
+        shape = re.search(r"\b(mm\s*[/.-]\s*yyyy|yyyy\s*[/.-]\s*mm)\b(?!\s*[/.-]\s*d)", f"{f.get('label') or ''} {f.get('placeholder') or ''}", re.I)
+        if shape and not re.search(r"\bdd?\s*[/.-]\s*$", f"{f.get('label') or ''} {f.get('placeholder') or ''}"[:shape.start()], re.I):
+            month, year = v["graduation_month"].split("/")
+            return re.sub("yyyy", year, re.sub("mm", month, shape[1].lower())), "fill"
     if key == "education_type_fact":
         # A degree from a university: "University" if offered, else "College" (Wipro: College, ITI,
         # Institute, Polytechnic, ...); never a diploma school.

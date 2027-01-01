@@ -150,6 +150,13 @@ def ways(buttons: list[dict], at: str = "") -> list[dict]:
     return []
 
 
+def ahead_of_door(p, b: dict) -> bool:
+    """The button stands before the first box that an account asks for. One after it ends that very form: on a page that is sign-up
+    and application in one, "Apply" sends the application."""
+    return bool(p.js(b["frame"], """(S, i) => { const e = S.el(i), w = [...document.querySelectorAll('input[type=password],input[type=email],input[type=text],input:not([type])')].find(x => x.getClientRects().length);
+        return !!e && !!w && !!(e.compareDocumentPosition(w) & 4); }""", b["id"]))
+
+
 def reach(page, turns: int = 7, enter=None, link: str = "", title: str = ""):
     """(page, state): "form", "sign-in", "captcha", "closed", "applied", "blocked", "no-apply" or "lost". The page can be another tab.
     ``title``: what the job is called, to find its own Apply in a list of jobs.
@@ -210,7 +217,7 @@ def reach(page, turns: int = 7, enter=None, link: str = "", title: str = ""):
             if CLOSED.search(text) and not ways(p.gather("buttons"), page.url) and not (signed and link and not back):  # not of a page of the account
                 return page, "closed"
             # a box to sign in at the foot of the job's page, for its staff, is no door while its own Apply was not pressed yet (2027-01-01)
-            if f.is_door() and (tried or signed or not [b for b in fresh(ways(p.gather("buttons"), page.url)) if leads(b)]):
+            if f.is_door() and (tried or signed or not [b for b in fresh(ways(p.gather("buttons"), page.url)) if leads(b) and ahead_of_door(p, b)]):
                 by_hand = [b for b in p.gather("buttons") if LEAD[0].match(b["text"])]
                 if not by_hand:
                     if not enter or signed and (again or not back):

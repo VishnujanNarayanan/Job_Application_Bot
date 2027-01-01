@@ -409,6 +409,12 @@ class Form:
             day = (date.today() + timedelta(days=int(m[1]))).isoformat()  # it takes a day, and how long it is until then is none
             if not (why := self.hand.put(self.hand.again(b), day)):
                 row["answer"] = day
+        if why and why != "added" and b["kind"] in ("text", "date") and re.fullmatch(r"(19|20)\d\d", meant.strip()):
+            said = (self.hand.facts(self.hand.again(b)) or {}).get("said") or ""
+            if (shape := re.search(r"\b(mm?\s*[/.-]\s*yyyy|yyyy\s*[/.-]\s*mm?)\b", said, re.I)) and self.hand.order(said) in ("my", "ym"):
+                more = self.answer(f"{b['question']} ({shape[0]})", row["type"], row["options"], b)  # the year was too little: asked again with what the page wants
+                if re.fullmatch(r"\W*(\d{1,2}\W+(19|20)\d\d|(19|20)\d\d\W+\d{1,2})\W*", str(more or "")) and not (why := self.hand.put(self.hand.again(b), str(more))):
+                    row["answer"] = str(more)
         if why != "added":
             return why
         b, held = self.hand.again(b), self.hand.extra
