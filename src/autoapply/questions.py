@@ -343,6 +343,8 @@ def ask(asks: list[dict[str, Any]], job: dict[str, Any]) -> list[str]:
                      "options": [str(o) for o in a.get("options") or []], "type": a.get("type") or "",
                      "guess": a.get("answer"), "note": a.get("note"), "jobs": [], "asked_at": datetime.now().isoformat(timespec="seconds"),
                      "answer": None, "message_id": None}
+                if a.get("tried"):  # a refused answer: what resolve_known may not give again
+                    q.update(tried=a["tried"], max_chars=a.get("max_chars") or 0)
                 if a.get("doubt"):
                     q.update(doubt=True, rule=rule)
                 if is_multi(q) and q.get("guess"):  # the bot's own picks come ticked, to change or keep
@@ -697,6 +699,17 @@ def keep_doubt(q: dict[str, Any]) -> None:
         _keep(q, str(q.get("guess") or ""))
 
 
+def _refused(q: dict[str, Any]) -> dict[str, Any] | None:
+    """What a LinkedIn box refused, as :mod:`src.autoapply.refused` takes it; None for any other question with a note."""
+    m = re.match(r"LinkedIn said “(.*?)” to: ?(.*)$", q.get("note") or "", re.S)
+    if not m:
+        return None
+    limit = q.get("max_chars")
+    # Asked before the counter was read: LinkedIn refuses words with "Invalid input" in its number boxes alone.
+    limit = (20 if "invalid input" in m.group(1).lower() else 0) if limit is None else limit
+    return {"question": q["question"], "said": m.group(1), "tried": q.get("tried") or [t for t in m.group(2).split(", ") if t], "max_chars": limit}
+
+
 def resolve_known() -> int:
     """Open questions the answers can settle now (a rule added since they were asked, an
     answer saved elsewhere): marked answered, and their message says so. Returns how many."""
@@ -708,7 +721,18 @@ def resolve_known() -> int:
     # that long, in every bot's pass, kept the operator's taps waiting for their tick (2026-12-23).
     found: dict[str, dict[str, Any]] = {}
     for q in load()["questions"]:
-        if q.get("answer") is not None or q.get("note") or q.get("changing"):  # rejected / being changed: ask
+        if q.get("answer") is not None or q.get("changing"):  # being changed: ask
+            continue
+        if q.get("note"):
+            # A refused answer: settled by the rules when they have another that its box takes (#472). A part of a
+            # copied entry ("From", "Degree") is no question: the entry is removed or filled on the next try.
+            from src.autoapply import refused
+
+            box = _refused(q)
+            if box and refused.no_question(q["question"]):
+                found[q["id"]] = {"value": "(no question: the job is tried again)", "source": "rule:no_question"}
+            elif box and box["tried"] and (new := next((v for v in refused.by_rules(box, {"company": q.get("company")}) if refused.fits(v, box)), None)):
+                found[q["id"]] = {"value": new, "source": "rule:refused"}
             continue
         ftype = q.get("type") or ("radio" if q.get("options") else "text")
         d = match_form([{"ref": "q", "label": q["question"], "type": ftype, "options": q.get("options") or [],
@@ -723,7 +747,7 @@ def resolve_known() -> int:
         state = load()
         for q in state["questions"]:
             d = found.get(q["id"])
-            if d is None or q.get("answer") is not None or q.get("note") or q.get("changing"):
+            if d is None or q.get("answer") is not None or q.get("changing"):
                 continue  # answered (or reopened) while the matching ran
             q["answer"], q["answered_at"], q["by"] = str(d["value"]), datetime.now().isoformat(timespec="seconds"), d.get("source")
             done += 1

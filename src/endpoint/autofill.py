@@ -72,6 +72,8 @@ class FormField(BaseModel):
     #: Kotak lists over 400 languages and 500 schools (2026-12-26): refused whole at 400.
     options: list[str] = Field(default_factory=list, max_length=2000)
     required: bool = False
+    #: What its character counter allows ("0/20"); 0: it shows none.
+    max_chars: int = 0
     #: The questions just above it on the page.
     before: list[str] = Field(default_factory=list, max_length=5)
     #: The job block a box sits in (its Company / Title boxes' values): its dates are that job's.

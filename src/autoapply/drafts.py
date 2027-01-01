@@ -422,6 +422,12 @@ def _prompt(q: dict[str, Any], job: dict[str, Any], facts: Any, ad: str, k: str)
     near = _near_bullets(q, ad)
     if near:
         parts.append("RESUME BULLETS (most relevant first):\n" + "\n".join(near))
+    if q.get("refused"):
+        r = q["refused"]
+        parts.append(f"THE FORM REFUSED THESE ANSWERS: {', '.join(repr(t) for t in r['tried'])}. It said: {r['said']!r}. Give the same fact in a form "
+                     "the box takes. Never change the fact to get past the form; when it can't be said that way, can_answer is false."
+                     + (" The box takes only a whole number, as digits." if r.get("digits") else "")
+                     + (f" At most {r['max_chars']} characters." if r.get("max_chars") else ""))
     if ad and (k == "essay" and _WHY_US.search(q["question"])):
         parts.append("THE ADVERT (start):\n" + ad[:2500])
     return "\n\n".join(parts)
