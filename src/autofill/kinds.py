@@ -141,6 +141,29 @@ _TELL = re.compile(r"\b(?:describe|explain|elaborate|(?:share|give|provide|list)
 _STAFF_NAME = re.compile(r"\b(?:employee|colleague|associate|referrer|recruiter)(?:'s|\u2019s|s)? names?\b|\bnames? of (?:the |your |any )?(?:employee|colleague|software|tool|relative|referrer)", re.I)
 
 
+#: A box to write in that asks for more than its Yes, or than its number (read in a sample of 300 answers, 2027-01-01).
+_ALSO_YES = re.compile(r"\bif (?:not|no)\b,? ?(?:then )?(?:where|what|which|when|why|please)\b|\b(?:please|kindly) (?:specify|list|describe|name|mention|explain|elaborate)\b(?! (?:yes|y\b))|"
+                       r"[?.]\s*(?:specify|list|describe|explain)\b", re.I)
+_ALSO_NUMBER = re.compile(r"(?:[?.,;]|\band)\s*(?:please )?(?:describe|explain|elaborate)\b|\b(?:for|of|with) each\b", re.I)
+#: "Do you have at least 3+ years of ...?": a Yes or a No, never the years.
+_ENOUGH_YEARS = re.compile(r"\b\d+\s*(?:\+|-\s*\d+|or more)?\s*(?:years?|yrs?)\b", re.I)
+#: "Which email platforms have you worked with?": what was used, never the applicant's own email.
+_USED = re.compile(r"\b(?:which|what)\b[^?]{3,90}\b(?:have|did|do) you (?:\w+ )?(?:work(?:ed)?|used?|built|build|managed?|handled?|supported?|integrated?)\b", re.I)
+
+
+def more_asked(question: str, said: str) -> str:
+    """For a box to write in: a bare Yes or number where the question goes on to ask for details."""
+    plain = re.sub(r"\([^)]*\)", " ", question)
+    if re.fullmatch(r"\W*(?:yes|true)\W*", said, re.I) and _ALSO_YES.search(plain) and not re.search(r"\byes ?(?:or|/) ?no\b", question, re.I):
+        return "asks for more than a yes"
+    if re.fullmatch(r"\W*[\d.]+\W*", said) and _ALSO_NUMBER.search(plain):
+        return "asks for more than a number"
+    return ""
+
+#: "Name of the Other Job Board" got the applicant's own name (read on a real form, 2027-01-01): the name of some thing.
+_NAME_OF_A_THING = re.compile(r"\bnames? of (?:the |your |any |an? |our )?(?!(?:the )?(?:applicant|candidate|person applying|signatory|signer|undersigned|individual applying)\b)\w+", re.I)
+
+
 def wrong_form(question: str, fact: str, source: str, said: str) -> str:
     """For a box without choices: the answer has not the form that is asked for (one part of a date, several things, more than a Yes),
     or the fact is only a word in a question about something else (all found by reading sent answers, 2026-12-31)."""
@@ -171,6 +194,8 @@ def wrong_form(question: str, fact: str, source: str, said: str) -> str:
         return "a yes or no question"
     if fact == "currently_employed" and re.search(r"\b(?:part[- ]time|after[- ]hours?|second job|outside)\b", question, re.I):
         return "asks about other work"
+    if fact in _NAMES and _NAME_OF_A_THING.search(question) and not _OWN_NAME.search(question):
+        return "asks for the name of something else"
     if ruled and fact in _NAMES and _STAFF_NAME.search(question):
         return "asks about someone else"
     if ruled and fact in ("degree", "university") and re.search(r"\b(?:roll|seat|registration|enrol\w*) (?:number|no)\b|\bcgpa\b|\bgpa\b|\bpercentage\b", question, re.I):
@@ -185,7 +210,10 @@ def wrong_form(question: str, fact: str, source: str, said: str) -> str:
     return ""
 
 
-def misfit(question: str, key: str | None, source: str | None, value: Any, options: list[Any] | None, section: str = "") -> str:
+YEARS_ENOUGH = "asks whether the years are enough"
+
+
+def misfit(question: str, key: str | None, source: str | None, value: Any, options: list[Any] | None, section: str = "", kind: str = "text") -> str:
     """Why this answer is no answer to this question; "" when it can be."""
     if value in (None, "", []) or isinstance(value, bool):
         return ""
@@ -211,6 +239,13 @@ def misfit(question: str, key: str | None, source: str | None, value: Any, optio
     if fact in ("jobs_country_fact", "nationality_fact") and matter and matter[0] == "overseas_citizen":
         return "asks about overseas citizenship"
     said = str(value)
+    if not options and kind in ("text", "textarea", "") and (why := more_asked(question, said)):
+        return why
+    if not options and ruled and fact == "years_experience" and kind != "number" and wants_yes_or_no(question) and _ENOUGH_YEARS.search(question) \
+            and re.fullmatch(r"\W*[\d.]+\W*", said) and not re.search(r"\bhow (?:many|much|long)\b", question, re.I):
+        return YEARS_ENOUGH
+    if not options and ruled and fact in _REACH | _NAMES | _PLACES and _USED.search(question):
+        return "asks what was used"
     if not options and (why := wrong_form(question, fact, source or "", said)):
         return why
     if not options and wants_yes_or_no(question) and not _adds(question).strip() and (source or "").startswith("learned:") \

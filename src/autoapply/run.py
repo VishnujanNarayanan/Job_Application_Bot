@@ -94,6 +94,20 @@ def notify(text: str) -> None:
         log.warning("autoapply_notify_failed", error=_redact(str(exc))[:200])
 
 
+def notify_plain(text: str) -> None:
+    """A Telegram message as it stands: role and company names may hold "_" or "*". Never raises."""
+    import os
+
+    from src.autoapply.questions import _redact
+
+    try:
+        body = _main_bot("sendMessage", json_body={"chat_id": os.environ.get("TELEGRAM_CHAT_ID"), "text": text[:4000]})
+        if not body.get("ok"):
+            log.warning("autoapply_notify_failed", error=str(body.get("description"))[:200])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("autoapply_notify_failed", error=_redact(str(exc))[:200])
+
+
 def pause(state: dict, why: str, until: datetime) -> None:
     """Stop all runs until ``until``: LinkedIn is limiting us. Saved, and the operator told."""
     state["paused_until"] = until.isoformat(timespec="minutes")
