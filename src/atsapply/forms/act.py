@@ -265,7 +265,8 @@ class Hand:
                 break
         items = [x["text"] for x in now.get("items", [])]
         plain = lambda x: norm(LEAD.split(x)[0])
-        named = [x for x in items if plain(x) == plain(want)]  # several of that name: which one is for the answer to say
+        full = norm(want) if len(want.split()) > 2 else None  # "University of ... Studies", and the list adds its town; never "Kochi" for "Kochi Palace"
+        named = [x for x in items if plain(x) == plain(want) or full and norm(x).startswith(full + " ")]  # several of that name: which one is for the answer to say
         if items == old or not (named or items and choose(now["items"], want, self.home)):
             items = []
         elif len(items) >= 60 and named:  # what fits stands first, everything else after it
