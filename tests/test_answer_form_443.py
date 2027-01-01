@@ -5,7 +5,7 @@ import pytest
 from src.autofill.facts import Facts, Salary
 from src.autofill.matcher import match_form
 
-VALUES = {"city": "Pune", "state": "Maharashtra", "country": "India", "email": "asha.rao@example.com", "years_experience": 2, "notice_days": 15, "willing_to_relocate": "Yes"}
+VALUES = {"city": "Pune", "state": "Maharashtra", "country": "India", "email": "asha.rao@example.com", "years_experience": 2, "notice_days": 15, "willing_to_relocate": "Yes", "citizenship": "India"}
 
 
 def said(label, kind="text", options=(), site="greenhouse/acme", **more):
@@ -51,3 +51,35 @@ def test_a_bare_confirm_is_ticked_but_no_marketing():
 def test_a_list_keeps_its_yes():
     label = "Do you have experience with Python? Please describe it below."
     assert said(label, "radio", ["Yes", "No"])["value"] == "Yes"
+
+
+@pytest.mark.parametrize("label, kind, options, want", [
+    ("Are you a U.S. Citizen?", "radio", ["Yes", "No"], "No"),
+    ("Are you a U.S. Citizen currently residing in the U.S.?", "combobox", ["Yes", "No"], "No"),
+    ("Are you an Indian citizen?", "radio", ["Yes", "No"], "Yes"),
+    ("Could you please confirm whether your notice period is within 0-30 days?", "radio", ["Yes", "No"], "Yes"),
+    ("Is your notice period less than 10 days?", "radio", ["Yes", "No"], "No"),
+    ("What's your notice period, or earliest start date if you're not currently employed?", "radio", ["Available now", "1 month", "1–2 months", "More than 3 months"], "1 month"),
+    ("Will you now or in the future require sponsorship for employment?", "combobox",
+     ["I will not need sponsorship for employment now or in the future", "Yes, J1", "Yes, H1-B"], "I will not need sponsorship for employment now or in the future"),
+    ("How many years have you worked on Power BI", "text", [], "2"),
+])
+def test_a_known_fact_asked_in_other_words(label, kind, options, want):
+    assert said(label, kind, options)["value"] == want
+
+
+@pytest.mark.parametrize("label, key", [
+    ("What is your CCTC in LPA ?", "current_ctc"), ("Tentative Salary", "expected_ctc"), ("Please Enter Salary amount", "expected_ctc"),
+    ("What is the minimum annual base compensation you would accept for this role", "expected_ctc"),
+])
+def test_pay_asked_in_other_words(label, key):
+    assert said(label, "text")["source"] == f"fact:{key}"
+
+
+@pytest.mark.parametrize("label", ["Is your notice period more than 30 days?", "Is your notice period negotiable?"])
+def test_a_yes_or_no_about_notice_without_a_limit_is_not_guessed(label):
+    assert said(label, "radio", ["Yes", "No"]).get("source") != "fact:notice_period"
+
+
+def test_years_of_leading_people_are_not_the_years_of_work():
+    assert said("How many years have you worked as a team lead or manager?").get("value") != "2"

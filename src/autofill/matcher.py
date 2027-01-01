@@ -607,6 +607,15 @@ _RATING_ASK = re.compile(r"\b(rate|rating|scale|proficien\w*|level|expertise|exp
                          r"familiar\w*|knowledge|skill\w*|strength|how good|how well|competen\w*)\b")
 
 
+#: The pay asked in words no phrase of the list has (LinkedIn and Greenhouse, read 2027-01-01).
+_CURRENT_PAY = re.compile(r"^(what is |what s )?(your )?(cctc|c ctc)\b(?!.*\b(ectc|expected|notice)\b)")
+_WANTED_PAY = re.compile(r"^(your )?tentative (salary|ctc|compensation)\b|^(please )?(enter|provide|mention) (your |the )?salary( amount)?$"
+                         r"|\b(minimum|lowest) (annual |monthly |yearly )?(base )?(salary|ctc|compensation|pay)\b.*\byou (would|will|can|d) accept\b"
+                         r"|\bwhat (annual |monthly |base )*(ctc|salary|compensation|pay) are you looking for\b")
+#: "How many years have you worked on Power BI": of experience, though the word is not there.
+_YEARS_DOING = re.compile(r"^(for )?how many years have you (been )?(\w+ )?(worked|working|used|using|written|writing|built|building|coded|coding|developed|developing)\b")
+#: "... within 0-30 days", "less than 30 days", "30 days or less"
+_NOTICE_LIMIT = re.compile(r"\b(?:within|under|less than|up to|upto|maximum|max|at most|below)(?: a)?(?: \d+(?: to)?)? (\d+) days\b")
 _BARE_SALARY = re.compile(r"^(annual |yearly |desired |target |your )?(salary|compensation|ctc expected)"
                           r"( amount| per annum| per year| annual)?$")
 # "What is your salary?" names no side but asks what is paid now: the current one (operator,
@@ -635,7 +644,9 @@ _YES_NO_ASK = re.compile(r"\b(are|have|do|did|were|was) you\b|^(is|has|does|did)
 
 def _sentences(text: str) -> list[tuple[str, bool]]:
     """(normalised sentence, is it a question) for each sentence of a label."""
-    parts = re.split(r"(?<=[.?!;:])\s+(?=[\"'“‘(]?[A-Z])|(?<=\?)\s+|[\n•]+", re.sub(r"[ \t]+", " ", text or ""))
+    # "Are you a U.S. Citizen?" is one sentence: its dots cut it in two, and nobody answered it (2027-01-01).
+    text = re.sub(r"\bU\.\s?S\.(?:\s?A\.)?(?=\s+\w)", "United States", text or "")
+    parts = re.split(r"(?<=[.?!;:])\s+(?=[\"'“‘(]?[A-Z])|(?<=\?)\s+|[\n•]+", re.sub(r"[ \t]+", " ", text))
     return [(n, "?" in p) for p in parts if (n := norm(p))]
 
 
@@ -1005,8 +1016,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     # A box that just says "Salary": the expected one (operator, 2026-12-10). A multi-line box
     # counts too (Workable asks salaries in a textarea).
     if (f.get("type") or "text") in ("text", "number", "textarea", "") and not f.get("options"):
-        if _BARE_SALARY.match(norm(f.get("label") or "")):
+        if _BARE_SALARY.match(norm(f.get("label") or "")) or _WANTED_PAY.search(norm(f.get("label") or "")):
             return "expected_ctc"
+        if _CURRENT_PAY.search(norm(f.get("label") or "")):
+            return "current_ctc"
         if norm(f.get("label") or "") in ("ctc", "your ctc", "ctc in lpa", "ctc lpa"):
             return "current_ctc"  # got the previous job's "N/A" (LinkedIn, 2026-12-30)
         if _WHAT_IS_SALARY.match(norm(f.get("label") or "")):
@@ -1170,6 +1183,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
             return "years_experience"
     # "How many years of Information Technology experience do you currently have?": any
     # years-of-experience question the phrase list doesn't word exactly (not managing/leading).
+    if _YEARS_DOING.match(t) and not re.search(r"\b(manag\w*|lead\w*|people|teams?|supervis\w*|company|organi[sz]ation|employer|role)\b", t):
+        return "years_experience"
     if re.search(r"\b(how many|number of|no of) (years|months)\b.*\bexperience\b|\b(years|months) of\b.*\bexperience\b", t) \
             and not re.search(r"\b(manag\w*|lead\w*|people|team|supervis\w*|describe|explain|tell us)\b", t):
         return "years_experience"
@@ -2280,6 +2295,13 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         if days is None:
             return None, "unknown"
         days = int(days)
+        opts_n = {norm(str(o)) for o in f.get("options") or []} - {"", "select one", "select"}
+        if opts_n == {"yes", "no"}:
+            # "Is your notice period within 0-30 days?": the days against the limit it names.
+            m = _NOTICE_LIMIT.search(norm(question))
+            return ("Yes" if days <= int(m.group(1)) else "No", "fill") if m else (None, "unknown")
+        if key == "start_date" and opts_n and re.search(r"\bnotice\b", norm(question)) and not any(re.search(r"\d{4}", o) for o in opts_n):
+            key = "notice_period"  # "notice period, or earliest start date": offered as lengths of time
         if key == "notice_period":
             # The option that fits the notice (operator, 2026-12-10; "Immediate" was picked
             # whenever offered before): the exact days, the band holding them ("15 to 30 days",
@@ -2404,6 +2426,10 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
             if value == "No" and not f.get("options") and re.search(r"\bindicate not applicable\b|\b(enter|write|indicate|put|type) n a\b",
                                                                         norm(f"{f.get('label') or ''} {f.get('context') or ''}")):  # the whole label: the question is cut at 300
                 return "N/A", "fill"
+            # "I will not need sponsorship for employment now or in the future" beside "Yes, J1", "Yes, H1-B": the No in words.
+            none = [str(o) for o in f.get("options") or [] if re.search(r"\b(not|never|don t|no) (\w+ )?(need|require)\b.*\bsponsor", norm(str(o)))]
+            if value == "No" and len(none) == 1 and not any(re.match(r"no\b", norm(str(o))) for o in f.get("options") or []):
+                return Answer("No", none), ("fill" if sure else "review")
         # No country in the question or the job: home is assumed, and outlined.
         return value, ("fill" if sure else "review")
     if key == "can_do_job":
