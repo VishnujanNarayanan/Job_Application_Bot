@@ -27,6 +27,10 @@ EXISTS = re.compile(r"already (exists?|in use|registered(?!\s*\?)|taken|have an 
 ASKS_CAPTCHA = re.compile(r"\b(perform|complete|solve|verify|invalid|missing|fill)\b.{0,25}\bcaptcha\b|\bcaptcha\b.{0,30}\b(required|failed|invalid|missing)\b", re.I)
 WITH_OTHER = re.compile(r"\b(google|linked ?in|facebook|apple|microsoft|github|xing|indeed|seek|twitter|yahoo|naukri)\b", re.I)
 KINDS = {"work": r"experience|employment|work history|career history|jobs?\b", "education": r"education|degree|school|academic|qualification"}
+#: A list of one particular kind of work: the ordinary jobs do not belong there ("Government or Regulatory Entity Experience").
+NOT_THE_JOBS = re.compile(r"^(?!.*\b(work|professional|employment|career|job)( experiences?| history)?\s*(and|or|&|/|,))"
+                          r".*\b(government|regulat\w+|public (office|sector|service)|military|armed forces|volunt\w+|board|leadership|teaching|research|political)\b"
+                          r".{0,40}\b(experiences?|employment|work|jobs?)\b", re.I | re.S)
 
 
 WITH_CV = re.compile(r"^\W*(with|upload|use|using|from|by)( (a|my|your|the))? (resume|r[eé]sum[eé]|cv)( file)?\W*$", re.I)
@@ -348,7 +352,7 @@ class Form:
         """A long list shows its first names only ("Aali ... Azamgarh"): what is saved is looked for by typing it, before
         anything near it is taken from those."""
         known = self.saved(b["question"], b) if self.saved and b["question"] else None
-        if not isinstance(known, str) or not re.search(r"[A-Za-z]{3}", known) or norm(known) in map(norm, row["options"]) or not self.hand.typed_into(b):
+        if not isinstance(known, str) or not re.search(r"[A-Za-z]{3}|^\d{5,}$", known) or norm(known) in map(norm, row["options"]) or not self.hand.typed_into(b):
             return False
         words = known.split(",")[0].strip() if LIVES.search(b["question"]) else known
         if choose([{"text": o} for o in row["options"]], words, self.hand.home):
@@ -637,6 +641,8 @@ class Form:
         out: set = set()
         for area in self.p.gather("entries"):
             kind = next((k for k, w in KINDS.items() if re.search(w, area["title"] + " " + area["says"], re.I)), None)
+            if kind == "work" and any(NOT_THE_JOBS.search(area[x]) for x in ("title", "says")):
+                continue
             n = self.jobs.get(kind or "", 0)
             if not n:
                 continue

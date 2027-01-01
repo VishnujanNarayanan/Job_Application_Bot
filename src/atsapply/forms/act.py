@@ -42,6 +42,8 @@ def choose(items: list[dict], want: str, home: tuple[str, ...] = ()) -> dict | N
     hit = [i for i in live if norm(i["text"]) == norm(want)]
     if hit:
         return hit[0]
+    if re.fullmatch(r"\d{5,}", want.strip()):  # a postal code says it all: the place written behind it changes nothing
+        return next((i for i in live if re.match(rf"\s*{want.strip()}\s*[,(–-]\s*[^\W\d]", i["text"])), None)
     own = {norm(h) for h in home}
     if own:
         more = [i for i in live if (p := [x.strip() for x in norm(i["text"]).split(",")]) and len(p) > 1 and p[0] == norm(want).split(",")[0].strip() and all(x in own or x == norm(want) for x in p[1:])]

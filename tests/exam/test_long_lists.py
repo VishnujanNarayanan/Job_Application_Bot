@@ -97,3 +97,28 @@ def test_a_line_for_skills_gets_all_of_them(page, extra, held):
     f.page()
     assert page.input_value("#s") == held and page.input_value("#w") == "Big Data"
     f.close()
+
+
+@pytest.mark.parametrize("there, held", [("560001, Bengaluru, Karnataka", "560001, Bengaluru, Karnataka"), ("560099, Anekal, Karnataka", "")])
+def test_a_postal_code_beyond_the_first_ones_is_looked_for(page, there, held):
+    """500 codes are shown, of another state; a code is typed like a name, and a near one is never taken for it."""
+    from src.atsapply.forms.fill import Form
+    page.set_content(f"""<!doctype html><main><form><label for=c>Pin Code *</label><input id=c role=combobox aria-expanded=false aria-controls=l required autocomplete=off>
+<div id=l role=listbox style="display:none;height:200px;overflow:auto;background:#fff"></div></form></main><script>
+const N = [...Array(150).keys()].map(i => (110001 + i) + ', New Delhi, Delhi'), ALL = [...N, {there!r}];
+const draw = q => {{ l.innerHTML = (q ? ALL.filter(n => n.toLowerCase().includes(q)) : N).map(n => `<div role=option style="height:24px">${{n}}</div>`).join(''); l.style.display = 'block'; c.setAttribute('aria-expanded', true); }};
+c.onfocus = c.onclick = () => draw(''); c.oninput = () => draw(c.value.toLowerCase()); const shut = () => {{ l.style.display = 'none'; c.setAttribute('aria-expanded', false); }};
+l.onmousedown = e => e.preventDefault(); l.onclick = e => {{ const o = e.target.closest('[role=option]'); if (o) {{ c.value = c.dataset.v = o.innerText; shut(); }} }};
+c.onblur = () => {{ c.value = c.dataset.v || ''; shut(); }}; c.onkeydown = e => {{ if (e.key == 'Escape') shut(); }};</script>""")
+    f = Form(page, lambda *a: None, home=("Karnataka", "India"))
+    f.saved = lambda q, b: "560001"
+    rows = f.page()
+    assert page.input_value("#c") == held and bool(rows[0]["why"]) is (not held), rows
+    f.close()
+
+
+def test_a_code_takes_its_own_line_and_no_other():
+    from src.atsapply.forms.act import choose
+    of = lambda *t: [{"text": x} for x in t]
+    assert choose(of("110001, New Delhi", "560001, Bengaluru, Karnataka"), "560001")["text"].startswith("560001,")
+    assert choose(of("5600011, Elsewhere", "560001-4321", "Plot 560001, Karnataka"), "560001") is None

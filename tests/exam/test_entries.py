@@ -48,3 +48,16 @@ def test_a_box_that_only_reads_the_resume_is_left_where_another_takes_it(page, t
     f.page()
     assert page.evaluate("[a.files.length, window.b ? b.files.length : 0]") == {"next": [0, 0], "beside": [0, 1], "nowhere": [1, 0]}[later]
     f.close()
+
+
+@pytest.mark.parametrize("title, ours", [
+    ("Government or Regulatory Entity Experience", False), ("Volunteer Experience", False), ("Military Experience", False),
+    ("Work Experience", True), ("Work and Volunteer Experience", True), ("Professional Experience", True), ("Employment History", True),
+])
+def test_the_jobs_are_not_entered_in_a_list_of_another_kind_of_work(page, title, ours):
+    from src.atsapply.forms.fill import Form
+    page.set_content(f"<!doctype html><main><h2>Apply</h2><h3>{title}</h3><div id=x></div><button type=button onclick=\"x.innerHTML+='<label>Organisation <input class=c></label>'\">Add {title}</button></main>")
+    f = Form(page, lambda q, *a: "Acme", jobs={"work": 1})
+    f.page()
+    assert page.evaluate("[...document.querySelectorAll('.c')].map(e => e.value)") == (["Acme"] if ours else [])
+    f.close()
