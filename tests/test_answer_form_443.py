@@ -1,0 +1,53 @@
+"""Answers of the right topic in the wrong form, found by reading 300 answers of real forms (2027-01-01). Made-up facts."""
+
+import pytest
+
+from src.autofill.facts import Facts, Salary
+from src.autofill.matcher import match_form
+
+VALUES = {"city": "Pune", "state": "Maharashtra", "country": "India", "email": "asha.rao@example.com", "years_experience": 2, "notice_days": 15, "willing_to_relocate": "Yes"}
+
+
+def said(label, kind="text", options=(), site="greenhouse/acme", **more):
+    facts = Facts(values=dict(VALUES), answers=[], salary=Salary(current=5.0, expected_min=8.0))
+    return match_form([{"ref": "1", "label": label, "type": kind, "options": list(options), "required": True, **more}], facts,
+                      {"company": "Other", "location": "Pune, India"}, site=site, auto=True)[0]
+
+
+@pytest.fixture(autouse=True)
+def no_ai(monkeypatch):
+    monkeypatch.setattr("src.autofill.who_applies._ask", lambda text: False)
+
+
+@pytest.mark.parametrize("label", [
+    "Are you living in the Chicago area? If not, where?",
+    "Do you have experience working with stakeholders abroad? Please specify the geographies and designation of stakeholders?",
+    "How many years have you used PyTorch professionally? Describe one model you built with it.",
+    "How many years of experience do you have with Python, PyTorch and AWS? Please list years for each.",
+    "Which email/CRM platforms have you worked with?",
+])
+def test_a_question_that_asks_for_more_is_left_for_the_ai(label):
+    got = said(label, "textarea")
+    assert got["action"] == "unknown" and "value" not in got
+
+
+@pytest.mark.parametrize("label, kind, want", [
+    ("Do you have at least 3+ years of hands-on experience automating networks with Python?", "combobox", "Yes"),
+    ("How many years of experience do you have with Python?", "text", "2"),
+    ("How many years of experience do you have with Python? Please specify in numbers", "text", "2"),
+    ("Do you have experience with Python?", "text", "Yes"),
+    ("Do you have experience with Python? Please mention Yes or No", "text", "Yes"),
+    ("What is your email address?", "text", "asha.rao@example.com"),
+])
+def test_what_was_right_stays(label, kind, want):
+    assert said(label, kind)["value"] == want
+
+
+def test_a_bare_confirm_is_ticked_but_no_marketing():
+    assert said("Confirm", "checkbox")["value"] is True
+    assert said("Confirm", "checkbox", context="Send me job alerts and newsletters").get("value") is not True
+
+
+def test_a_list_keeps_its_yes():
+    label = "Do you have experience with Python? Please describe it below."
+    assert said(label, "radio", ["Yes", "No"])["value"] == "Yes"

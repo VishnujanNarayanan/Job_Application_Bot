@@ -1020,6 +1020,10 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     no_consent = opt_in or _about_the_applicant(_agreed_text(f))
     if not no_consent and (f.get("type") or "") in ("checkbox", "checkbox_group") and _CONSENT.search(consent_text):
         return "consent_box"
+    # A tick that says only "Confirm": it got another question's answer by that word, and stayed empty.
+    if not no_consent and f.get("type") == "checkbox" and norm(f.get("label") or "") in ("confirm", "i confirm", "confirmed") \
+            and not _MARKETING.search(consent_text):
+        return "consent_box"
     # The same as a list with only an acknowledgement to choose ("Point of data transfer":
     # "I acknowledge this"; Greenhouse's "Acknowledgment of Data Transfer": "Acknowledge / Confirm").
     if not no_consent and (f.get("type") or "") in ("select", "combobox", "radio") and _only_acknowledgement(f):
@@ -3283,13 +3287,15 @@ def of_its_kind(decision: dict[str, Any], f: dict[str, Any], facts: Facts, job: 
         # No rule fits its wording, yet what it is about is certain, and saved.
         why = kinds.certain(question)
     elif decision.get("action") in ("fill", "review"):
-        why = kinds.misfit(question, decision.get("key"), decision.get("source"), decision.get("value"), f.get("options"), str(f.get("group") or ""))
+        why = kinds.misfit(question, decision.get("key"), decision.get("source"), decision.get("value"), f.get("options"), str(f.get("group") or ""), str(f.get("type") or "text"))
     else:
         why = ""
     if not why:
         return decision
     open_ = {"ref": decision.get("ref"), "action": "unknown", "key": None, "source": None, "question": decision.get("question") or question,
              "required": bool(f.get("required")), "reason": why}
+    if why == kinds.YEARS_ENOUGH:  # the same Yes as where the form offers Yes / No
+        return {**open_, "action": "fill", "key": "skill_experience", "source": "fact:skill_experience", "value": "Yes", "reason": ""}
     matter = kinds.serious(question)
     if matter and matter[0] == "sponsorship":
         value, action = _value_for("sponsorship", f, facts, job or {}, False, today)
