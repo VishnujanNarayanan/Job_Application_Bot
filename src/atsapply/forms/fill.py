@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from src.documents import wanted
+
 from .act import Hand, No, as_date, choose
 from .page import Page, norm
 
@@ -148,6 +150,7 @@ class Form:
         self.began: dict = {}  # what each box held when it was first seen
         self.asked: dict = {}
         self.saved = None  # (question, box) -> the saved answer, asked for without AI: long lists are searched for it first
+        self.papers = None  # (kind: "letter" | "portfolio") -> path of its PDF, or None
         self.told: list = []  # what the page at hand asked before its first box was filled
         self.agreed: dict = {}  # notices with a window of their own -> how that went: asked once
         self.entered: dict = {}  # (frame, id) -> the kind of entry a box was filled for: a job's box is never a degree's as well
@@ -197,6 +200,8 @@ class Form:
                 return row
             if b["kind"] == "file":
                 row["answer"] = self.answer(b["question"], "file", [], b) if self.upload is None else self.upload if self.is_resume(b) else None
+                if row["answer"] is None and b["must"] and self.papers and (kind := wanted(b["question"])):
+                    row["answer"] = self.papers(kind)  # a cover letter or a portfolio the form insists on
             else:
                 if b["kind"] == "list" and not section and LANGUAGE.match(b["question"]) and re.search(r"\benglish\b", str(b["held"] or ""), re.I):
                     row["left"] = "the page is in English"  # US for UK English drew a whole form anew, and empty

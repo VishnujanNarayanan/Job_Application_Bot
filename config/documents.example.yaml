@@ -1,0 +1,20 @@
+# The cover letter and the portfolio that some forms insist on. Copy to data/documents.yaml (never in git) and write your own.
+# In the letter: {role|the ROLE position} is the job's title, or "this role" without one; {at: at COMPANY} is left out
+# without a company; {company|your team} is the company, or "your team".
+me:
+  name: Asha Rao
+  tagline: Data Engineer
+  location: Pune, India
+  phone: "+91-00000-00000"
+  email: asha@example.com
+  website: https://example.com
+letter:
+  - "Dear Hiring Team,"
+  - "I would like to apply for {role|the ROLE position}{at: at COMPANY}."
+  - "I would be glad to talk about how I can help {company|your team}."
+portfolio:
+  intro: A selection of my work.
+  parts:
+    - title: Projects
+      items:
+        - {name: Weather map, link: "https://example.com/map", shows: Open site, does: A map of the weather., tools: "Python, SQL"}
