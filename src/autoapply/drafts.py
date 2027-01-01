@@ -595,6 +595,8 @@ def draft(q: dict[str, Any], job: dict[str, Any] | None = None) -> dict[str, Any
         from src.autofill.matcher import real_options
 
         q = {**q, "options": real_options(q["options"])}
+    if re.fullmatch(r"\W*((short|your|a|brief) )*bio(graphy)?\W*", q.get("question") or "", re.I) and not q.get("options"):
+        q = {**q, "question": "Write a short professional bio: who you are and what you do"}  # three letters were taken for a broken label (2027-01-01)
     if asks_who_applies(q.get("question") or ""):
         return None  # is a bot or an AI applying: only the operator says
     from src.autofill.answering import starts_soon

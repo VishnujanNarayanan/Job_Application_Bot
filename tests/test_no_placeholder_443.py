@@ -41,3 +41,10 @@ def test_a_phone_box_for_digits_gets_the_whole_number():
     facts = Facts(values={"phone": "90000 00000", "phone_full": "+91-90000-00000", "phone_country_code": "+91"}, answers=[])
     got = match_form([{"ref": "0", "label": "Your contact number", "type": "number"}], facts)[0]
     assert str(got["value"]) == "9000000000"
+
+
+def test_a_bio_is_asked_for_in_words(monkeypatch):
+    seen = []
+    monkeypatch.setattr(drafts, "_draft", lambda q, job: seen.append((q["question"], drafts.kind(q))))
+    drafts.draft({"question": "Bio *", "type": "textarea", "options": []})
+    assert "professional bio" in seen[0][0] and seen[0][1] == "essay"
