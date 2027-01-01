@@ -57,7 +57,7 @@ fits is FALSE only when something is clearly wrong:
 - a Yes or No where something must be named or described, or a name or place where a Yes or No is asked
 - it says the opposite of the applicant's standing rules
 - the answer is for a different part of the form than the heading it stands under
-In every other case fits is TRUE. You do not know the applicant: never doubt a fact, a number, a date or an opinion because it is unproven, modest or surprising. Short, rounded or imperfect answers fit. The nearest of the given options fits. "N/A", "None" and "Not applicable" fit when there is nothing to name. Text in <angle brackets> stands for the real value, which you are not shown; judge only whether that kind of fact is what is asked for.
+In every other case fits is TRUE. You do not know the applicant: never doubt a fact, a number, a date or an opinion because it is unproven, modest or surprising. Short, rounded or imperfect answers fit. The nearest of the given options fits. "N/A", "None" and "Not applicable" fit when there is nothing to name. A digit shown as # is a digit you may not see. Text in <angle brackets> stands for the real value, which you are not shown; judge only whether that kind of fact is what is asked for.
 Return one verdict for every item."""
 
 
@@ -90,9 +90,10 @@ def told(question: str, answer: Any, fact: str = "") -> str:
         return f"<the applicant's own {fact.replace('_', ' ').replace('ctc', 'salary')}>"
     if _PRIVATE_FACTS.search(f"{question} {fact}"):
         return "<the applicant's own choice>"
-    if _PRIVATE_ASKED.search(question) and re.search(r"\d|@", _said(answer)):
-        return f"<{'an e-mail address' if '@' in _said(answer) else 'a number or an amount'} of the applicant>"
-    return re.sub(r"\S+@\S+|\+?\d[\d ()-]{8,}\d", "<private>", _said(answer))[:400]
+    said = re.sub(r"\S+@\S+", "<an e-mail address>", _said(answer))
+    if _PRIVATE_ASKED.search(question):
+        said = re.sub(r"\d", "#", said)  # an amount stays one, a date stays one, and neither can be read
+    return re.sub(r"\+?\d[\d ()-]{8,}\d", lambda m: m.group() if re.fullmatch(r"\d{4}-\d\d-\d\d", m.group()) else "<a long number>", said)[:400]
 
 
 def second_look(items: list[dict[str, Any]], facts: Any, ask: Any = None) -> dict[int, str]:
@@ -106,6 +107,8 @@ def second_look(items: list[dict[str, Any]], facts: Any, ask: Any = None) -> dic
                 or _PRIVATE_FACTS.search(question):
             continue
         says = told(question, it["answer"], it.get("fact") or "")
+        if re.search(r"\baddress\b", question, re.I) and "<" not in says and "@" not in question and not re.search(r"\be-?mail\b", question, re.I):
+            continue  # a street is nobody's to read
         options = [str(o) for o in it.get("options") or []]
         key = json.dumps([question.lower()[:800], heading.lower()[:120], sorted(options)[:12], says], ensure_ascii=False)
         if key in kept:
