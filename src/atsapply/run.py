@@ -665,6 +665,8 @@ def loop() -> None:
     except OSError:
         log.warning("atsapply_loop_already_running")
         return
+    from src.atsapply import daily
+
     kinds = list(cfg().get("sites") or [])
     log.info("atsapply_loop_start", sites=kinds)
     procs: dict[str, subprocess.Popen] = {}
@@ -685,6 +687,7 @@ def loop() -> None:
                         log.warning("atsapply_site_restart", site=k, code=pr.returncode)
                     procs[k] = subprocess.Popen(_cli("loop", "--site", k), env={**os.environ, "PYTHONUNBUFFERED": "1"})
             mark_matches(kinds)
+            daily.tell()
             time.sleep(30)
     finally:
         for pr in procs.values():
