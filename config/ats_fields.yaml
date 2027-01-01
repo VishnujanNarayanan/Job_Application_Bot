@@ -217,7 +217,8 @@ fields:
 
   # --- availability ---------------------------------------------------------
   notice_period:
-    asks: ["notice period", "notice", "how soon can you join", "joining time", "time to join", "availability to join",
+    asks: ["notice period", "notice", "how soon can you join", "how soon could you join", "how soon could you start", "how soon would you join",
+           "how soon would you be able to join", "joining time", "time to join", "availability to join",
            "days notice", "official notice period", "how soon can you start", "how early can you join",
            "how many days can you join", "in how many days can you join", "how many days to join",
            "how many days you can join", "in how many days you can join", "within how many days",

@@ -62,6 +62,7 @@ def norm(text: str | None) -> str:
     t = "".join(c for c in t if not unicodedata.combining(c)).lower().replace("&", " and ")
     t = re.sub(r"[^a-z0-9+]+", " ", t)
     t = re.sub(r"\b(required|optional)\b", " ", t)
+    t = re.sub(r"\b(address )?line([1-4])\b", r"\1line \2", t)  # "Address Line1" got the whole address (2027-01-01)
     t = re.sub(r"\s+", " ", t).strip()
     # To state something is to tell it, and no state: "State reason for gaps in your employment" got the home state (2027-01-01).
     t = re.sub(r"(^|\b(?:please|kindly|briefly) )state (?=(?:the|your|any|an?|all|if|whether|how|why|what|when|which|reasons?|briefly)\b)", r"\1mention ", t)
@@ -918,8 +919,37 @@ _ADVERTS_CERTIFICATES = re.compile(r"\b(certifications?|clearance)\b.*\b(outline
 _YEARS_OF = re.compile(r"\b(how many|number of|no of|total) (years|months)\b|\byears of\b")
 
 
+#: "Phone - with the country code, such as +971", "Mobile number (include country code)": the whole number, not its code.
+_PHONE_WITH_CODE = re.compile(r"(your |primary )?(phone|mobile|telephone|contact|cell|whatsapp)( phone| mobile)?( number| no)? ?"
+                              r"(please )?(with|incl|including|include|includes|starting with|preceded by|prefixed (by|with)|plus|and)( \w+){0,3}? (country|dialling|dialing|isd|std|area) code\b.*")
+_WHOSE_ADDRESS = r"((your |my )?(permanent|current|present|home|residential|correspondence|mailing|communication) (address )?|address )?"
+#: The parts of an address below the house, however they are joined ("Area, Road Name" got the applicant's name, 2027-01-01).
+_AREA_BOX = re.compile(_WHOSE_ADDRESS + r"(nearest )?(area|road|locality|landmark|colony|sector)( (area|road|street|locality|landmark|colony|sector|name|or|and))*")
+_HOUSE_BOX = re.compile(_WHOSE_ADDRESS + r"(house|flat|door|plot|building)( (house|flat|door|plot|building|apartment|number|no|name|or|and))*")
+_DISTRICT_BOX = re.compile(_WHOSE_ADDRESS + r"district( name)?")
+#: How much school or work there was, asked with these choices only.
+_NEW_OR_NOT = frozenset({"fresher", "freshers", "fresh", "experienced", "experience"})
+#: Given for a child, by its parent. Nobody else has anything to agree to there.
+_FOR_A_CHILD = re.compile(r"\b(my|on behalf of|the|of|submitted) (the |a |my )?child\b|\bchild s personal\b|\bas (a |the )?(parent|legal guardian)\b")
+#: "Acme may use my details and CV to consider me for this role": agreed to, though no word says so; "CV" made it the upload.
+_MAY_USE_MINE = re.compile(r"\b(may|can|will|to) (use|share|process|store|keep|retain|hold|collect)\b.{0,30}\bmy (\w+ ){0,2}(details|data|information|cv|resume|application|profile)\b")
+
+
 def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     yes_no = {norm(str(o)) for o in f.get("options") or []} >= {"yes", "no"}
+    bare = norm(f.get("label") or "")
+    if not f.get("options") and (f.get("type") or "text") in ("text", "tel", "number", "") and _PHONE_WITH_CODE.fullmatch(bare):
+        return "phone_with_code"
+    if (f.get("type") or "text") in ("text", "textarea", ""):
+        if _AREA_BOX.fullmatch(bare):
+            return "address_line2"
+        if _HOUSE_BOX.fullmatch(bare):
+            return "address_line1"
+    if f.get("options") and _DISTRICT_BOX.fullmatch(bare):
+        return "district_fact"
+    chosen = {norm(str(o)) for o in real_options(f.get("options"))} - {"select", "please select", "select an option", "no selection", ""}
+    if len(chosen) == 2 and chosen <= _NEW_OR_NOT:
+        return "experienced_fact"
     if yes_no and _IF_FOREIGN.match(norm(f.get("label") or "")):
         return "sponsorship"
     if f.get("options") and _IF_NOT_CITIZEN.match(norm(f.get("label") or "")) and countries_in(f.get("label") or ""):
@@ -1046,8 +1076,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     consent_text = " ".join([f.get("label") or "", f.get("context") or ""] + [str(o) for o in f.get("options") or []])
     # Nor is a statement of fact about the applicant ("I acknowledge I have a relative working here").
     opt_in = _is_marketing(f)
-    no_consent = opt_in or _about_the_applicant(_agreed_text(f))
-    if not no_consent and (f.get("type") or "") in ("checkbox", "checkbox_group") and _CONSENT.search(consent_text):
+    no_consent = opt_in or _about_the_applicant(_agreed_text(f)) or not f.get("required") and bool(_FOR_A_CHILD.search(norm(consent_text)))
+    if not no_consent and (f.get("type") or "") in ("checkbox", "checkbox_group") and (_CONSENT.search(consent_text) or _MAY_USE_MINE.search(norm(consent_text))):
         return "consent_box"
     # A tick that says only "Confirm": it got another question's answer by that word, and stayed empty.
     if not no_consent and f.get("type") == "checkbox" and norm(f.get("label") or "") in ("confirm", "i confirm", "confirmed") \
@@ -1420,7 +1450,22 @@ def company_names(job: dict[str, Any] | None, site: str = "") -> tuple[str, ...]
     names = [str((job or {}).get("company") or "")]
     if "/" in (site or ""):
         names.append(site.split("/", 1)[1])
-    return tuple(n for n in names if n.strip())
+    return tuple(n for n in [*names, *_initials(names[0])] if n.strip())
+
+
+@lru_cache(maxsize=4096)
+def _initials(company: str) -> tuple[str, ...]:
+    """"TCE" for "Talo Concrete Engineers Limited": "worked with TCE?" was taken for a tool, and answered Yes
+    (2027-01-01). Not where the letters are a tool's name ("AWS")."""
+    from src.autofill.kinds import _skills
+
+    out = []
+    for name in _company_names(company):
+        words = [w for w in re.findall(r"[A-Za-z]+", name) if w.lower() not in ("and", "of", "the", "for")]
+        short = "".join(w[0] for w in words).upper()
+        if 3 <= len(short) <= 6 and short.lower() not in _skills():
+            out.append(short)
+    return tuple(out)
 
 
 #: What follows a short brand inside a name run together: "HCL" in "HCLTech", "TCS" in "TCSGlobal".
@@ -1558,6 +1603,10 @@ def _unit_of(text: str) -> tuple[str, str]:
 _CODE_LANGUAGES = re.compile(r"\b(programming|scripting|coding|query|computer|markup)( or \w+| and \w+|/\w+)? languages?\b", re.I)
 
 
+_OWN_TOWN = re.compile(_WHOSE_ADDRESS + r"(city|town|district|state|province)( (name|or|and|city|town|district|state|province))*")
+_WISHED = re.compile(r"\b(birth|born|prefer\w*|like to|want to|willing|desired|wish|open to)\b")
+
+
 def _operator_answer(question: str, options: Any, facts: Facts,
                      site: str = "", asked_only: bool = False,
                      companies: Any = (), own_only: bool = False) -> tuple[dict[str, Any] | None, float]:
@@ -1585,6 +1634,8 @@ def _operator_answer(question: str, options: Any, facts: Facts,
             continue  # picked from one form's list ("Current Designation": Experienced Professional): no job title to type
         if asked_only and not entry.get("asked"):
             continue
+        if _OWN_TOWN.fullmatch(norm(question)) and any(_WISHED.search(norm(a)) for a in entry["asks"]):
+            continue  # "City" in an address took "In which city would you prefer to work?" (2027-01-01)
         said_by = norm(str(entry.get("company_name") or ""))
         if entry.get("this_job") and said_by not in {norm(str(c)) for c in companies}:
             continue  # "... aligns with ChessKid's need for ...", saved for "the right fit for the position?": written afresh for each job
@@ -2245,6 +2296,9 @@ _STUDY_END = re.compile(rf"\b{_STUDY_WORD}( \w+)? (end|completion)( date| year)?
 _YEARS_AGO = re.compile(r"(\d+)\D{1,4}(\d+) years? ago|(less|more) than (\d+) years? ago", re.I)
 
 
+_IN_CLASS = re.compile(r"(regular|full ?time|on campus|in person)\b(?!.*\b(distance|part time)\b)")
+
+
 def _education_answer(question: str, f: dict[str, Any], v: dict[str, Any], today: date | None = None) -> Any:
     """What the education entries say of a question no single box holds: an institute by name, a degree above the one held,
     when it began and ended, how long ago. None: not such a question. ``v`` empty: only whether it is one ("" then)."""
@@ -2276,6 +2330,11 @@ def _education_answer(question: str, f: dict[str, Any], v: dict[str, Any], today
                       or m.group(3) == "more" and ago >= int(m.group(4))):
                 return Answer(o, [o])
         return None
+    if {norm(o) for o in options} >= {"yes", "no"} and re.search(r"\b(is|was) (it|this|that) (your )?(the )?highest (level|degree|qualification|education)\b", n):
+        return "" if not v else "Yes" if len(rows) == 1 else None
+    if options and re.fullmatch(r"(mode|type) of (education|study|course|degree|attendance)|(education|study|course) mode|(regular|full time) or (distance|part time|correspondence)", n) \
+            and any(_IN_CLASS.match(norm(o)) for o in options):
+        return "" if not v else Answer("Regular", [o for o in options if _IN_CLASS.match(norm(o))]) if rows else None
     if not options and len(n.split()) <= 9 and "expected" not in n:
         for pattern, end in ((_STUDY_START, "start"), (_STUDY_END, "end")):
             if pattern.search(n):
@@ -2299,6 +2358,12 @@ _NOT_SKILL = re.compile(
     r"worked (with|for|at) [a-z0-9 ]{1,40} before)\b")
 
 
+def _up_to_eleven(f: dict[str, Any]) -> bool:
+    """A list of months that ends at 11: what is left beside the years, wherever those are asked."""
+    figures = [int(o) for o in map(str, real_options(f.get("options"))) if o.strip().isdigit()]
+    return len(figures) >= 10 and max(figures) in (11, 12)
+
+
 def _experience_unit(question: str) -> str:
     """"month" when the question wants the figure in months, "year" in years, "" unsaid."""
     if re.search(r"\(\s*months?\s*\)|\bin months\b|\bhow many months\b|\bmonths of\b|\bno\.? of months\b|\bnumber of months\b",
@@ -2313,10 +2378,27 @@ _NUMERIC_ASK = re.compile(r"^\s*(in )?how (many|much|long)\b|\b(expected|current
                          r"|\bscale of\b|\bout of \d+|\brate (yourself|your)\b|\bnotice period\b.*\bdays\b", re.I)
 
 
+def _own_address(v: dict[str, Any]) -> list[str]:
+    """The places the applicant's own address names, the town's other names first: a list that lacks the town
+    ("Kochi") may hold it as "Cochin", or the district it lies in."""
+    town = str(v.get("city") or "").strip()
+    alike = [n for names in _PLACE_ALIASES if norm(town) in names for n in names if n != norm(town)]
+    parts = [x.strip() for x in re.split(r"[,\n]", str(v.get("address_line2") or "")) if re.fullmatch(r"[A-Za-z .'-]{3,40}", x.strip())]
+    return [x for x in dict.fromkeys([town, *(a.title() for a in alike), *parts[::-1]]) if x]
+
+
 def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any],
               today: date) -> tuple[Any, str] | None:
     """(value, action) for answers worked out per form, or None when ``key`` isn't one."""
     question = question_text(f)
+    if key == "phone_with_code":
+        code, number = re.sub(r"\D", "", str(v.get("phone_country_code") or "")), re.sub(r"\D", "", str(v.get("phone") or ""))
+        return (f"+{code}{number[-10:]}", "fill") if code and len(number) >= 10 else (None, "unknown")
+    if key == "experienced_fact":
+        return Answer("Experienced", ["Experienced", "Experience"] if v.get("_work") else ["Fresher", "Freshers", "Fresh"]), "fill"
+    if key == "district_fact":
+        mine = _own_address(v)
+        return (Answer(mine[0], mine), "fill") if mine else (None, "unknown")
     if key == "notice_period" and (_date_part(f) or f.get("type") == "date"):
         # "When are you available to start? Please account for any notice period": a date is asked
         # (Dow, 2026-12-24: "15 days" in its three boxes was taken as 12/15/2015).
@@ -2616,7 +2698,7 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
         if unit == "month":
             # Beside a Years box ("Total experience (Years)" / "(Months)") it is the remainder:
             # 0 with whole years. Asked alone ("how many months of experience ..."), all of it: 24.
-            months = round((years - int(years)) * 12) if f.get("_years_box") else int(years) * 12
+            months = round((years - int(years)) * 12) if f.get("_years_box") or _up_to_eleven(f) else int(years) * 12
             return Answer(str(months), [months, f"{months} months"]), "fill"
         whole = int(years)
         return Answer(str(whole), [whole, f"{whole} years", f"{whole} year"]), "fill"
@@ -2911,6 +2993,9 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
             # "How many years of X?" offered only Yes / No (Graphient): the form means "any
             # experience of X?", and the years rule never answers under 2, so Yes (#290).
             pick = pick_option(options, ["Yes"])
+        if pick is None and key == "city":
+            held = {norm(o): o for o in reversed(options)}
+            pick = next((held[norm(x)] for x in _own_address(facts.values) if norm(x) in held), None)
         if pick is None and key in ("location", "city", "current_location") and len(options) <= 12:
             # A list of the company's places that doesn't hold the operator's city ("San Francisco
             # Bay area / New York City area / Remote", Miter): the operator works from India, so Remote.
@@ -2977,7 +3062,7 @@ _SANCTIONED = re.compile(r"\b(sanction(s|ed)?|embargo(es|ed)?|restricted countr(
 _EMPLOYED_HERE = re.compile(
     r"^(are|have|were|do|did) you (currently |ever |previously |presently |now |already )?(been )?"
     r"(employed|working|work|worked|an employee|a current employee|a former employee|an ex employee|a former|an ex)"
-    r"( (at|for|with|by|in|of))? (the )?company\b(?!.*\bcompetitors?\b)")
+    r"( (earlier|before|previously))?( (at|for|with|by|in|of))? (the )?company\b(?!.*\bcompetitors?\b)")
 
 
 #: Both tenses in one: "Are you currently or have you previously been directly employed, accepted an
@@ -3545,6 +3630,9 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
                 else k) for f, k in matched]
     # "Have you worked with Nielsen?" asked by Nielsen is about the company, not a skill: never the
     # skills rule's Yes (a false declaration, SmartRecruiters 2026-12-11).
+    # "Have you worked earlier with Foo?": a tool nobody knows, or a firm. Which one is for the AI to read, never a Yes by rule.
+    from src.autofill.kinds import names_an_employer
+    matched = [(f, None if k == "skill_experience" and names_an_employer(question_text(f)) is None else k) for f, k in matched]
     if names:
         matched = [(f, None if k == "skill_experience"
                     and _named_company(question_text(f), names) else k) for f, k in matched]
