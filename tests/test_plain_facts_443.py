@@ -1,0 +1,95 @@
+"""Plain facts that a word of the question had sent astray (#443, practice forms of 2027-01-01). Made-up applicant."""
+
+from datetime import date
+
+import pytest
+
+from src.autofill.facts import Facts
+from src.autofill.matcher import match_form
+
+PROFILE = {
+    "full_name": "Asha Rao", "first_name": "Asha", "last_name": "Rao", "phone": "9000000001", "phone_full": "+91 9000000001",
+    "phone_country_code": "+91", "country": "India", "citizenship": "India", "city": "Kochi", "state": "Kerala",
+    "address": "12 Rose House, Kadavanthra, Ernakulam, Kerala, India", "address_line1": "12 Rose House",
+    "address_line2": "Kadavanthra, Ernakulam", "years_experience": 2, "notice_period": "15 days", "notice_days": 15,
+    "current_company": "Acme Corp", "_work": [{"company": "Acme Corp", "title": "Engineer", "current": True}],
+    "_education": [{"degree_full": "B.Tech Computer Science", "institution": "Example University", "start": (2018, 8), "end": (2022, 6)}],
+}
+
+
+def said(label, type_="text", options=(), company="", answers=(), **more):
+    facts = Facts(values=dict(PROFILE), answers=list(answers))
+    field = {"ref": "0", "label": label, "type": type_, "options": list(options), **more}
+    return match_form([field], facts, job={"company": company, "title": "Engineer"}, today=date(2027, 1, 1), auto=True)[0]
+
+
+@pytest.mark.parametrize("label", ["Phone - with the country code, such as +971", "PhoneWith the country code, such as +971",
+                                   "Mobile number (include country code)", "Contact number with country code"])
+def test_the_whole_number_where_the_code_is_to_be_in_it(label):
+    assert said(label, "tel")["value"] == "+919000000001"
+
+
+@pytest.mark.parametrize("label", ["Phone country code", "Country code"])
+def test_the_code_alone_where_only_that_is_asked(label):
+    assert said(label)["value"] == "+91"
+
+
+@pytest.mark.parametrize("label,value", [
+    ("Address Line1", "12 Rose House"), ("Address Line2", "Kadavanthra, Ernakulam"), ("Area, Road Name", "Kadavanthra, Ernakulam"),
+    ("(Permanent Address) Landmark", "Kadavanthra, Ernakulam"), ("House Number, Building Name", "12 Rose House")])
+def test_each_part_of_the_address_in_its_own_box(label, value):
+    assert said(label)["value"] == value
+
+
+def test_another_kind_of_area_is_no_address():
+    assert said("Functional Area").get("value") != "Kadavanthra, Ernakulam"
+
+
+@pytest.mark.parametrize("towns,pick", [(["Bengaluru", "Cochin"], "Cochin"), (["Bengaluru", "ERNAKULAM"], "ERNAKULAM"), (["Bengaluru", "Chennai"], None)])
+def test_the_own_town_by_its_other_name_or_its_district_never_a_wished_one(towns, pick):
+    wished = {"id": "l1", "source": "learned:l1", "asks": ["In which city would you prefer to work?"], "answer": "Bengaluru", "type": "select", "options": []}
+    assert said("City", "select", towns, answers=[wished]).get("value") == pick
+
+
+def test_the_district():
+    assert said("District", "select", ["Alappuzha", "Ernakulam"])["value"] == "Ernakulam"
+
+
+@pytest.mark.parametrize("question", ["Have you worked earlier with TCE ?", "Have you worked with TCE?", "Did you work with TCE in the past?"])
+def test_the_company_by_its_initials_is_no_tool(question):
+    assert said(question, "select", ["Yes", "No"], company="Talo Concrete Engineers Limited")["value"] == "No"
+
+
+def test_a_name_nobody_knows_gets_no_yes_by_rule():
+    assert said("Have you worked earlier with Foobarix?", "select", ["Yes", "No"])["action"] == "unknown"
+
+
+def test_a_tool_keeps_its_yes():
+    assert said("Have you worked earlier with Spark?", "select", ["Yes", "No"])["value"] == "Yes"
+    assert said("Have you worked with AWS?", "select", ["Yes", "No"], company="Amazon Web Services")["value"] == "Yes"
+
+
+@pytest.mark.parametrize("label,options,pick", [
+    ("Experience In Months", [str(n) for n in range(12)], "0"), ("Experience Level", ["Fresher", "Experienced"], "Experienced"),
+    ("Is it your highest level of completed education?", ["No", "Yes"], "Yes"), ("Mode of Education", ["Distance", "Open", "Regular"], "Regular"),
+    ("If selected, how soon could you join after accepting an offer?", ["Immediately", "Within 15 days", "Within 30 days"], "Within 15 days")])
+def test_choices_the_profile_settles(label, options, pick):
+    assert said(label, "select", options)["value"] == pick
+
+
+def test_months_alone_are_all_of_them():
+    assert said("How many months of experience do you have?")["value"] == "24"
+
+
+def test_may_use_my_details_is_agreed_to_and_no_upload():
+    assert said("Acme may use my details and CV to consider me for this role", "checkbox", required=True)["value"] is True
+
+
+def test_nothing_is_agreed_to_for_a_child():
+    assert said("I hereby authorize Acme for processing Child’s personal data as required", "checkbox", required=False)["action"] != "fill"
+    assert said("I hereby authorize Acme for processing my personal data as required", "checkbox", required=False)["value"] is True
+
+
+def test_the_own_town_is_not_the_town_of_birth():
+    born = {"id": "b", "key": "city_of_birth", "source": "answers:city_of_birth", "asks": ["city of birth"], "answer": "Aroor, Kerala"}
+    assert said("City", "select", ["Abdu Nagar, Kerala", "Aroor, Kerala"], answers=[born]).get("value") is None
