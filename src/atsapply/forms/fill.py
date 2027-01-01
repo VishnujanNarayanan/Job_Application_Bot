@@ -272,7 +272,7 @@ class Form:
                     b = self.hand.again(b)
                     if b.get("many"):
                         row["kind"] = b["kind"] = "many"
-                if b["kind"] == "list" and sum(bool(re.search(r"\b(USD|EUR|INR|GBP|AUD|CAD)\b", o)) for o in row["options"]) > 1 and not re.search("currency", b["question"], re.I):
+                if b["kind"] == "list" and sum(bool(re.search(r"\b(USD|EUR|INR|GBP|AUD|CAD)\b", o)) for o in row["options"]) > max(1, len(row["options"]) / 4) and not re.search("currency", b["question"], re.I):
                     b["question"] = row["question"] = f"{b['question']} (currency)"  # the small list beside an amount
                 row["options"] = [o for o in row["options"] if not re.fullmatch(r"\W*[-–—]\s*none\s*[-–—]\W*", o, re.I)]  # "-None-": nothing chosen yet
                 real = [o for o in row["options"] if re.search(r"\w", o)]
