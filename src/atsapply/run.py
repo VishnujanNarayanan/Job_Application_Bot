@@ -220,19 +220,40 @@ def retry_failed(tried: dict, now: datetime) -> list[str]:
     return out
 
 
+def _not_applied_to(job_id: str, job: dict) -> str | None:
+    """Why no run picks this job up: its site or board is off. Switched on again, a new match is found anew."""
+    if sites.kind(job.get("site") or "") not in (cfg().get("sites") or []):
+        return "its site is switched off"
+    if any(str(h).lower() in job_id.lower() for h in cfg().get("hold_boards") or []):
+        return "its board is on hold"
+    return None
+
+
+def tidy_waiting() -> None:
+    """The waiting list without the jobs no run will pick up (:func:`src.autoapply.run.leave_waiting`)."""
+    from src.autoapply.run import leave_waiting
+
+    with _state_locked():
+        state = load_state()
+        if leave_waiting(state, datetime.now().astimezone(), _not_applied_to):
+            save_state(state)
+
+
 def queue(state: dict, dry: bool) -> list[dict]:
     """What to apply to now: jobs whose questions are all answered, then retries, then new matches."""
     from src.autoapply import questions
 
     tried = {**state.get("tried", {}), **(state.get("dry_tried", {}) if dry else {})}
     waiting = state.setdefault("waiting", {})
-    ready = [w["job"] for j, w in waiting.items() if not questions.unanswered(w["questions"]) and j not in tried]
+    # One that failed before it waited is ready too: its failure is over a day old by then, so no retry takes it (#472).
+    ready = [w["job"] for j, w in waiting.items() if not questions.unanswered(w["questions"])
+             and (j not in tried or not dry and tried[j].get("status") in RETRY_STATUSES and int(tried[j].get("attempts") or 1) < MAX_ATTEMPTS)]
     # A failed job now waiting on the operator's answer is not retried until it is answered: it
     # was reopened every ~40 s all night (ashby-silver, 78 times) and held its site's queue (#290).
     retry_ids = [i for i in retry_failed(state.get("tried", {}), datetime.now().astimezone())
                  if i not in waiting or not questions.unanswered(waiting[i]["questions"])]
     retry = [] if dry else [j for j in (one_job(i) for i in retry_ids) if j]
-    first = ready + retry
+    first = ready + [j for j in retry if j["job_id"] not in {r["job_id"] for r in ready}]
     seen = {j["job_id"] for j in first}
     still = {j: w for j, w in waiting.items() if j not in seen}
     fresh_tried = {j: r for j, r in tried.items() if j not in seen}
@@ -601,6 +622,7 @@ def site_loop(kind: str) -> None:
             c = cfg()
             if bool(c.enabled) and kind in (c.get("sites") or []):
                 questions.resolve_known()  # waiting questions a newer rule or answer settles
+                tidy_waiting()
                 done = run_site(kind, dry=bool(c.dry_run))
                 log.info("atsapply_run", site=kind, jobs=len(done), dry_run=bool(c.dry_run))
                 if done and not any(d["status"] == "offline" for d in done):

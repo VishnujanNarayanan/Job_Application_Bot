@@ -53,6 +53,16 @@ const steps = [
    <div componentkey="privacy"><p>You declare that you have read and understand the privacy notice of Acme.*</p>
      <fieldset><div><div><input id="pc" type="checkbox" value="on"><label for="pc"></label></div><div><p>I consent</p></div></div></fieldset>
      <p class="pcerr"></p></div>
+   <!-- ?boxes=1: a numbers-only box that shows it by its counter alone (20), one that says it, one that
+        takes words, and LinkedIn's radios whose first option's block holds the question too (TTEC). -->
+   ${new URLSearchParams(location.search).get('boxes') === '1' ? `
+   <div componentkey="tf"><p>Do you have hands-on experience with Terraform?*</p><div><input id="tf" type="text" required aria-label="Do you have hands-on experience with Terraform?" aria-describedby="tf-info"><div id="tf-info"><p><span>0/20</span></p></div></div></div>
+   <div componentkey="sz"><p>Largest Zyxo cluster you ran*</p><div><input id="sz" type="text" required aria-label="Largest Zyxo cluster you ran" aria-describedby="sz-info"><div id="sz-info"><p></p></div></div></div>
+   <div componentkey="wd"><p>Your home town*</p><div><input id="wd" type="text" required aria-label="Your home town" aria-describedby="wd-info"><div id="wd-info"><p></p></div></div></div>
+   <div componentkey="tt"><fieldset role="radiogroup"><div>
+     <div><div id="tq1">I am allowing Acme to contact me about future job opportunities for up to 1 year. <a href="#">Privacy Policy</a></div><div><div><input id="tt1" type="radio" name="radio-group-tt" aria-labelledby="tq1"><label for="tt1"></label></div><div><p>Yes</p></div></div></div>
+     <div><div id="tq2">I am allowing Acme to contact me about future job opportunities for up to 1 year. <a href="#">Privacy Policy</a></div><div><div><input id="tt2" type="radio" name="radio-group-tt" aria-labelledby="tq2"><label for="tt2"></label></div><div><p>No</p></div></div></div>
+   </div></fieldset></div>` : ''}
    <!-- Digits only, said only after Next: "15 days" gets "Invalid input"; the bot retypes 15. -->
    <div componentkey="np"><label for="np">What is your Notice Period?*</label><input id="np" required aria-describedby="error-message-np"><p id="error-message-np" class="ekferr"></p></div>
    <fieldset><legend>Will you now or in the future require sponsorship to work in India?*</legend>
@@ -133,6 +143,15 @@ dlg.querySelector('.primary').addEventListener('click', () => {
     const cons = body.querySelector('[componentkey=cons]');
     if (cons && !body.querySelector('input[name=radio-group-cons]:checked')) { cons.querySelector('.ekfreq').textContent = 'This field is required'; return; }
     if (!body.querySelector('#pc').checked) { body.querySelector('.pcerr').textContent = 'This field is required'; return; }
+    if (body.querySelector('#tf')) {
+      window.__sent = (window.__sent || []).concat([[body.querySelector('#tf').value, body.querySelector('#sz').value, body.querySelector('#wd').value]]);
+      const bad = (id, msg) => { body.querySelector('#' + id + '-info p').textContent = msg; };
+      const tf = /^\d+$/.test(body.querySelector('#tf').value), sz = /^\d+$/.test(body.querySelector('#sz').value);
+      bad('tf', tf ? '' : 'Invalid input'); bad('sz', sz ? '' : 'Enter a whole number');
+      const t = body.querySelector('input[name=radio-group-tt]:checked');
+      window.__future = t ? t.parentElement.parentElement.innerText.trim() : '';
+      if (!tf || !sz || !t) return;
+    }
     const np = body.querySelector('#np');
     if (!/^\d+$/.test(np.value) || new URLSearchParams(location.search).get('reject') === '1') { body.querySelector('#error-message-np').textContent = 'Invalid input'; return; }
     body.querySelector('#error-message-np').textContent = '';

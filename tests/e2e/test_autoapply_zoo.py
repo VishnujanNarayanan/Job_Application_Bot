@@ -48,6 +48,8 @@ def board(browser, tmp_path, monkeypatch):  # noqa: F811
         return {"status": 200, "text": json.dumps(out), "b64": None, "type": "application/json"}
 
     monkeypatch.setattr(linkedin, "_forward", forward)
+    monkeypatch.setattr("src.autoapply.drafts.draft", lambda q, job=None: None)  # no AI in tests
+    monkeypatch.setattr("src.autofill.who_applies._ask", lambda text: False)
     monkeypatch.setattr(linkedin, "_pause", lambda lo=0, hi=0: None)
     monkeypatch.setattr(linkedin, "SHOTS", tmp_path / "shots")
     monkeypatch.setattr(linkedin, "FAILURES", tmp_path / "failures")
@@ -265,3 +267,50 @@ def test_a_school_without_its_required_degree_goes_when_another_stays(browser, d
     assert linkedin._remove_unknown_jobs(page, "j", structlog.get_logger()) == int(goes)
     assert page.locator("#s").count() == int(not goes)
     page.close()
+
+
+def _boxes(board, monkeypatch, tmp_path, answer):
+    """The step with boxes that refuse words (?boxes=1); the AI gives ``answer`` for the one the rules can't put right."""
+    from src.autoapply import drafts, refused
+
+    real = linkedin._forward
+
+    def forward(req):
+        out = real(req)
+        if req["url"].endswith("/autofill/match"):
+            body = json.loads(out["text"])
+            for d in body["decisions"]:
+                if "Zyxo" in (d.get("question") or ""):
+                    d.update(action="fill", value="Two nodes", alts=[])
+                if (d.get("question") or "").startswith("I am allowing"):
+                    d.update(action="fill", value="Yes", alts=[])
+                if "home town" in (d.get("question") or ""):
+                    d.update(action="fill", value="Nagpur", alts=[])
+            out = dict(out, text=json.dumps(body))
+        return out
+
+    monkeypatch.setattr(linkedin, "_forward", forward)
+    monkeypatch.setattr(refused, "STORE", tmp_path / "corrected.json")
+    monkeypatch.setattr(refused, "_known_number", lambda value, box: True)
+    monkeypatch.setattr(drafts, "draft", lambda q, job=None: {"answer": answer} if answer else None)
+    page = board.new_page()
+    return page, linkedin.easy_apply(page, "linkedin-li-1234567890", JOB_URL + "?boxes=1", dry_run=True, log=structlog.get_logger())
+
+
+def test_a_refused_answer_is_put_right_and_its_neighbours_stay(board, monkeypatch, tmp_path) -> None:
+    from src.autoapply import refused
+
+    page, out = _boxes(board, monkeypatch, tmp_path, "2")
+    assert out.status == "dry_run", out
+    sent = page.evaluate("() => window.__sent")
+    assert sent[0] == ["2", "Two nodes", "Nagpur"]          # the counter's box had its number the first time
+    assert sent[-1] == ["2", "2", "Nagpur"]                 # only the refused box changed
+    assert page.evaluate("() => window.__future") == "Yes"  # the radios' own words, not the question above them
+    assert list(refused._kept().values()) == ["2"]
+
+
+def test_a_refused_answer_nobody_can_put_right_waits_for_the_operator(board, monkeypatch, tmp_path) -> None:
+    page, out = _boxes(board, monkeypatch, tmp_path, None)
+    assert out.status == "waiting", out
+    assert [a["question"] for a in out.asks] == ["Largest Zyxo cluster you ran"] and out.asks[0]["tried"] == ["Two nodes"]
+    assert page.evaluate("() => window.__sent").__len__() == 1
