@@ -7,7 +7,7 @@ from __future__ import annotations
 import hashlib
 import re
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -28,6 +28,9 @@ LACKS = re.compile(r"complete all (the )?(required|mandatory)|require a valid (i
 EXISTS = re.compile(r"already (exists?|in use|registered(?!\s*\?)|taken|have an account(?!\s*\?)|been used)", re.I)
 ASKS_CAPTCHA = re.compile(r"\b(perform|complete|solve|verify|invalid|missing|fill)\b.{0,25}\bcaptcha\b|\bcaptcha\b.{0,30}\b(required|failed|invalid|missing)\b", re.I)
 WITH_OTHER = re.compile(r"\b(google|linked ?in|facebook|apple|microsoft|github|xing|indeed|seek|twitter|yahoo|naukri)\b", re.I)
+#: What names an entry that a page made from the resume, other than a job or a degree: a certificate, a skill, an award.
+LEADS = re.compile(r"\W*((certificat\w*|licen[cs]e|award|course|skill|competency|language|publication|project)s?[ /]*)*(name|title|skill|certificat\w*|licen[cs]e|award|language)?\W*", re.I)
+MR = re.compile(r"\W*(mr|mrs|ms|miss|mx|dr|prof(essor)?|sir|madam|other)\W*", re.I)
 KINDS = {"work": r"experience|employment|work history|career history|jobs?\b", "education": r"education|degree|school|academic|qualification"}
 #: A list of one particular kind of work: the ordinary jobs do not belong there ("Government or Regulatory Entity Experience").
 NOT_THE_JOBS = re.compile(r"^(?!.*\b(work|professional|employment|career|job)( experiences?| history)?\s*(and|or|&|/|,))"
@@ -153,6 +156,7 @@ class Form:
         self.asked: dict = {}
         self.saved = None  # (question, box) -> the saved answer, asked for without AI: long lists are searched for it first
         self.papers = None  # (kind: "letter" | "portfolio") -> path of its PDF, or None
+        self.records = None  # (what an entry is called, question) -> what the facts say of it: who gave a certificate, and when
         self.told: list = []  # what the page at hand asked before its first box was filled
         self.agreed: dict = {}  # notices with a window of their own -> how that went: asked once
         self.entered: dict = {}  # (frame, id) -> the kind of entry a box was filled for: a job's box is never a degree's as well
@@ -185,6 +189,34 @@ class Form:
                     return f"{name} {1 + sum(norm(y['question']) == norm(x['question']) for y in all_[:all_.index(x)])}"
         return ""
 
+    def entry_of(self, b: dict) -> str:
+        """What the page read from the resume for the entry this box belongs to ("Azure AI Fundamentals"), or nothing.
+        Such entries stand one after another with the same questions. Their "Name" is never the applicant's: eight
+        certificates were renamed after them (2027-01-01)."""
+        all_ = [x for x in self.p.boxes() if x["frame"] == b["frame"]]
+        i = next((n for n, x in enumerate(all_) if x["key"] == b["key"]), -1)
+        if i < 0:
+            return ""
+        lead = lambda x: bool(norm(x["question"]) and LEADS.fullmatch(x["question"]) and x["held"] and self.began.get(x["key"]))
+        again = sum(norm(x["question"]) == norm(b["question"]) for x in all_) > 1
+        if lead(b):
+            named = norm(b["question"]) in ("name", "title")  # alone, it is another's only where the applicant's own name is asked as well
+            return str(b["held"]) if again or not named or any(re.match(r"\W*(first|full|last) name", x["question"], re.I) for x in all_) else ""
+        found = []
+        for way in (all_[max(0, i - 4):i][::-1], all_[i + 1:i + 5]):
+            for far, x in enumerate(way):
+                if norm(x["question"]) == norm(b["question"]):
+                    break  # the next entry begins
+                if lead(x):
+                    found.append((self.p.js(b["frame"], "(S, i, j) => S.together(i, j)", b["id"], x["id"]), far, x))
+                    break
+        # Of the one before and the one after, it belongs to the one it shares the smaller part of the page with. A box
+        # that stands there once may be the form's own: then that part must be small.
+        size, _, x = min(found, key=lambda t: t[:2], default=(99, 0, None))
+        if len(found) == 2 and found[0][0] == found[1][0]:
+            return ""  # as near to both: a guess
+        return str(x["held"]) if x and size <= (20 if again else 6) else ""
+
     def one(self, b: dict, section: str = "") -> dict:
         section = section or self.whose(b)
         b["section"] = section
@@ -199,6 +231,10 @@ class Form:
                     row["why"] = "no-answer"
                 row["held"], row["filled"], row["answer"] = "", not row["why"], None
                 row["why"] = row["why"] if b["must"] else ""
+                return row
+            about = "" if section or b["kind"] not in ("text", "list", "date") else self.entry_of(b)
+            if about and b["held"] and not b["invalid"]:
+                row["left"] = "the page read it from the resume"
                 return row
             if b["kind"] == "file":
                 row["answer"] = self.answer(b["question"], "file", [], b) if self.upload is None else self.upload if self.is_resume(b) else None
@@ -225,13 +261,17 @@ class Form:
                         row["kind"] = b["kind"] = "many"
                 if b["kind"] == "list" and sum(bool(re.search(r"\b(USD|EUR|INR|GBP|AUD|CAD)\b", o)) for o in row["options"]) > 1 and not re.search("currency", b["question"], re.I):
                     b["question"] = row["question"] = f"{b['question']} (currency)"  # the small list beside an amount
+                row["options"] = [o for o in row["options"] if not re.fullmatch(r"\W*[-–—]\s*none\s*[-–—]\W*", o, re.I)]  # "-None-": nothing chosen yet
                 real = [o for o in row["options"] if re.search(r"\w", o)]
+                if b.get("leads") and real and all(MR.fullmatch(o) for o in real):
+                    b["question"] = row["question"] = "Title (Mr. / Ms.)"  # it stands under the name's own label
                 if b["kind"] == "list" and len(real) > 3 and sum(bool(re.search(r"\+\s?\d{1,4}\b", o)) for o in real) > .8 * len(real):
                     b["question"] = row["question"] = "Phone country code"  # whatever it is called: the countries with what is dialled for them
                 row["type"] = kind_of(b)
                 if b["kind"] == "list" and not b["held"] and len(real) >= LONG and self.by_name(b, row):
                     return row
-                row["answer"] = self.answer(b["question"], row["type"], row["options"], b)
+                known = about and self.records and self.records(about, b["question"])
+                row["answer"] = known or self.answer(f"{b['question']} ({about[:80]})" if about else b["question"], row["type"], row["options"], b)
             if row["answer"] in (None, "", []) and b["kind"] == "list" and not b["held"] and b["question"] and self.saved and 0 < len(row["options"]) < 6 and self.hand.typed_into(b):
                 # a few groups ("Partial list", "All") in place of the options themselves: looked for by name
                 known = self.saved(b["question"], b)
@@ -328,7 +368,10 @@ class Form:
                         b["kind"] = "many"
             except Exception:  # noqa: BLE001 - it is looked at again when its turn comes
                 continue
-            asks.append((b["question"], kind_of(b), got, b))
+            about = self.entry_of(b) if b["kind"] in ("text", "list", "date") else ""
+            if about and self.records and self.records(about, b["question"]):
+                continue  # the facts have it
+            asks.append((f"{b['question']} ({about[:80]})" if about else b["question"], kind_of(b), got, b))
         if asks:
             self.ahead(asks)
 
@@ -345,6 +388,10 @@ class Form:
             if re.search(r"\b(numbers?|numeric|digits?|integer)\b", said, re.I) and len(numbers) == 1 and numbers[0] != meant.strip():
                 if not (why := self.hand.put(self.hand.again(b), numbers[0])):
                     row["answer"] = numbers[0]
+        if why and why != "added" and b["kind"] in ("text", "date") and (m := re.fullmatch(r"(\d{1,3}) days?", meant.strip(), re.I)) and re.search(r"\bdate\b", b["question"], re.I):
+            day = (date.today() + timedelta(days=int(m[1]))).isoformat()  # it takes a day, and how long it is until then is none
+            if not (why := self.hand.put(self.hand.again(b), day)):
+                row["answer"] = day
         if why != "added":
             return why
         b, held = self.hand.again(b), self.hand.extra
@@ -510,7 +557,7 @@ class Form:
             if b["kind"] == "file" and any(r["kind"] == "file" and r["filled"] and Path(str(r["answer"])).name in (b["held"], b["question"]) for r in self.rows):
                 continue  # the box that was just filled, drawn anew under the file's name
             same = (norm(b["question"]),)
-            if b["question"] and b["kind"] == "text" and [norm(x["question"]) for x in boxes if x["kind"] == "text" and x["frame"] == b["frame"]].count(same[0]) > 1 and self.answer(b["question"], kind_of(b), [], b) not in (None, "", []) and not b["held"] and not self.of_the_person(b, boxes):
+            if b["question"] and b["kind"] == "text" and [norm(x["question"]) for x in boxes if x["kind"] == "text" and x["frame"] == b["frame"]].count(same[0]) > 1 and self.answer(b["question"], kind_of(b), [], b) not in (None, "", []) and not b["held"] and not self.of_the_person(b, boxes) and not self.entry_of(b):
                 # asked twice, one answer: which of them it belongs to is a guess
                 self.rows.append({"question": b["question"], "section": "", "kind": b["kind"], "type": kind_of(b), "required": b["must"], "held": "", "options": [], "answer": None, "filled": False, "why": "unknown", "key": b["key"], "page": 0, "twice": True})
                 continue
