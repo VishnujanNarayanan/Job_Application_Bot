@@ -101,3 +101,13 @@ def test_the_town_of_a_job_done_from_home_is_no_list_of_wished_towns():
     facts = Facts(values={**PROFILE, "_work": [{"company": "Acme Corp", "title": "Engineer", "current": True, "location": "Remote"}]}, answers=[wished])
     got = match_form([{"ref": "0", "label": "City", "type": "text", "options": [], "group": "Work Experience 1"}], facts, job={}, auto=True)[0]
     assert "Pune" not in str(got.get("value"))
+
+
+@pytest.mark.parametrize("question, said, enough", [
+    ("How many years of experience do you have working internationally? What countries have you supported?", "2", False),
+    ("How many years of experience do you have with SQL? (For example, 3)", "2", True),
+    ("How many years have you worked with Python? How many with SQL?", "2", True),
+    ("How many years of experience do you have with Python?", "2", True)])
+def test_a_number_alone_is_no_answer_where_it_goes_on_to_ask_which(question, said, enough):
+    from src.autofill.kinds import more_asked
+    assert (more_asked(question, said) == "") is enough
