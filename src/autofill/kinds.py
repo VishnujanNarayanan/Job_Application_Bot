@@ -144,6 +144,7 @@ _STAFF_NAME = re.compile(r"\b(?:employee|colleague|associate|referrer|recruiter)
 #: A box to write in that asks for more than its Yes, or than its number (read in a sample of 300 answers, 2027-01-01).
 _ALSO_YES = re.compile(r"\bif (?:not|no)\b,? ?(?:then )?(?:where|what|which|when|why|please)\b|\b(?:please|kindly) (?:specify|list|describe|name|mention|explain|elaborate)\b(?! (?:yes|y\b))|"
                        r"[?.]\s*(?:specify|list|describe|explain)\b", re.I)
+_THEN_WHICH = re.compile(r"\W*(?:and |also )*(?:which|where|how (?:did|do|have)|describe|list|name|what (?!(?:is|was) (?:the|your) (?:number|total|percentage|score)))\b[^?]{8,}", re.I)
 _ALSO_NUMBER = re.compile(r"(?:[?.,;]|\band)\s*(?:please )?(?:describe|explain|elaborate)\b|\b(?:for|of|with) each\b", re.I)
 #: "Do you have at least 3+ years of ...?": a Yes or a No, never the years.
 _ENOUGH_YEARS = re.compile(r"\b\d+\s*(?:\+|-\s*\d+|or more)?\s*(?:years?|yrs?)\b", re.I)
@@ -158,6 +159,8 @@ def more_asked(question: str, said: str) -> str:
         return "asks for more than a yes"
     if re.fullmatch(r"\W*[\d.]+\W*", said) and _ALSO_NUMBER.search(plain):
         return "asks for more than a number"
+    if re.fullmatch(r"\W*[\d.]+\W*", said) and _THEN_WHICH.match(plain.partition("?")[2]):
+        return "asks for more than a number"  # "How many years ... internationally? What countries have you supported?" got 2 (2027-01-01)
     return ""
 
 #: "Name of the Other Job Board" got the applicant's own name (read on a real form, 2027-01-01): the name of some thing.
