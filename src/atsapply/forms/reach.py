@@ -55,6 +55,19 @@ def resume_first(boxes: list[dict], buttons: list[dict]) -> bool:
     return len(asks) == 1 and asks[0]["kind"] == "file" and any(role(x) == "next" for x in buttons)
 
 
+#: The first question of a form that asks one thing a screen.
+FIRST = re.compile(r"\b((full|first|your|last|legal) name|e-?mail)\b", re.I)
+
+
+def one_a_screen(boxes: list[dict], buttons: list[dict]) -> bool:
+    """A form that asks one thing a screen ("What's your name?", Next): known only after Apply was pressed."""
+    from .fill import role
+
+    asks = [b for b in boxes if b["input"] != "search"]
+    return len(asks) == 1 and asks[0]["kind"] == "text" and "?" in asks[0]["question"] and bool(FIRST.search(asks[0]["question"])) \
+        and not any(b["input"] == "password" for b in boxes) and any(role(x) == "next" for x in buttons)
+
+
 SEND = re.compile(r"\b(submit|send|finish|complete)\b", re.I)
 
 
@@ -144,7 +157,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                 if is_form(p.boxes()):
                     return page, "form"
                 continue
-            if resume_first(boxes, p.gather("buttons")):
+            if resume_first(boxes, p.gather("buttons")) or tried and not f.is_door() and one_a_screen(boxes, p.gather("buttons")):
                 return page, "form"
             text = page.inner_text("body")[:8000]
             if APPLIED.search(text) and not f.is_door() and not ways(p.gather("buttons"), page.url):

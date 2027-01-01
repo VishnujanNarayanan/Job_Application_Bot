@@ -57,6 +57,11 @@ def role(button: dict) -> str:
     return "submit" if button["submits"] and not t else "other"
 
 
+#: The language a page is shown in.
+LANGUAGE = re.compile(r"^\W*((select|choose|change)( (your|the|a))? )?((site|page|display|preferred|interface|portal) )?language\W*$", re.I)
+#: A notice to agree to, and the button that does.
+TO_READ = re.compile(r"\b(read|re-?view|view|open|see|accept|agree)\b.{0,40}\b(privacy|data protection|terms|consent)\b", re.I)
+YES_TO = re.compile(r"^\W*(i )?(have read and )?(accept|agree|consent|acknowledge)(\s*(/|and|&)\s*(accept|agree|consent|acknowledge|continue|close))?( (to )?(the )?(terms|all|privacy (policy|notice|statement)))?\W*$", re.I)
 #: What a value looks like, and the words of a box it belongs in.
 SHAPES = ((re.compile(r"^\W*\+?\d[\d\s().-]{8,16}\d\W*$"), re.compile(r"phone|mobile|\btel|contact|whats ?app|\bnumber\b|\bno\b|fax|\bid\b|aadha|passport|account|\bcode\b", re.I)),
           (re.compile(r"^\S+@\S+\.\w+$"), re.compile(r"mail|user|login|contact|\bid\b|account", re.I)),
@@ -143,6 +148,8 @@ class Form:
         self.began: dict = {}  # what each box held when it was first seen
         self.asked: dict = {}
         self.saved = None  # (question, box) -> the saved answer, asked for without AI: long lists are searched for it first
+        self.told: list = []  # what the page at hand asked before its first box was filled
+        self.agreed: dict = {}  # notices with a window of their own -> how that went: asked once
         self.entered: dict = {}  # (frame, id) -> the kind of entry a box was filled for: a job's box is never a degree's as well
         self.belongs = None  # (title, "work" | "education") -> whether those entries go under that heading; asked before any is added
         self.ahead = None  # ([(question, type, options, box)]) -> None: all a page asks, told once before its boxes are filled, so that the answers can be fetched together
@@ -191,6 +198,13 @@ class Form:
             if b["kind"] == "file":
                 row["answer"] = self.answer(b["question"], "file", [], b) if self.upload is None else self.upload if self.is_resume(b) else None
             else:
+                if b["kind"] == "list" and not section and LANGUAGE.match(b["question"]) and re.search(r"\benglish\b", str(b["held"] or ""), re.I):
+                    row["left"] = "the page is in English"  # US for UK English drew a whole form anew, and empty
+                    return row
+                if b["kind"] == "list" and b["must"] and b["how"] != "native" and TO_READ.search(str(b["held"] or "")) and (said := self.agreed.get(b["key"]) or self.agree_in_window(b)):
+                    # before its options are looked for: shutting its window again may decline it
+                    row["answer"], row["filled"], row["why"] = "accepted", said == "accepted", "" if said == "accepted" else "unknown"
+                    return row
                 if (b["kind"] == "list" or b.get("readonly") and b["kind"] == "text") and b["how"] != "native":
                     if b["question"] == "Phone country code" and b["held"]:  # a list of 200: opened only when it is wrong
                         row["answer"] = self.answer(b["question"], "combobox", [], b)
@@ -474,6 +488,8 @@ class Form:
                 self.p.quiet()
                 continue
             waited = 0
+            if not self.told and b["kind"] != "file":
+                self.told = [norm(x["question"]) for x in boxes if x["key"] not in done and x["question"] and x["kind"] != "file"]
             if self.ahead and not told and b["kind"] != "file":
                 told = True
                 self.tell_ahead([x for x in boxes if x["key"] not in done])
@@ -521,6 +537,12 @@ class Form:
                 r["why"], r["changed"] = "unknown", self.stuck[r["key"]]
         self.unmeant(start, here)
         old = {r["key"] for r in self.rows}
+        # A page that was drawn anew without its boxes: what it asked at first was never answered, whatever it shows now.
+        names = {norm(r["question"]) for r in self.rows}
+        gone = [q for q in self.told if q not in names]
+        if len(gone) >= 3 and len(gone) > len(self.told) / 2:
+            self.rows.append({"question": f"({len(gone)} questions went away before they were answered)", "section": "", "kind": "text", "type": "text", "required": True, "held": "", "options": [], "answer": None, "filled": False, "why": "missed", "key": ("gone", str(start), len(gone))})
+        self.told = []
         for f in self.p.frames():
             for x in self.p.ask(f, "S => S.tally()") or []:
                 key = ("missed", norm(x["text"])[:80], x["tag"])
@@ -999,10 +1021,28 @@ class Form:
             return "no-answer" if late[0][1] == "no-answer" else "sign-in"
         return ""
 
+    def agree_in_window(self, b: dict) -> str:
+        """A notice that looks like a list and opens a window to accept it in: "accepted", "stays" when the window does not go, "" when none came."""
+        shown = lambda: [x for x in self.p.gather("buttons") if YES_TO.search(x["text"] or x["label"]) and not x["off"]]
+        b = self.hand.again(b)
+        before = {x["id"] for x in shown()}
+        if not self.p.click(b["frame"], b["id"]):
+            return ""
+        for _ in range(40):
+            self.p.nap(150)
+            new = [x for x in shown() if x["id"] not in before]
+            if new:
+                self.p.click(new[0]["frame"], new[0]["id"])
+                self.p.nap(300)
+                self.p.quiet(5000)
+                self.agreed[b["key"]] = "stays" if [x for x in shown() if x["id"] == new[0]["id"]] else "accepted"
+                return self.agreed[b["key"]]
+        return ""
+
     def terms(self) -> None:
         """Terms that are not a tick but a link: it opens them, and they are accepted in the window that comes up."""
         ask = re.compile(r"^\W*((please )?(read|review|open|view)\b.{0,20}\b)?(accept|agree|acknowledge)\b.{0,40}\b(terms|privacy|notice|policy|statement|conditions|agreement|consent)\b", re.I)
-        yes = re.compile(r"^\W*(i )?(have read and )?(accept|agree|consent|acknowledge)(\s*(/|and|&)\s*(accept|agree|consent|acknowledge|continue|close))?( (to )?(the )?(terms|all|privacy (policy|notice|statement)))?\W*$", re.I)
+        yes = YES_TO
         shown = lambda: {(b["id"]) for b in self.p.gather("buttons") if yes.search(b["text"] or b["label"])}
         for x in [b for b in self.p.gather("buttons") if ask.search(b["text"] or b["label"]) and not yes.search(b["text"] or b["label"]) and not b["submits"]][:3]:
             if x["link"] and x["href"].startswith("http") and x["href"].split("#")[0] != self.p.page.url.split("#")[0]:

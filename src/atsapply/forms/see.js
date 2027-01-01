@@ -88,6 +88,8 @@ function gather() {
   A = every.filter(e => e.matches(TYPABLE + ',' + TICK + ',' + ROLES + ',select,input[type=file]'));
   for (const e of A) {
     if (e.matches('input[type=file]')) { let shut = false; for (let x = up(e), k = 0; x && k < 6 && !shut; x = up(x), k++) shut = getComputedStyle(x).display === 'none' && !![...x.querySelectorAll('button,input[type=submit]')].some(o => !drawn(o)); if (shut) continue;  // a part of the page that is still folded away, with its own button
+      let later = false; for (let x = up(e), k = 0; x && k < 9 && !later; x = up(x), k++) later = at(x, 'aria-hidden') === 'true' && getComputedStyle(x).visibility === 'hidden';  // on a step that is still to come
+      if (later) continue;
       let room = e; for (let k = 0; k < 4 && room && !drawn(room); k++) room = up(room); if (!e.matches(':disabled') && !near(e, '[inert]') && (face(e) || room && drawn(room) || [...(e.labels || [])].some(drawn))) C.push({el: e, face: face(e) || [...(e.labels || [])].find(drawn) || null, type: 'file'}); continue; }
     if (!usable(e) || /captcha/i.test(e.name + ' ' + e.id)) continue;
     if (news(e)) continue;
@@ -194,7 +196,7 @@ function asks(c) {
   if (own && n.length > own.length && n.endsWith(own) && !EMPTY.test(own)) n = flat(n.slice(0, -own.length));
   if (own && n && (bare(n) === bare(own) || EMPTY.test(bare(n)))) n = '';  // its label repeats what is picked in it, or that nothing is
   const hint1 = h => PLAIN.test(h) || EMPTY.test(h) && !/^\W*(select|choose|enter|type)( (your|an?|the))? [a-z]/i.test(h) ? '' : flat(h.replace(/^\W*(please )?(select|choose|enter|type)( (your|an?|the))? /i, ''));
-  for (const f of [() => n, () => c.shows ? named(c.shows.el) || before([e, c.shows.el]) || asks(c.shows) : '', () => c.face !== e && c.face && c.type !== 'file' ? named(c.face) : '', () => c.type === 'file' ? '' : outside(e, c.face), () => { let t = ''; if (c.type === 'line' && c.face && (role(e) === 'combobox' || at(e, 'aria-haspopup'))) { t = before([e], null, c.face); if (S.heading) t = ''; } t = t || before([e]); return S.heading && hint1(flat(at(e, 'placeholder'))) ? '' : t; }, () => hint1(flat(at(e, 'placeholder') || at(e, 'aria-placeholder') || at(e, 'title'))), () => e.localName === 'select' && e.options[0] ? hint1(flat(e.options[0].text)) : c.type === 'drawn' ? hint1(own) : '', () => c.type === 'file' && c.face ? text(c.face) : '']) { const t = f(); if (bare(t || '') && !(c.type === 'file' && (RULES.test(t) || PICKS.test(t)))) return t; }
+  for (const f of [() => n, () => c.shows ? named(c.shows.el) || before([e, c.shows.el]) || asks(c.shows) : '', () => c.face !== e && c.face && c.type !== 'file' ? named(c.face) : '', () => c.type === 'file' ? '' : outside(e, c.face), () => { let t = ''; if (c.type === 'line' && c.face && (role(e) === 'combobox' || at(e, 'aria-haspopup'))) { t = before([e], null, c.face); if (S.heading) t = ''; } t = t || before([e]); return S.heading && !/\?\W*$/.test(t) && hint1(flat(at(e, 'placeholder'))) ? '' : t; }, () => hint1(flat(at(e, 'placeholder') || at(e, 'aria-placeholder') || at(e, 'title'))), () => e.localName === 'select' && e.options[0] ? hint1(flat(e.options[0].text)) : c.type === 'drawn' ? hint1(own) : '', () => c.type === 'file' && c.face ? text(c.face) : '']) { const t = f(); if (bare(t || '') && !(c.type === 'file' && (RULES.test(t) || PICKS.test(t)))) return t; }
   return c.type === 'file' ? flat(n || (c.face ? text(c.face) : '')) : '';
 }
 const MUST = /\*|\(required\)|\brequired\b\W*$|✱|＊/i;
