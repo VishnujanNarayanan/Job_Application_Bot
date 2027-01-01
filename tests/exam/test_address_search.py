@@ -33,6 +33,19 @@ def test_the_own_address_by_its_postal_code_once_for_all_three(page):
     assert page.evaluate("window.picks") == 1 and time.time() - t < 40
 
 
+def test_the_line_inside_the_list_says_what_was_picked(page):
+    """The list is the frame around the line (Zoho): it was filled, and read as empty."""
+    from src.atsapply.forms.fill import Form
+    page.set_content(FORM.replace("<input id=${id} role=combobox autocomplete=off aria-expanded=false aria-controls=${id}L>",
+                                  "<div id=${id}B role=combobox aria-haspopup=listbox aria-expanded=false aria-controls=${id}L><input id=${id} autocomplete=off></div>")
+                     .replace("i.setAttribute('aria-expanded'", "i.parentElement.setAttribute('aria-expanded'"))
+    f = Form(page, lambda q, *a: ANSWERS.get(q), home=("Ernakulam", "Kerala", "India", "682555"))
+    rows = {r["question"]: r for r in f.page()}
+    f.close()
+    assert [page.input_value("#" + i) for i in ("city", "state", "zip")] == ["Ernakulam", "Kerala", "682555"]
+    assert all(rows[q]["filled"] for q in ANSWERS) and page.evaluate("window.picks") == 1, rows
+
+
 def test_nothing_is_picked_where_the_own_code_is_not_among_them(page):
     from src.atsapply.forms.fill import Form
     page.set_content(FORM.replace("'682555'", "'682999'"))
