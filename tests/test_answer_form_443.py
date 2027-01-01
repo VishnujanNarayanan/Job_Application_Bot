@@ -92,3 +92,12 @@ def test_years_of_leading_people_are_not_the_years_of_work():
 def test_the_name_of_something_else_is_never_the_applicants(label, own):
     from src.autofill import kinds
     assert (kinds.wrong_form(label, "full_name", "fact:full_name", "Asha Rao") == "") is own
+
+
+@pytest.mark.parametrize("label, key", [
+    ("What is your expected Cost to Company?", "expected_ctc"), ("Expected cost to the company (INR)", "expected_ctc"), ("Expected CTC (Cost to Company)", "expected_ctc"),
+    ("What is your current Cost to Company?", "current_ctc"), ("Current company", "current_company"),
+])
+def test_cost_to_company_is_pay_and_no_company(label, key):
+    from src.autofill.matcher import _key_for
+    assert _key_for({"label": label, "type": "text", "options": []}, {}) == key

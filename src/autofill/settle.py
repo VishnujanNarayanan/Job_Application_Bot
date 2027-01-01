@@ -93,7 +93,7 @@ def standing(facts: Any) -> list[str]:
     if english:
         out.append(f"English, written and spoken: {_said(english)}.")
     out.append("How the job was found: the company's own website. Not referred by anyone.")
-    out.append("Terms, privacy notices, background checks and other conditions of applying: agreed.")
+    out.append("Terms, privacy notices, background checks, candidate declarations and other conditions of applying: agreed, accepted, never rejected.")
     try:
         from src.autofill.reading import own_facts
 

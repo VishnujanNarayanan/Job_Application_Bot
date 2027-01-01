@@ -137,3 +137,28 @@ def test_the_ai_that_writes_answers_is_told_the_standing_rules(monkeypatch):
     monkeypatch.setattr(drafts, "certifications", lambda: ())
     text = drafts._prompt({"question": "How long have you been doing this sort of work?", "type": "text"}, {"role": "Engineer", "company": "Acme Corp"}, facts(), "", "short")
     assert "STANDING RULES" in text and "in anything that is asked about: 2" in text and "Never 0" in text and "asha.rao" not in text
+
+
+@pytest.mark.parametrize("label, written", [
+    ("Are you currently working for a client or vendor of Acme Corp?", True), ("Do you have any agreement that restricts who you may work with, such as a non-compete?", True),
+    ("Will you need a visa to work at this location?", True),
+    ("What is your date of birth?", False), ("What is your expected Cost to Company?", False), ("Have you ever been convicted of a felony?", False),
+    ("What is your passport number?", False), ("If yes, please provide details", False),
+])
+def test_what_no_saved_fact_answers_goes_to_the_ai_with_the_rules(monkeypatch, label, written):
+    """"Working for a client or vendor of ours?": no fact was picked and the question was dropped, which stopped the form."""
+    from src.autoapply import drafts, known_facts
+
+    asked = []
+    monkeypatch.setattr(known_facts, "answer", lambda q, job: None)
+    monkeypatch.setattr(drafts, "_llm", lambda q, job, k: asked.append(k) or {"answer": "No", "source": "standing rules", "by": "llm"})
+    got = drafts.draft({"question": label, "options": ["Yes", "No"], "type": "radio"}, {"company": "Acme Corp"})
+    assert bool(got) is written and len(asked) == written
+
+
+def test_a_saved_fact_still_comes_before_the_ai_writes(monkeypatch):
+    from src.autoapply import drafts, known_facts
+
+    monkeypatch.setattr(known_facts, "answer", lambda q, job: {"answer": "15 days", "source": "your saved answer: notice", "by": "llm"})
+    monkeypatch.setattr(drafts, "_llm", lambda *a: pytest.fail("not needed"))
+    assert drafts.draft({"question": "How long is your notice at present?", "options": [], "type": "text"}, {})["answer"] == "15 days"

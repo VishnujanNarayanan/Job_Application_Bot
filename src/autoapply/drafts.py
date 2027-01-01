@@ -59,6 +59,17 @@ _NEVER = re.compile(
     r"moonlight\w*|post employment|obligation|non ?compete|non ?solicit|conflict of interest|criminal|convict\w*|"
     r"felony|lawsuit|litigation|background check|clearance|visa|sponsor\w*|work (permit|authori[sz]ation)|"
     r"right to work|accommodations?|referr\w*|referred|computer(?! (science|engineering|applications?|vision|systems?|related))|laptop|ram\b|ssd|post employment)\b", re.I)
+# Of those, what no AI may work out either, however well it knows the applicant: who they are, how to reach them, pay, other
+# people's names, the law. The rest (a visa, a relative, a contract, notice) is a saved fact in other words, and goes to the AI
+# with the facts and the standing rules when no single fact fits (operator, 2027-01-01).
+_HELD_BACK = re.compile(
+    r"\b(gender|pronoun\w*|sex\b|sexual|orientation|race|racial|ethnic\w*|veteran|disabilit\w*|religio\w*|caste|"
+    r"(city|town|place|country|state|region|territory|province|district) of birth|birth ?(place|city|country|day|date)|(were you|you were) born|"
+    r"date of birth|\bage\b|national id|aadha?a?r|\bpan\b|passport|ssn|social security|"
+    r"(supervisor|manager|referee|reference)s?( s)? (full )?(name|email|contact|number|details)|name\b.{0,80}\b(supervisor|manager|referee|reference|relative|employee)s?|"
+    r"emergency contact|next of kin|their name|employee id|uan|username|user name|telegram|chess|email|e mail|phone|mobile|address|pin ?code|zip|"
+    r"salary|ctc|cctc|ectc|cost to company|compensation|bonus|stipend|pay\b|package|lpa|usd|inr|encash\w*|"
+    r"criminal|convict\w*|felony|lawsuit|litigation|clearance|accommodations?)\b", re.I)
 # A follow-up ("If yes, please describe"): its parent question is not shown, so it is not guessed at.
 _FOLLOW_UP = re.compile(r"^\W*(if (yes|so|no|applicable|any|other|you (have|are|answered|selected|chose)))\b|"
                         r"^\W*(please )?(provide|give|add|enter|specify)( us)?( with)?( any| the| more| further| additional)* (details?|explanation|information)( below| here)?\W*$|"
@@ -95,6 +106,24 @@ def kind(q: dict[str, Any]) -> str | None:
 
     if _NEVER.search(text) or _NEVER.search(norm(text)) or _FOLLOW_UP.search(text) or pay_side(text):
         return None
+    return _shape(q)
+
+
+def _with_the_rules(q: dict[str, Any]) -> str | None:
+    """How a question that :func:`kind` leaves alone is written by the AI after all, when no one saved fact answered it."""
+    from src.autofill.matcher import norm, pay_side
+
+    text = q.get("question") or ""
+    if q.get("note") or (q.get("type") or "") in ("file", "checkbox") or len(text.strip()) < 8:
+        return None
+    if _HELD_BACK.search(text) or _HELD_BACK.search(norm(text)) or _FOLLOW_UP.search(text) or pay_side(text):
+        return None
+    return _shape(q)
+
+
+def _shape(q: dict[str, Any]) -> str | None:
+    """What kind of answer the box takes, or None where its options were not read right."""
+    text = q.get("question") or ""
     opts = [str(o) for o in q.get("options") or [] if o]
     if opts:
         if len(set(opts)) < len(opts) or len(opts) == 1 and len(opts[0]) < 3:
@@ -295,7 +324,7 @@ def _saved_lines(q: dict[str, Any], facts: Any, n: int = 8) -> list[str]:
         if a.get("answer") in (None, "") or not a.get("asks"):
             continue
         ask = a["asks"][0]
-        if _NEVER.search(ask) or pay_side(ask):
+        if _HELD_BACK.search(ask) or pay_side(ask):
             continue
         s = max(question_score(q["question"], x, q.get("options") or [], a.get("options") or []) for x in a["asks"])
         scored.append((s, ask, a["answer"]))
@@ -573,10 +602,13 @@ def _draft(q: dict[str, Any], job: dict[str, Any]) -> dict[str, Any] | None:
         try:
             from src.autoapply import known_facts
 
-            return known_facts.answer(q, job)
-        except Exception as exc:  # noqa: BLE001 - asked, as before
+            got = known_facts.answer(q, job)
+        except Exception as exc:  # noqa: BLE001 - the AI that writes answers may still know
             log.warning("known_facts_failed", id=q.get("id"), error=str(exc)[:200])
-            return None
+            got = None
+        k = _with_the_rules(q)
+        if got or k is None:
+            return got
     if k == "essay":
         got = bullet_answer(q["question"], str(job.get("company") or q.get("company") or ""))
         if got:

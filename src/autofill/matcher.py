@@ -62,7 +62,9 @@ def norm(text: str | None) -> str:
     t = "".join(c for c in t if not unicodedata.combining(c)).lower().replace("&", " and ")
     t = re.sub(r"[^a-z0-9+]+", " ", t)
     t = re.sub(r"\b(required|optional)\b", " ", t)
-    return re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"\s+", " ", t).strip()
+    # CTC written out is CTC: "expected Cost to Company" got the employer's name, for its last word (2027-01-01).
+    return re.sub(r"\b(ctc )?cost to (the )?company\b( ctc\b)?", "ctc", t)
 
 
 @lru_cache(maxsize=50_000)
