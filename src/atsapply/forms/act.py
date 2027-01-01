@@ -342,7 +342,11 @@ class Hand:
                         self.p.nap(100)
                         got = self.wait(b, first=3000, need=note)
                     hit = choose(got["items"], want, self.home) if got["open"] else None
-                    if not hit and self.code and got["open"] and addresses(got["items"]):
+                    if not hit and got["open"] and addresses(got["items"]):
+                        if not self.code:  # thousands hold the town's name, and which is theirs cannot be told
+                            self.shut(self.again(b))
+                            self.wipe(b, was)
+                            raise No("no-option")
                         return self.by_code(b, i, want)
                     if not hit and text == want and self.p.js(f, "(S, i) => S.enters(i)", i):
                         self.p.key("Enter")
