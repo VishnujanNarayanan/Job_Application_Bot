@@ -83,3 +83,12 @@ def test_a_yes_or_no_about_notice_without_a_limit_is_not_guessed(label):
 
 def test_years_of_leading_people_are_not_the_years_of_work():
     assert said("How many years have you worked as a team lead or manager?").get("value") != "2"
+
+
+@pytest.mark.parametrize("label, own", [
+    ("Name of the Other Job Board", False), ("Name of Government Entity", False), ("Name of your reporting manager", False),
+    ("Name of the applicant", True), ("Full Name", True), ("Your full name", True), ("Name of candidate (as on your passport)", True),
+])
+def test_the_name_of_something_else_is_never_the_applicants(label, own):
+    from src.autofill import kinds
+    assert (kinds.wrong_form(label, "full_name", "fact:full_name", "Asha Rao") == "") is own

@@ -160,6 +160,9 @@ def more_asked(question: str, said: str) -> str:
         return "asks for more than a number"
     return ""
 
+#: "Name of the Other Job Board" got the applicant's own name (read on a real form, 2027-01-01): the name of some thing.
+_NAME_OF_A_THING = re.compile(r"\bnames? of (?:the |your |any |an? |our )?(?!(?:the )?(?:applicant|candidate|person applying|signatory|signer|undersigned|individual applying)\b)\w+", re.I)
+
 
 def wrong_form(question: str, fact: str, source: str, said: str) -> str:
     """For a box without choices: the answer has not the form that is asked for (one part of a date, several things, more than a Yes),
@@ -191,6 +194,8 @@ def wrong_form(question: str, fact: str, source: str, said: str) -> str:
         return "a yes or no question"
     if fact == "currently_employed" and re.search(r"\b(?:part[- ]time|after[- ]hours?|second job|outside)\b", question, re.I):
         return "asks about other work"
+    if fact in _NAMES and _NAME_OF_A_THING.search(question) and not _OWN_NAME.search(question):
+        return "asks for the name of something else"
     if ruled and fact in _NAMES and _STAFF_NAME.search(question):
         return "asks about someone else"
     if ruled and fact in ("degree", "university") and re.search(r"\b(?:roll|seat|registration|enrol\w*) (?:number|no)\b|\bcgpa\b|\bgpa\b|\bpercentage\b", question, re.I):
