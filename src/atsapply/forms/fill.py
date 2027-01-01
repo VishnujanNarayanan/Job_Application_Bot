@@ -221,9 +221,10 @@ class Form:
             return ""  # as near to both: a guess
         return str(x["held"]) if x and size <= (20 if again else 6) else ""
 
-    def own_address(self, b: dict) -> bool:
-        """A part of an address asked twice, for where one lives now and for good: the applicant has one. Not where the heading names somebody else."""
-        return bool(ADDRESS_PART.fullmatch(re.sub(r"[^a-z0-9]+", " ", b["question"].lower()).strip())) and not SOMEBODY.search(self.p.js(b["frame"], "(S, i) => S.above(i)", b["id"]) or "")
+    def own_address(self, b: dict, boxes: list[dict]) -> bool:
+        """A part of an address asked twice, for where one lives now and for good: the applicant has one. Not where the heading over either names somebody else."""
+        return bool(ADDRESS_PART.fullmatch(re.sub(r"[^a-z0-9]+", " ", b["question"].lower()).strip())) and not any(
+            SOMEBODY.search(self.p.js(x["frame"], "(S, i) => S.above(i)", x["id"]) or "") for x in boxes if x["kind"] == "text" and norm(x["question"]) == norm(b["question"]))
 
     def one(self, b: dict, section: str = "") -> dict:
         section = section or self.whose(b)
@@ -573,7 +574,7 @@ class Form:
             if b["kind"] == "file" and any(r["kind"] == "file" and r["filled"] and Path(str(r["answer"])).name in (b["held"], b["question"]) for r in self.rows):
                 continue  # the box that was just filled, drawn anew under the file's name
             same = (norm(b["question"]),)
-            if b["question"] and b["kind"] == "text" and [norm(x["question"]) for x in boxes if x["kind"] == "text" and x["frame"] == b["frame"]].count(same[0]) > 1 and self.answer(b["question"], kind_of(b), [], b) not in (None, "", []) and not b["held"] and not self.of_the_person(b, boxes) and not self.entry_of(b) and not self.own_address(b):
+            if b["question"] and b["kind"] == "text" and [norm(x["question"]) for x in boxes if x["kind"] == "text" and x["frame"] == b["frame"]].count(same[0]) > 1 and self.answer(b["question"], kind_of(b), [], b) not in (None, "", []) and not b["held"] and not self.of_the_person(b, boxes) and not self.entry_of(b) and not self.own_address(b, boxes):
                 # asked twice, one answer: which of them it belongs to is a guess
                 self.rows.append({"question": b["question"], "section": "", "kind": b["kind"], "type": kind_of(b), "required": b["must"], "held": "", "options": [], "answer": None, "filled": False, "why": "unknown", "key": b["key"], "page": 0, "twice": True})
                 continue
