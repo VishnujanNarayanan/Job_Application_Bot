@@ -59,6 +59,8 @@ def role(button: dict) -> str:
     return "submit" if button["submits"] and not t else "other"
 
 
+#: The most time one box gets to take its answer. Of 838 boxes on real forms 99 in 100 took less than 55 s.
+BOX_S = 150
 #: The language a page is shown in.
 LANGUAGE = re.compile(r"^\W*((select|choose|change)( (your|the|a))? )?((site|page|display|preferred|interface|portal) )?language\W*$", re.I)
 #: A notice to agree to, and the button that does.
@@ -257,6 +259,7 @@ class Form:
             if b["kind"] == "text" and b.get("max") and isinstance(row["answer"], str) and (b.get("long") or "AI" in str(getattr(self.answer, "how", {}).get(b["question"], ""))):
                 row["answer"] = within(row["answer"], b["max"])
             alone = row["answer"]
+            self.p.until = time.time() + BOX_S  # from here on it is only given: the wait for an answer is not counted
             if b["kind"] == "text" and len(self.skills) > 1 and SKILL_LINE.match(b["question"]) and isinstance(alone, str) and len(alone) < 30 and "," not in alone:
                 row["answer"] = ", ".join(self.skills[:10])  # one skill is a pick from some list; a line to write in takes all that the advert asks and the bullets prove
                 while b.get("max") and len(row["answer"]) > b["max"] and "," in row["answer"]:
@@ -301,6 +304,8 @@ class Form:
             row["why"] = str(x)
         except Exception as x:  # noqa: BLE001 - one box never ends the page
             row["why"], row["error"] = "unknown", (str(x).splitlines() or [type(x).__name__])[0][:160]
+        finally:
+            self.p.until = 0.0
         row["filled"] = not row["why"]
         return row
 

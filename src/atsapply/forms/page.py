@@ -66,8 +66,13 @@ class _Stuck(list):
         self.stuck[self.k] = time.time() + 60
 
 
+class Slow(Exception):
+    """One box used up its time (a list of towns that never came took 11 minutes, 2027-01-01)."""
+
+
 class Page:
     def __init__(self, page):
+        self.until = 0.0  # when the box at hand has had its time; 0: no limit
         self.page = getattr(page, "page", None) or page
         self.gone: list = []
         self._timed: set = set()
@@ -260,6 +265,9 @@ class Page:
     # -- waiting
     def nap(self, ms: float) -> None:
         """A pause, which is not answered either when the line to the browser is stuck (JazzHR after the resume, 2026-12-31: 13 minutes)."""
+        if self.until and time.time() > self.until:
+            self.until = 0.0  # said once: what clears up after it may pause again
+            raise Slow("took too long")
         own = vars(self.page).get("_sync")  # the limit is for this pause alone: opening a page may take longer
         try:
             limited(self.page, self.gone)(self.page._impl_obj.wait_for_timeout(ms))
