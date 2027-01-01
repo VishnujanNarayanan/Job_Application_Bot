@@ -47,3 +47,19 @@ def test_the_writer_is_asked_once_more_and_never_gives_the_bare_yes(monkeypatch,
     monkeypatch.setattr(drafts, "_prompt", lambda *a: "PROMPT")
     got = drafts._llm({"question": ASKED, "type": "text", "options": []}, {}, "essay")
     assert (got and got["answer"]) == want and len(prompts) == 2 and "every part" in prompts[1]
+
+
+@pytest.mark.parametrize("label, key", [
+    ("State reason for gaps, if any, in your employment", None),
+    ("State the reason for leaving", None),
+    ("Please state your notice period", "notice_period"),
+    ("State", "state"),
+    ("State / Province", "state"),
+    ("State of residence", "state"),
+])
+def test_to_state_something_is_no_state(label, key):
+    from src.autofill.matcher import match_form
+
+    saved = Facts(values={"state": "Goa", "notice_period": "15 days"}, answers=[])
+    got = match_form([{"ref": "q", "label": label, "type": "text", "options": [], "required": True}], saved, {})[0]
+    assert (got.get("key") if got.get("action") == "fill" else None) == key
