@@ -81,3 +81,17 @@ def test_the_ais_own_answer_is_looked_at_too_and_the_operator_told_why():
 
 def test_a_look_that_fails_changes_nothing():
     assert filler(lambda items: 1 / 0, Tools="SQL")("Tools", "text", [], {"must": True}) == "SQL"
+
+
+def test_an_answer_far_down_a_long_list_is_shown_as_one_of_its_options(tmp_path, monkeypatch):
+    """ "Kerala" was called no option of the list, which was cut off before it (2027-01-01)."""
+    monkeypatch.setattr(fits, "KEPT", tmp_path / "fits.json")
+    told = []
+    fits.second_look([{"question": "Region you grew up in", "answer": "Region 40", "options": [f"Region {n}" for n in range(60)]}], FACTS, lambda text: told.append(text) or [])
+    assert "OPTIONS: Region 40 |" in told[0] and "more" in told[0]
+
+
+def test_a_plain_box_with_two_names_is_plain():
+    asked = []
+    fits.second_look([{"question": "State/Province", "answer": "Kerala"}], FACTS, lambda text: asked.append(text) or [])
+    assert not asked

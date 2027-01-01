@@ -209,7 +209,8 @@ def reach(page, turns: int = 7, enter=None, link: str = "", title: str = ""):
                 return page, "applied"
             if CLOSED.search(text) and not ways(p.gather("buttons"), page.url) and not (signed and link and not back):  # not of a page of the account
                 return page, "closed"
-            if f.is_door():
+            # a box to sign in at the foot of the job's page, for its staff, is no door while its own Apply was not pressed yet (2027-01-01)
+            if f.is_door() and (tried or signed or not [b for b in fresh(ways(p.gather("buttons"), page.url)) if leads(b)]):
                 by_hand = [b for b in p.gather("buttons") if LEAD[0].match(b["text"])]
                 if not by_hand:
                     if not enter or signed and (again or not back):

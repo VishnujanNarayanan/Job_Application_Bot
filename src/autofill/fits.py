@@ -103,13 +103,15 @@ def second_look(items: list[dict[str, Any]], facts: Any, ask: Any = None) -> dic
     for i, it in enumerate(items):
         question = re.sub(r"\s+", " ", str(it.get("question") or "")).strip()
         heading = re.sub(r"\s+", " ", str(it.get("heading") or "")).strip()
-        if it.get("answer") in (None, "", []) or len(question) < 3 or it.get("type") in ("file", "password") or _PLAIN.fullmatch(question) \
+        if it.get("answer") in (None, "", []) or len(question) < 3 or it.get("type") in ("file", "password") or all(_PLAIN.fullmatch(x) for x in question.split("/") if x.strip()) \
                 or _PRIVATE_FACTS.search(question):
             continue
         says = told(question, it["answer"], it.get("fact") or "")
         if re.search(r"\baddress\b", question, re.I) and "<" not in says and "@" not in question and not re.search(r"\be-?mail\b", question, re.I):
             continue  # a street is nobody's to read
         options = [str(o) for o in it.get("options") or []]
+        if (chosen := next((o for o in options if o.strip().lower() == str(says).strip().lower()), None)) and len(options) > 15:
+            options = [chosen, *(o for o in options if o != chosen)][:12] + [f"... and {len(options) - 12} more"]  # cut off before it, "Kerala" was "not among the options"
         key = json.dumps([question.lower()[:800], heading.lower()[:120], sorted(options)[:12], says], ensure_ascii=False)
         if key in kept:
             if kept[key]:

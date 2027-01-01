@@ -52,6 +52,14 @@ def choose(items: list[dict], want: str, home: tuple[str, ...] = ()) -> dict | N
     return None
 
 
+#: A whole address as one option: "Rose Hill, Kochi, Ernakulam, Kerala, India - 682001".
+WHOLE_ADDRESS = re.compile(r"\s*[^,]+(?:,[^,]+){2,}[\s,–-]+(\d{4,7})\s*")
+
+
+def addresses(items: list[dict]) -> bool:
+    return len(items) >= 2 and sum(bool(WHOLE_ADDRESS.fullmatch(i["text"])) for i in items) > len(items) * 0.6
+
+
 LONG: dict[tuple, list[dict]] = {}  # the longest lists, as they were read
 
 
@@ -69,6 +77,8 @@ class Hand:
         self.p, self.home, self.listed = page, home, set()  # listed: text boxes that turned out to be lists
         self.units: dict[tuple, set] = {}  # words the page writes behind a number, by box, once the answer was given for them
         self.extra = ""  # what stood there when it did
+        self.code = next((h for h in home if re.fullmatch(r"\d{4,7}", h)), "")  # the applicant's own postal code
+        self.took = ""  # what the box shows after an address was picked by that code: "Ernakulam", where "Kochi" was wanted
 
     # -- lists ------------------------------------------------------------------------------------------------------
     def popup(self, b) -> dict:
@@ -332,6 +342,8 @@ class Hand:
                         self.p.nap(100)
                         got = self.wait(b, first=3000, need=note)
                     hit = choose(got["items"], want, self.home) if got["open"] else None
+                    if not hit and self.code and got["open"] and addresses(got["items"]):
+                        return self.by_code(b, i, want)
                     if not hit and text == want and self.p.js(f, "(S, i) => S.enters(i)", i):
                         self.p.key("Enter")
                         self.p.nap(400)
@@ -404,6 +416,40 @@ class Hand:
         self.wipe(b, was)
         self.undo(b, was)
         raise No("unknown" if found else "no-option" if asked or b.get("options") else "unknown")
+
+    def by_code(self, b, i, want: str) -> None:
+        """A search for whole addresses, each written out to its postal code: the applicant's own is found by theirs. One
+        pick fills town, state and code alike. By the town's name it went down thousands of them, box after box, until
+        the time was up (2027-01-01)."""
+        f, was = b["frame"], self.facts(self.again(b)) or {}
+        if not self.p.js(f, "(S, i) => S.el(i) === S.active()", i):
+            self.p.focus(f, i)
+        self.p.clear()
+        self.p.type(self.code)
+        mine = []
+        end = time.time() + 7
+        while time.time() < end:  # a far-off list answers late: until then the old ones stand there
+            self.p.nap(120)
+            got = self.wait(b, first=1500)
+            mine = [x for x in got.get("items", []) if (m := WHOLE_ADDRESS.fullmatch(x["text"])) and m[1] == self.code] if got["open"] else []
+            if mine:
+                break
+        parts = lambda x: [norm(p) for p in re.split(r"[,–-]", x["text"])]
+        mine.sort(key=lambda x: norm(want) not in parts(x))  # the first that names what is asked, else the first
+        if mine and self.p.click(f, mine[0]["id"]):
+            self.p.nap(200)
+            self.p.quiet(2500)
+            for _ in range(12):
+                now = self.facts(self.again(b)) or {}
+                held = norm(now.get("value") or " ".join(now.get("shown") or []))
+                if held and held != norm(was.get("value") or "") and (held in parts(mine[0]) or held == norm(mine[0]["text"])) and held != self.code or held == self.code == want:
+                    self.took = str(now.get("value") or " ".join(now["shown"]))
+                    self.shut(self.again(b))
+                    return
+                self.p.nap(120)
+        self.shut(self.again(b))
+        self.wipe(b, was)
+        raise No("unknown" if mine else "no-option")
 
     def deeper(self, b, old: dict, hit: dict, was: dict) -> bool:
         """The option was only the name of a group: its own options stand in the list now, and nothing is picked yet."""

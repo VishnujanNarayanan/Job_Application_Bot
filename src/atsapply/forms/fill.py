@@ -181,7 +181,8 @@ class Form:
             return ""
         all_ = [x for x in self.p.boxes() if x["frame"] == b["frame"]]
         i = next((n for n, x in enumerate(all_) if x["key"] == b["key"]), -1)
-        if i < 0 or not any(PERIOD.match(x["question"]) and norm(x["question"]) != norm(b["question"]) for x in all_[max(0, i - 2):i + 3]):
+        if i < 0 or not any(PERIOD.match(x["question"]) and norm(x["question"]) != norm(b["question"]) for x in all_[max(0, i - 2):i + 3]) \
+                and sum(norm(x["question"]) == norm(b["question"]) for x in all_) < 2:  # asked twice, it is the start of a job or a school each time
             return ""  # alone, it may be the day to start here
         for x in reversed(all_[max(0, i - 6):i]):
             for name, words in (("Education", OF_SCHOOL), ("Work Experience", OF_JOB)):
@@ -304,7 +305,10 @@ class Form:
                 row["answer"] = ", ".join(self.skills[:10])  # one skill is a pick from some list; a line to write in takes all that the advert asks and the bullets prove
                 while b.get("max") and len(row["answer"]) > b["max"] and "," in row["answer"]:
                     row["answer"] = row["answer"].rpartition(",")[0]
+            self.hand.took = ""
             row["why"] = self.give(b, row)
+            if not row["why"] and self.hand.took:
+                row["answer"] = self.hand.took  # their own address, as this list names the town
             if row["why"] and row["answer"] != alone:  # it is a list to pick from after all
                 row["answer"] = alone
                 row["why"] = self.give(self.hand.again(b), row)
