@@ -928,6 +928,8 @@ _AREA_BOX = re.compile(_WHOSE_ADDRESS + r"(nearest )?(area|road|locality|landmar
 _HOUSE_BOX = re.compile(_WHOSE_ADDRESS + r"(house|flat|door|plot|building)( (house|flat|door|plot|building|apartment|number|no|name|or|and))*")
 _DISTRICT_BOX = re.compile(_WHOSE_ADDRESS + r"district( name)?")
 #: How much school or work there was, asked with these choices only.
+#: "Are you on a Career Break?": whoever has a job now is not. Not "Have you ever had one?", and not its length or reason.
+_ON_A_BREAK = re.compile(r"^(are you )?(currently |presently |now )*(on|taking) an? (career|employment|work) (break|gap)( currently| now| at present| at the moment)?$")
 _NEW_OR_NOT = frozenset({"fresher", "freshers", "fresh", "experienced", "experience"})
 #: Given for a child, by its parent. Nobody else has anything to agree to there.
 _FOR_A_CHILD = re.compile(r"\b(my|on behalf of|the|of|submitted) (the |a |my )?child\b|\bchild s personal\b|\bas (a |the )?(parent|legal guardian)\b")
@@ -950,6 +952,8 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
     chosen = {norm(str(o)) for o in real_options(f.get("options"))} - {"select", "please select", "select an option", "no selection", ""}
     if len(chosen) == 2 and chosen <= _NEW_OR_NOT:
         return "experienced_fact"
+    if _ON_A_BREAK.search(bare):
+        return "on_a_break_fact"
     if yes_no and _IF_FOREIGN.match(norm(f.get("label") or "")):
         return "sponsorship"
     if f.get("options") and _IF_NOT_CITIZEN.match(norm(f.get("label") or "")) and countries_in(f.get("label") or ""):
@@ -2381,6 +2385,8 @@ def _computed(key: str, f: dict[str, Any], v: dict[str, Any], job: dict[str, Any
     if key == "phone_with_code":
         code, number = re.sub(r"\D", "", str(v.get("phone_country_code") or "")), re.sub(r"\D", "", str(v.get("phone") or ""))
         return (f"+{code}{number[-10:]}", "fill") if code and len(number) >= 10 else (None, "unknown")
+    if key == "on_a_break_fact":
+        return ("No", "fill") if any(w.get("current") for w in v.get("_work") or []) else (None, "unknown")
     if key == "experienced_fact":
         return Answer("Experienced", ["Experienced", "Experience"] if v.get("_work") else ["Fresher", "Freshers", "Fresh"]), "fill"
     if key == "district_fact":
