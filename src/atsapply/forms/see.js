@@ -505,6 +505,16 @@ S.beside = a => { // an entry that stands open already, beside the part with its
 S.orphans = () => { // questions marked as needed that belong to no box we know
   const known = S.read().map(b => b.question).join(' \n '); return deep().filter(e => drawn(e) && !away(e) && !inPop(e) && !e.matches('button,a') && [...e.childNodes].some(n => n.nodeType === 3 && /[*✱]\s*$/.test(n.data) && n.data.trim().length > 3)).map(e => bare(text(e))).filter(t => t && t.length < 200 && !known.includes(t) && !/required|mandatory|indicates/i.test(t)).concat(deep().filter(e => e.localName === 'label' && drawn(e) && !away(e) && !inPop(e) && !e.control && !e.querySelector(ASKS) && (/^[*✱]/.test(text(e)) || /[*✱]$/.test(text(e)))).map(e => bare(text(e))).filter(t => t && t.length < 200 && !known.includes(t) && !/required|mandatory|indicates/i.test(t))); };
 // The second count: made without the rules above, so that what they drop is still heard of. Everything one could answer and every question in the form, less what a known box stands for.
+// Parts of the form that are folded shut with boxes inside: what they ask is not seen until they are opened.
+S.shut = () => { const out = [], asks_ = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]):not([type=search]),select,textarea';
+  for (const e of deep()) { if (!(e.matches('[aria-expanded=false]') || e.localName === 'summary' && up(e) && !up(e).open) || !drawn(e) || !(e.localName === 'button' || e.localName === 'summary' || role(e) === 'button' || e.localName === 'a') || e.matches('[aria-haspopup]:not([aria-haspopup=false]),[role=combobox],:disabled,[aria-disabled=true]') || near(e, 'nav,[role=navigation],[role=search],[role=menu],[role=menubar],[role=toolbar],[role=combobox],header,footer,[role=banner],[role=contentinfo]') || cookie(e)) continue;
+    let panel = find(e, at(e, 'aria-controls'))[0] || (e.localName === 'summary' ? up(e) : null);
+    for (let x = e, k = 0; !panel && x && k < 4; x = up(x), k++) { const n = x.nextElementSibling; if (n) { panel = n; break; } }
+    if (!panel || panel.matches('[role=listbox],[role=menu],[role=dialog],[role=tooltip]') || holds(panel, e) && e.localName !== 'summary') continue;
+    const inside = deep(panel).filter(x => x.matches(asks_)); if (!inside.length || inside.some(drawn)) continue;
+    const must = inside.some(x => x.required || at(x, 'aria-required') === 'true') || /(^|\s)[*✱]|\(required\)/i.test(panel.textContent || '');
+    out.push({id: id(e), text: text(e).slice(0, 80) || told(e).slice(0, 80), must, n: inside.length}); }
+  return out; };
 S.tally = () => { const known = S.read(); if (!known.length) return [];
   const own = new Set(known.flatMap(b => [b.id, b.face, ...(b.options || []).flatMap(o => [o.id, o.face]), ...Object.values(b.parts || {}).flatMap(o => [o.id, o.face])]).filter(Boolean)), els = [...own].map(S.el).filter(Boolean), out = [];
   const shown = e => drawn(e) || e.matches('input[type=checkbox],input[type=radio],input[type=file],select') && [up(e), ...(e.labels || [])].some(x => x && drawn(x) && box(x).height < 200);

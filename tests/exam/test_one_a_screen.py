@@ -65,3 +65,36 @@ def test_questions_that_went_away_unanswered_are_told(page):
     f = Form(page, lambda q, *a: None if q == "Language" else "x1")
     assert [r["why"] for r in f.page() if "went away" in r["question"]] == ["missed"]
     f.close()
+
+
+FOLDED = """<!doctype html><main><h1>Application</h1>%s<h2><button type=button aria-expanded=false id=t>Profile Information</button></h2><div id=c style="display:none">
+<p><label>First name * <input required></label></p><p><label>Last name * <input required></label></p></div><button type=button id=s>Submit</button></main>
+<script>t.onclick = () => { if (%s) { const o = c.style.display == 'none'; c.style.display = o ? '' : 'none'; t.setAttribute('aria-expanded', o); } }; s.onclick = () => window.sent = 1;</script>"""
+
+
+def test_folded_parts_are_opened_and_filled(page):
+    from src.atsapply.forms.fill import Form
+    page.set_content(FOLDED % ("", "true"))
+    f = Form(page, lambda *a: "Asha")
+    got = f.run()
+    assert not got["stopped"] and [r["question"] for r in got["filled"]] == ["First name", "Last name"] and not page.evaluate("window.sent")
+    f.close()
+
+
+@pytest.mark.parametrize("extra", ["", "<p><label>City * <input required></label></p><p><label>Phone * <input required></label></p>"])
+def test_what_cannot_be_opened_is_never_called_finished(page, extra):
+    from src.atsapply.forms.fill import Form
+    page.set_content(FOLDED % (extra, "false"))
+    f = Form(page, lambda *a: "Asha")
+    got = f.run()
+    assert got["stopped"] and "folded shut" in got["rows"][-1]["question"]
+    f.close()
+
+
+@pytest.mark.parametrize("body", ["<h1>My profile</h1><p>Welcome back.</p>", "<h1>My profile</h1><p><label>Nickname <input></label></p>"])
+def test_a_page_with_nothing_filled_is_never_called_finished(page, body):
+    from src.atsapply.forms.fill import Form
+    page.set_content(f"<!doctype html><main>{body}<button type=button>Submit</button></main>")
+    f = Form(page, lambda *a: None)
+    assert f.run()["stopped"]
+    f.close()

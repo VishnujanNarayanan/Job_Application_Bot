@@ -454,6 +454,7 @@ class Form:
         for w in self.p.gather("cover"):  # numbers, one per frame: closed below
             self.uncover()
             break
+        self.unfold()
         if self.jobs:
             if self.p.gather("entries") and (cv := next((x for x in self.p.boxes() if x["kind"] == "file" and not x["held"] and self.is_resume(x)), None)):
                 self.one(cv)  # first: some sites read it and draw the jobs anew
@@ -516,6 +517,42 @@ class Form:
         self.last_look(start)
         self.account(start)
         return self.rows[start:]
+
+    def shut(self) -> list[tuple]:
+        """(frame, part) for each part of the form that is folded shut with boxes inside."""
+        return [(f, x) for f in self.p.frames() for x in self.p.ask(f, "S => S.shut()") or []]
+
+    def unfold(self) -> None:
+        """Opens what is folded shut, one by one: questions nobody sees would be questions nobody answers."""
+        pressed: set = set()
+        for _ in range(25):
+            part = next(((f, x) for f, x in self.shut() if (f, x["id"]) not in pressed), None)
+            if not part:
+                return
+            pressed.add((part[0], part[1]["id"]))
+            self.p.click(part[0], part[1]["id"])
+            self.p.nap(250)
+            self.p.quiet(4000)
+
+    def unproven(self) -> str:
+        """Why it may not be said that the form is finished; "" only on proof. Seeing nothing wrong proves nothing: a form
+        whose questions are out of sight has nothing wrong to see (an emptied form was called finished, 2027-01-01)."""
+        for _ in range(8):  # what is being drawn anew gets its time
+            hidden = [x for _f, x in self.shut() if x["must"]]
+            there = self.p.boxes()
+            if not hidden and there:
+                break
+            self.p.nap(250)
+        given = [r for r in self.rows if r["filled"] or r["held"] and not r["why"]]
+        words = [r for r in given if r["kind"] not in ("tick", "file")]
+        why = f"{hidden[0]['text']}: folded shut, with questions inside" if hidden else \
+            "nothing was filled in" if not given else \
+            "hardly anything was filled in" if len(given) < 2 and not any(r["kind"] == "file" for r in given) and not words else ""
+        empty = next((b for b in there if b["must"] and not b["held"] and b["kind"] not in ("tick", "file") and not any(r["key"] == b["key"] for r in self.rows)), None)
+        why = why or (f"{empty['question']}: came up and was never answered" if empty else "")
+        if why:
+            self.rows.append({"question": f"({why})", "section": "", "kind": "text", "type": "text", "required": True, "held": "", "options": [], "answer": None, "filled": False, "why": "missed", "key": ("unproven", why)})
+        return "missed" if why else ""
 
     def account(self, start: int) -> None:
         """No box is left without a word. What a second count finds and the first did not is "missed"; an empty box whose
@@ -1086,6 +1123,7 @@ class Form:
                 if self.passed and self.upload and not any(r["kind"] == "file" and r["filled"] for r in self.rows):
                     why = "unknown"  # no page asked for the resume after all
                     self.rows.append({"question": self.passed, "section": "", "kind": "file", "type": "", "required": True, "held": "", "options": [], "answer": "", "filled": False, "why": why, "key": ("file", "passed", 0), "page": n})
+                why = why or self.unproven()
                 break
             why = self.onward(go[-1])
             if why:
