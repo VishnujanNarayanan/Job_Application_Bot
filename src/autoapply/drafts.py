@@ -577,6 +577,10 @@ def _bare_skill(q: dict[str, Any]) -> bool:
 def draft(q: dict[str, Any], job: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """A suggestion for question ``q`` ({"answer", "source", "by"}), or None to ask plainly."""
     job = job or {}
+    if q.get("options"):
+        from src.autofill.matcher import real_options
+
+        q = {**q, "options": real_options(q["options"])}
     if asks_who_applies(q.get("question") or ""):
         return None  # is a bot or an AI applying: only the operator says
     from src.autofill.answering import starts_soon

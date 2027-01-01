@@ -1208,6 +1208,14 @@ _COMMON_OPTIONS = frozenset({"yes", "no", "other", "prefer not to say", "decline
 
 # A list's placeholder is no option: "Select One / Yes / No" is a Yes / No list (JLL 2026-12-18:
 # "related to a JLL employee?" got the background check's saved Yes, both lists "Select One").
+#: "-None-" between dashes is what a list shows before anything is chosen; a plain "None" is a choice.
+NOT_CHOSEN = re.compile(r"\W*[-–—]\s*none\s*[-–—]\W*", re.I)
+
+
+def real_options(options: Any) -> list[Any]:
+    return [o for o in options or [] if not NOT_CHOSEN.fullmatch(str(o))]
+
+
 _PLACEHOLDER_OPTION = re.compile(r"^(select( one| an option)?|please select|choose( one| an option)?|none selected|-+)$")
 
 
@@ -2922,7 +2930,8 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
         decision.update(action="unknown", reason="the answer is not a part of a date")
         return False
     if ftype == "number":
-        v = _number(v)
+        # "+91 90000 00000" in a box for digits is the whole number, not the "91" it begins with (2027-01-01).
+        v = re.sub(r"\D", "", v)[-10:] or None if key == "phone" else _number(v)
         if v is None:
             decision.update(action="unknown", reason="the answer is not a number")
             return False
@@ -3308,6 +3317,7 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                     "required": bool(f.get("required"))}
         return english(f, d)
 
+    fields = [{**f, "options": real_options(f["options"])} if f.get("options") else f for f in fields]
     digits = [digits_only_box(f, site) for f in fields]
     numbers = _match_form([{**f, "type": "number"} if only else f for f, only in zip(fields, digits)], facts, job, site, today, prefilled, auto) \
         if any(digits) else [{}] * len(fields)
@@ -3597,6 +3607,9 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
             # The saved answer isn't one of this field's options ("360000" saved over a Yes/No
             # "ECTC upto 32LPA"): it steps aside and the rules answer (#290).
             asked = None
+        if asked is not None and asked.get("by") == "llm" and key in _BARE_FACTS and not f.get("options") and len(norm(question).split()) <= 5 \
+                and facts.values.get(key) not in (None, "", []):
+            asked = None  # what the profile says of the applicant, before what the AI once made of it: "-None-" went in as a first name (2027-01-01)
         if asked is not None and asked.get("by") == "llm" and key in ("skill_experience", "can_do_job", "contract_staff", "degree"):
             asked = None  # the operator's rule for every such question, before the AI's one-off guess
         if asked is not None and not f.get("options") and not _says_enough(question, asked["answer"], asked, asked_score):
