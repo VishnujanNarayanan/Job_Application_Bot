@@ -61,7 +61,7 @@ _OWN_NAME = re.compile(r"\b(?:your|my) (?:full |first |last |legal )*name\b", re
 
 _WORKED = r"(?:work(?:ed|ing)?|employ(?:ed|ment)|associated|engaged|intern(?:ed|ship)?|job|contracted)"
 #: Work for a company it names: "worked with TraceLink", "employment experience with UST". The capital tells a name.
-_AT_NAMED = re.compile(rf"\b(?i:{_WORKED})(?: (?i:experience|relationship|history))? ((?i:with|for|at|by|in)) (?i:the |any )?((?:[A-Z][\w&.'-]*|[a-z][\w-]*\.(?:com|in|io|ai|co))(?: [A-Z][\w&.'-]*)*)")
+_AT_NAMED = re.compile(rf"\b(?i:{_WORKED})(?: (?i:experience|relationship|history|earlier|before|previously))? ((?i:with|for|at|by|in)) (?i:the |any )?((?:[A-Z][\w&.'-]*|[a-z][\w-]*\.(?:com|in|io|ai|co))(?: [A-Z][\w&.'-]*)*)")
 _PAST = re.compile(r"\b(?:previous(?:ly)?|prior|past|before|earlier|former(?:ly)?|ever before)\b", re.I)
 #: Only an employer has these.
 _AS_STAFF = re.compile(r"\b(?:employees?|contractors?|interns?|employment|employed|employee id|pvt|ltd|inc|subsidiar\w*|affiliates?|associate company|group company|tenure)\b", re.I)
