@@ -609,7 +609,7 @@ _RATING_ASK = re.compile(r"\b(rate|rating|scale|proficien\w*|level|expertise|exp
 
 #: The pay asked in words no phrase of the list has (LinkedIn and Greenhouse, read 2027-01-01).
 _CURRENT_PAY = re.compile(r"^(what is |what s )?(your )?(cctc|c ctc)\b(?!.*\b(ectc|expected|notice)\b)")
-_WANTED_PAY = re.compile(r"^(your )?tentative (salary|ctc|compensation)\b|^(please )?(enter|provide|mention) (your |the )?salary( amount)?$"
+_WANTED_PAY = re.compile(r"^(your )?tentative (salary|ctc|compensation)\b"
                          r"|\b(minimum|lowest) (annual |monthly |yearly )?(base )?(salary|ctc|compensation|pay)\b.*\byou (would|will|can|d) accept\b"
                          r"|\bwhat (annual |monthly |base )*(ctc|salary|compensation|pay) are you looking for\b")
 #: "How many years have you worked on Power BI": of experience, though the word is not there.

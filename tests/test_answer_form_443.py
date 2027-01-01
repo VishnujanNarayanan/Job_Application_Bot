@@ -69,7 +69,7 @@ def test_a_known_fact_asked_in_other_words(label, kind, options, want):
 
 
 @pytest.mark.parametrize("label, key", [
-    ("What is your CCTC in LPA ?", "current_ctc"), ("Tentative Salary", "expected_ctc"), ("Please Enter Salary amount", "expected_ctc"),
+    ("What is your CCTC in LPA ?", "current_ctc"), ("Tentative Salary", "expected_ctc"),
     ("What is the minimum annual base compensation you would accept for this role", "expected_ctc"),
 ])
 def test_pay_asked_in_other_words(label, key):
