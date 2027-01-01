@@ -1226,7 +1226,11 @@ def _option_set(options: Any) -> frozenset[str]:
     return frozenset(n for n in (norm(str(o)) for o in options or []) if n and not _PLACEHOLDER_OPTION.match(n))
 
 
-_BARE_WORDS = frozenset({"yes", "no", "y", "n", "none", "na", "nil", "other", "others", "not"})
+_BARE_WORDS = frozenset({"yes", "no", "y", "n", "none", "na", "nil", "other", "others", "not",
+                         # They say which one, not what: "First" (a name's box) got the No saved for
+                         # "do you have a preferred first name?" (2027-01-01).
+                         "first", "middle", "last", "second", "next", "previous", "current", "present", "past", "new",
+                         "start", "end", "total", "main", "primary", "secondary", "full", "additional", "preferred"})
 
 
 #: Words that make two otherwise equal labels two boxes ("... month" / "... day", "From" / "To").
@@ -3439,6 +3443,17 @@ def as_digits(decision: dict[str, Any], number: dict[str, Any], f: dict[str, Any
             "reason": "the box takes only a number, and the answer is none"}
 
 
+def _name_parts(fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """"First" and "Last", side by side with nothing else said, are the two parts of a name."""
+    said = [norm(f.get("label") or "") if (f.get("type") or "text") == "text" else "" for f in fields]
+    out = list(fields)
+    for i, word in enumerate(said):
+        near = said[max(0, i - 2):i + 3]
+        if word in ("first", "middle", "last") and {"first", "last"} <= set(near):
+            out[i] = {**fields[i], "label": f"{word.capitalize()} name"}
+    return out
+
+
 def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
                site: str = "", today: date | None = None,
                prefilled: list[str] | None = None, auto: bool = False) -> list[dict[str, Any]]:
@@ -3480,6 +3495,7 @@ def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] 
     fields = [_upload_question(f) if (f.get("type") or "").lower() == "file"
               and _UPLOAD_ONLY.match(norm(f.get("label") or "")) else f for f in fields]
     fields = [_language_question(f) for f in fields]
+    fields = _name_parts(fields)
     # The amount's box after the one asking its basis, sent together or once the basis is filled in.
     asks_wanted = any(_wanted_pay_basis(t) for t in prefilled or [])
     # The currency may stand between them (NCR).
