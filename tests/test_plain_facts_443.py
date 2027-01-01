@@ -93,3 +93,11 @@ def test_nothing_is_agreed_to_for_a_child():
 def test_the_own_town_is_not_the_town_of_birth():
     born = {"id": "b", "key": "city_of_birth", "source": "answers:city_of_birth", "asks": ["city of birth"], "answer": "Aroor, Kerala"}
     assert said("City", "select", ["Abdu Nagar, Kerala", "Aroor, Kerala"], answers=[born]).get("value") is None
+
+
+def test_the_town_of_a_job_done_from_home_is_no_list_of_wished_towns():
+    """The job's "City" in LinkedIn's editor got the five towns saved for "where would you prefer to work?" (live, 2027-01-01)."""
+    wished = {"id": "l1", "source": "learned:l1", "asks": ["In which city would you prefer to work?"], "answer": ["Bengaluru", "Pune"], "type": "multiselect", "options": []}
+    facts = Facts(values={**PROFILE, "_work": [{"company": "Acme Corp", "title": "Engineer", "current": True, "location": "Remote"}]}, answers=[wished])
+    got = match_form([{"ref": "0", "label": "City", "type": "text", "options": [], "group": "Work Experience 1"}], facts, job={}, auto=True)[0]
+    assert "Pune" not in str(got.get("value"))
