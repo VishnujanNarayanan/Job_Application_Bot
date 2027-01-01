@@ -138,3 +138,18 @@ def test_the_degree_given_first_is_the_highest(group, value):
     two = {**PROFILE, "_education": PROFILE["_education"] + [{"degree_full": "Certificate", "institution": "Example Institute", "start": (2021, 1), "end": (2021, 4)}]}
     field = {"ref": "0", "label": "Is it your highest level of completed education?", "type": "select", "options": ["No", "Yes"], "group": group}
     assert match_form([field], Facts(values=two, answers=[]), job={}, auto=True)[0]["value"] == value
+
+
+@pytest.mark.parametrize("label", ["Are you on a Career Break?", "Are you currently on a career break?", "Currently on a career break"])
+def test_whoever_has_a_job_is_on_no_break(label):
+    assert said(label, "select", ["Yes", "No"])["value"] == "No"
+
+
+@pytest.mark.parametrize("label", ["Have you ever had a career break?", "Career break duration (months)", "Reason for career break"])
+def test_a_break_of_the_past_is_another_question(label):
+    assert said(label, "text").get("source") != "fact:on_a_break_fact"
+
+
+def test_without_a_job_now_the_break_is_not_denied():
+    facts = Facts(values={**PROFILE, "_work": [{"company": "Acme Corp", "title": "Engineer", "current": False}]}, answers=[])
+    assert match_form([{"ref": "0", "label": "Are you on a Career Break?", "type": "select", "options": ["Yes", "No"]}], facts, job={}, auto=True)[0]["action"] != "fill"
