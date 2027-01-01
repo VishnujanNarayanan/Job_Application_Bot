@@ -84,7 +84,7 @@ def standing(facts: Any) -> list[str]:
                    "also for a tool the facts do not show.")
     out.append("Experience with a skill, tool or kind of work, asked as Yes / No: Yes. A licence, credential, degree or employer: Yes only when the facts show it.")
     if v.get("notice_days") is not None:
-        out.append(f"Notice period: {int(v['notice_days'])} days. Able to join immediately or within a month: Yes.")
+        out.append(f"Notice period: {int(v['notice_days'])} days, not being served yet. Able to join immediately or within a month: Yes.")
     home = str(v.get("citizenship") or v.get("country") or "").strip()
     if home:
         out.append(f"Citizen of {home} and of no other country. Lives in and may work in {home}; needs no visa or sponsorship there, and needs one in any other country.")

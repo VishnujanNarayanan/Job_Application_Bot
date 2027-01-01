@@ -1988,6 +1988,7 @@ _THEIR_AI = re.compile(r"\b(may|might|will|to) use\b.{0,30}\b(automated|ai|a i|a
 _REFUSE = re.compile(r"\b(not|don.t|do not|disagree|decline|no)\b", re.I)
 _ACK_WORD = re.compile(r"\b(acknowledg\w*|consent|agree|accept|confirm|understood|i understand)\b", re.I)
 _MARKETING = re.compile(r"\b(sms|text messages?|whatsapp updates|newsletters?|marketing|promotional|job alerts?|"
+                        r"(updates?|alerts?|information|e-?mails?|notifications?) (about|on|for|of) (new |other |similar |future )?(job|career|employment) (opportunit\w+|openings?|vacanc\w+)|job information, updates|"
                         r"talent (community|network)|future (job )?(opportunities|openings) (emails?|updates)|"
                         r"subscribe)\b", re.I)
 _PLACEHOLDER_OPTION = re.compile(r"^\s*(-+\s*)?(select|choose|please (select|choose))\b.*$|^\s*-+\s*$|^\s*$", re.I)
@@ -3139,11 +3140,14 @@ def _plain_choice(f: dict[str, Any], facts: Facts) -> dict[str, Any]:
 def _last_question(f: dict[str, Any], facts: Facts) -> dict[str, Any]:
     """A page of policy that ends in its question ("... Are you a relative of a current Public Official?",
     State Street, 2026-12-25): that question is the field's; the words before it matched an address box.
-    One answered before under its whole text stays as it is."""
+    A shorter preamble too, when its one question comes after all that is read of a label (300 letters): "... may include
+    a criminal records check ... Will you consent to a background check? By consenting ..." got the No of a clean record
+    (2027-01-01). One answered before under its whole text stays as it is."""
     whole = (f.get("label") or f.get("context") or "").strip()
-    if len(whole) <= 1000:
+    late = len(whole) > 300 and whole.count("?") == 1 and whole.index("?") > 300
+    if len(whole) <= 1000 and not late:
         return f
-    m = re.search(r"(?:^|[.!:;)\]]\s+|\s)((?:Are|Do|Does|Did|Have|Has|Is|Will|Would|Can|Were|Was|If|Please|What|Which)\b[^.!?]{12,300}\?)[\s*]*$", whole)
+    m = re.search(r"(?:^|[.!:;)\]]\s+|\s)((?:Are|Do|Does|Did|Have|Has|Is|Will|Would|Can|Were|Was|If|Please|What|Which)\b[^.!?]{12,300}\?)" + ("" if late else r"[\s*]*$"), whole)
     if not m or any(question_score(whole, a) >= 2 for x in facts.answers for a in x.get("asks") or [] if len(a) > 200):
         return f
     return {**f, "label": m.group(1), "context": ""}
@@ -3346,7 +3350,10 @@ def of_its_kind(decision: dict[str, Any], f: dict[str, Any], facts: Facts, job: 
             return {**open_, "action": action, "key": "sponsorship", "source": "fact:sponsorship", "value": said}
     if matter and matter[0] == "employed_here" and _employer_named(question, facts) is not None:
         return open_  # it names one of the applicant's own employers: never the No kept for all others
-    for name in matter[1] if matter else ():
+    names = matter[1] if matter else ()
+    if why == kinds.ASKS_LEAVE:  # never the same No again
+        names = ("background_check",) if re.search(r"\b(background|criminal|record)\b[^.?]*\b(check|investigation|verification|screening)", question, re.I) else ()
+    for name in names:
         entry = next((a for a in facts.answers if a.get("key") == name and not a.get("company") and a.get("answer") not in (None, "")), None)
         if entry is None or not entry.get("trusted", True):
             continue

@@ -210,6 +210,11 @@ def wrong_form(question: str, fact: str, source: str, said: str) -> str:
     return ""
 
 
+#: Leave is asked, or whether the applicant will go along with something: what was so in the past is no answer to that.
+_LEAVE = re.compile(r"\b(?:will|would|do|can|are) you (?:\w+ ){0,2}(?:consent|agree|authori[sz]e|willing|submit|undergo|permit|allow)\b|\bi (?:\w+ )?(?:consent|agree|authori[sz]e|am willing)\b", re.I)
+#: Saved answers that say what has or has not happened, or is so.
+_WHAT_WAS = frozenset({"criminal_record", "relatives", "government_employee", "previously_employed_here", "non_compete", "restriction"})
+ASKS_LEAVE = "asks for leave, not for what was"
 YEARS_ENOUGH = "asks whether the years are enough"
 
 
@@ -239,6 +244,8 @@ def misfit(question: str, key: str | None, source: str | None, value: Any, optio
     if fact in ("jobs_country_fact", "nationality_fact") and matter and matter[0] == "overseas_citizen":
         return "asks about overseas citizenship"
     said = str(value)
+    if (fact or (source or "").removeprefix("answers:")) in _WHAT_WAS and re.match(r"\W*(?:no\b|i (?:do not|don.t)\b)", said, re.I) and _LEAVE.search(question):
+        return ASKS_LEAVE  # "Will you consent to a background check ... criminal records check?" got No (2027-01-01)
     if not options and kind in ("text", "textarea", "") and (why := more_asked(question, said)):
         return why
     if not options and ruled and fact == "years_experience" and kind != "number" and wants_yes_or_no(question) and _ENOUGH_YEARS.search(question) \

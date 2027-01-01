@@ -101,3 +101,36 @@ def test_the_name_of_something_else_is_never_the_applicants(label, own):
 def test_cost_to_company_is_pay_and_no_company(label, key):
     from src.autofill.matcher import _key_for
     assert _key_for({"label": label, "type": "text", "options": []}, {}) == key
+
+
+CHECK = ("Final candidates may be subject to a background check which may include a criminal records check, credit check and education verification. "
+         "Will you consent to a background check?")
+
+
+@pytest.mark.parametrize("label, open_", [
+    (CHECK, True), ("Are you willing to undergo a background investigation, including a financial and criminal check?", True),
+    ("Have you ever been convicted of a criminal offence?", False), ("Do you have a criminal record?", False),
+])
+def test_a_clean_record_is_no_refusal_of_a_check(label, open_):
+    from src.autofill import kinds
+    for key, source in (("criminal_record", "fact:criminal_record"), (None, "answers:criminal_record")):
+        assert bool(kinds.misfit(label, key, source, "No", ["Yes", "No"])) is open_
+
+
+@pytest.mark.parametrize("label", ["I agree to receive updates about new job opportunities.", "I agree to receive job information, updates, and alerts"])
+def test_a_tick_for_job_alerts_is_marketing(label):
+    from src.autofill.matcher import _key_for
+    assert _key_for({"label": label, "type": "checkbox", "options": [], "required": False}, {}) != "consent_box"
+
+
+def test_what_is_asked_after_a_long_preamble_is_the_question():
+    from src.autofill.facts import Facts
+    from src.autofill.matcher import match_form
+    row = lambda key, ask, said: {"key": key, "asks": [ask], "not": [], "answer": said, "choose": [said], "options": [], "source": f"answers:{key}", "trusted": True}
+    facts = Facts(values={}, answers=[row("criminal_record", "criminal record", "No"), row("background_check", "consent to a background check", "Yes")])
+    told = "Acme Corp is committed to a secure environment for its employees and its customers everywhere. " * 3
+    def said(label):
+        return match_form([{"ref": "q", "label": label, "type": "combobox", "options": ["Select One", "Yes", "No"], "required": True}], facts, {"company": "Acme Corp"}, auto=True)[0].get("value")
+    assert said(told + "This may include a criminal records check. Will you consent to a background check? By consenting I authorise it.") == "Yes"
+    assert said("Do you have a criminal record? " + told) == "No"
+    assert said("Are you willing to undergo a background investigation, including a financial and criminal record check?") == "Yes"
