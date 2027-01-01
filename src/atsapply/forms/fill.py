@@ -143,6 +143,8 @@ class Form:
         self.began: dict = {}  # what each box held when it was first seen
         self.asked: dict = {}
         self.saved = None  # (question, box) -> the saved answer, asked for without AI: long lists are searched for it first
+        self.entered: dict = {}  # (frame, id) -> the kind of entry a box was filled for: a job's box is never a degree's as well
+        self.belongs = None  # (title, "work" | "education") -> whether those entries go under that heading; asked before any is added
         self.ahead = None  # ([(question, type, options, box)]) -> None: all a page asks, told once before its boxes are filled, so that the answers can be fetched together
         self.lists: dict = {}  # the options of the boxes told ahead
         self.marks = False  # the form says of some box that it is needed; of one that never does, every box is
@@ -644,10 +646,11 @@ class Form:
             if kind == "work" and any(NOT_THE_JOBS.search(area[x]) for x in ("title", "says")):
                 continue
             n = self.jobs.get(kind or "", 0)
-            if not n:
+            if not n or self.belongs and not self.belongs(area["title"] or area["says"], kind):
                 continue
             f, name = area["frame"], "Work Experience" if kind == "work" else "Education"
-            mine = lambda: [b for b in self.p.boxes() if b["frame"] == f and self.p.js(f, "(S, a, i) => S.inside(a, i)", area["area"], b["id"]) and b["key"] not in area.get("not", ())]
+            mine = lambda: [b for b in self.p.boxes() if b["frame"] == f and self.p.js(f, "(S, a, i) => S.inside(a, i)", area["area"], b["id"]) and b["key"] not in area.get("not", ())
+                            and self.entered.get((f, b["id"]), kind) == kind]  # "Work and Education History" holds both: the job's dates became the degree's (2027-01-01)
             if not mine() and not area.get("cards") and (at := self.p.js(f, "(S, a) => S.beside(a)", area["add"])):
                 area["area"] = at  # it stands open already: after a resume was read, or from a draft
             for i in range(min(n, area.get("cards") or 0), n):  # those that stand there already are not given twice
@@ -666,6 +669,7 @@ class Form:
                     if not b:
                         break
                     done.add(b["key"])
+                    self.entered[(f, b["id"])] = kind
                     self.one(b, f"{name} {i + 1}")
                 save = [x for x in self.p.gather("buttons") if x["frame"] == f and role(x) == "save" and self.p.js(f, "(S, a, i) => S.inside(a, i)", area["area"], x["id"])]
                 if len(save) == 1 and not any(r["why"] for r in self.rows[start:]):

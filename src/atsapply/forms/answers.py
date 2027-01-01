@@ -19,7 +19,9 @@ class Answers:
     ``out()``: how often the AI could not be reached so far. ``wait``: the seconds a form may wait for it in all."""
 
     def __init__(self, match: Callable[[list[dict]], list[dict]], ai: Callable[[list[dict]], Any], out: Callable[[], int] = lambda: 0,
-                 wait: float = 180, pause: Callable[[float], None] = time.sleep) -> None:
+                 wait: float = 180, pause: Callable[[float], None] = time.sleep, look: Callable[[list[dict]], dict[int, str]] | None = None) -> None:
+        """``look(items)`` -> {place: why its answer does not fit}: a second look at new questions (src/autofill/fits.py)."""
+        self.look = look
         self.match, self.ai, self.out, self.wait, self.pause = match, ai, out, wait, pause
         self.sheet: dict[tuple, tuple[Any, str]] = {}
         self.how: dict[str, str] = {}
@@ -56,6 +58,20 @@ class Answers:
             step *= 2
         self.left += [a for a in asks if a.get("ai_answer") in EMPTY and a["question"] not in {x["question"] for x in self.left}]
 
+    def seen_again(self, items: list[dict]) -> dict[int, str]:
+        try:
+            return self.look(items) if self.look and items else {}
+        except Exception:  # noqa: BLE001 - a look that fails changes no answer
+            return {}
+
+    def doubt(self, asks: list[tuple[str, str, list[str], dict]], got: dict[Any, dict]) -> None:
+        """A saved answer that does not fit its question is none: a needed one goes to the AI, any other stays empty."""
+        at = [i for i in range(len(asks)) if (d := got.get(f"u{i}")) and d.get("action") in ("fill", "review") and d.get("value") not in EMPTY]
+        wrong = self.seen_again([{"question": asks[i][0], "type": asks[i][1], "options": asks[i][2], "heading": asks[i][3].get("section") or "",
+                                  "answer": got[f"u{i}"]["value"], "fact": got[f"u{i}"].get("key") or got[f"u{i}"].get("source") or ""} for i in at])
+        for n, why in wrong.items():
+            got[f"u{at[n]}"] = {"ref": f"u{at[n]}", "action": "unknown", "reason": why}
+
     def fetch(self, asks: list[tuple[str, str, list[str], dict]]) -> None:
         """All these questions in one request; what is left goes to the AI together."""
         found = self.rules([self.field(f"u{i}", *a) for i, a in enumerate(asks)])
@@ -66,6 +82,7 @@ class Answers:
                     self.left.append({"question": question, "type": kind, "options": options, "why": "the rules did not answer"})
             return
         got = {d.get("ref"): d for d in found}
+        self.doubt(asks, got)
         open_ = []
         for i, (question, kind, options, box) in enumerate(asks):
             d, key = got.get(f"u{i}") or {}, (question, kind, tuple(options), box.get("section") or "")
@@ -80,8 +97,13 @@ class Answers:
                 open_.append((key, {"question": question, "type": kind, "options": options, "all_options": options,
                                     "section": box.get("section") or "", "why": d.get("reason") or ""}))
         self.by_ai([a for _, a in open_])
-        for key, a in open_:
+        wrong = self.seen_again([{"question": a["question"], "answer": a.get("ai_answer"), "options": a["options"], "type": a["type"], "heading": a["section"]} for _, a in open_])
+        for n, (key, a) in enumerate(open_):
             answer = a.get("ai_answer")
+            if n in wrong:
+                self.sheet[key] = (None, f"NO ANSWER (the AI's own: {wrong[n]})")
+                self.left.append({**a, "ai_answer": None, "why": wrong[n]})
+                continue
             self.sheet[key] = (None, "NO ANSWER") if answer in EMPTY else (answer, f"AI ({a['why']})" if a["why"] else "AI")
 
     def __call__(self, question: str, kind: str, options: list[str], box: dict) -> Any:
