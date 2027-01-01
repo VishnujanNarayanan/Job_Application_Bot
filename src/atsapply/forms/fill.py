@@ -821,9 +821,32 @@ class Form:
                     else:
                         for r in self.rows[start:]:
                             r["filled"], r["why"] = False, "refused"
+            self.too_many(f, n, mine)
             asked = {tuple(r["key"]) for r in self.rows if isinstance(r["key"], tuple)}
             out |= {b["key"] for b in mine() if b["held"] or not b["must"] or b["key"] in asked}  # one that is needed and was passed over is asked with the rest of the page
         return out
+
+    def too_many(self, f, n: int, mine) -> None:
+        """More jobs than there are, made by the page out of the resume (a project taken for a job), and one of them lacks
+        what the page insists on: there is no such employer to name. It goes by its own "Delete" (2027-01-01)."""
+        for _ in range(6):
+            groups = self.split(mine())
+            bad = next((k for k in range(len(groups) - 1, n - 1, -1) if any(b["must"] and not b["held"] for b in groups[k])), None)
+            if bad is None:
+                return
+            last = groups[bad][-1]
+            btn = [x["id"] for x in self.p.gather("buttons") if x["frame"] == f and not x["off"] and re.match(r"\W*(delete|remove)\b(?!.*\ball\b)", x["text"] or x["label"] or "", re.I)]
+            # the one after this entry's last box, with no other box between: the next entry has its own
+            go = self.p.js(f, """(S, [i, ids, all]) => { const e = S.el(i), after = (a, b) => !!(a.compareDocumentPosition(b) & 4), next = all.map(S.el).find(x => x && after(e, x) && !e.contains(x));
+                return ids.find(j => { const b = S.el(j); return b && after(e, b) && (!next || after(b, next)); }) || null; }""", [last["id"], btn, [b["id"] for b in self.p.boxes() if b["frame"] == f]])
+            if not go or not self.p.click(f, go):
+                return
+            for _ in range(20):
+                self.p.nap(100)
+                if len(self.split(mine())) < len(groups):
+                    break
+            else:
+                return
 
     def press_add(self, f, area: dict, n: int, mine) -> bool:
         add = next((x["add"] for x in self.p.gather("entries") if x["frame"] == f and x["title"] == area["title"] and x["says"] == area["says"]), area["add"])

@@ -835,6 +835,8 @@ class Hand:
             if now and (own := re.fullmatch(r"\+(\d{1,3})[\s-]([\d\s-]{6,})", want)) and re.sub(r"\D", "", now["value"]).startswith(own[1]):
                 said = re.sub(r"\D", "", own[2])  # the box has the country's code in front already
             self.shut(self.again(b))
+        now = self.facts(self.again(b)) or {}
+        self.told = self.told or (now.get("said") or "" if now.get("invalid") else "")
         self.p.focus(f, b["id"])
         raise No("unknown")
 
