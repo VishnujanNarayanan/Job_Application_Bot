@@ -526,6 +526,22 @@ def _discard(page) -> None:
         time.sleep(0.3)
 
 
+def other_job(page, job_url: str) -> str:
+    """The id of ANOTHER job the tab is on, or "": whatever that page shows says nothing about this
+    job, and nothing may be filled or sent there (#473)."""
+    def number(url: str) -> str:
+        m = re.search(r"/jobs/view/(?:[^/?#]*-)?(\d{6,})", url or "")
+        return m.group(1) if m else ""
+
+    here, mine = number(page.url), number(job_url)
+    return here if here and mine and here != mine else ""
+
+
+def _strayed(page, job_url: str) -> Outcome | None:
+    there = other_job(page, job_url)
+    return Outcome("error", f"the browser tab went to another job ({there})") if there else None
+
+
 def submitted(page) -> bool:
     """LinkedIn shows the application as sent: the confirmation, or the job page's
     "Application submitted" status."""
@@ -823,6 +839,8 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
     except Exception:  # noqa: BLE001
         pass
     state = page_state(page)
+    if (lost := _strayed(page, job_url)) is not None:
+        return lost
     if state == "applied":
         return Outcome("already_applied")
     if state != "easy":
@@ -848,6 +866,8 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
     retypes, retyped = 0, False
     pictured: list[str] = []  # a screenshot per unknown question, in __jabFallbacks order
     for step in range(25):
+        if (lost := _strayed(page, job_url)) is not None:
+            return lost
         _through_interstitials(page)  # the safety reminder can come up at any step
         modal = _modal(page)
         if modal is None:
@@ -942,10 +962,12 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
                 return Outcome("dry_run", "filled; stopped before Submit", shot, defaults=defaults,
                                review=review, review_text=review_text)
             capture_step(page, job_id, step, label)
+            if (lost := _strayed(page, job_url)) is not None:
+                return lost
             btn.click()
             for _ in range(30):
                 time.sleep(0.5)
-                if submitted(page):
+                if submitted(page) and not other_job(page, job_url):
                     shot = _shot(page, job_id, "sent")
                     # Close LinkedIn's "application sent" box. It may vanish on its own while
                     # we click: the application is already sent, so nothing here may fail it.

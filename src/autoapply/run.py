@@ -931,10 +931,10 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     try:
                         outcome = easy_apply(page, job["job_id"], job["url"], dry_run=dry, log=log)
                     except Exception as exc:  # noqa: BLE001 - one job must not stop the run
-                        from src.autoapply.linkedin import Outcome, submitted
+                        from src.autoapply.linkedin import Outcome, other_job, submitted
                         outcome = Outcome("error", str(exc)[:200])
                         # An error after Submit (LinkedIn redrawing the page) is still a sent application.
-                        if not dry and submitted(page):
+                        if not dry and not other_job(page, job["url"]) and submitted(page):
                             outcome = Outcome("applied", "Easy Apply submitted (confirmed on the job page)")
                         else:
                             from src.autoapply.linkedin import record_failure
