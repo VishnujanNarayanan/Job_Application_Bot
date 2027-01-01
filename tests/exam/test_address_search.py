@@ -5,7 +5,7 @@ from tests.exam.test_seen import browser_, page  # noqa: F401
 
 FORM = """<!doctype html><form id=F></form><script>
 const A=[];for(let i=0;i<4000;i++)A.push(['Ward '+i,'Kochi','Ernakulam','Kerala',String(682001+i%90)]);
-A.push(['Hill View','Ernakulam','Ernakulam','Kerala','682301'],['Hill View Fort','Ernakulam','Ernakulam','Kerala','682301']);
+A.push(['Hill View','Ernakulam','Ernakulam','Kerala','682555'],['Hill View Fort','Ernakulam','Ernakulam','Kerala','682555']);
 const say=a=>`${a[0]}, ${a[1]}, ${a[2]}, ${a[3]}, India - ${a[4]}`;
 for(const [id,label,at] of [['city','Current City',2],['state','State',3],['zip','Postal Code',4]]){
   const d=document.createElement('div');d.className='field';d.innerHTML=`<label for=${id}>${label} *</label><input id=${id} role=combobox autocomplete=off aria-expanded=false aria-controls=${id}L><div id=${id}L role=listbox style="display:none;height:120px;overflow:auto;width:420px"></div>`;
@@ -18,25 +18,25 @@ for(const [id,label,at] of [['city','Current City',2],['state','State',3],['zip'
 }
 F.insertAdjacentHTML('beforeend','<button type=button>Submit</button>');</script>"""
 
-ANSWERS = {"Current City": "Kochi", "State": "Kerala", "Postal Code": "682301"}
+ANSWERS = {"Current City": "Kochi", "State": "Kerala", "Postal Code": "682555"}
 
 
 def test_the_own_address_by_its_postal_code_once_for_all_three(page):
     from src.atsapply.forms.fill import Form
     page.set_content(FORM)
-    f = Form(page, lambda q, *a: ANSWERS.get(q), home=("Ernakulam", "Kerala", "India", "682301"))
+    f = Form(page, lambda q, *a: ANSWERS.get(q), home=("Ernakulam", "Kerala", "India", "682555"))
     t = time.time()
     rows = {r["question"]: r for r in f.page()}
     f.close()
-    assert [page.input_value("#" + i) for i in ("city", "state", "zip")] == ["Ernakulam", "Kerala", "682301"]
+    assert [page.input_value("#" + i) for i in ("city", "state", "zip")] == ["Ernakulam", "Kerala", "682555"]
     assert all(rows[q]["filled"] for q in ANSWERS), rows
     assert page.evaluate("window.picks") == 1 and time.time() - t < 40
 
 
 def test_nothing_is_picked_where_the_own_code_is_not_among_them(page):
     from src.atsapply.forms.fill import Form
-    page.set_content(FORM.replace("'682301'", "'682999'"))
-    f = Form(page, lambda q, *a: ANSWERS[q] if q == "Postal Code" else None, home=("Ernakulam", "Kerala", "India", "682301"))
+    page.set_content(FORM.replace("'682555'", "'682999'"))
+    f = Form(page, lambda q, *a: ANSWERS[q] if q == "Postal Code" else None, home=("Ernakulam", "Kerala", "India", "682555"))
     rows = {r["question"]: r for r in f.page()}
     f.close()
     assert not page.evaluate("window.picks || 0")
