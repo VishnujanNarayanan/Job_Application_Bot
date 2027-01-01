@@ -70,6 +70,7 @@ LEAD = re.compile(r"\s*[(\[+]|\s[-–—|/]\s|,")
 
 class Hand:
     def __init__(self, page: Page, home: tuple[str, ...] = ()):
+        self.heads: dict[tuple, str] = {}  # how a long list begins -> the question it stood under first
         self.slow = self.undoing = False
         self.whole = False  # the list just looked at holds nothing more than it shows
         self.below: list[str] = []
@@ -114,7 +115,21 @@ class Hand:
             self.p.nap(60)
 
     def open(self, b) -> dict:
-        """Its list, opened by whatever opens it."""
+        """Its list. One that stood under another question before may be that one's, still on its way out: a page that is
+        slow to take a long list away showed the subjects under "Is it your highest level of education?" (2027-01-01)."""
+        got = self.open_once(b)
+        head = tuple(norm(i["text"]) for i in got.get("items", [])[:12]) if got["open"] and got.get("kind") == "options" else ()
+        if len(head) > 7:
+            name = norm(b["question"])
+            if self.heads.setdefault(head, name) != name:
+                self.shut(self.again(b))
+                self.p.nap(900)
+                self.p.quiet(2500)
+                got = self.open_once(self.again(b))
+        return got
+
+    def open_once(self, b) -> dict:
+        """Opened by whatever opens it."""
         f = b["frame"]
         self.p.js(f, "S => S.mark()")
         if not self.p.click(f, b["face"] if b["how"] != "drawn" else b["id"]) and b["how"] == "line":
