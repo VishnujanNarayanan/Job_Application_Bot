@@ -1,0 +1,94 @@
+# Your answers for application forms: what a form asks that isn't on a resume.
+#
+# Needed only for form filling and the apply bots. Finding jobs and making
+# resumes doesn't use this file.
+#
+# ./scripts/setup.sh copies it to data/ats_answers.yaml. Fill in THAT copy: git
+# ignores it, so it stays on your computer.
+#
+#   - Fill in what comes after `answer:`, or after the name in the first lists.
+#   - Leave blank what you don't want to answer. A blank is never guessed from
+#     this file: with an apply bot on, you are asked on Telegram instead.
+#   - `asks:` are ways a form words the question. Add more if you like.
+#   - Put quotes around "Yes" and "No".
+#
+# Not needed here, because they come from master_profile.yaml and
+# config.local.yaml: name, email, phone, links, jobs, education, years of
+# experience.
+
+salary:                        # yearly, in lakhs (LPA). 6 means 6,00,000 a year
+  current_ctc_lpa:
+  expected_min_lpa:            # the least you would accept. A higher range in the advert is used instead
+
+answers:
+  # --- Simple facts -------------------------------------------------------
+  notice_days:                 # 30. Days until you could start; 0 if you are free now
+  date_of_birth:               # 2001-12-31 (year-month-day)
+  citizenship:                 # India
+  sponsorship_abroad:          # true if you would need a visa to work in another country
+  address_line1:               # house and street
+  address_line2:
+  postal_code:
+  how_heard: Company website   # "How did you hear about this job?"
+
+  # --- Questions ----------------------------------------------------------
+  gender:
+    asks: ["gender", "gender identity", "what is your gender"]
+    answer:                    # or "Prefer not to say"
+
+  pronouns:
+    asks: ["pronouns", "preferred pronouns"]
+    answer:
+    only_if_required: true     # left empty when the form lets you
+
+  work_mode:
+    asks: ["work mode", "preferred work mode", "work arrangement"]
+    answer:                    # "Remote or hybrid"
+
+  shifts:
+    asks: ["willing to work in shifts", "work in shifts", "night shift", "rotational shift"]
+    answer:                    # "Yes" or "No"
+
+  travel:
+    asks: ["willing to travel", "willingness to travel", "open to travel"]
+    answer:                    # "Yes" or "No"
+
+  languages:
+    asks: ["languages known", "languages you speak", "languages spoken"]
+    answer:                    # "English, Hindi"
+
+  english:
+    asks: ["english proficiency", "proficiency in english", "level of english"]
+    answer:                    # "Fluent"
+
+  tenth:
+    asks: ["10th percentage", "10th marks", "class 10 percentage"]
+    answer:                    # "89%"
+
+  twelfth:
+    asks: ["12th percentage", "12th marks", "class 12 percentage"]
+    answer:
+
+  backlogs:
+    asks: ["any backlogs", "active backlogs", "number of backlogs"]
+    answer:                    # "No"
+
+  relatives:
+    asks: ["relatives working", "any relatives", "do you have any relatives employed"]
+    answer:                    # "No"
+
+  disability:
+    asks: ["do you have a disability", "person with disability", "differently abled"]
+    answer:                    # or "Prefer not to say"
+
+  terminated:
+    asks: ["ever been terminated", "terminated or asked to resign"]
+    answer:                    # "No"
+
+  why_new_job:
+    asks: ["reason for job change", "why are you looking for a new job", "reason for change"]
+    answer:                    # one or two sentences of your own
+
+# Questions the bot met on a form and had no answer for are added below by
+# itself. Fill in `answer:` there too. Keep this part last.
+unanswered:

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Job Bot autofill
 // @namespace    job-application-bot
-// @version      1.10.9
+// @version      1.10.10
 // @description  Fills ATS application forms from the job bot's answers (#154). Never submits.
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -452,6 +452,16 @@
     return '';
   }
 
+  // The limit its character counter shows ("0/20", "1 of 20 characters"); 0 without one.
+  function counterOf(el) {
+    for (const id of (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean)) {
+      const e = rootOf(el).getElementById ? rootOf(el).getElementById(id) : document.getElementById(id);
+      const m = e && (e.textContent || '').match(/(?:^|\D)\d+\s*(?:\/|of)\s*(\d+)(?:\D|$)/);
+      if (m) return +m[1];
+    }
+    return 0;
+  }
+
   function requiredOf(el, label) {
     return !!(el.required || el.getAttribute('aria-required') === 'true' || /[*✱]/.test(label || ''));
   }
@@ -727,6 +737,8 @@
       if (t) best = t;
       box = box.parentElement;
     }
+    // The first option's block can hold the question too ("I am allowing ... Privacy Policy" above Yes, TTEC 2026-12-31).
+    if (shared && best.length > own.length && best.startsWith(own)) best = clean(best.slice(own.length)) || best;
     if (best) return best;
     const v = clean(el.value || '');
     return /^(on|off|true|false|1|0)$/i.test(v) ? '' : (v || own);
@@ -986,6 +998,7 @@
         field_id: (fieldBox && fieldBox.getAttribute('data-automation-id')) || '', before: questionsBefore(fieldBox),
         // A drop zone's own label says nothing; the "*" sits on the heading above it.
         required: requiredOf(el, label) || (isFile && /[*✱]/.test(context)) || !!(fieldBox && isRequiredBox(el)),
+        max_chars: counterOf(el),
       };
       fields.push(f);
     }
@@ -1045,7 +1058,11 @@
       // required.", and "Do you currently work at Cummins?" was answered Yes from that (2026-12-26).
       const named = !question && box && box.closest('[role="radiogroup"][aria-labelledby], [role="group"][aria-labelledby]');
       if (named && [...named.querySelectorAll('input:not([type="hidden"]), select, textarea')].every((e) => g.els.includes(e))) question = byIds(named.getAttribute('aria-labelledby'), rootOf(named)) || '';
-      if (!question && box) question = contextOf(g.els[0], opts);
+      // Every option is labelled with the question itself (LinkedIn): that is the question.
+      const said = !question && g.els.length > 1 ? clean(labelOf(g.els[0]) || '') : '';
+      if (said && !opts.includes(said) && g.els.every((e) => clean(labelOf(e) || '') === said)) question = said;
+      const around = box ? contextOf(g.els[0], opts) : '';
+      if (!question) question = around;
       const ftype = g.type === 'radio' ? 'radio' : 'checkbox_group';
       fields.push({
         ref: remember(ftype, g.els, groupHad ? { had: true } : null), label: question, context: question, name: g.els[0].name || '',
@@ -1053,7 +1070,7 @@
         // Ashby marks a group required only with a class on its title (its "*" is drawn by CSS):
         // read as optional, "Which office is commutable" and "Where did you hear" were left
         // empty and the site refused the form (Lilt, Silver; #328).
-        required: g.els.some((e) => e.required || e.getAttribute('aria-required') === 'true') || /[*✱]/.test(question) || titleRequired(box),
+        required: g.els.some((e) => e.required || e.getAttribute('aria-required') === 'true') || /[*✱]/.test(question) || (!!said && /[*✱]\s*$/.test(around)) || titleRequired(box),
       });
     }
     // A box inside a job's block (beside its Company / Title boxes): which job it is, so
@@ -1121,10 +1138,17 @@
   function rejected(el) {
     if (el.getAttribute('aria-invalid') === 'true') return true;
     const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
-    const said = ids.map((id) => { const e = document.getElementById(id); return e ? e.innerText || '' : ''; }).join(' ');
-    const box = el.closest('[componentkey], [data-test-form-element], fieldset') || el.parentElement;
-    const near = box ? box.innerText || '' : '';
-    return /invalid|enter a (valid|whole|number|decimal)|must be (a )?(number|numeric|whole|between)|only numbers|numeric value|whole number|field is required|please (select|make a selection|choose)/i.test(said + ' ' + near);
+    const own = ids.map((id) => document.getElementById(id)).filter(Boolean);
+    const said = own.map((e) => e.innerText || '').join(' ');
+    const REFUSED = /invalid|enter a (valid|whole|number|decimal)|must be (a )?(number|numeric|whole|between)|only numbers|numeric value|whole number|field is required|please (select|make a selection|choose)/i;
+    // The box has its own line for errors: what stands around it is another box's error, or the question's own
+    // words ("(Only Whole Numbers Allowed)"), and a right answer was typed over for it (#472).
+    if (own.length && /(^|\.)linkedin\.com$/.test(location.hostname)) return REFUSED.test(said);
+    const box = el.tagName === 'FIELDSET' ? el.parentElement  // its error is drawn right after it
+      : el.closest('[componentkey], [data-test-form-element], fieldset') || el.parentElement;
+    const asks = el.matches('input, textarea') ? clean(labelOf(el) || '') : '';  // a group's nearest text can be the error itself
+    const near = clean(box ? box.innerText || '' : '').replace(asks, ' ');
+    return REFUSED.test(said + ' ' + near);
   }
   // Boxes the site rejected in every form we have: what to ask the operator.
   window.__jabStuck = () => {
@@ -1141,7 +1165,7 @@
       // The question as the matcher read it (with its section: "Work Experience 1 - From"),
       // never a bare label or the site's own error text.
       out.push({ question: clean(fs.question || labelOf(el) || el.getAttribute('aria-label') || ''), tried: fs.forms.slice(0, fs.at + 1),
-                 said: said || 'Invalid input', type: 'text', options: [] });
+                 said: said || 'Invalid input', type: 'text', options: [], max_chars: counterOf(el) });
     }
     // Choices LinkedIn flags ("This field is required") with nothing chosen: a Yes/No, a list.
     const seen = new Set();
@@ -1162,6 +1186,21 @@
                  type: g.tagName === 'SELECT' ? 'select' : 'radio', options: opts.filter(Boolean) });
     }
     return out;
+  };
+  // A corrected answer into the one box that refused this question's others. True when the box holds it.
+  window.__jabCorrect = (question, value) => {
+    const boxes = [...document.querySelectorAll('input, textarea')].filter((el) => {
+      const fs = FORMS.get(el);
+      return fs && rejected(el) && clean(fs.question || labelOf(el) || '') === question;
+    });
+    if (boxes.length !== 1) return false;  // not sure which: none is touched
+    const el = boxes[0], fs = FORMS.get(el);
+    if (fs.forms.includes(value)) return false;
+    fs.forms = fs.forms.slice(0, fs.at + 1).concat([value]);
+    fs.at = fs.forms.length - 1;
+    typeInto(el, value);
+    if (String(el.value) !== value) typeKeys(el, value);
+    return String(el.value) === value;
   };
   // Retype every rejected box in its next equivalent form. Returns how many changed.
   window.__jabNextForm = () => {
@@ -2461,7 +2500,10 @@
     if (r.before === undefined) { try { r.before = readValue(r); } catch (e) { r.before = null; } }
     // An entry LinkedIn copied from the LinkedIn profile (its block has a "Delete experience" /
     // "Delete education" button) is never edited: the bot only keeps it or deletes it.
-    if (el && copiedEntry(el)) return;
+    // But LinkedIn stops at a town it left empty itself: that one is filled, with that job's own place.
+    const emptyTown = el && el.tagName === 'INPUT' && !(el.value || '').trim() && r.required
+      && decision.source === 'fact:profile' && /^(city|town|location)\b/i.test(clean(labelOf(el) || ''));
+    if (el && copiedEntry(el) && !emptyTown) return;
     // A job block the site already filled (LinkedIn copies jobs from the LinkedIn profile)
     // keeps what it has: never renamed after another job of the profile. Its empty boxes
     // (missing dates) are still filled.

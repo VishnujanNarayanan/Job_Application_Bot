@@ -62,8 +62,9 @@ folder, or `false`.
    `http://localhost:8000/autofill/jab.user.js` instead: the script then
    calls the endpoint on localhost, which works in a browser on the same
    laptop.
-3. Check `data/ats_answers.yaml` (gitignored). It was created with the salary
-   rule and blank answers for common questions.
+3. Fill in `data/ats_answers.yaml` (gitignored): salary, notice period and
+   answers to common questions. `./scripts/setup.sh` makes it, with blank
+   answers, from `config/ats_answers.example.yaml`.
 
 ## What gets filled, and from where
 

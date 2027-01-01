@@ -511,6 +511,38 @@ def not_the_jobs_fault(detail: str | None) -> bool:
 MAX_ATTEMPTS = 3
 
 
+#: A job waits for an answer this long; an advert is mostly closed by then.
+WAIT_DAYS = 21
+
+
+def leave_waiting(state: dict, now: datetime, gone=lambda job_id, job: None) -> dict[str, str]:
+    """Take off the waiting list what no run will ever pick up (#472): jobs that have their final result, those that
+    waited ``WAIT_DAYS``, and those ``gone(job_id, job)`` gives a reason for. Returns {job: reason}; kept in ``left_waiting``."""
+    waiting, tried, out = state.setdefault("waiting", {}), state.setdefault("tried", {}), {}
+    for job_id, w in list(waiting.items()):
+        try:
+            since = datetime.fromisoformat(w.get("since") or "")
+            since = since if since.tzinfo else since.replace(tzinfo=now.tzinfo)
+        except ValueError:
+            since = now
+        rec = tried.get(job_id) or {}
+        if rec and (rec.get("status") not in RETRY_STATUSES or int(rec.get("attempts") or 1) >= MAX_ATTEMPTS):
+            why = f"finished already: {rec.get('status')}"
+        elif now - since > timedelta(days=WAIT_DAYS):
+            why = f"waited more than {WAIT_DAYS} days"
+            tried.setdefault(job_id, {"status": "waited_too_long", "at": now.isoformat(), "last": now.isoformat(),
+                                      "role": w["job"].get("role"), "company": w["job"].get("company")})
+        else:
+            why = gone(job_id, w["job"])
+        if why:
+            waiting.pop(job_id)
+            state.setdefault("left_waiting", {})[job_id] = {"why": why, "at": now.isoformat()}
+            out[job_id] = why
+    if out:
+        log.info("waiting_list_left", jobs=len(out), why=sorted(set(out.values())))
+    return out
+
+
 def answered_waiting(waiting: dict, tried: dict) -> tuple[list[dict], set[str]]:
     """The waiting jobs whose every question is answered, and the ids :func:`retry_failed` leaves
     alone: those jobs, and the ones still waiting. One that failed first and waits since was tried
@@ -881,6 +913,8 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     save_state(state)
                     if rhythm.enabled(c):
                         deadline = rhythm.next_fresh_at(state, c)
+                if not dry:
+                    leave_waiting(state, local)
                 ready_again, held = answered_waiting(waiting, tried)
                 # Jobs a bot failure stopped (since fixed, often) are tried again: 3 tries, within a day.
                 retry = [] if dry else [j for j in retry_failed(state.get("tried", {}), local) if j["job_id"] not in held]
@@ -929,12 +963,12 @@ def run_once(*, dry_run: bool | None = None, force: bool = False, pipeline: bool
                     if not dry and cap and applied_today(state, day) >= cap:
                         break
                     try:
-                        outcome = easy_apply(page, job["job_id"], job["url"], dry_run=dry, log=log)
+                        outcome = easy_apply(page, job["job_id"], job["url"], dry_run=dry, log=log, job=job)
                     except Exception as exc:  # noqa: BLE001 - one job must not stop the run
-                        from src.autoapply.linkedin import Outcome, submitted
+                        from src.autoapply.linkedin import Outcome, other_job, submitted
                         outcome = Outcome("error", str(exc)[:200])
                         # An error after Submit (LinkedIn redrawing the page) is still a sent application.
-                        if not dry and submitted(page):
+                        if not dry and not other_job(page, job["url"]) and submitted(page):
                             outcome = Outcome("applied", "Easy Apply submitted (confirmed on the job page)")
                         else:
                             from src.autoapply.linkedin import record_failure

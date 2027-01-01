@@ -16,12 +16,15 @@ to Edge's port locally. The bot starts it when it isn't running.
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import subprocess
+import tempfile
 import time
 import urllib.request
 from contextlib import contextmanager
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from typing import Iterator
 
 import structlog
@@ -94,8 +97,6 @@ def _relay_listening() -> bool:
 
 def ensure_relay(wait_s: float = 15.0) -> None:
     """Start the Windows-side relay (hidden, as the user) if it isn't listening."""
-    from pathlib import Path
-
     if _relay_listening():
         return
     script_win = str(PureWindowsPath(str(_cfg().edge_profile)).parent / "devtools-relay.ps1")
@@ -371,11 +372,41 @@ def _connect(p, timeout_ms: float = 30000):
 
 
 @contextmanager
+def _only_driver(wait_s: float = 60.0) -> Iterator[None]:
+    """One program at a time in a Job Bot Edge. All of them work in its one tab (``new_tab``), so a
+    second one sends the first's page elsewhere in the middle of a form: on 2026-12-31 a script
+    reading job pages did that to the LinkedIn bot for 49 minutes: 35 jobs failed or were misjudged (#473).
+    The lock is for the whole machine, not one checkout, and goes when its holder ends or dies."""
+    path = Path(tempfile.gettempdir()) / f"jobbot-edge-{_relay_port()}.lock"
+    with path.open("a+") as fh:
+        deadline = time.monotonic() + wait_s
+        while True:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    fh.seek(0)
+                    raise RuntimeError("another program is using this Job Bot Edge "
+                                       f"(process {fh.read().strip() or 'unknown'}); not driving it too") from None
+                time.sleep(0.5)
+        fh.truncate(0)
+        fh.write(str(os.getpid()))
+        fh.flush()
+        yield
+
+
+@contextmanager
 def attached() -> Iterator[object]:
     """Playwright attached to the running Job Bot Edge: yields its browser context.
 
-    Only detaches at the end: Edge, its windows and the LinkedIn login stay.
+    Only one program at a time; only detaches at the end: Edge, its windows and the login stay.
     """
+    with _only_driver():
+        yield from _attached()
+
+
+def _attached() -> Iterator[object]:
     from playwright.sync_api import sync_playwright
 
     ensure_edge()

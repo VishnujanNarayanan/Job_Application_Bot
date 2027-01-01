@@ -116,9 +116,10 @@ Thumbs.db
 # `git add -f` if a genuine document ever needs committing.
 *.pdf
 *.docx
-# The one tracked document: the example resume template, placeholders only
+# The tracked documents: the example resume templates, placeholders only
 # (no personal data). Must come after *.docx -- the last matching rule wins.
 !resumes/templates/example_template.docx
+!resumes/templates/example_template_v2.docx
 
 # ATS form answers (personal; questions live in docs/ats_questions.yaml)
 data/ats_answers.yaml

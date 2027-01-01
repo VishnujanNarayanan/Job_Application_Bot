@@ -39,14 +39,29 @@ open **Ubuntu** from the Start menu, and do everything below in that window.
 
 | What | Ubuntu / WSL | macOS |
 |---|---|---|
-| Git and LibreOffice (makes the PDF) | `sudo apt update && sudo apt install -y git curl libreoffice-writer` | `brew install git && brew install --cask libreoffice` |
-| uv (brings the right Python by itself) | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | the same |
+| Git | `sudo apt update && sudo apt install -y git curl` | `brew install git` |
 | Docker (runs the database) | [Docker Desktop](https://www.docker.com/products/docker-desktop/), started | the same |
 
-Close the terminal and open a new one, so it finds them.
+On Windows, also switch on Ubuntu in Docker Desktop under **Settings → Resources → WSL integration**.
 
 > **No Docker?** Make a free database at [neon.tech](https://neon.tech) instead. You paste its address in
 > step 3.
+
+The setup script installs the rest and asks you first: LibreOffice (makes the PDF), the right Python, and the
+Python libraries in `requirements.txt`.
+
+### Which accounts do I need?
+
+To find jobs and make resumes, only the first one. **No LinkedIn or Naukri login is needed.**
+
+| Account | Needed for |
+|---|---|
+| [Groq](https://console.groq.com/keys) (free) | Reading job adverts. **The only one you must have** |
+| [Neon](https://neon.tech) (free) | The database, only if you don't use Docker |
+| Telegram | Matches on your phone |
+| LinkedIn | Only the LinkedIn apply bot. You log in by hand, once, in its own Edge window. It never asks for your password |
+| Workday, SuccessFactors, Oracle | Only the career-site apply bot, at those companies: see [docs/atsapply.md](docs/atsapply.md) |
+| GitHub, AWS | Only for runs with your computer off |
 
 ### 2. Get the code and run the setup
 
@@ -56,14 +71,14 @@ cd Job_Application_Bot
 ./scripts/setup.sh
 ```
 
-This downloads about 2 GB, makes the database, and creates the three files you fill in next. It ends with a
-list of what is still missing. That list is normal at this point.
+This downloads about 2 GB, makes the database, and creates the files you fill in next. It ends with a list of
+what is still missing. That list is normal at this point.
 
 If you use Neon, the script stops and asks for the address. Do step 3, then run it again.
 
 ### 3. Fill in your three files
 
-None of them is ever uploaded: git ignores all three.
+They are already there; you only edit them. Git ignores them, so they are never uploaded with the code.
 
 **`.env`: your keys**
 
@@ -86,6 +101,11 @@ contact details, jobs, projects and education. The comments in the file explain 
 
 Good bullets name the tools: *"Wrote REST APIs in Java and Spring Boot, so the mobile app loads an order in
 under a second."* A skill that is in no bullet counts as a skill you don't have.
+
+**Later: `data/ats_answers.yaml`, your answers for application forms**
+
+Only for [form filling](#forms-filled-in-for-you) and the [apply bots](#applying-automatically): notice period,
+salary, address, and common questions. You can leave it blank until then.
 
 ### 4. Run the setup again
 
@@ -155,7 +175,7 @@ while the dashboard is running.
 ### Forms filled in for you
 
 A small browser script fills a company's application form with your details and attaches that job's resume. You
-check it and press Submit. Setup: [docs/autofill.md](docs/autofill.md).
+check it and press Submit. Fill in `data/ats_answers.yaml` first. Setup: [docs/autofill.md](docs/autofill.md).
 
 ### Applying automatically
 
@@ -171,7 +191,7 @@ Read this before you switch one on:
   agree with the rules in the two guides.
 - **Start with a dry run** (`enabled: true`, `dry_run: true`): the bot fills the form and stops before Submit.
   Look at a few before you set `dry_run: false`.
-- A question the bot has no answer for is sent to you on Telegram, and the job waits.
+- **Fill in `data/ats_answers.yaml` first.** A question the bot has no answer for is sent to you on Telegram, and the job waits.
 
 ### Companies' own career sites
 
@@ -235,12 +255,32 @@ python -m src.cli.check
 
 | What you see | What to do |
 |---|---|
-| `Python 3.11 or 3.12 is needed` | Install uv (step 1), delete the `.venv` folder, run `./scripts/setup.sh` again |
-| `can't reach the database` | Start Docker Desktop, then `docker start jobbot-db`. With Neon, copy the address again |
+| `Python 3.11 or 3.12 is needed` | Delete the `.venv` folder, run `./scripts/setup.sh` again, and say yes when it offers uv |
+| `can't reach the database` or `Can't set up the database` | Start Docker Desktop, then `docker start jobbot-db`. With Neon, copy the address again |
 | `A bullet proves a keyword that has no phrase` | Something in `keyword_lines`. Remove that block from your profile, or see [docs/profile_edits.md](docs/profile_edits.md) |
+| The database's port is taken | `JOBBOT_DB_PORT=5433 ./scripts/setup.sh` |
 | The AI key doesn't work | `python -m src.cli.llm_check groq` makes one real call and shows the error |
 | No jobs from LinkedIn (error 429) | LinkedIn is limiting you. Wait an hour and search less often |
 | A run says another one is running | Wait for it to finish. Two can't run at once |
+
+## Your files
+
+All of these are private: git ignores them. Never send them to anyone, and never use someone else's.
+
+| You fill in | What it holds |
+|---|---|
+| `.env` | Keys and passwords |
+| `config/config.local.yaml` | Your name, what jobs to search for, your settings |
+| `master_profile.yaml` | Your contact details, jobs, projects, bullets, education, certificates |
+| `data/ats_answers.yaml` | Answers for application forms (only for form filling and the apply bots) |
+
+| The bot makes | What it holds |
+|---|---|
+| `resumes/templates/headless_v2.docx` | Your resume template |
+| `master_profile.json` | Your profile, in the form the bot reads |
+| `data/own_facts.yaml` | Facts from your replies on Telegram |
+| `data/ats_learned.yaml` | Answers learned from the forms you submit |
+| `data/question_labels.json` | What each form question means |
 
 ## How it works
 

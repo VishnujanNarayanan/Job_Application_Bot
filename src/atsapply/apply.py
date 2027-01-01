@@ -30,6 +30,7 @@ from pathlib import Path
 from src.autofill.who_applies import asks_who_applies
 from src.atsapply import demanded, sites
 from src.atsapply import oracle as oracle_site
+from src.autoapply import refused
 from src.autoapply.reader import asked_as
 from src.autoapply.linkedin import ENDPOINT, GM_SHIM, SCRIPT, Outcome, _forward
 from src.config import settings
@@ -3347,7 +3348,7 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                 if not left:
                     break
         if left:
-            return _fail(page, job, "unanswered", "skipped", "a question has no stored answer", left)
+            return _fail(page, job, "unanswered", "skipped", refused.why(left), left)
         if step == 0 and resume_attached(page, settings.resume_filename) is False \
                 and sites.kind(job["site"]) == "successfactors":
             _upload_resume(page, job["job_id"])

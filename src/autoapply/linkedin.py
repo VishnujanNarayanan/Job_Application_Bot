@@ -28,6 +28,7 @@ from pathlib import Path
 
 import structlog
 
+from src.autoapply import refused
 from src.config import settings
 from urllib.parse import quote  # a job id may hold a space ("ashby-par technology-...", 2026-12-23)
 
@@ -526,6 +527,22 @@ def _discard(page) -> None:
         time.sleep(0.3)
 
 
+def other_job(page, job_url: str) -> str:
+    """The id of ANOTHER job the tab is on, or "": whatever that page shows says nothing about this
+    job, and nothing may be filled or sent there (#473)."""
+    def number(url: str) -> str:
+        m = re.search(r"/jobs/view/(?:[^/?#]*-)?(\d{6,})", url or "")
+        return m.group(1) if m else ""
+
+    here, mine = number(page.url), number(job_url)
+    return here if here and mine and here != mine else ""
+
+
+def _strayed(page, job_url: str) -> Outcome | None:
+    there = other_job(page, job_url)
+    return Outcome("error", f"the browser tab went to another job ({there})") if there else None
+
+
 def submitted(page) -> bool:
     """LinkedIn shows the application as sent: the confirmation, or the job page's
     "Application submitted" status."""
@@ -589,6 +606,21 @@ def record_failure(page, job_id: str, tag: str, detail: str, questions: list[str
         fh.write(json.dumps({k: info[k] for k in ("at", "job_id", "tag", "detail", "questions")}
                             | {"folder": name, "status": "open"}, ensure_ascii=False) + "\n")
     return str(folder / "screen.png")
+
+
+def _put_right(page, stuck: list[dict], fixes: list[dict], job: dict) -> bool:
+    """Each refused answer replaced by another form of the same fact. False, with nothing typed, when one has none:
+    the job waits for the operator anyway."""
+    found = []
+    for s in stuck:
+        if sum(f["question"] == s["question"] for f in fixes) >= refused.MAX_CORRECTIONS or (value := refused.correct(s, job)) is None:
+            return False
+        found.append({"question": s["question"], "value": value, "digits": refused.digits(s)})
+    if not all(page.evaluate("([q, v]) => window.__jabCorrect ? window.__jabCorrect(q, v) : false", [f["question"], f["value"]]) for f in found):
+        return False
+    for f in found:  # the newest for each question is the one the site took
+        fixes[:] = [x for x in fixes if x["question"] != f["question"] or x["value"] != f["value"]] + [f]
+    return True
 
 
 def _fail(page, job_id: str, tag: str, status: str, detail: str, questions: list[str] | None = None,
@@ -793,10 +825,10 @@ def _signature(modal) -> str:
         return ""
 
 
-def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcome:
+def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log, job: dict | None = None) -> Outcome:
     RESUME_SEEN.pop(job_id, None)
     _MINE.pop(job_id, None)
-    out = _easy_apply(page, job_id, job_url, dry_run=dry_run, log=log)
+    out = _easy_apply(page, job_id, job_url, dry_run=dry_run, log=log, job=job)
     out.resume = RESUME_SEEN.pop(job_id, "")
     if out.status == "applied":
         # What the employer got, read back from LinkedIn's copy: the only exact check once sent.
@@ -810,7 +842,7 @@ def easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcom
 _POSTED: dict[str, str] = {}
 
 
-def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outcome:
+def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log, job: dict | None = None) -> Outcome:
     """Open the job and apply with Easy Apply. Never guesses; discards on doubt."""
     page.goto(job_url, wait_until="domcontentloaded", timeout=60000)
     _pause(2.0, 4.0)
@@ -823,6 +855,8 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
     except Exception:  # noqa: BLE001
         pass
     state = page_state(page)
+    if (lost := _strayed(page, job_url)) is not None:
+        return lost
     if state == "applied":
         return Outcome("already_applied")
     if state != "easy":
@@ -846,8 +880,11 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
     _inject(page, job_id)
     filename = settings.resume_filename
     retypes, retyped = 0, False
+    fixes: list[dict] = []  # refused answers put right (src/autoapply/refused.py)
     pictured: list[str] = []  # a screenshot per unknown question, in __jabFallbacks order
     for step in range(25):
+        if (lost := _strayed(page, job_url)) is not None:
+            return lost
         _through_interstitials(page)  # the safety reminder can come up at any step
         modal = _modal(page)
         if modal is None:
@@ -891,6 +928,10 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
                     # held 17 jobs, 2026-12-16 to 26). The job is tried again.
                     return _fail(page, job_id, "dateless", "error", "a profile entry without dates or degree couldn't be deleted", problems, job_url)
                 stuck = page.evaluate("() => window.__jabStuck ? window.__jabStuck() : []")
+                if stuck and _put_right(page, stuck, fixes, {**(job or {}), "job_id": job_id}):
+                    retyped = True
+                    time.sleep(0.6)
+                    continue
                 if stuck:
                     # Every form we have was rejected: ask the operator (the job waits).
                     for st in stuck:
@@ -903,6 +944,7 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
                                    [s["question"] for s in stuck], asks=[
                                        {"question": s["question"], "answer": None, "type": "text", "options": [],
                                         "note": f"LinkedIn said “{s['said']}” to: {', '.join(s['tried'])}",
+                                        "tried": s["tried"], "said": s["said"], "max_chars": s.get("max_chars") or 0,
                                         "shot": s.get("shot", "")}
                                        for s in stuck])
         if problems and ask_unknown():
@@ -919,7 +961,7 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
                                [f"{d['question'][:90]} → {d['answer'] if d['answer'] is not None else '(no guess)'}"
                                 for d in fallbacks], asks=fallbacks)
         if problems:
-            return _fail(page, job_id, "unanswered", "skipped", "a question has no stored answer", problems, job_url)
+            return _fail(page, job_id, "unanswered", "skipped", refused.why(problems), problems, job_url)
         btn, label = _primary(modal)
         if btn is None:
             return _fail(page, job_id, "stuck", "error", "no Next / Review / Submit button found", job_url=job_url)
@@ -935,6 +977,9 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
                     d["shot"] = pic
                 return Outcome("waiting", f"{len(fallbacks)} question(s) need your answer on Telegram",
                                shot, [d["question"] for d in fallbacks], defaults, asks=fallbacks)
+            if fixes:  # the steps with these boxes were passed: the site took them
+                refused.accepted(fixes, job or {})
+                fixes = []
             review, review_text = record_review(page, job_id)
             if dry_run:
                 shot = _shot(page, job_id, "ready-to-submit")
@@ -942,10 +987,12 @@ def _easy_apply(page, job_id: str, job_url: str, *, dry_run: bool, log) -> Outco
                 return Outcome("dry_run", "filled; stopped before Submit", shot, defaults=defaults,
                                review=review, review_text=review_text)
             capture_step(page, job_id, step, label)
+            if (lost := _strayed(page, job_url)) is not None:
+                return lost
             btn.click()
             for _ in range(30):
                 time.sleep(0.5)
-                if submitted(page):
+                if submitted(page) and not other_job(page, job_url):
                     shot = _shot(page, job_id, "sent")
                     # Close LinkedIn's "application sent" box. It may vanish on its own while
                     # we click: the application is already sent, so nothing here may fail it.

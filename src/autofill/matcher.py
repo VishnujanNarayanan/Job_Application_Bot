@@ -1834,12 +1834,15 @@ def _as_entry_field(f: dict[str, Any], v: dict[str, Any]) -> dict[str, Any]:
     """A date box in a job's block (LinkedIn's experience editor names no "Work Experience
     1"): read it as that job's entry, so its From / To come from the profile."""
     label = norm(f.get("label") or "")
-    if f.get("group") or not (f.get("entry_company") or f.get("entry_title")) \
-            or not label or not set(label.split()) <= _DATE_WORDS:
+    if f.get("group") or not (f.get("entry_company") or f.get("entry_title")):
         return f
     company, title = norm(f.get("entry_company") or ""), norm(f.get("entry_title") or "")
     rows = v.get("_work") or []
     idx = next((i for i, w in enumerate(rows) if company and norm(w.get("company") or "") == company), None)
+    if label in ("city", "town", "location"):
+        return {**f, "group": f"Work Experience {idx + 1}", "label": "Location"} if idx is not None else f  # "Remote" where that is its place
+    if not label or not set(label.split()) <= _DATE_WORDS:
+        return f
     if idx is None:
         idx = next((i for i, w in enumerate(rows) if title and norm(w.get("title") or "") == title), None)
     if idx is None:
@@ -3273,10 +3276,18 @@ def match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] |
                     "required": bool(f.get("required"))}
         return english(f, d)
 
+    digits = [digits_only_box(f, site) for f in fields]
+    numbers = _match_form([{**f, "type": "number"} if only else f for f, only in zip(fields, digits)], facts, job, site, today, prefilled, auto) \
+        if any(digits) else [{}] * len(fields)
+
+    def fitting(f: dict[str, Any], d: dict[str, Any], number: dict[str, Any]) -> dict[str, Any]:
+        d = of_its_kind(nothing(f, d), f, facts, job, today)
+        return as_digits(d, number, f, facts, site) if digits_only_box(f, site) else years_too(d, f, facts, site)
+
     return [{"ref": d.get("ref"), "action": "unknown", "key": None, "question": question_text(f), "required": bool(f.get("required")),
              "reason": "asks who is applying: only the operator answers"}
-            if d.get("action") == "fill" and asks_who_applies(question_text(f), ask_ai=auto) else years_too(of_its_kind(nothing(f, d), f, facts, job, today), f, facts, site)
-            for f, d in zip(fields, _match_form(fields, facts, job, site, today, prefilled, auto))]
+            if d.get("action") == "fill" and asks_who_applies(question_text(f), ask_ai=auto) else fitting(f, d, n)
+            for f, d, n in zip(fields, _match_form(fields, facts, job, site, today, prefilled, auto), numbers)]
 
 
 def of_its_kind(decision: dict[str, Any], f: dict[str, Any], facts: Facts, job: dict[str, Any] | None = None,
@@ -3340,6 +3351,37 @@ def years_too(decision: dict[str, Any], f: dict[str, Any], facts: Facts, site: s
         return decision  # "Are you comfortable with night shifts?", "What is your motivation?": no number of years
     two = str(int(max(2, math.ceil(float(years)))))
     return {**decision, "alts": [*(a for a in decision.get("alts") or [] if a != two), two]}
+
+
+#: An answer that is one number, with its unit or not: "15 days", "6 LPA", "600000".
+_ONE_NUMBER = re.compile(r"\W*(\d+(?:\.\d+)?)\s*(?:days?|weeks?|months?|years?|yrs?|lpa|lakhs?|%|percent)?\W*", re.I)
+
+
+def digits_only_box(f: dict[str, Any], site: str) -> bool:
+    """LinkedIn's one-line box with a 20-character counter takes numbers only and doesn't say so: of 2,849 recorded
+    steps it took 1,406 numbers and refused 97 answers in words. Its boxes for words allow 50 or more."""
+    return "linkedin" in (site or "").lower() and f.get("max_chars") == 20 and (f.get("type") or "text") == "text" and not f.get("options")
+
+
+def as_digits(decision: dict[str, Any], number: dict[str, Any], f: dict[str, Any], facts: Facts, site: str) -> dict[str, Any]:
+    """``decision`` as a numbers-only box takes it: its own number, the amount the rules give for a number box
+    (``number``), or the years where a skill is asked. None of these: no answer, never words the box refuses."""
+    value = decision.get("value")
+    known = decision.get("action") in ("fill", "review")
+    if known and isinstance(value, str) and (m := _ONE_NUMBER.fullmatch(value)):
+        text = str(number["value"]) if number.get("action") in ("fill", "review") and number.get("value") else m.group(1)
+        alts = [str(a) for a in decision.get("alts") or [] if re.fullmatch(r"\d+(\.\d+)?", str(a))]
+        return {**decision, "value": text, "alts": [a for a in alts if a != text]}
+    q = norm(question_text(f))
+    asked = {**decision, "action": "fill", "value": "Yes", "key": None} if not known and (_SKILL_YES.search(q) or _SKILL_WORDS.search(q)) else decision
+    years = (years_too({**asked, "alts": []}, f, facts, site).get("alts") or [None])[-1]
+    if years is None and not known and facts.values.get("years_experience") is not None and re.match(r"(how many|number of|no of) years\b", q) \
+            and not re.search(r"\b(manag\w*|lead\w*|people|team|supervis\w*|old|age)\b", q):
+        years = str(int(max(2, math.ceil(float(facts.values["years_experience"])))))  # "How many years have you worked on Power BI"
+    if years is not None:
+        return {**asked, "key": "years_experience", "source": "fact:years_experience", "value": years, "alts": []}
+    return {**{k: v for k, v in decision.items() if k not in ("value", "alts")}, "action": "unknown",
+            "reason": "the box takes only a number, and the answer is none"}
 
 
 def _match_form(fields: list[dict[str, Any]], facts: Facts, job: dict[str, Any] | None = None,
