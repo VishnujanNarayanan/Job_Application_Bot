@@ -32,14 +32,30 @@ OTHERS = re.compile(r"\b((sign|log)[ -]?(in|on|up)|continue|connect|register) (w
 OWN_WAY = re.compile(r"\b((sign|log)[ -]?(in|on|up)|continue|register|use)\b.{0,20}\b(e-?mail|password)\b", re.I)
 
 
+#: What a page for customers asks, beside a name and an e-mail, and no employer does.
+ENQUIRY = re.compile(r"\b(what.?s )?(your|the) (company|business|organi[sz]ation)('s)? ?(name|website|size)?\W*$|^\W*(company|business)( name| size| website)?\W*$|\bbudget\b|\bhow can we help|\b(have|your) (an |a )?(idea|enquiry|inquiry|project)\b|\bwhat (service|product)|\bservices? (you|required|needed|of interest)", re.I)
+#: A page to look for jobs.
+SEARCH = re.compile(r"^\W*(sort(ed)? by|filter)\b|\bsearch (for )?(jobs?|location)", re.I)
+
+
+def words(page) -> str:
+    """What the page says; nothing while it cannot be read (one that was busy drawing ended the whole visit, 2027-01-01)."""
+    try:
+        return page.inner_text("body")
+    except Exception:  # noqa: BLE001 - going to another page, or too busy to answer
+        return ""
+
+
 def is_form(boxes: list[dict]) -> bool:
-    """Boxes of an application: not a search, a job alert or a newsletter."""
+    """Boxes of an application: not a search, a job alert, a newsletter or an enquiry of a customer."""
     real = [b for b in boxes if b["input"] != "search" and not re.search(r"\b(search|keyword|filter|sort|subscribe|newsletter|job alerts?|where|what)\b", b["question"], re.I)]
     if any(b["input"] == "password" for b in real):
         return False
     name = lambda w: any(re.search(w, b["question"], re.I) or re.search(w, b["input"], re.I) for b in real)
     whole = any(b["kind"] == "file" for b in real) and name(r"e-?mail") and name(r"name")  # an application, whatever the head of the site offers to look for
-    if not whole and any(re.search(r"^\W*(sort(ed)? by|filter)\b|\bsearch (for )?(jobs?|location)", b["question"], re.I) for b in boxes):
+    if not any(b["kind"] == "file" or HIRES.search(b["question"]) for b in real) and any(ENQUIRY.search(b["question"]) for b in boxes):
+        return False  # "What's your company name? Have an idea?": for customers
+    if not whole and any(SEARCH.search(b["question"]) for b in boxes):
         return False  # a page to look for jobs
     if not whole and any(re.search(r"\b((original|current|sale|regular) price|add to (cart|bag|basket)|quantity|compare)\b", b["question"], re.I) for b in boxes):
         return False  # a shop
@@ -91,6 +107,32 @@ def empty(p, calm: float = 3.0) -> bool:
     return True
 
 
+def own_apply(p, title: str) -> list[dict] | None:
+    """Of a list of jobs, each with its own Apply, the one beside this job's title. None: there are several, and which
+    is meant cannot be told: the first would be another job."""
+    want = re.sub(r"\W+", " ", title or "").strip().lower()
+    hit = [b for b in p.gather("buttons") if not b["off"] and LEAD[1].match(b["text"] or b["label"] or "")]
+    if len(want) < 5 or len(hit) < 2:
+        return []
+    out, whole, beside = [], [], set()
+    for b in hit:
+        said = p.js(b["frame"], "(S, a) => S.around_only(a[0], a[1])", [b["id"], [x["id"] for x in hit if x["frame"] == b["frame"]]])
+        if f" {want} " in f" {re.sub(r'[^a-z0-9]+', ' ', (said or '').lower()).strip()} ":
+            out.append(b)
+            if want in [re.sub(r"\W+", " ", x).strip().lower() for x in said.splitlines()]:
+                whole.append(b)  # "Data Engineer", and not the "Senior Data Engineer" next to it
+        beside.add(re.sub(r"\W+", " ", said or "").strip().lower())
+    out = whole or out
+    return out if len(out) == 1 else None if len(hit) > 2 and len(beside) == len(hit) else []
+
+
+def taken_down(link: str, now: str, boxes: list[dict]) -> bool:
+    """The job's own address led to the page where jobs are looked for: the job is not there any more."""
+    path = lambda u: re.sub(r"^https?://[^/]+|[?#].*$", "", u).strip("/")
+    return bool(link) and path(link) != path(now) and any(SEARCH.search(b["question"]) for b in boxes) and not is_form(boxes) \
+        and not any(x in now for x in re.findall(r"\d{5,}", link)) and bool(re.search(r"\d{5,}", link))
+
+
 def ways(buttons: list[dict], at: str = "") -> list[dict]:
     """The buttons that may lead to the form, best first. Several jobs, each with its own Apply: none of them.
     ``at``: the page's address. "Apply with Acme" on acme.com is the site's own Apply, not another company's account."""
@@ -108,8 +150,9 @@ def ways(buttons: list[dict], at: str = "") -> list[dict]:
     return []
 
 
-def reach(page, turns: int = 7, enter=None, link: str = ""):
+def reach(page, turns: int = 7, enter=None, link: str = "", title: str = ""):
     """(page, state): "form", "sign-in", "captcha", "closed", "applied", "blocked", "no-apply" or "lost". The page can be another tab.
+    ``title``: what the job is called, to find its own Apply in a list of jobs.
     ``link``: the address of the job; a site that answers it with its front page has taken the job down.
     ``enter(page)``: called once on a page that wants a sign-in; (once more when the job, opened again
     after that, still wants it); returns "in" when it is through,
@@ -145,13 +188,15 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                         continue
                     if is_form(boxes) or f.gate() or resume_first(boxes, p.gather("buttons")) or fresh(ways(p.gather("buttons"), page.url)):
                         break
-                    if wait > 6 and (CLOSED.search(said := page.inner_text("body")[:6000]) or APPLIED.search(said)):
+                    if wait > 6 and (CLOSED.search(said := words(page)[:6000]) or APPLIED.search(said)):
                         break
                 except Exception:  # noqa: BLE001 - it is going to another page
                     pass
                 p.nap(400)
             f.uncover(door=bool(tried))
             boxes = p.boxes()
+            if not tried and not signed and taken_down(link, page.url, boxes):
+                return page, "closed"
             if is_form(boxes):
                 p.nap(400)  # a first part that is about to be replaced
                 if is_form(p.boxes()):
@@ -159,7 +204,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                 continue
             if resume_first(boxes, p.gather("buttons")) or tried and not f.is_door() and one_a_screen(boxes, p.gather("buttons")):
                 return page, "form"
-            text = page.inner_text("body")[:8000]
+            text = words(page)[:8000]
             if APPLIED.search(text) and not f.is_door() and not ways(p.gather("buttons"), page.url):
                 return page, "applied"
             if CLOSED.search(text) and not ways(p.gather("buttons"), page.url) and not (signed and link and not back):  # not of a page of the account
@@ -182,6 +227,9 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
             go, yes = fresh(ways(p.gather("buttons"), page.url)), []
             if not go and all(b["kind"] == "list" and re.search(r"\blanguage\b", b["question"], re.I) for b in boxes):  # terms to accept, with a choice of the language they are in
                 go = yes = fresh([b for b in p.gather("buttons") if AGREES.match(b["text"] or b["label"]) and not b["off"]])
+            if not is_form(boxes) and (title or not go):
+                mine = own_apply(p, title)
+                go, yes = (fresh(mine), fresh(mine)) if mine else ([], []) if mine is None and LEAD[1].match((go or [{"text": ""}])[0]["text"] or "") else (go, yes)
             if not go and tried:  # what was pressed may still be on its way, in this tab or a new one
                 for _ in range(30):
                     late = [x for x in page.context.pages if x not in known]
@@ -233,7 +281,7 @@ def reach(page, turns: int = 7, enter=None, link: str = ""):
                     if left <= 0 or looks >= 100:
                         slow = False
                         break
-                    left = 10 if LOADING.search(page.inner_text("body")) or any(p.ask(x, "S => S.working()") for x in p.frames()) else left - 1  # it says itself that more is to come
+                    left = 10 if LOADING.search(words(page)) or any(p.ask(x, "S => S.working()") for x in p.frames()) else left - 1  # it says itself that more is to come
                     looks += 1
                     p.nap(400)
                 if slow:
