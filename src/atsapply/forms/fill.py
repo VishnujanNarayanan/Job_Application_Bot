@@ -135,6 +135,9 @@ def within(text: str, most: int) -> str:
 MADE = re.compile(r"\b(account|registration|profile)\b.{0,40}\b(created|complete[d]?|successful(ly)?|confirmed)\b|\bsuccessfully (registered|created)\b", re.I)
 SECRET = re.compile(r"\b(security|secret) (question|answer)|^\W*question \d\W*(answer)?\W*$", re.I)
 SKILL_LINE = re.compile(r"\W*(your |my |key |primary |main |technical |relevant |core |top )*skills?( ?set)?\W*(\(.{0,40}\))?\W*$", re.I)
+ADDRESS_PART = re.compile(r"((house|flat|door|building|street|road|area|locality|landmark|address|line|city|town|district|state|province|region|country|pin|zip|postal|code|number|no|name|and|or|[1-3])( |$))+")
+#: Whose address it may be instead.
+SOMEBODY = re.compile(r"\b(emergency|referees?|references?|employers?|company|companies|organi[sz]ations?|schools?|universit\w+|colleges?|parents?|guardians?|spouse|father|mother|nominees?|next of kin|experience|employment|education)\b", re.I)
 PERIOD = re.compile(r"\W*(start(ing)?|end(ing)?|from|to|until|joining|leaving|relieving)( date)?\W*(\((actual|expected|month|year)[^)]*\))?\W*$", re.I)
 OF_JOB = re.compile(r"\W*((job|role|position|current|last|previous) )*(title|designation|company|employer|organi[sz]ation)( name)?\W*$", re.I)
 OF_SCHOOL = re.compile(r"\W*((name of|the|your|highest) )*(school|university|college|institut\w*|degree|qualification|speciali[sz]ation|field of study|major)\b[\w /()&]{0,40}\W*$", re.I)
@@ -217,6 +220,10 @@ class Form:
         if len(found) == 2 and found[0][0] == found[1][0]:
             return ""  # as near to both: a guess
         return str(x["held"]) if x and size <= (20 if again else 6) else ""
+
+    def own_address(self, b: dict) -> bool:
+        """A part of an address asked twice, for where one lives now and for good: the applicant has one. Not where the heading names somebody else."""
+        return bool(ADDRESS_PART.fullmatch(re.sub(r"[^a-z0-9]+", " ", b["question"].lower()).strip())) and not SOMEBODY.search(self.p.js(b["frame"], "(S, i) => S.above(i)", b["id"]) or "")
 
     def one(self, b: dict, section: str = "") -> dict:
         section = section or self.whose(b)
@@ -561,7 +568,7 @@ class Form:
             if b["kind"] == "file" and any(r["kind"] == "file" and r["filled"] and Path(str(r["answer"])).name in (b["held"], b["question"]) for r in self.rows):
                 continue  # the box that was just filled, drawn anew under the file's name
             same = (norm(b["question"]),)
-            if b["question"] and b["kind"] == "text" and [norm(x["question"]) for x in boxes if x["kind"] == "text" and x["frame"] == b["frame"]].count(same[0]) > 1 and self.answer(b["question"], kind_of(b), [], b) not in (None, "", []) and not b["held"] and not self.of_the_person(b, boxes) and not self.entry_of(b):
+            if b["question"] and b["kind"] == "text" and [norm(x["question"]) for x in boxes if x["kind"] == "text" and x["frame"] == b["frame"]].count(same[0]) > 1 and self.answer(b["question"], kind_of(b), [], b) not in (None, "", []) and not b["held"] and not self.of_the_person(b, boxes) and not self.entry_of(b) and not self.own_address(b):
                 # asked twice, one answer: which of them it belongs to is a guess
                 self.rows.append({"question": b["question"], "section": "", "kind": b["kind"], "type": kind_of(b), "required": b["must"], "held": "", "options": [], "answer": None, "filled": False, "why": "unknown", "key": b["key"], "page": 0, "twice": True})
                 continue

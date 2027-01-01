@@ -2331,7 +2331,7 @@ def _education_answer(question: str, f: dict[str, Any], v: dict[str, Any], today
                 return Answer(o, [o])
         return None
     if {norm(o) for o in options} >= {"yes", "no"} and re.search(r"\b(is|was) (it|this|that) (your )?(the )?highest (level|degree|qualification|education)\b", n):
-        return "" if not v else "Yes" if len(rows) == 1 else None
+        return "" if not v else "No" if re.search(r"\b[2-9]$", norm(f.get("group") or "")) else "Yes" if rows else None  # the highest is the first one given
     if options and re.fullmatch(r"(mode|type) of (education|study|course|degree|attendance)|(education|study|course) mode|(regular|full time) or (distance|part time|correspondence)", n) \
             and any(_IN_CLASS.match(norm(o)) for o in options):
         return "" if not v else Answer("Regular", [o for o in options if _IN_CLASS.match(norm(o))]) if rows else None
