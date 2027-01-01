@@ -19,9 +19,12 @@ class Answers:
     ``out()``: how often the AI could not be reached so far. ``wait``: the seconds a form may wait for it in all."""
 
     def __init__(self, match: Callable[[list[dict]], list[dict]], ai: Callable[[list[dict]], Any], out: Callable[[], int] = lambda: 0,
-                 wait: float = 180, pause: Callable[[float], None] = time.sleep, look: Callable[[list[dict]], dict[int, str]] | None = None) -> None:
-        """``look(items)`` -> {place: why its answer does not fit}: a second look at new questions (src/autofill/fits.py)."""
-        self.look = look
+                 wait: float = 180, pause: Callable[[float], None] = time.sleep, look: Callable[[list[dict]], dict[int, str]] | None = None,
+                 spent: Callable[[], bool] = lambda: False) -> None:
+        """``look(items)`` -> {place: why its answer does not fit}: a second look at new questions (src/autofill/fits.py).
+        ``spent()``: every free AI has given all it gives in a day. Waiting brings nothing then, and ``dry`` says so."""
+        self.look, self.spent, self.dry = look, spent, False
+        self.judged: dict[tuple, str] = {}  # one question with one answer is looked at once, whatever its list showed by then
         self.match, self.ai, self.out, self.wait, self.pause = match, ai, out, wait, pause
         self.sheet: dict[tuple, tuple[Any, str]] = {}
         self.how: dict[str, str] = {}
@@ -51,6 +54,9 @@ class Answers:
             before = self.out()
             self.ai(todo)
             todo = [a for a in todo if a.get("ai_answer") in EMPTY]
+            if todo and self.out() != before and self.spent():
+                self.dry = True
+                break
             if not todo or self.out() == before or self.wait < step:
                 break  # all answered, or it was reached and has no answer
             self.wait -= step
@@ -59,10 +65,14 @@ class Answers:
         self.left += [a for a in asks if a.get("ai_answer") in EMPTY and a["question"] not in {x["question"] for x in self.left}]
 
     def seen_again(self, items: list[dict]) -> dict[int, str]:
+        name = lambda x: (x["question"], x["heading"], str(x["answer"]))
+        new = [x for x in items if name(x) not in self.judged]
         try:
-            return self.look(items) if self.look and items else {}
+            wrong = self.look(new) if self.look and new else {}
         except Exception:  # noqa: BLE001 - a look that fails changes no answer
             return {}
+        self.judged.update({name(x): wrong.get(i, "") for i, x in enumerate(new)})
+        return {i: why for i, x in enumerate(items) if (why := self.judged.get(name(x)))}
 
     def doubt(self, asks: list[tuple[str, str, list[str], dict]], got: dict[Any, dict]) -> None:
         """A saved answer that does not fit its question is none: a needed one goes to the AI, any other stays empty."""

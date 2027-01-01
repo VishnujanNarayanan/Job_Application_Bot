@@ -27,6 +27,7 @@ Every suggestion carries its source ("bullet: ...", "saved answer: ...",
 from __future__ import annotations
 
 import re
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -503,11 +504,17 @@ def _one_of(value: str, options: list[str]) -> str | None:
 
 #: One entry each time no free AI answered at all (its limit, a fault): waiting may help, unlike a question it cannot answer.
 OUTAGES: list[str] = []
+#: When every free AI last said that its day's share is used up. It stays so for a while: no form waits for it.
+SPENT: list[float] = []
+
+
+def spent() -> bool:
+    return bool(SPENT) and time.time() - SPENT[-1] < 600
 
 
 def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | None:
     from src.autofill.facts import load_facts
-    from src.llm.client import LLMError, complete, only_providers
+    from src.llm.client import LLMBudgetError, LLMError, complete, only_providers
 
     facts = load_facts()
     ad = advert(list(q.get("jobs") or []) + ([job["job_id"]] if job.get("job_id") else []))
@@ -523,6 +530,8 @@ def _llm(q: dict[str, Any], job: dict[str, Any], k: str) -> dict[str, Any] | Non
                                "Reply with exactly one of them, or can_answer false.", system=SYSTEM)
     except LLMError as exc:
         OUTAGES.append(str(exc)[:80])
+        if isinstance(exc, LLMBudgetError):
+            SPENT.append(time.time())
         log.warning("drafts_llm_failed", id=q.get("id"), error=str(exc)[:200])
         return None
     if not got.can_answer and not (k == "essay" and (got.answer or "").strip()):

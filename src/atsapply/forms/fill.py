@@ -1089,6 +1089,8 @@ class Form:
     def register(self, email: str, password: str) -> str:
         """The form for a new account: the address and the password, everything else answered like any other form."""
         done, late = set(), []
+        if self.ahead:  # one request for them all: asked box by box, one new account took eleven (2027-01-01)
+            self.tell_ahead([b for b in self.p.boxes() if b["key"] not in done and not SECRET.search(b["question"]) and not re.search(r"e-?mail|user ?(name|id)", b["question"], re.I)])
         for _ in range(60):
             b = next((x for x in self.p.boxes() if x["key"] not in done), None)
             if b is None:

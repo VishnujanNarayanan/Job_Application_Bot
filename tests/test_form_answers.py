@@ -133,3 +133,15 @@ def test_a_long_heading_does_not_get_the_page_refused():
     from src.endpoint.autofill import MatchRequest
     r = MatchRequest(url="https://x.test", fields=[{"ref": "u0", "label": "First Name", "group": "The privacy text. " * 40, "id": "a" * 900}])
     assert len(r.fields[0].group) == 200 and len(r.fields[0].id) == 300 and r.fields[0].label == "First Name"
+
+
+def test_nobody_waits_for_an_ai_that_has_given_its_share_of_the_day():
+    down = []
+    a = make({}, lambda asks: down.append(1), out=lambda: len(down), spent=lambda: True)
+    assert a("Q", "text", [], BOX) is None and not a.waits and a.dry and a.left
+
+
+def test_an_answer_is_looked_at_once_whatever_its_list_showed_by_then():
+    looks = []
+    a = make({"Color": {"action": "fill", "value": "Red"}}, says(), look=lambda items: looks.append(len(items)) or {})
+    assert a("Color", "select", [], BOX) == "Red" == a("Color", "select", ["Red", "Blue"], BOX) and looks == [1]
