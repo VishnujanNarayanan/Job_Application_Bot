@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import re
 
+from functools import lru_cache
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -75,9 +76,25 @@ from src.scorer.selector import (
 )
 
 
-def threshold_for(site: str | None) -> float:
-    """The apply bar for a job from ``site``: ATS jobs use
-    ``ats_poll.apply_threshold`` when set (#120), everything else
+@lru_cache(maxsize=4096)
+def _on_target(role: str, advert: str) -> bool:
+    from src.target_jobs import kind
+
+    return kind(role, advert, settings.get("target_jobs") or {}) is not None
+
+
+def threshold_for(site: str | None, role: str | None = None, advert: str | None = None) -> float:
+    """The apply bar for a job: ``scoring.target_apply_threshold`` for a role the operator is after
+    (``src.target_jobs``) when that is lower, else the bar of its ``site``."""
+    bar = _site_bar(site)
+    target = settings.scoring.get("target_apply_threshold")
+    if role and target is not None and float(target) < bar and _on_target(role, advert or ""):
+        return float(target)
+    return bar
+
+
+def _site_bar(site: str | None) -> float:
+    """ATS jobs use ``ats_poll.apply_threshold`` when set (#120), everything else
     ``scoring.apply_threshold``."""
     if site and site.startswith("ats:"):
         value = (settings.get("ats_poll") or {}).get("apply_threshold")

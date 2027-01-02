@@ -228,6 +228,19 @@ def test_collect_runs_the_stages_in_order(monkeypatch):
     assert stats.duplicates == 1 and stats.no_description == 2 and stats.new == 1
 
 
+def test_the_roles_aimed_at_have_a_lower_bar(monkeypatch):
+    from src.config import settings
+    from src.scorer.apply_decision import threshold_for
+
+    advert = "You build data pipelines in Python with Airflow, Spark, Snowflake and dbt on AWS. " * 6
+    for site in ("linkedin", "ats:greenhouse", None):
+        assert threshold_for(site, "Senior Data Engineer", advert) == 0.60
+        assert threshold_for(site, "Accounts Payable Executive", "You check invoices and post them in the ledger. " * 9) == 0.65
+        assert threshold_for(site) == 0.65
+    monkeypatch.setitem(settings.scoring.as_dict(), "target_apply_threshold", None)
+    assert threshold_for("linkedin", "Senior Data Engineer", advert) == 0.65
+
+
 def test_ats_jobs_have_their_own_apply_threshold(monkeypatch):
     from src.config import settings
     from src.scorer.apply_decision import threshold_for

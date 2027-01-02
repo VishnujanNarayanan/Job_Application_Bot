@@ -125,7 +125,7 @@ def score_job(profile, job, parsed, *, scrape_window_hours: float | None = None,
 
     evidence = [norm(sc.skill) for sc in profile.skills] + list(bullet_texts(profile))
     keywords = with_comparables(keywords, evidence)
-    return evaluate(profile, jd_context, keywords=keywords, threshold=threshold_for(job.site), now=now)
+    return evaluate(profile, jd_context, keywords=keywords, threshold=threshold_for(job.site, job.role, job.jd_text), now=now)
 
 
 @dataclass
@@ -269,7 +269,7 @@ def filter_verdicts(session, job, parsed, now: datetime) -> list[FilterVerdict]:
     blocklist = list(cfg.filters.get("company_blocklist") or [])
     title_patterns = list(cfg.filters.get("title_blocklist") or [])
     best_fit = float(cfg.filters.get("best_realistic_fit", 1.0))
-    threshold = threshold_for(job.site)
+    threshold = threshold_for(job.site, job.role, job.jd_text)
 
     return [
         FilterVerdict(
@@ -525,7 +525,7 @@ def tailor(
         result=result,
         built=built,
         verdicts=filter_verdicts(session, job, parsed, now),
-        threshold=threshold_for(job.site),
+        threshold=threshold_for(job.site, job.role, job.jd_text),
         reused_parse=reused,
     )
 

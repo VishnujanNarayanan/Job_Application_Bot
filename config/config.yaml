@@ -654,6 +654,9 @@ scoring:
   # first-25 posting needs fit 0.43 and one at 100 applicants needs 0.65.
   # (0.60 until #101 switched the fit formula.)
   apply_threshold: 0.65
+  # The bar for the roles of `target_jobs` (data, DevOps / cloud, AI / ML, Python / backend), on every site.
+  # Six days had 158 of them at 0.60-0.65 (operator, 2027-01-02). null: the same bar for all.
+  target_apply_threshold: 0.60
 
   fit:
     # Weights sum to 1.0.
@@ -1228,7 +1231,7 @@ atsapply:
     amat.wd1, automationanywhere.wd5, chevron.wd5, cloudera.wd5, dxctechnology.wd1, ebay.wd5, procore.wd12, relx.wd3,
     athenahealth.wd1, lnw.wd5, rakuten.wd1, ttc.wd1,
     hp.wd5, invesco.wd1, micron.wd1, regeneron.wd1, walmart.wd504, mufgub.wd3]
-  max_match_age_hours: 48   # only matches built this recently (older ones are taken as closed)
+  max_match_age_hours: 168  # matches built this recently; at 48, 42 were lost to three days with the laptop mostly off (2027-01-02). A closed job is found out on its page
   idle_minutes: 5           # nothing to apply to: look again after this long
   ask_unknown: true         # a question with no saved answer: the job waits; asked on the questions bot
   ask_doubts: true          # an answer it is unsure of (yellow): asked once ("keep" or yours), then remembered
