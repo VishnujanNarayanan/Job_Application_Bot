@@ -1,9 +1,9 @@
-"""A list that keeps only the first part of the option that was pressed: "682301" of "682301, Kochi, Kerala" (#444)."""
+"""A list that keeps only the first part of the option that was pressed: "682040" of "682040, Kochi, Kerala" (#444)."""
 import pytest
 
 from tests.exam.test_seen import browser_, page  # noqa: F401
 
-ROWS = [f"{682000 + i}, Kochi, Kerala" for i in range(1, 20)] + ["682301, Kochi, Kerala"]
+ROWS = [f"{682000 + i}, Kochi, Kerala" for i in range(1, 20)] + ["682040, Kochi, Kerala"]
 FORM = f"""<!doctype html><main><p><label for=b>Pin Code *</label></p><input id=b role=combobox aria-required=true aria-expanded=false autocomplete=off>
 <div id=l role=listbox style="display:none;position:absolute;background:#fff;width:300px"></div></main><script>
 const N = {ROWS!r}; let held = ''; window.picks = 0;
@@ -21,9 +21,9 @@ b.onkeydown = e => {{ if (e.key == 'Escape') show(false); }};
 def test_the_first_part_is_the_pick(page, takes, picks):
     from src.atsapply.forms.fill import Form
     page.set_content(FORM.replace("TAKES", takes))
-    f = Form(page, lambda *a: "682301, Kochi, Kerala")
+    f = Form(page, lambda *a: "682040, Kochi, Kerala")
     row = f.page()[0]
-    assert row["filled"] == (takes == "true") and page.input_value("#b") == ("682301" if takes == "true" else "")
+    assert row["filled"] == (takes == "true") and page.input_value("#b") == ("682040" if takes == "true" else "")
     assert picks is None or page.evaluate("picks") == picks  # known at the first press, not tried again and again
     f.close()
 

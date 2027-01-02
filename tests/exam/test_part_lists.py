@@ -7,7 +7,7 @@ from tests.exam.test_seen import browser_, page  # noqa: F401
 
 TOWNS = [f"{a}{b}am {c}, State {(i + c) % 30}" for i, (a, b) in enumerate((a, b) for a in "ABCDEFGHIJ" for b in "aeiou") for c in range(60)]
 TOWNS += ["Kochi, Kerala", "Kochi, Bihar", "Kochipet, Tamil Nadu"]
-PINS = [f"{110001 + i}, Town {i}, Delhi" for i in range(3000)] + ["682301, Thiruvankulam, Kerala"]
+PINS = [f"{110001 + i}, Town {i}, Delhi" for i in range(3000)] + ["682040, Edappally, Kerala"]
 
 SCHOOLS = ["No Selection"] + [f"Academy {i} of Learning" for i in range(700)] + ["University Of Example And Sample Studies Newtown", "University of Examples"]  # the list adds the town
 
@@ -31,7 +31,7 @@ b.onkeydown = e => {{ if (e.key == 'Escape') open_(false); }};
 
 
 @pytest.mark.parametrize("rest", [False, True])
-@pytest.mark.parametrize("rows, saved, right, few", [(SCHOOLS, "University of Example and Sample Studies", "University Of Example And Sample Studies Newtown", 1), (TOWNS, "Kochi", "Kochi, Kerala", 3), (PINS, "682301", "682301, Thiruvankulam, Kerala", 1)])
+@pytest.mark.parametrize("rows, saved, right, few", [(SCHOOLS, "University of Example and Sample Studies", "University Of Example And Sample Studies Newtown", 1), (TOWNS, "Kochi", "Kochi, Kerala", 3), (PINS, "682040", "682040, Edappally, Kerala", 1)])
 def test_the_answer_is_found_where_only_a_part_is_sent(page, rest, rows, saved, right, few):
     from src.atsapply.forms.fill import Form
     page.set_content(part_list(rows, rest))

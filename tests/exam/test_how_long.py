@@ -12,9 +12,9 @@ FORM = """<!doctype html><main><div><label for=x>Total experience :</label><div>
 def test_years_and_months_are_two_boxes(page, first, start):
     from src.atsapply.forms.fill import Form
     page.set_content(FORM.format(o(first[0], range(start, 31)), o(first[1], range(0, 12)), o("Day", range(1, 32)), o("Month", range(1, 13)), o("Year", range(2010, 1960, -1))))
-    f = Form(page, lambda q, k, op, b: {"Total experience (Years)": "2", "Total experience (Months)": "0", "Date of birth": "2002-05-09"}.get(q))
+    f = Form(page, lambda q, k, op, b: {"Total experience (Years)": "2", "Total experience (Months)": "0", "Date of birth": "2001-04-07"}.get(q))
     rows = f.page()
     assert [r["question"] for r in rows if "exper" in r["question"]] == ["Total experience (Years)", "Total experience (Months)"], rows
     assert all(r["filled"] for r in rows)
-    assert page.evaluate("[y, m, bd, bm, by].map(e => e.value)") == ["2", "0", "9", "5", "2002"]
+    assert page.evaluate("[y, m, bd, bm, by].map(e => e.value)") == ["2", "0", "7", "4", "2001"]
     f.close()
