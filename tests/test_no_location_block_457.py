@@ -37,7 +37,7 @@ def test_the_company_board_pipeline_keeps_it(place):
 
 @pytest.mark.parametrize("place", PLACES)
 def test_a_tailored_job_is_not_marked_for_its_place(place):
-    job = SimpleNamespace(site="linkedin", location=place, company="Acme", role="Data Engineer", applicants_count=None)
+    job = SimpleNamespace(jd_text="", site="linkedin", location=place, company="Acme", role="Data Engineer", applicants_count=None)
     parsed = SimpleNamespace(years_required=None, job_type=None)
     verdicts = {v.name: v.would_reject for v in tailor.filter_verdicts(None, job, parsed, NOW)}
     assert verdicts["location"] is False
