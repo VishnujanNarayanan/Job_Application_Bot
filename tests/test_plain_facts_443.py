@@ -153,3 +153,9 @@ def test_a_break_of_the_past_is_another_question(label):
 def test_without_a_job_now_the_break_is_not_denied():
     facts = Facts(values={**PROFILE, "_work": [{"company": "Acme Corp", "title": "Engineer", "current": False}]}, answers=[])
     assert match_form([{"ref": "0", "label": "Are you on a Career Break?", "type": "select", "options": ["Yes", "No"]}], facts, job={}, auto=True)[0]["action"] != "fill"
+
+
+@pytest.mark.parametrize("label, value", [("Graduation Date (mm/yyyy)", "04/2025"), ("Graduation Date (YYYY-MM)", "2025-04"), ("Graduation Year", "2025"), ("Graduation Date", "2025"), ("Graduation Date (dd/mm/yyyy)", "2025")])
+def test_the_month_of_the_degree_where_the_box_says_it_wants_one(label, value):
+    facts = Facts(values={**PROFILE, "graduation_year": "2025", "graduation_month": "04/2025"}, answers=[])
+    assert match_form([{"ref": "0", "label": label, "type": "text", "options": []}], facts, job={}, auto=True)[0]["value"] == value

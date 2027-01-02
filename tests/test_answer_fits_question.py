@@ -274,6 +274,24 @@ def test_a_box_for_countries_never_gets_the_yes_of_work_rights() -> None:
     assert got("Are you authorized to work in India?", ["Yes", "No"]) == "Yes"
 
 
+def test_country_region_is_the_country_and_a_mislabelled_local_last_name() -> None:
+    """Operator, 2026-12-28: Siemens' "Country/Region of citizenship" got the state; Walmart calls its box for
+    the local last name "Local Given Name(s)"."""
+    v = {**VALUES, "citizenship": "India", "country": "India", "first_name": "Asha", "last_name": "Rao"}
+
+    def ask(label: str, options=(), **more):
+        f = {"ref": "u0", "label": label, "type": "select" if options else "text", "options": list(options), **more}
+        return match_form([f], Facts(values=dict(v), answers=[]), {"location": "Pune, India"})[0].get("value")
+
+    lands = ["Ireland", "India", "Indonesia"]
+    for label in ("Country/Region of citizenship", "Country/Region of Citizenship / Nationality", "Phone Country/Region", "Country / Region"):
+        assert ask(label, lands) == "India", label
+    for label in ("State/Region", "Region", "State / Province / Region"):
+        assert ask(label) == "Maharashtra", label
+    assert ask("Local Given Name(s)", id="name--legalName--lastNameLocal") == "Rao"
+    assert ask("Local Given Name(s)", id="name--legalName--firstNameLocal") == ask("Local Given Name(s)") == ask("Local First Name") == "Asha"
+
+
 def test_a_pick_from_a_list_is_not_typed_where_it_says_nothing():
     """"Experience" (beside "Fresher") was typed into a box called "Experience", "Outside-USA" into "Country" (2026-12-31)."""
     row = {"asked": True, "by": "llm", "company_name": "Other Co", "key": None}

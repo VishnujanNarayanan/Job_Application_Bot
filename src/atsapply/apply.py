@@ -2087,14 +2087,14 @@ def _wd_google(page) -> bool:
     before = set(context.pages)
     _wd_click(page, "[data-automation-id=GoogleSignInButton]")
     for _ in range(40):  # up to ~40 s: Google's pages, then back on Workday
-        time.sleep(1)
+        page.wait_for_timeout(1000)  # not a plain sleep: new pages and addresses are only heard of while waiting
         pages = [p for p in context.pages if p not in before and not p.is_closed()]
         g = pages[0] if pages else page
         if "accounts.google" not in g.url:
             if g is page and "myworkday" in page.url and not page.locator("[data-automation-id=GoogleSignInButton]").count():
                 return True
             continue
-        if g.locator("input[type=password], input[type=tel], input[name=totpPin]").count():
+        if g.locator("input[type=email]:visible, input[type=password], input[type=tel], input[name=totpPin]").count():
             return False  # Google wants the operator
         acct = g.locator("[data-identifier], div[data-email], li div[data-authuser]")
         if acct.count():
@@ -2150,15 +2150,16 @@ WD_ACCOUNTS = BASE / "workday_accounts.json"
 #: Longest a sign-in may take, Google's pages and Workday's loading included.
 WD_SIGNIN_LIMIT_S = 150
 
-_WD_STATE_JS = """() => {
+_WD_STATE_JS = """(confirmed) => {
     const shown = (sel) => [...document.querySelectorAll(sel)].some((e) => e.offsetWidth || e.offsetHeight);
     if (shown('[data-automation-id=pageFooterNextButton]')) return 'form';
     const text = (document.body && document.body.innerText) || '';
-    if (/verify your (email|account)|verification (email|link)|check your (email|inbox)|confirm your email/i.test(text)) return 'verify';
+    if (!confirmed && /verify your (email|account)|verification (email|link)|check your (email|inbox)|confirm your email/i.test(text)) return 'verify';
     if (shown('[data-automation-id=createAccountSubmitButton]')) return 'create';
     if (shown('[data-automation-id=signInSubmitButton]')) return 'signin';
-    if (shown('[data-automation-id=GoogleSignInButton]')) return 'google';
     if (shown('[data-automation-id=SignInWithEmailButton]')) return 'choose';
+    if (shown('[data-automation-id=GoogleSignInButton]')) return 'google';
+    if (/you.ve already applied|you have already applied/i.test(text)) return 'applied';
     return 'loading';
 }"""
 
@@ -2362,6 +2363,34 @@ def _wd_said(page, email: str = "") -> str:
     return (said.replace(email, "(email)") if email else said)[:300]
 
 
+def _wd_confirm(page, company: str, since: datetime, *, made: bool, log=None) -> bool:
+    """The link this Workday emailed to confirm the account, opened, and the sign-in page back again. An account
+    made before now had its email long ago: a new one is asked for."""
+    from src.atsapply import mail_confirm
+    from src.autofill.facts import load_facts
+
+    door, host = page.url, urllib.parse.urlparse(page.url).hostname or ""
+    name = company.split("/")[-1].split(".")[0]
+    got = mail_confirm.wait(host, name, since) if made else None
+    if not got:
+        more = page.get_by_role("button", name=re.compile(r"^\W*(resend|send again|request)\b.{0,30}(verif|email|link)", re.I))
+        if not more.count() or not mail_confirm.ready():
+            return False
+        since = datetime.now(timezone.utc)
+        _wd_fill(page, "email", str((load_facts().values or {}).get("email") or ""))  # it is sent to the address there
+        _safe_click(more.first)
+        got = mail_confirm.wait(host, name, since)
+    if not got or got[0] != "link":
+        return False
+    page.goto(got[1], wait_until="domcontentloaded")
+    _wd_state(page)
+    page.wait_for_timeout(2000)
+    if log:
+        log.info("atsapply_wd_confirmed", company=company)
+    page.goto(door, wait_until="domcontentloaded")
+    return True
+
+
 def wd_sign_in(page, url: str, log=None) -> str:
     """From the page after Apply to the form, however this company's Workday asks to be signed in
     to: Google, or its own account (made with the operator's email and WORKDAY_PASSWORD, or signed
@@ -2388,6 +2417,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
             log.info("atsapply_wd_password_refused", company=company, said=said)
         return "refused"
 
+    since, posted = datetime.now(timezone.utc), False
     end = time.time() + WD_SIGNIN_LIMIT_S
     while time.time() < end:
         state = _wd_state(page)
@@ -2400,25 +2430,39 @@ def wd_sign_in(page, url: str, log=None) -> str:
             if used == "email":
                 _wd_clear_refused(company)
             return "form"
+        shown = state
+        if state == "applied":  # signed in, and the job had been applied for: nothing more is coming
+            if used:
+                _wd_remember(tenant, used)
+            return "applied"
+        if state == "verify" and posted and not tries.get("signin-sent"):
+            # The link was opened, and the sign-in page still shows the old note (ABB, 2026-12-28): signed in, once.
+            under = page.evaluate(_WD_STATE_JS, True)
+            state = under if under in ("signin", "create", "choose") else state
         if state == "verify":
             _wd_remember(tenant, "email")  # made: the next job here signs in, never creates again
+            if not posted and _wd_confirm(page, company, since, made=tries.get("create", 0) > 0 and known != "email", log=log):
+                posted, known, tries, end = True, "email", {}, time.time() + WD_SIGNIN_LIMIT_S
+                continue
             return "verify"  # the company's email holds a link to press
         n = tries.get(state, 0)
         tries[state] = n + 1
         google = page.locator("[data-automation-id=GoogleSignInButton]")
-        # Google first wherever it is offered (operator, 2026-12-18), unless this company's own
-        # account is the way in that worked before.
-        if google.count() and google.first.is_visible() and known != "email" and tries.get("google", 0) < 2:
+        # The company's own account, by email and password (operator, 2026-12-28). Google only where it is
+        # the way in that worked before: the account there has no password of its own.
+        if google.count() and google.first.is_visible() and known == "google" and tries.get("google", 0) < 2:
             tries["google"] = tries.get("google", 0) + 1
             if not _wd_google(page):
-                return "login"  # Google wants the operator (a password, a code)
+                return "google"  # Google wants the operator (its own sign-in, a password, a code)
             used = "google"
             continue
-        if state == "google":
-            return "login"  # only Google here, tried twice, still not in
+        if state == "google" or state == "choose" and known == "google":
+            return "google"  # only Google here, or an account made with it, which has no password of its own
         if state == "choose":
+            if n >= 3:
+                return "login"
             _safe_click(page.locator("[data-automation-id=SignInWithEmailButton]").first)
-            _wd_settled_after(page, state)
+            _wd_settled_after(page, shown)
             continue
         if not email or not password:
             return "login"
@@ -2431,7 +2475,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
                 if link.count() and tries.get("to-signin", 0) < 2:
                     tries["to-signin"] = tries.get("to-signin", 0) + 1
                     _safe_click(link.first)
-                    _wd_settled_after(page, state)
+                    _wd_settled_after(page, shown)
                     continue
             if n >= 2:
                 # Signing in was refused before an account was tried for, and none was made.
@@ -2444,7 +2488,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
                 _safe_click(tick.first)
             _wd_press_create(page, log)
             used = "email"
-            _wd_settled_after(page, state)
+            _wd_settled_after(page, shown)
             continue
         if state == "signin":
             sent = tries.get("signin-sent", 0)
@@ -2458,7 +2502,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
                 # Signing in was refused and no account is known here: one is made (LSEG).
                 tries["to-create"] = 1
                 _safe_click(page.locator("[data-automation-id=createAccountLink]").first)
-                _wd_settled_after(page, state)
+                _wd_settled_after(page, shown)
                 continue
             if sent >= 2 or (sent and WD_WRONG.search(_wd_said(page, email))):
                 return refused(_wd_said(page, email))  # said so once: not sent again
@@ -2467,7 +2511,7 @@ def wd_sign_in(page, url: str, log=None) -> str:
             _wd_fill(page, "password", password)
             _safe_click(page.locator(WD_SIGNIN).first)
             used = "email"
-            _wd_settled_after(page, state)
+            _wd_settled_after(page, shown)
             continue
     if page.locator(WD_FORM).count():
         return "form"
@@ -2898,6 +2942,13 @@ def essays_text(most: int = 3, length: int = 500) -> str:
     return "\n\n".join(said[:most]) + more
 
 
+def says_nothing(question: str, answer, options: list) -> str | None:
+    """"NA" under "Why are you looking for a new opportunity?" is no answer; under "If yes, please explain" it is one."""
+    if options or not re.fullmatch(r"\W*(n\W?a|none|nil|nothing|not applicable|unknown|not sure)\W*", str(answer), re.I):
+        return None
+    return "says nothing" if re.match(r"\W*(why|describe|explain|tell us|how (do|did|would|have)|what (interests|motivates|makes|draws|excites|attracts))\b", question, re.I) else None
+
+
 def ai_answer(asks: list[dict], job: dict, url: str, log, practice: bool = False) -> list[dict]:
     """Each ask, essays too (operator, 2026-12-27), answered by the AI (drafts.draft: saved answers, profile, resume;
     one of the form's options), so the userscript fills it on its next pass (_RUN_ANSWERS). It is
@@ -2906,6 +2957,7 @@ def ai_answer(asks: list[dict], job: dict, url: str, log, practice: bool = False
     yet trusted) goes as it stands and is never saved: "No sponsorship needed", unsure because the
     job named no place, would answer for a job abroad. Returns the asks answered."""
     from src.autoapply import drafts, questions, reader
+    from src.autofill.kinds import misfit
     from src.autofill.learn import record_submission
     from src.autofill.matcher import bare_date_box
 
@@ -2929,6 +2981,14 @@ def ai_answer(asks: list[dict], job: dict, url: str, log, practice: bool = False
         read = reader.solve(q, job)
         got = read if read and read.get("answer") is not None else drafts.draft(q, job)  # k None: only from a saved fact (known_facts)
         answer = got.get("answer") if got else None
+        if answer not in (None, "", []) and (why := misfit(question, None, "run:llm", answer, q["options"]) or says_nothing(question, answer, q["options"])):
+            # "Yes" to "Describe it.": held against its question like any other answer, and asked once more.
+            read = None  # a saved "NA" or a bare "Yes" is of another question than this one: it is written
+            again = drafts.draft({**q, "question": f"{question} (Answer all that is asked, in full.)"}, job)
+            answer = again.get("answer") if again else None
+            if answer in (None, "", []) or misfit(question, None, "run:llm", answer, q["options"]) or says_nothing(question, answer, q["options"]):
+                log.info("atsapply_ai_misfit", job_id=job["job_id"], question=question[:120], why=why)
+                answer = None
         if read and read.get("ask"):
             if answer in (None, "", []):
                 _RUN_FACTS[asked_as(question)] = read["ask"]
@@ -3133,6 +3193,9 @@ def _apply(page, job: dict, *, dry_run: bool, log, note: dict) -> Outcome:
                        f"its jobs are skipped, so the account is not locked. Reset that password to the bot's, then delete "
                        f"\"{company}\" under \"{WD_REFUSED}\" in data/atsapply/workday_accounts.json; or change WORKDAY_PASSWORD",
                        _shot(page, job_id, "refused"))
+    if state == "google":
+        return Outcome("login", "the way in here is Google's sign-in, and the bot's browser is not signed in to Google: sign in there once",
+                       _shot(page, job_id, "google"))
     if state == "login":
         return Outcome("login", "the site wants an account before applying", _shot(page, job_id, "login"))
     if state == "none":

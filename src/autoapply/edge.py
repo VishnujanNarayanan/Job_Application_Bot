@@ -58,14 +58,18 @@ def wsl_path(windows_path: str) -> str:
 
 RELAY_PS1 = r"""# Job Bot: lets WSL reach the Job Bot Edge's DevTools port (see src/autoapply/edge.py).
 # A second copy on a port already taken exits at once: it used to spin on the failed listener for
-# good, a CPU core each (2026-12-16: seven such copies, ~3.5 cores). Finished connections are closed.
+# good, a CPU core each (2026-12-16: seven such copies, ~3.5 cores). Finished connections are closed
+# at once, not when the next one comes: when Edge crashed nobody was told, and the bot waited for good (2026-12-31).
 param([int]$Listen, [int]$Target)
 $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Listen)
 try { $l.Start() } catch { exit 1 }
 $open = [System.Collections.ArrayList]::new()
+$next = $l.AcceptTcpClientAsync()
 while ($true) {
-  try { $c = $l.AcceptTcpClient() } catch { exit 1 }
+  try { $came = $next.Wait(500) } catch { exit 1 }
   foreach ($p in @($open)) { if ($p[2].IsCompleted -or $p[3].IsCompleted) { $p[0].Close(); $p[1].Close(); $open.Remove($p) } }
+  if (-not $came) { continue }
+  $c = $next.Result; $next = $l.AcceptTcpClientAsync()
   try { $u = [System.Net.Sockets.TcpClient]::new('127.0.0.1', $Target) } catch { $c.Close(); continue }
   $a = $c.GetStream(); $b = $u.GetStream()
   $null = $open.Add(@($c, $u, $a.CopyToAsync($b), $b.CopyToAsync($a)))

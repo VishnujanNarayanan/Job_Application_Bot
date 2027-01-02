@@ -38,7 +38,7 @@ fields:
   email_confirm:
     asks: ["confirm email", "confirm your email", "re enter email", "retype email", "verify email"]
   phone:
-    asks: ["phone", "phone number", "mobile", "mobile number", "contact number", "telephone", "cell phone", "whatsapp number"]
+    asks: ["phone", "phone number", "mobile", "mobile number", "contact number", "telephone", "cell phone", "cell number", "cellular number", "whatsapp number"]
     not: ["country code", "phone code", "extension", "device type", "type of phone", "referrer", "emergency",
           "alternate", "alternative", "secondary", "landline"]
     attrs: ["phone", "tel", "mobile", "phone number"]

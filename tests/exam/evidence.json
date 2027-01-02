@@ -1,0 +1,285 @@
+{
+ "forms": 249,
+ "libraries": 23,
+ "order": [
+  "box",
+  "open",
+  "where",
+  "list",
+  "load"
+ ],
+ "cores": [
+  [
+   "input",
+   "click",
+   "body",
+   "list",
+   "once"
+  ],
+  [
+   "input",
+   "click",
+   "body",
+   "list",
+   "typing"
+  ],
+  [
+   "input",
+   "click",
+   "body",
+   "options",
+   "late"
+  ],
+  [
+   "input",
+   "click",
+   "body",
+   "options",
+   "once"
+  ],
+  [
+   "input",
+   "click",
+   "body",
+   "options",
+   "typing"
+  ],
+  [
+   "input",
+   "click",
+   "body",
+   "unmarked",
+   "once"
+  ],
+  [
+   "input",
+   "click",
+   "body",
+   "unmarked",
+   "typing"
+  ],
+  [
+   "input",
+   "click",
+   "near",
+   "list",
+   "once"
+  ],
+  [
+   "input",
+   "click",
+   "near",
+   "options",
+   "late"
+  ],
+  [
+   "input",
+   "click",
+   "near",
+   "options",
+   "once"
+  ],
+  [
+   "input",
+   "click",
+   "near",
+   "options",
+   "typing"
+  ],
+  [
+   "input",
+   "click",
+   "near",
+   "unmarked",
+   "late"
+  ],
+  [
+   "input",
+   "click",
+   "near",
+   "unmarked",
+   "once"
+  ],
+  [
+   "input",
+   "click",
+   "near",
+   "unmarked",
+   "typing"
+  ],
+  [
+   "input",
+   "click",
+   "shadow",
+   "unmarked",
+   "once"
+  ],
+  [
+   "input",
+   "typing",
+   "body",
+   "options",
+   "typing"
+  ],
+  [
+   "input",
+   "typing",
+   "near",
+   "unmarked",
+   "typing"
+  ],
+  [
+   "other",
+   "click",
+   "body",
+   "list",
+   "late"
+  ],
+  [
+   "other",
+   "click",
+   "body",
+   "list",
+   "once"
+  ],
+  [
+   "other",
+   "click",
+   "body",
+   "options",
+   "late"
+  ],
+  [
+   "other",
+   "click",
+   "body",
+   "options",
+   "once"
+  ],
+  [
+   "other",
+   "click",
+   "body",
+   "options",
+   "typing"
+  ],
+  [
+   "other",
+   "click",
+   "body",
+   "unmarked",
+   "once"
+  ],
+  [
+   "other",
+   "click",
+   "near",
+   "list",
+   "late"
+  ],
+  [
+   "other",
+   "click",
+   "near",
+   "list",
+   "once"
+  ],
+  [
+   "other",
+   "click",
+   "near",
+   "options",
+   "late"
+  ],
+  [
+   "other",
+   "click",
+   "near",
+   "options",
+   "once"
+  ],
+  [
+   "other",
+   "click",
+   "near",
+   "options",
+   "typing"
+  ],
+  [
+   "other",
+   "click",
+   "near",
+   "unmarked",
+   "once"
+  ],
+  [
+   "other",
+   "click",
+   "shadow",
+   "list",
+   "once"
+  ],
+  [
+   "other",
+   "click",
+   "shadow",
+   "unmarked",
+   "once"
+  ]
+ ],
+ "seen_on_forms": {
+  "input/click/near/unmarked/once": 64,
+  "other/click/near/options/once": 53,
+  "other/click/near/unmarked/once": 44,
+  "other/click/body/options/once": 41,
+  "input/typing/near/unmarked/typing": 40,
+  "input/click/near/options/once": 29,
+  "input/click/near/options/typing": 27,
+  "other/click/body/options/typing": 25,
+  "other/click/shadow/list/once": 19,
+  "other/click/near/list/once": 17,
+  "other/click/body/unmarked/once": 15,
+  "input/typing/body/options/typing": 13,
+  "input/click/near/unmarked/typing": 12,
+  "input/click/near/options/late": 9,
+  "other/click/near/options/late": 5,
+  "other/click/shadow/unmarked/once": 4,
+  "input/click/body/unmarked/once": 4,
+  "other/click/near/options/typing": 2,
+  "input/click/near/unmarked/late": 2,
+  "other/click/body/list/once": 2,
+  "input/click/body/list/typing": 1,
+  "input/click/body/list/once": 1,
+  "other/click/body/options/late": 1,
+  "other/click/near/list/late": 1,
+  "input/click/shadow/unmarked/once": 1,
+  "input/click/near/list/once": 1
+ },
+ "in_libraries": {
+  "other/click/near/unmarked/once": 8,
+  "other/click/body/options/once": 8,
+  "other/click/body/unmarked/once": 7,
+  "input/click/near/unmarked/once": 5,
+  "other/click/near/list/once": 5,
+  "input/click/near/options/typing": 4,
+  "input/click/near/options/once": 4,
+  "input/click/body/options/typing": 4,
+  "input/click/body/unmarked/once": 4,
+  "input/click/body/unmarked/typing": 4,
+  "other/click/body/options/typing": 4,
+  "other/click/near/options/once": 4,
+  "input/click/body/options/once": 3,
+  "input/typing/near/unmarked/typing": 3,
+  "other/click/shadow/unmarked/once": 3,
+  "input/click/body/options/late": 2,
+  "other/click/body/list/late": 2,
+  "other/click/body/list/once": 2,
+  "input/typing/body/options/typing": 2,
+  "input/typing/body/unmarked/typing": 1,
+  "input/click/near/options/late": 1,
+  "input/click/near/list/typing": 1,
+  "other/click/body/options/late": 1,
+  "input/click/body/unmarked/late": 1,
+  "input/typing/near/options/typing": 1
+ }
+}

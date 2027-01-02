@@ -38,7 +38,7 @@ from urllib.parse import parse_qs, urlparse
 import structlog
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from src.autofill import bank, question_log
 from src.autofill.facts import load_facts
@@ -55,7 +55,23 @@ _SCRIPT = Path(__file__).resolve().parent / "static" / "jab.user.js"
 _MAX_FIELDS = 400
 
 
-class FormField(BaseModel):
+class _Clipped(BaseModel):
+    """A text past its limit is cut there: one long heading must not get a whole page of questions refused (Dassault, 2026-12-31)."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _cut(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        for name, info in cls.model_fields.items():
+            most = next((m.max_length for m in info.metadata if hasattr(m, "max_length")), None)
+            if most and name != "ref" and isinstance(data.get(name), (str, list)):
+                data[name] = data[name][:most]
+        return data
+
+
+class FormField(_Clipped):
     ref: str = Field(..., max_length=64)
     # One question over the limit refused the whole page's answers (State Street's 2,310 letters, 2026-12-25).
     label: str = Field("", max_length=20000)

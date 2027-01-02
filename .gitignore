@@ -129,6 +129,7 @@ data/ats_questions_seen.jsonl
 data/ats_answers.yaml.tmp
 data/ats_learned.yaml
 data/own_facts.yaml*
+data/documents.yaml*
 data/question_labels.json*
 data/ats_learned.yaml.tmp
 data/default_resume.pdf

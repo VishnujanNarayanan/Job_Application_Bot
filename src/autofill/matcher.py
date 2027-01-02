@@ -999,6 +999,17 @@ def _key_for(f: dict[str, Any], extra: dict[str, list[str]]) -> str | None:
         return "start_date" if _date_part(f) or f.get("type") == "date" else "notice_period"
     if _pay_basis(f):
         return "pay_basis"
+    # "Country/Region of citizenship" (Siemens), "Phone Country/Region": the country, never the state
+    # that "region" means on its own (operator, 2026-12-28).
+    if re.match(r"(your |current |primary )*country( or)? region of (citizenship|nationality)\b", glab):
+        return "nationality_fact"
+    if re.fullmatch(r"(phone|mobile|telephone)( number)? country( or)? region", glab):
+        return "country"
+    # Walmart labels its box for the local LAST name "Local Given Name(s)", beside "Local First Name"
+    # (operator, 2026-12-28): the box's own name says which it is.
+    if re.fullmatch(r"local (given|first) names?( s)?", glab) and re.search(
+            r"last name|family name|surname", norm(re.sub(r"([a-z])([A-Z])", r"\1 \2", f"{f.get('name') or ''} {f.get('id') or ''}"))):
+        return "last_name"
     # "In which country/region do you have citizenship?" (Amazon, 2026-12-24) was read as the state.
     if re.fullmatch(r"(your )?((primary |current )?nationality|citizenship|country of citizenship)"
                     r"|(in )?(which|what) (country|countries)( or region| region)? (do you (have|hold)( your)? citizenship( in)?|are you a citizen of)", glab):
@@ -1956,6 +1967,8 @@ def _group_answer(f: dict[str, Any], v: dict[str, Any]) -> tuple[Any, str] | Non
     # ("Are you legally authorized to work in India?"), whatever section the page seems to be:
     # its "to" is no end date.
     label = f.get("label") or f.get("context") or ""
+    if (f.get("type") or "") == "checkbox" and re.match(r"(this is )?my most recent (work experience|job|position|role|employment|employer|education|school|degree)$", norm(label)):
+        return ("Yes" if idx == 0 else "No"), "fill"  # BrassRing: the end date goes with it (Infinite, 2026-12-31)
     if len(norm(label).split()) > 5:
         return None
     # Nor is a short yes / no question ("Are you willing to relocate?": its "to" was taken for the end
@@ -2719,6 +2732,12 @@ def _value_for(key: str, f: dict[str, Any], facts: Facts, job: dict[str, Any],
     v = facts.values
     label = question_text(f)
     ftype = f.get("type") or ""
+    if key == "graduation_year" and ftype in ("", "text", "date") and v.get("graduation_month"):
+        # "Graduation Date (mm/yyyy)": the year alone is turned down there (Cornerstone, 2027-01-01).
+        shape = re.search(r"\b(mm\s*[/.-]\s*yyyy|yyyy\s*[/.-]\s*mm)\b(?!\s*[/.-]\s*d)", f"{f.get('label') or ''} {f.get('placeholder') or ''}", re.I)
+        if shape and not re.search(r"\bdd?\s*[/.-]\s*$", f"{f.get('label') or ''} {f.get('placeholder') or ''}"[:shape.start()], re.I):
+            month, year = v["graduation_month"].split("/")
+            return re.sub("yyyy", year, re.sub("mm", month, shape[1].lower())), "fill"
     if key == "education_type_fact":
         # A degree from a university: "University" if offered, else "College" (Wipro: College, ITI,
         # Institute, Polytechnic, ...); never a diploma school.
@@ -2951,6 +2970,10 @@ def _shape(decision: dict[str, Any], f: dict[str, Any], value: Any, action: str,
         wanted = list(ans.choose) + [t for t in text if t not in ans.choose]
         if key == "phone_country_code":
             wanted = [facts.values.get("phone_country_code"), facts.values.get("country")]
+            digits = re.sub(r"\D", "", str(wanted[0] or ""))
+            # Taleo writes "+ 91", between "+ 90" and "+ 92" (Dassault, 2026-12-31).
+            if digits and (bare := next((o for o in options if re.fullmatch(r"\W*\d[\d\W]*", o) and re.sub(r"\D", "", o) == digits), None)):
+                wanted.insert(0, bare)
         if ftype in ("checkbox_group", "multiselect") and (isinstance(ans.text, list) or ans.choose):
             picks: list[str] = []
             for w in wanted:
