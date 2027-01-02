@@ -78,9 +78,9 @@ class Judged(BaseModel):
 
 
 def _ask(text: str) -> bool:
-    from src.llm.client import complete, only_providers
+    from src.llm.client import complete, only_providers, spare_providers
 
-    with only_providers(["groq", "gemini-free", "gemini-free-2", "openrouter"]):
+    with only_providers(["groq", "gemini-free", *spare_providers(), "openrouter"]):
         return complete(Judged, f"QUESTION: {text[:1500]}", system=_SYSTEM).checks_who_applies
 
 
