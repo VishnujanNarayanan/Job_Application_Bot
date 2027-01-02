@@ -199,7 +199,7 @@ def test_send_match_notification_renders_threshold():
         )
 
     assert captured, "no message was sent"
-    assert str(settings.scoring.apply_threshold) in captured[0]
+    assert f"(threshold: {settings.scoring.target_apply_threshold})" in captured[0]  # a backend role: the bar of the roles aimed at
 
 
 def _message_for(job) -> str:

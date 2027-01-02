@@ -78,7 +78,7 @@ def backfill(limit: int | None = None, dry_run: bool = False) -> dict[str, int]:
         BUILD_FAILURE, HARD_FILTER_LAYER_3, LOW_SCORE, PARSE_FAILURE,
     )
     from src.scraper import filters as job_filters
-    from src.scorer.apply_decision import evaluate
+    from src.scorer.apply_decision import evaluate, threshold_for
     from src.scorer.keywords import jd_keywords
     from src.scorer.selector import build_jd_context
     from src.state.db import session_scope
@@ -138,6 +138,7 @@ def backfill(limit: int | None = None, dry_run: bool = False) -> dict[str, int]:
             # configured peak. It barely matters here — these rows were
             # scraped weeks ago, so the elapsed term dominates the half-window
             # correction and they still score as the old postings they are.
+            bar = threshold_for(job.site, job.role, job.jd_text)
             result = evaluate(
                 profile,
                 build_jd_context(
@@ -149,13 +150,14 @@ def backfill(limit: int | None = None, dry_run: bool = False) -> dict[str, int]:
                     title=job.role,
                 ),
                 keywords=jd_keywords(parsed, title=job.role, jd_text=job.jd_text),
+                threshold=bar,
             )
             counts["scored"] += 1
 
             log.info(
                 "job_scored", job_id=job.job_id, company=job.company,
                 role=job.role, score=round(result.final_score, 3),
-                threshold=float(cfg.scoring.apply_threshold),
+                threshold=bar,
                 matched=result.apply, source="backfill",
             )
 

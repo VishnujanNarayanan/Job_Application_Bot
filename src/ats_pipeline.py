@@ -848,7 +848,6 @@ def run(dry_run: bool, log, *, atses=None, lists: Path | None = None) -> int:
         existing = filters.existing_job_ids(session, [j.job_id for j in raw])
         blocklist = list(cfg.filters.get("company_blocklist") or [])
         oldest = rules_from(cfg, now=now)["oldest"]
-        ats_bar = threshold_for("ats:")
         queue: list = []
         passing = []
         for job in raw:
@@ -859,7 +858,7 @@ def run(dry_run: bool, log, *, atses=None, lists: Path | None = None) -> int:
             elif too_old(job.posted_at, oldest):
                 # Mostly backlog: new postings this old are stopped at classify.
                 queue.append((job, POSTING_TOO_OLD, job.posted_at.date().isoformat(), None))
-            elif cannot_reach_bar(job.posted_at, now, ats_bar):
+            elif cannot_reach_bar(job.posted_at, now, ats_bar := threshold_for(job.site, job.role, job.jd_text)):
                 # Even a perfect fit at this age can't reach the bar: skip the LLM.
                 queue.append((job, POSTING_TOO_OLD,
                               f"{job.posted_at.date().isoformat()} (cannot reach {ats_bar})", None))
@@ -1022,7 +1021,7 @@ def run(dry_run: bool, log, *, atses=None, lists: Path | None = None) -> int:
                 continue
             result = score_job(profile, job, parsed, scrape_window_hours=hours)
             log.info("job_scored", job_id=job.job_id, company=job.company, role=job.role, source=job.site,
-                     score=round(result.final_score, 3), threshold=threshold_for(job.site),
+                     score=round(result.final_score, 3), threshold=threshold_for(job.site, job.role, job.jd_text),
                      matched=result.apply, fit=round(result.fit, 3), success_prob=round(result.success_prob, 3),
                      years_required=parsed.years_required, role_level=parsed.role_level)
             if not result.apply:

@@ -417,7 +417,7 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None, hours_old: i
         level_blocklist = list(cfg.filters.get("job_level_blocklist") or [])
         years_ceiling = cfg.filters.get("years_ceiling")
         best_fit = float(cfg.filters.get("best_realistic_fit", 1.0))
-        threshold = float(cfg.scoring.apply_threshold)
+        from src.scorer.apply_decision import threshold_for
         empty_jd_count = 0
         # Jobs the ATS poll (src.ats_pipeline, #97) already found: a LinkedIn
         # or Naukri copy is a duplicate, and the ATS row keeps the direct link.
@@ -474,7 +474,7 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None, hours_old: i
                 not_applied_queue.append((job, EXPERIENCE_TOO_HIGH, job.experience_range, None))
                 continue
             if not ignore_applicants and filters.cannot_reach_threshold(
-                    job.applicants_count, best_fit, threshold):
+                    job.applicants_count, best_fit, threshold_for(job.site, job.role, job.jd_text)):
                 not_applied_queue.append(
                     (job, TOO_MANY_APPLICANTS, str(job.applicants_count), None))
                 continue
@@ -647,7 +647,7 @@ def _run(dry_run: bool, log, manual_terms: list[str] | None = None, hours_old: i
                 role=job.role,
                 term=term_of.get(job.job_id, ""),
                 score=round(result.final_score, 3),
-                threshold=float(cfg.scoring.apply_threshold),
+                threshold=threshold_for(job.site, job.role, job.jd_text),
                 matched=result.apply,
                 fit=round(result.fit, 3),
                 success_prob=round(result.success_prob, 3),

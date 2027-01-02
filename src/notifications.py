@@ -209,7 +209,7 @@ def send_match_notification(
     from src.endpoint.relocation import printed_location
 
     header = printed_location(job.location, job.jd_text)
-    threshold = threshold_for(job.site)
+    threshold = threshold_for(job.site, job.role, job.jd_text)
 
     text_lines = [
         f"*Match Score: {score}* (threshold: {threshold})",
