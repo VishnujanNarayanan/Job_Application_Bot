@@ -45,7 +45,7 @@ def _banner() -> None:
 
     from src.llm.client import provider_chain
 
-    for position, (which, cfg) in enumerate(provider_chain()):
+    for position, (which, cfg) in enumerate(provider_chain(named=True)):
         has_key = bool(os.environ.get(str(cfg.api_key_env), "").strip())
         print(
             f"{position}. {which:12} {cfg.provider} · {cfg.model} · "

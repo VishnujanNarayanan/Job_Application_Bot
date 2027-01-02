@@ -31,7 +31,7 @@ FACTS = _ROOT / "config" / "question_facts.yaml"
 #: Facts the operator added by answering on Telegram: {name: {kind, says, value}}; value null: asked, not answered yet.
 OWN = _ROOT / "data" / "own_facts.yaml"
 KEPT = _ROOT / "data" / "question_labels.json"
-FREE = ["groq", "gemini-free"]  # never the paid key
+FREE = ["groq", "gemini-free", "gemini-free-2"]  # never the paid key
 YEARS = ("years_skill", "years_total")
 
 _SYSTEM = """You label questions from job application forms. You never answer them. Give one item for every numbered \

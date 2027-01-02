@@ -43,7 +43,7 @@ log = structlog.get_logger()
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILE_YAML = ROOT / "master_profile.yaml"
-FREE = ["groq", "gemini-free", "openrouter"]  # free tiers only, never the paid account (PR #147); OpenRouter (openrouter/free) last
+FREE = ["groq", "gemini-free", "gemini-free-2", "openrouter"]  # free tiers only, never the paid account (PR #147); OpenRouter (openrouter/free) last
 
 # What the LLM never answers: facts only the operator holds, private data, declarations.
 _NEVER = re.compile(

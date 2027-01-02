@@ -877,6 +877,20 @@ llm:
   # `rotation`, which are tried after every rotation member fails. Disabled
   # entries are skipped.
   fallbacks:
+    # A second free Gemini model on the same key: Google counts each model's
+    # day on its own, so it still answers when gemini-free is used up
+    # (2027-01-02). `only_when_named`: for the questions of a form, whose code
+    # names it; job matching never spends it. Google shuts the model down on
+    # 2027-05-07. Check: python -m src.cli.llm_check gemini-free-2
+    - enabled: true
+      only_when_named: true
+      provider: "gemini-free-2"
+      base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+      api_key_env: "GEMINI_FREE_API_KEY"
+      model: "gemini-3.1-flash-lite"
+      instructor_mode: "JSON"
+      request_timeout_seconds: 60
+
     # OpenRouter free models: ~20 requests/minute, 50/day (1,000/day once $10
     # of credit has been bought). `openrouter/free` lets OpenRouter pick a free
     # model per call, so a withdrawn free model can't break the chain or move

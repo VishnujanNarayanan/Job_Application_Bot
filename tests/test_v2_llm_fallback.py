@@ -627,6 +627,28 @@ def _record_providers(raises):
     return reached, patch.object(llm_client, "get_client", side_effect=factory)
 
 
+def test_a_provider_for_form_questions_is_used_only_where_it_is_named():
+    """gemini-free-2 (2027-01-02): a second free model's own day, kept for the questions of a form."""
+    from src.autoapply.drafts import FREE as writer
+    from src.autofill.reading import FREE as reader
+
+    reached, patcher = _record_providers(LLMError("down"))
+    with patcher, patch("time.sleep"):
+        for _ in range(6):
+            with pytest.raises(LLMError):
+                llm_client.complete(Dummy, "p")
+        with llm_client.only_providers(["groq", "gemini-free"]), pytest.raises(LLMError):
+            llm_client.complete(Dummy, "p")
+        assert reached and "gemini-free-2" not in reached      # job matching never spends it
+        for names in (writer, reader):
+            reached.clear()
+            with llm_client.only_providers(names), pytest.raises(LLMError):
+                llm_client.complete(Dummy, "p")
+            order = list(dict.fromkeys(reached))               # one provider may be tried more than once
+            assert set(order) == set(names) and "gemini" not in order
+            assert set(order[:2]) == {"groq", "gemini-free"} and order[2] == "gemini-free-2"
+
+
 def test_only_providers_never_reaches_the_paid_gemini_key():
     reached, patcher = _record_providers(LLMError("down"))
     with patcher, patch("time.sleep"), llm_client.only_providers(["groq", "gemini-free"]):

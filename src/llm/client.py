@@ -266,10 +266,12 @@ def all_providers() -> list[tuple[str, object, bool]]:
     return providers
 
 
-def provider_chain() -> list[tuple[str, object]]:
-    """``[(name, config)]`` for every provider, primary first."""
+def provider_chain(*, named: bool = False) -> list[tuple[str, object]]:
+    """``[(name, config)]`` for every provider, primary first. One marked ``only_when_named`` is
+    left out unless ``named``: only a block that names it may use it (:func:`only_providers`)."""
     chain: list[tuple[str, object]] = [("primary", settings.llm)]
-    chain += [(f"fallback:{i}", cfg) for i, cfg in enumerate(_fallback_blocks())]
+    chain += [(f"fallback:{i}", cfg) for i, cfg in enumerate(_fallback_blocks())
+              if named or not cfg.get("only_when_named", False)]
     return chain
 
 
@@ -411,6 +413,7 @@ def observe(fn: Callable[[str, dict], None]):
 #: Providers a block of code may use, or None for the whole chain. A run with its
 #: own cost rule sets it: the ATS run may use only the free tiers
 #: (``ats_poll.llm_providers``); the paid Gemini account is for the main run alone.
+#: A provider marked ``only_when_named`` is used only where such a block names it.
 _allowed: ContextVar[frozenset[str] | None] = ContextVar("llm_allowed_providers", default=None)
 
 
@@ -748,7 +751,7 @@ def complete(
         return messages
 
     global _CALLS
-    chain = provider_chain() if fallback_enabled() else [("primary", settings.llm)]
+    chain = provider_chain(named=_allowed.get() is not None) if fallback_enabled() else [("primary", settings.llm)]
     call_index, _CALLS = _CALLS, _CALLS + 1
     chain = rotate(chain, call_index)
 
