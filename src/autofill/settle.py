@@ -122,9 +122,9 @@ class Choice(BaseModel):
 
 
 def _ask(text: str) -> int:
-    from src.llm.client import complete, only_providers
+    from src.llm.client import complete, only_providers, spare_providers
 
-    with only_providers(["groq", "gemini-free", "openrouter"]):
+    with only_providers(["groq", "gemini-free", *spare_providers(), "openrouter"]):
         return complete(Choice, text, system=_SYSTEM).answer
 
 

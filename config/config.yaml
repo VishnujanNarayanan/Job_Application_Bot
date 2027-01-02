@@ -932,6 +932,89 @@ llm:
       instructor_mode: "JSON"
       request_timeout_seconds: 60
 
+    # Spares on the free Gemini key: Google counts each model's day on its own
+    # ("per day per project per model"), so these still answer when gemini-free
+    # is used up (2027-01-02). `only_when_named`: for the questions of a form,
+    # whose code names them (llm.client.spare_providers); job matching never
+    # spends them. They come after the rotation and before OpenRouter,
+    # wherever they stand in this list. The quickest goes first, by how they did lately;
+    # `usual_seconds` (measured on real questions) counts until one has been
+    # used. `rest_seconds`: after a failure a spare is passed over that
+    # long, so one that stalls never holds up every box of a form.
+    # Check one: python -m src.cli.llm_check gemini-free-2
+    - enabled: true
+      only_when_named: true
+      provider: "gemini-free-2"
+      base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+      api_key_env: "GEMINI_FREE_API_KEY"
+      model: "gemini-3.1-flash-lite"  # Google shuts it down on 2027-05-07
+      instructor_mode: "JSON"
+      request_timeout_seconds: 30
+      call_deadline_seconds: 30
+      usual_seconds: 1
+      max_attempts: 1
+      rest_seconds: 60
+    - enabled: true
+      only_when_named: true
+      provider: "gemini-free-3"
+      base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+      api_key_env: "GEMINI_FREE_API_KEY"
+      model: "gemini-3-flash-preview"
+      instructor_mode: "JSON"
+      request_timeout_seconds: 45
+      call_deadline_seconds: 45
+      usual_seconds: 8
+      max_attempts: 1
+      rest_seconds: 60
+    - enabled: true
+      only_when_named: true
+      provider: "gemma-free-31b"
+      base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+      api_key_env: "GEMINI_FREE_API_KEY"
+      model: "gemma-4-31b-it"
+      instructor_mode: "JSON"
+      request_timeout_seconds: 60
+      call_deadline_seconds: 60
+      usual_seconds: 33
+      max_attempts: 1
+      rest_seconds: 600
+    - enabled: true
+      only_when_named: true
+      provider: "gemma-free-26b"
+      base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+      api_key_env: "GEMINI_FREE_API_KEY"
+      model: "gemma-4-26b-a4b-it"
+      instructor_mode: "JSON"
+      request_timeout_seconds: 60
+      call_deadline_seconds: 60
+      usual_seconds: 35
+      max_attempts: 1
+      rest_seconds: 600
+    - enabled: true
+      only_when_named: true
+      provider: "gemini-free-36"
+      base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+      api_key_env: "GEMINI_FREE_API_KEY"
+      model: "gemini-3.6-flash"
+      instructor_mode: "JSON"
+      request_timeout_seconds: 60
+      call_deadline_seconds: 60
+      usual_seconds: 50
+      max_attempts: 1
+      rest_seconds: 600
+    - enabled: true
+      only_when_named: true
+      provider: "gemini-free-38"
+      base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+      api_key_env: "GEMINI_FREE_API_KEY"
+      model: "gemini-3.8-flash"
+      instructor_mode: "JSON"
+      request_timeout_seconds: 60
+      call_deadline_seconds: 60
+      usual_seconds: 55
+      max_attempts: 1
+      rest_seconds: 600
+
   # Permanent errors (retired model, bad key, malformed request) skip retries
   # entirely — see _is_permanent() in src/llm/client.py.
   backoff:

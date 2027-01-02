@@ -266,11 +266,24 @@ def all_providers() -> list[tuple[str, object, bool]]:
     return providers
 
 
-def provider_chain() -> list[tuple[str, object]]:
-    """``[(name, config)]`` for every provider, primary first."""
+def provider_chain(*, named: bool = False) -> list[tuple[str, object]]:
+    """``[(name, config)]`` for every provider, primary first. One marked ``only_when_named`` is
+    left out unless ``named``: only a block that names it may use it (:func:`only_providers`)."""
     chain: list[tuple[str, object]] = [("primary", settings.llm)]
-    chain += [(f"fallback:{i}", cfg) for i, cfg in enumerate(_fallback_blocks())]
+    chain += [(f"fallback:{i}", cfg) for i, cfg in enumerate(_fallback_blocks())
+              if named or not cfg.get("only_when_named", False)]
     return chain
+
+
+def spare_providers() -> list[str]:
+    """The free providers kept for the questions of a form (``only_when_named``), in the order they are tried."""
+    return [str(cfg.provider) for cfg in _fallback_blocks() if cfg.get("only_when_named", False)]
+
+
+#: {chain position: until when (monotonic) a provider with ``rest_seconds`` is passed over after a failure}.
+_RESTING: dict[str, float] = {}
+#: {chain position: the seconds an answer of it takes lately}.
+_SECONDS: dict[str, float] = {}
 
 
 def provider_config(which: str = "primary"):
@@ -411,6 +424,7 @@ def observe(fn: Callable[[str, dict], None]):
 #: Providers a block of code may use, or None for the whole chain. A run with its
 #: own cost rule sets it: the ATS run may use only the free tiers
 #: (``ats_poll.llm_providers``); the paid Gemini account is for the main run alone.
+#: A provider marked ``only_when_named`` is used only where such a block names it.
 _allowed: ContextVar[frozenset[str] | None] = ContextVar("llm_allowed_providers", default=None)
 
 
@@ -446,7 +460,29 @@ def reset_clients() -> None:
     global _CALLS
     _CLIENTS.clear()
     _DEAD_PROVIDERS.clear()
+    _RESTING.clear()
+    _SECONDS.clear()
     _CALLS = 0
+
+
+def _quickest_first(chain: list[tuple[str, object]]) -> list[tuple[str, object]]:
+    """The rotation's providers as they stand, then the spares by how long they took lately, then the
+    last resorts (OpenRouter)."""
+    main = [str(n) for n in (settings.llm.get("rotation") or {}).get("providers") or []]
+    spares = [entry for entry in chain if entry[1].get("only_when_named", False)]
+    spares.sort(key=lambda entry: _SECONDS.get(entry[0], float(entry[1].get("usual_seconds", 60))))
+    first = [entry for entry in chain if str(entry[1].provider) in main]
+    return first + spares + [entry for entry in chain if entry not in first and entry not in spares]
+
+
+def _took(which: str, cfg, seconds: float) -> None:
+    """Half what it took now, half what it took before: one slow answer moves a provider, not for good."""
+    _SECONDS[which] = (_SECONDS.get(which, float(cfg.get("usual_seconds", seconds))) + seconds) / 2
+
+
+def _rest(which: str, cfg) -> None:
+    if seconds := float(cfg.get("rest_seconds", 0) or 0):
+        _RESTING[which] = time.monotonic() + seconds
 
 
 def rotate(chain: list[tuple[str, object]], call_index: int) -> list[tuple[str, object]]:
@@ -748,7 +784,7 @@ def complete(
         return messages
 
     global _CALLS
-    chain = provider_chain() if fallback_enabled() else [("primary", settings.llm)]
+    chain = provider_chain(named=_allowed.get() is not None) if fallback_enabled() else [("primary", settings.llm)]
     call_index, _CALLS = _CALLS, _CALLS + 1
     chain = rotate(chain, call_index)
 
@@ -759,6 +795,7 @@ def complete(
             raise LLMBudgetError(
                 f"No allowed LLM provider is configured (allowed: {sorted(allowed)})."
             )
+        chain = _quickest_first(chain)
 
     # Nothing to fall back to: let the provider's own error through untouched,
     # rather than wrapping a single failure in chain language.
@@ -781,16 +818,24 @@ def complete(
             )
             _emit("fallback", from_provider=str(previous_cfg.provider),
                   to_provider=str(cfg.provider), reason=str(previous_error)[:200])
-        _emit("trying", provider=str(cfg.provider), model=str(cfg.model))
         started = time.monotonic()
+        if started < _RESTING.get(which, 0.0):
+            resting = LLMError(f"{cfg.provider} failed a moment ago and is passed over for now")
+            resting.transient = True
+            failures.append((cfg, resting))
+            continue
+        _emit("trying", provider=str(cfg.provider), model=str(cfg.model))
         try:
             result = _complete_with(which, response_model, build(cfg))
         except LLMBudgetError as exc:
             budget_failures += 1
             failures.append((cfg, exc))
+            _rest(which, cfg)
         except LLMError as exc:
             failures.append((cfg, exc))
+            _rest(which, cfg)
         else:
+            _took(which, cfg, time.monotonic() - started)
             if position:
                 log.info(
                     "llm_fallback_succeeded",

@@ -24,6 +24,8 @@ import structlog
 import yaml
 from pydantic import BaseModel, Field, field_validator
 
+from src.llm.client import spare_providers
+
 log = structlog.get_logger()
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -31,7 +33,7 @@ FACTS = _ROOT / "config" / "question_facts.yaml"
 #: Facts the operator added by answering on Telegram: {name: {kind, says, value}}; value null: asked, not answered yet.
 OWN = _ROOT / "data" / "own_facts.yaml"
 KEPT = _ROOT / "data" / "question_labels.json"
-FREE = ["groq", "gemini-free"]  # never the paid key
+FREE = ["groq", "gemini-free", *spare_providers()]  # never the paid key
 YEARS = ("years_skill", "years_total")
 
 _SYSTEM = """You label questions from job application forms. You never answer them. Give one item for every numbered \

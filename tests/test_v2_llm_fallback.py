@@ -627,6 +627,57 @@ def _record_providers(raises):
     return reached, patch.object(llm_client, "get_client", side_effect=factory)
 
 
+def test_a_provider_for_form_questions_is_used_only_where_it_is_named():
+    """gemini-free-2 (2027-01-02): a second free model's own day, kept for the questions of a form."""
+    from src.autoapply.drafts import FREE as writer
+    from src.autofill.reading import FREE as reader
+
+    reached, patcher = _record_providers(LLMError("down"))
+    with patcher, patch("time.sleep"):
+        for _ in range(6):
+            with pytest.raises(LLMError):
+                llm_client.complete(Dummy, "p")
+        with llm_client.only_providers(["groq", "gemini-free"]), pytest.raises(LLMError):
+            llm_client.complete(Dummy, "p")
+        assert reached and not set(reached) & set(llm_client.spare_providers())      # job matching never spends it
+        for names in (writer, reader):
+            reached.clear()
+            llm_client.reset_clients()
+            with llm_client.only_providers(names), pytest.raises(LLMError):
+                llm_client.complete(Dummy, "p")
+            order = list(dict.fromkeys(reached))               # one provider may be tried more than once
+            assert set(order) == set(names) and "gemini" not in order
+            assert set(order[:2]) == {"groq", "gemini-free"} and order[2] == "gemini-free-2"
+
+
+def test_a_spare_that_failed_is_passed_over_for_a_while():
+    """A slow model that stalls must not hold up every box of a form (2027-01-02)."""
+    spare = llm_client.spare_providers()[0]
+    reached, patcher = _record_providers(LLMError("down"))
+    with patcher, patch("time.sleep"), llm_client.only_providers(["groq", spare]):
+        for _ in range(2):
+            with pytest.raises(LLMError) as failed:
+                llm_client.complete(Dummy, "p")
+        assert reached.count(spare) == 1 and spare in str(failed.value)
+        llm_client._RESTING.clear()
+        with pytest.raises(LLMError):
+            llm_client.complete(Dummy, "p")
+        assert reached.count(spare) == 2
+
+
+def test_the_spares_go_quickest_first_by_how_they_did_lately():
+    names = llm_client.spare_providers()
+    chain = [e for e in llm_client.provider_chain(named=True) if e[1].provider != "gemini"]
+    order = lambda: [str(cfg.provider) for _, cfg in llm_client._quickest_first(chain)]  # noqa: E731
+    assert len(names) == 6 and [n for n in order() if n in names][0] == "gemini-free-2"
+    assert order()[0] == "groq" and order().index("openrouter") > max(order().index(n) for n in names)
+    last = next(e for e in chain if str(e[1].provider) == order()[order().index("openrouter") - 1])
+    for _ in range(8):
+        llm_client._took(*last, 0.5)
+    assert [n for n in order() if n in names][0] == str(last[1].provider)      # a slow one that turned quick moves up
+    assert order()[0] == "groq"
+
+
 def test_only_providers_never_reaches_the_paid_gemini_key():
     reached, patcher = _record_providers(LLMError("down"))
     with patcher, patch("time.sleep"), llm_client.only_providers(["groq", "gemini-free"]):

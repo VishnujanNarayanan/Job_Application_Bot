@@ -132,7 +132,7 @@ def test_read_once_checked_and_kept(monkeypatch):
     assert first.enough and first.places == ["India"] and len(calls) == 2
     assert reading.label_of("are you a citizen of INDIA", "radio", ["No", "Yes"]) == first.model_copy(update={"n": 0})
     assert len(calls) == 2                                       # the same wording: no AI
-    assert all(allowed == {"groq", "gemini-free"} for *_, allowed in calls)   # never the paid key
+    assert all(allowed == set(reading.FREE) and "gemini" not in allowed for *_, allowed in calls)   # never the paid key
 
 
 @pytest.mark.parametrize("said, opposite, true, false", [
